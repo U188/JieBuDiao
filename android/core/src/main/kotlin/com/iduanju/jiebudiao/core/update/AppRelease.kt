@@ -17,7 +17,13 @@ data class AppRelease(
     val sha256: String?,
     val htmlUrl: String,
 ) {
-    val versionName get() = version.joinToString(".")
+    /** "1.5.4", or "1.5b15" for a beta version (see [parseVersion]'s -1 sentinel). */
+    val versionName: String
+        get() {
+            val betaAt = version.indexOf(BETA_SENTINEL)
+            return if (betaAt < 0) version.joinToString(".")
+            else version.subList(0, betaAt).joinToString(".") + "b" + version.getOrElse(betaAt + 1) { 0 }
+        }
 
     companion object {
         const val REPO = "U188/iDuanJu"
@@ -63,10 +69,26 @@ data class AppRelease(
         fun mirrorHost(mirrorPrefix: String?): String =
             mirrorPrefix?.toHttpUrlOrNull()?.host.orEmpty()
 
-        /** "v1.5.4-android" / "1.5.4-android" / "1.5.4" → [1, 5, 4]; null if there is no leading numeric version. */
+        /** Marks a beta suffix inside a parsed version: "v1.5b15" → [1, 5, -1, 15]. */
+        const val BETA_SENTINEL = -1
+
+        private val VERSION_RE = Regex("""^v?(\d+(?:\.\d+)*)(?:b(\d+))?""")
+
+        /** True for beta tags like "v1.5b15-novel-ui" (numeric version immediately followed by b<digits>). */
+        fun isBetaTag(tag: String): Boolean =
+            VERSION_RE.find(tag.trim())?.groupValues?.get(2)?.isNotEmpty() == true
+
+        /**
+         * "v1.5.4-android" / "1.5.4-android" / "1.5.4" → [1, 5, 4]; "v1.5b15-novel-ui" → [1, 5, -1, 15];
+         * null if there is no leading numeric version. The -1 sentinel makes a beta sort below the
+         * release of the same base version (compare pads missing components with 0) while b16 > b15,
+         * so successive betas no longer compare equal.
+         */
         fun parseVersion(s: String): List<Int>? {
-            val m = Regex("""^v?(\d+(?:\.\d+)*)""").find(s.trim()) ?: return null
-            return m.groupValues[1].split('.').map { it.toIntOrNull() ?: return null }
+            val m = VERSION_RE.find(s.trim()) ?: return null
+            val base = m.groupValues[1].split('.').map { it.toIntOrNull() ?: return null }
+            val beta = m.groupValues[2].takeIf { it.isNotEmpty() } ?: return base
+            return base + BETA_SENTINEL + (beta.toIntOrNull() ?: return null)
         }
 
         fun compare(a: List<Int>, b: List<Int>): Int {
@@ -77,14 +99,20 @@ data class AppRelease(
             return 0
         }
 
-        /** Newest non-draft release with a parseable version tag that carries an .apk (legacy `*-android` or unified `*-release` tags), from the GitHub releases list JSON. */
+        /**
+         * Newest stable release with a parseable version tag that carries an .apk (legacy `*-android`
+         * or unified `*-release` tags), from the GitHub releases list JSON. Drafts, prereleases, and
+         * beta tags (`v1.5b15-…`) are excluded: the in-app update check is the stable channel only, so
+         * a beta build is never offered to all users — including beta releases published before the
+         * workflow started marking them prerelease, which is why the tag itself is also checked.
+         */
         fun newestAndroid(json: String): AppRelease? {
             val arr = JSONArray(json)
             val out = mutableListOf<AppRelease>()
             for (i in 0 until arr.length()) {
                 val r = arr.optJSONObject(i) ?: continue
                 val tag = r.optString("tag_name")
-                if (r.optBoolean("draft")) continue
+                if (r.optBoolean("draft") || r.optBoolean("prerelease") || isBetaTag(tag)) continue
                 val ver = parseVersion(tag) ?: continue
                 val assets = r.optJSONArray("assets") ?: continue
                 val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }

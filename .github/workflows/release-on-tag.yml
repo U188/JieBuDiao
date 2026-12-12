@@ -253,8 +253,9 @@ jobs:
           assert re.fullmatch(r'\d+', ios_build)
 
           # Tag/package version consistency: the in-app update check derives the
-          # offered version from the tag (AppRelease.parseVersion takes the leading
-          # dotted number, so a beta tag like v1.5b15-novel-ui reads as 1.5), while
+          # offered version from the tag (AppRelease.parseVersion reads the leading
+          # dotted number plus an optional b<digits> beta suffix, and newestAndroid
+          # only offers stable releases — prerelease/beta tags are excluded), while
           # the installed version comes from the package itself. If the tag is ahead
           # of the packages (e.g. v1.0.26-release over a 1.0.25 APK), users who
           # install this release are offered the same update forever. Refuse to
@@ -374,5 +375,12 @@ jobs:
                   assert digest == 'sha256:' + hashlib.sha256(file.read_bytes()).hexdigest()
           PY
 
-          # Publish only after the upload and digests verify.
-          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false
+          # Publish only after the upload and digests verify. A beta tag
+          # (v1.5b15-novel-ui) is published as a prerelease so it is not pushed
+          # to all users as a stable release; the in-app update check also
+          # excludes prerelease/beta tags (AppRelease.newestAndroid).
+          PRERELEASE=false
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+(\.[0-9]+)*b[0-9]+ ]]; then
+            PRERELEASE=true
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease="$PRERELEASE"

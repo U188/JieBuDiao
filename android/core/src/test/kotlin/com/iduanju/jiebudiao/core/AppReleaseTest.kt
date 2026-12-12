@@ -9,7 +9,7 @@ class AppReleaseTest {
         assertEquals("U188/iDuanJu", AppRelease.REPO)
     }
 
-    private fun rel(tag: String, apk: Boolean = true, draft: Boolean = false) = """{"tag_name":"$tag","name":"n $tag","draft":$draft,"prerelease":true,
+    private fun rel(tag: String, apk: Boolean = true, draft: Boolean = false, prerelease: Boolean = false) = """{"tag_name":"$tag","name":"n $tag","draft":$draft,"prerelease":$prerelease,
         "body":"### 修复\n- **a**\n\n### 校验\n```\nSHA256 x\n```","html_url":"https://github.com/x/$tag",
         "assets":[${if (apk) """{"name":"iDuanJu-$tag.apk","size":123,"digest":"sha256:ABCD","browser_download_url":"https://dl/$tag.apk"}""" else """{"name":"x.ipa"}"""}]}"""
 
@@ -20,6 +20,36 @@ class AppReleaseTest {
         assertTrue(AppRelease.compare(listOf(1, 5, 10), listOf(1, 5, 9)) > 0)
         assertEquals(0, AppRelease.compare(listOf(1, 5), listOf(1, 5, 0)))
         assertTrue(AppRelease.compare(listOf(1, 6), listOf(1, 5, 9)) > 0)
+    }
+
+    @Test fun betaSuffixParticipatesInComparison() {
+        assertEquals(listOf(1, 5, -1, 15), AppRelease.parseVersion("v1.5b15-novel-ui"))
+        assertEquals(listOf(1, 5, -1, 16), AppRelease.parseVersion("v1.5b16-novel-ui"))
+        // Successive betas must not compare equal (previously both parsed to [1, 5]).
+        assertTrue(AppRelease.compare(AppRelease.parseVersion("v1.5b16")!!, AppRelease.parseVersion("v1.5b15")!!) > 0)
+        // A beta sorts below the release of the same base version, above the previous release.
+        assertTrue(AppRelease.compare(AppRelease.parseVersion("v1.5b99")!!, AppRelease.parseVersion("v1.5")!!) < 0)
+        assertTrue(AppRelease.compare(AppRelease.parseVersion("v1.5.1b2")!!, AppRelease.parseVersion("v1.5.1")!!) < 0)
+        assertTrue(AppRelease.compare(AppRelease.parseVersion("v1.5.1b2")!!, AppRelease.parseVersion("v1.5")!!) > 0)
+        assertTrue(AppRelease.isBetaTag("v1.5b15-novel-ui"))
+        assertFalse(AppRelease.isBetaTag("v1.0.26-release"))
+        assertFalse(AppRelease.isBetaTag("v1.5.4-android"))
+    }
+
+    @Test fun betaVersionNameRendersSuffix() {
+        val r = AppRelease("v1.5b15-novel-ui", AppRelease.parseVersion("v1.5b15-novel-ui")!!,
+            "n", "", "https://dl/x.apk", "x.apk", 1, null, "https://github.com/x")
+        assertEquals("1.5b15", r.versionName)
+    }
+
+    @Test fun prereleaseAndBetaAreNotOfferedAsStableUpdate() {
+        // Even a beta published with prerelease=false (the old workflow forced it)
+        // must not be offered to all users; neither must a flagged prerelease.
+        val json = "[" + listOf(rel("v1.6.0-release", prerelease = true), rel("v1.5b16-novel-ui"),
+            rel("v1.0.26-release")).joinToString(",") + "]"
+        assertEquals("v1.0.26-release", AppRelease.newestAndroid(json)!!.tag)
+        val onlyBeta = "[" + listOf(rel("v1.5b16-novel-ui"), rel("v1.6.0-release", prerelease = true)).joinToString(",") + "]"
+        assertNull(AppRelease.newestAndroid(onlyBeta))
     }
 
     @Test fun picksNewestAndroidWithApk() {
