@@ -158,6 +158,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/rust
+      - name: Install and verify unzip
+        shell: pwsh
+        run: |
+          choco install unzip -y --no-progress
+          Get-Command unzip
+          unzip -v
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

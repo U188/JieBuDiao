@@ -204,8 +204,14 @@ internal fun homePages(): List<HomePageRef> {
             }
         }
     }
-    return flat.ifEmpty { all.take(1) }
+    // Never fall back to `all`: when every available page belongs to a locked folder,
+    // that would put a locked source back into the pager. HomeScreen expects a non-empty
+    // page list, so provide the same safe placeholder used when no sources are installed.
+    return visibleHomePagesOrPlaceholder(flat)
 }
+
+internal fun visibleHomePagesOrPlaceholder(visiblePages: List<HomePageRef>): List<HomePageRef> =
+    visiblePages.ifEmpty { listOf(HomePageRef("empty-plugins", "发现", "empty-plugins", HomePageKind.FEATURE)) }
 
 internal sealed interface PluginSubTab {
     val id: String

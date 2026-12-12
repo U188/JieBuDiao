@@ -8,7 +8,7 @@ import SwiftUI
 /// How a remote cover must be decoded before UIImage can show it.
 enum CoverKind {
     case plain
-    /// Huangguo AI CDN (pic.drleao.cn): whole body is AES-128-CBC ciphertext (no padding).
+    /// Huangguo AI CDN (pic.drleao.cn / pic.gwvoos.com): whole body is AES-128-CBC ciphertext (no padding).
     case aiAES
     /// Huangguo legacy/cloudfront CDN: first 100 bytes XOR with repeating "2019ysapp7527".
     case legacyXOR
@@ -23,7 +23,8 @@ enum CoverCrypto {
 
     static func kind(for url: String) -> CoverKind {
         let l = url.lowercased()
-        if l.contains("pic.drleao.cn") || l.contains("drleao.") || l.contains("qnlycc.") { return .aiAES }
+        let host = URL(string: url)?.host?.lowercased()
+        if l.contains("pic.drleao.cn") || l.contains("drleao.") || l.contains("qnlycc.") || host == "pic.gwvoos.com" { return .aiAES }
         if l.contains("lkkwip.cn") || l.contains("/cf") && l.contains("/image/") { return .legacyXOR }
         // Relative legacy paths are absolutized before fetch; treat bare cf* as XOR.
         if url.hasPrefix("cf") || url.hasPrefix("hc") { return .legacyXOR }

@@ -81,6 +81,9 @@ import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.runtime.*
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
@@ -95,6 +98,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -355,7 +360,81 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     DisposableEffect(Unit) { onDispose { onImmersiveChanged(false) } }
     val pinned by remember { derivedStateOf { scrolled[current.key] == true } }
     val ctx = LocalContext.current
+    var folderUnlockInProgress by remember { mutableStateOf(false) }
+    var pendingFolderUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showFallbackDialog by remember { mutableStateOf(false) }
+    var fallbackSetup by remember { mutableStateOf(false) }
+    var pendingSensitiveAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingAuthFolderId by remember { mutableStateOf<String?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) settings.relockFolders()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val legacyFolderAuthLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val onSuccess = pendingFolderUnlock
+        pendingFolderUnlock = null
+        folderUnlockInProgress = false
+        if (result.resultCode == android.app.Activity.RESULT_OK) onSuccess?.invoke()
+        else { pendingSensitiveAction = null; pendingAuthFolderId = null }
+    }
     val navGo = com.iduanju.jiebudiao.ui.LocalNavigate.current
+    fun withFolderAuth(folder: com.iduanju.jiebudiao.data.HomeFolder, action: () -> Unit) {
+        if (!folder.locked || folder.id in settings.unlockedFolderIds) { action(); return }
+        val activity = ctx.findActivity() ?: return
+        pendingSensitiveAction = action
+        pendingAuthFolderId = folder.id
+        when (FolderUnlockAuth.preflight(activity, FolderFallbackPassword.isSet(ctx))) {
+            FolderUnlockAuth.Preflight.FALLBACK_PASSWORD -> { fallbackSetup = false; showFallbackDialog = true }
+            FolderUnlockAuth.Preflight.NONE -> {
+                // One-time migration for folders created before auth requirements existed.
+                // Set the fallback password first, then continue this exact gated action.
+                fallbackSetup = true
+                showFallbackDialog = true
+            }
+            else -> {
+                pendingFolderUnlock = {
+                    settings.markFolderUnlocked(folder.id, true)
+                    pendingSensitiveAction?.invoke()
+                    pendingSensitiveAction = null
+                }
+                val started = FolderUnlockAuth.authenticate(activity, folder.name, { legacyFolderAuthLauncher.launch(it) }) { result ->
+                    val done = pendingFolderUnlock; pendingFolderUnlock = null
+                    when (result) {
+                        FolderUnlockAuth.Result.Success -> done?.invoke()
+                        FolderUnlockAuth.Result.FallbackToPassword -> {
+                            if (!FolderFallbackPassword.isSet(ctx) && android.os.Build.VERSION.SDK_INT == android.os.Build.VERSION_CODES.P && FolderUnlockAuth.preflight(activity, false) == FolderUnlockAuth.Preflight.DEVICE_CREDENTIAL) {
+                                val keyguard = activity.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+                                val intent = try { @Suppress("DEPRECATION") keyguard?.createConfirmDeviceCredentialIntent("解锁私密文件夹", "验证身份以打开「${folder.name}」") } catch (_: Exception) { null }
+                                if (intent != null) { pendingFolderUnlock = { settings.markFolderUnlocked(folder.id, true); pendingSensitiveAction?.invoke(); pendingSensitiveAction = null }; legacyFolderAuthLauncher.launch(intent) }
+                                else { fallbackSetup = true; showFallbackDialog = true }
+                            } else if (FolderFallbackPassword.isSet(ctx)) {
+                                fallbackSetup = false
+                                showFallbackDialog = true
+                            } else { fallbackSetup = true; showFallbackDialog = true }
+                        }
+                        else -> pendingSensitiveAction = null
+                    }
+                }
+                if (!started) { pendingFolderUnlock = null; pendingSensitiveAction = null }
+            }
+        }
+    }
+    fun withLockPrerequisite(folder: com.iduanju.jiebudiao.data.HomeFolder, action: () -> Unit) {
+        if (FolderFallbackPassword.isSet(ctx)) { action(); return }
+        val activity = ctx.findActivity()
+        if (activity != null && FolderUnlockAuth.preflight(activity, false) != FolderUnlockAuth.Preflight.NONE) {
+            action()
+            return
+        }
+        pendingSensitiveAction = action
+        pendingAuthFolderId = null
+        fallbackSetup = true
+        showFallbackDialog = true
+    }
     var showOnboarding by remember {
         val sp = ctx.getSharedPreferences("idj", android.content.Context.MODE_PRIVATE)
         val done = sp.getBoolean("stv.onboarding.done", false)
@@ -379,11 +458,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                 val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
                 val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
-                val selectFolderAction: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
-                    if (f.locked && f.id !in settings.unlockedFolderIds) {
-                        settings.markFolderUnlocked(f.id, true)
-                        homeToast = "已解锁「${f.name}」文件夹"
-                    }
+                val continueFolderSelection: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
                     if (members.any { it.key == current.key }) {
                         editingFolder = f
                     } else {
@@ -396,6 +471,11 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                             if (idx >= 0) jumpToPage(idx)
                         }
                     }
+                }
+                val selectFolderAction: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
+                    if (f.locked && f.id !in settings.unlockedFolderIds) {
+                        withFolderAuth(f) { homeToast = "已解锁「${f.name}」文件夹"; continueFolderSelection(f, members) }
+                    } else continueFolderSelection(f, members)
                 }
                 val selectGroupAction: (HomeTopEntry.Group) -> Unit = { g ->
                     if (g.members.none { it.key == current.key }) {
@@ -423,11 +503,13 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                                 },
                                 onSelectFolder = selectFolderAction,
                                 onSelectGroup = selectGroupAction,
-                                onEditFolder = { editingFolder = it },
+                                 onEditFolder = { f -> withFolderAuth(f) { editingFolder = f } },
                                 onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                                 onRenameSource = { renamingPage = it },
-                                onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
-                                onToast = { homeToast = it },
+                                 onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
+                                 onToast = { homeToast = it },
+                                  onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
+                                  onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
                             )
                         }
                         Spacer(Modifier.width(10.dp))
@@ -536,11 +618,13 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         },
                         onSelectFolder = selectFolderAction,
                         onSelectGroup = selectGroupAction,
-                        onEditFolder = { editingFolder = it },
+                         onEditFolder = { f -> withFolderAuth(f) { editingFolder = f } },
                         onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                         onRenameSource = { renamingPage = it },
-                        onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
-                        onToast = { homeToast = it },
+                         onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
+                         onToast = { homeToast = it },
+                          onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
+                          onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
                     )
                     activeFolderEntry?.let { fe ->
                         FolderMemberStrip(
@@ -582,15 +666,22 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         allSources = allManageable,
                         onDismiss = { editingFolder = null },
                         onSave = { updated ->
-                            settings.updateFolder(updated)
-                            editingFolder = null
-                            homeToast = "已保存「${updated.name}」文件夹"
+                            val save = {
+                                settings.updateFolder(updated)
+                                if (!updated.locked) settings.markFolderUnlocked(f.id, false)
+                                editingFolder = null
+                                homeToast = "已保存「${updated.name}」文件夹"
+                            }
+                            when {
+                                f.locked && !updated.locked -> withFolderAuth(f, save)
+                                !f.locked && updated.locked -> withLockPrerequisite(f, save)
+                                else -> save()
+                            }
                         },
-                        onDissolve = {
-                            settings.dissolveFolder(f.id)
-                            editingFolder = null
-                            homeToast = "已解散「${f.name}」文件夹"
-                        },
+                        onDissolve = { withFolderAuth(f) { settings.dissolveFolder(f.id); editingFolder = null; homeToast = "已解散「${f.name}」文件夹" } },
+                        fallbackPasswordSet = FolderFallbackPassword.isSet(ctx),
+                        onManageFallbackPassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
+                        onBeforeDisableLock = { action -> withFolderAuth(f, action) },
                     )
                 }
                 if (showCreateFolder) {
@@ -600,17 +691,22 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         allSources = allManageable,
                         onDismiss = { showCreateFolder = false; createFolderSeedKey = null },
                         onSave = { created ->
-                            val nf = settings.createFolder(
+                            val save = {
+                                val nf = settings.createFolder(
                                 name = created.name,
                                 icon = created.icon,
                                 sourceKeys = created.sourceKeys,
                                 locked = created.locked,
                                 insertNearKey = createFolderSeedKey,
-                            )
-                            showCreateFolder = false
-                            createFolderSeedKey = null
-                            homeToast = "已新建「${nf.name}」文件夹"
+                                )
+                                showCreateFolder = false
+                                createFolderSeedKey = null
+                                homeToast = "已新建「${nf.name}」文件夹"
+                            }
+                            if (created.locked) withLockPrerequisite(created, save) else save()
                         },
+                        fallbackPasswordSet = FolderFallbackPassword.isSet(ctx),
+                        onManageFallbackPassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
                     )
                 }
                 renamingPage?.let { rp ->
@@ -661,12 +757,22 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                             jumpToPage(idx)
                         }
                     },
+                    onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
+                    onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
+                    fallbackPasswordSet = FolderFallbackPassword.isSet(ctx),
+                    onManageFallbackPassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
                 )
                 if (showOnboarding) MobileOnboardingSheet(
                     onDismiss = { dismissOnboarding() },
                     onGoPlugins = { dismissOnboarding(); navGo("plugins") },
                     onGoBackup = { dismissOnboarding(); navGo("webdav") },
                 )
+                if (showFallbackDialog) FolderFallbackPasswordDialog(ctx, fallbackSetup, onDismiss = { showFallbackDialog = false; pendingSensitiveAction = null; pendingAuthFolderId = null }, onSuccess = {
+                    showFallbackDialog = false
+                    pendingAuthFolderId?.let { settings.markFolderUnlocked(it, true) }
+                    pendingSensitiveAction?.invoke(); pendingSensitiveAction = null
+                    pendingAuthFolderId = null
+                })
             }
             HorizontalPager(
                 pager,

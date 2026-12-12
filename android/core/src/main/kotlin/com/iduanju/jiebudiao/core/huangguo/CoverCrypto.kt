@@ -4,7 +4,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** 黄果 cover obfuscation (iOS CoverCrypto): AI CDN = whole body AES-128-CBC no padding; legacy CDN = first 100 bytes XOR. Public site constants. */
+/** 黄果 cover obfuscation (iOS CoverCrypto): AI CDN (pic.drleao.cn / pic.gwvoos.com) = whole body AES-128-CBC no padding; legacy CDN = first 100 bytes XOR. Public site constants. */
 object CoverCrypto {
     enum class Kind { plain, aiAES, legacyXOR }
     private val aiKey = "f5d965df75336270".toByteArray()   // AI site crypto-worker.js media_key
@@ -13,7 +13,8 @@ object CoverCrypto {
 
     fun kind(url: String): Kind {
         val l = url.lowercase()
-        if (l.contains("pic.drleao.cn") || l.contains("drleao.") || l.contains("qnlycc.")) return Kind.aiAES
+        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull()
+        if (l.contains("pic.drleao.cn") || l.contains("drleao.") || l.contains("qnlycc.") || host == "pic.gwvoos.com") return Kind.aiAES
         if (l.contains("lkkwip.cn") || (l.contains("/cf") && l.contains("/image/"))) return Kind.legacyXOR
         if (url.startsWith("cf") || url.startsWith("hc")) return Kind.legacyXOR
         return Kind.plain

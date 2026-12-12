@@ -182,6 +182,10 @@ internal fun ChannelSheet(
     currentKey: String,
     onDismiss: () -> Unit,
     onPickKey: (String, Int?) -> Unit,
+    onFolderSensitive: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
+    onFolderEnableLock: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
+    onManageFallbackPassword: (() -> Unit)? = null,
+    fallbackPasswordSet: Boolean = false,
 ) {
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
@@ -214,6 +218,16 @@ internal fun ChannelSheet(
         visibleItems.filter { item ->
             val bk = homeBucketOf(item)
             q.isEmpty() || item.label.contains(q, true) || item.kind.label.contains(q, true) || bk.label.contains(q, true)
+        }
+    }
+    val topEntries = remember(allItems, settings.homeFolders, settings.homeOrder, settings.homeHidden) { homeTopBarEntries(allItems) }
+    val filteredTop = remember(topEntries, q) {
+        if (q.isEmpty()) topEntries else topEntries.filter { entry ->
+            when (entry) {
+                is HomeTopEntry.Source -> entry.page.label.lowercase().contains(q.lowercase())
+                is HomeTopEntry.Folder -> entry.folder.name.lowercase().contains(q.lowercase()) || entry.members.any { it.label.lowercase().contains(q.lowercase()) }
+                is HomeTopEntry.Group -> entry.group.label.lowercase().contains(q.lowercase()) || entry.members.any { it.label.lowercase().contains(q.lowercase()) }
+            }
         }
     }
     val grouped = remember(filteredAll) { filteredAll.groupBy(::homeBucketOf) }
@@ -278,16 +292,24 @@ internal fun ChannelSheet(
                         onPickKey(key, sub)
                     },
                     onPinToTop = { key ->
-                        val next = visibleItems.map { it.key }.toMutableList()
-                        next.remove(key)
-                        next.add(0, key)
-                        settings.updateHomeOrder(next)
+                        val topToken = topEntries.firstOrNull { entry ->
+                            when (entry) {
+                                is HomeTopEntry.Source -> entry.page.key == key
+                                is HomeTopEntry.Folder -> entry.members.any { it.key == key }
+                                is HomeTopEntry.Group -> entry.members.any { it.key == key }
+                            }
+                        }?.token ?: key
+                        settings.pinTopBarToken(topToken, topEntries.map { it.token })
                     },
+                    onFolderSensitive = onFolderSensitive,
+                    onFolderEnableLock = onFolderEnableLock,
+                    onManageFallbackPassword = onManageFallbackPassword,
+                    fallbackPasswordSet = fallbackPasswordSet,
                 )
             } else {
                 ChannelOrderBody(
-                    visibleItems = visibleItems,
-                    filteredVisible = filteredVisible,
+                    topEntries = topEntries,
+                    filteredTop = filteredTop,
                     hiddenItems = hiddenItems,
                     importedItems = importedItems,
                     onJumpToHiddenWorkbench = {
@@ -397,6 +419,10 @@ private fun ChannelWorkbenchBody(
     onToggleFeaturesExpanded: () -> Unit,
     onPickKey: (String, Int?) -> Unit,
     onPinToTop: (String) -> Unit,
+    onFolderSensitive: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
+    onFolderEnableLock: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
+    onManageFallbackPassword: (() -> Unit)? = null,
+    fallbackPasswordSet: Boolean = false,
 ) {
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
@@ -474,14 +500,14 @@ private fun ChannelWorkbenchBody(
                     items(settings.homeFolders, key = { it.id }) { f ->
                         Row(
                             Modifier.clip(CircleShape).background(c.card).border(0.8.dp, c.cardBorder, CircleShape)
-                                .clickable { wbEditingFolder = f }.padding(horizontal = 11.dp, vertical = 5.dp),
+                                .clickable { val action = { wbEditingFolder = f }; if (onFolderSensitive != null) onFolderSensitive(f, action) else action() }.padding(horizontal = 11.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(folderIconVector(f.icon, f.locked), null, tint = c.accent, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(f.name, color = c.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.width(4.dp))
-                            Text("${f.sourceKeys.size}", color = c.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text(if (f.locked && f.id !in settings.unlockedFolderIds) "锁" else "${f.sourceKeys.size}", color = c.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                         }
                     }
                 }
@@ -492,8 +518,14 @@ private fun ChannelWorkbenchBody(
                 initialFolder = ef,
                 allSources = allItems,
                 onDismiss = { wbEditingFolder = null },
-                onSave = { settings.updateFolder(it); wbEditingFolder = null },
-                onDissolve = { settings.dissolveFolder(ef.id); wbEditingFolder = null },
+                onSave = { updated ->
+                    val action = { settings.updateFolder(updated); if (!updated.locked) settings.markFolderUnlocked(ef.id, false); wbEditingFolder = null }
+                    when { ef.locked && !updated.locked && onFolderSensitive != null -> onFolderSensitive(ef, action); !ef.locked && updated.locked && onFolderEnableLock != null -> onFolderEnableLock(ef, action); else -> action() }
+                },
+                onDissolve = { val action = { settings.dissolveFolder(ef.id); wbEditingFolder = null }; if (onFolderSensitive != null) onFolderSensitive(ef, action) else action() },
+                onBeforeDisableLock = { action -> if (onFolderSensitive != null) onFolderSensitive(ef, action) else action() },
+                fallbackPasswordSet = fallbackPasswordSet,
+                onManageFallbackPassword = onManageFallbackPassword,
             )
         }
         if (wbCreating) {
@@ -501,7 +533,12 @@ private fun ChannelWorkbenchBody(
                 initialFolder = null,
                 allSources = allItems,
                 onDismiss = { wbCreating = false },
-                onSave = { settings.createFolder(it.name, it.icon, it.sourceKeys, it.locked); wbCreating = false },
+                onSave = { updated ->
+                    val action = { settings.createFolder(updated.name, updated.icon, updated.sourceKeys, updated.locked); wbCreating = false }
+                    if (updated.locked && onFolderEnableLock != null) onFolderEnableLock(updated, action) else action()
+                },
+                fallbackPasswordSet = fallbackPasswordSet,
+                onManageFallbackPassword = onManageFallbackPassword,
             )
         }
         activeBuckets.forEach { bk ->
@@ -700,8 +737,8 @@ private fun ChannelWorkbenchBody(
 
 @Composable
 private fun ChannelOrderBody(
-    visibleItems: List<HomePageRef>,
-    filteredVisible: List<HomePageRef>,
+    topEntries: List<HomeTopEntry>,
+    filteredTop: List<HomeTopEntry>,
     hiddenItems: List<HomePageRef>,
     importedItems: List<HomePageRef>,
     onJumpToHiddenWorkbench: () -> Unit,
@@ -726,18 +763,18 @@ private fun ChannelOrderBody(
         }
     }
 
-    if (filteredVisible.isNotEmpty()) {
-        var draggingKey by remember { mutableStateOf<String?>(null) }
+    if (filteredTop.isNotEmpty()) {
+        var draggingToken by remember { mutableStateOf<String?>(null) }
         var dragOffsetY by remember { mutableFloatStateOf(0f) }
-        val latestVisible by rememberUpdatedState(visibleItems)
-        val latestFiltered by rememberUpdatedState(filteredVisible)
+        val latestTop by rememberUpdatedState(topEntries)
+        val latestFiltered by rememberUpdatedState(filteredTop)
         val rowHeightPx = with(LocalDensity.current) { 52.dp.toPx() }
         val haptic = LocalHapticFeedback.current
 
-        fun onDragDelta(itemKey: String, dy: Float) {
+        fun onDragDelta(itemToken: String, dy: Float) {
             dragOffsetY += dy
             val filt = latestFiltered
-            val curFiltIdx = filt.indexOfFirst { it.key == itemKey }
+            val curFiltIdx = filt.indexOfFirst { it.token == itemToken }
             if (curFiltIdx < 0) return
             val targetFiltIdx = when {
                 dragOffsetY > rowHeightPx * 0.52f && curFiltIdx + 1 < filt.size -> curFiltIdx + 1
@@ -745,30 +782,35 @@ private fun ChannelOrderBody(
                 else -> -1
             }
             if (targetFiltIdx >= 0) {
-                val full = latestVisible
-                val fromFull = full.indexOfFirst { it.key == itemKey }
-                val toFull = full.indexOfFirst { it.key == filt[targetFiltIdx].key }
+                val full = latestTop
+                val fromFull = full.indexOfFirst { it.token == itemToken }
+                val toFull = full.indexOfFirst { it.token == filt[targetFiltIdx].token }
                 if (fromFull >= 0 && toFull >= 0) {
                     val next = full.toMutableList()
                     val tmp = next[fromFull]; next[fromFull] = next[toFull]; next[toFull] = tmp
-                    settings.updateHomeOrder(next.map { it.key })
+                    settings.updateHomeOrder(next.map { it.token })
                     dragOffsetY += if (targetFiltIdx > curFiltIdx) -rowHeightPx else rowHeightPx
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
             }
         }
 
-        DisposableEffect(Unit) { onDispose { draggingKey = null; dragOffsetY = 0f } }
+        DisposableEffect(Unit) { onDispose { draggingToken = null; dragOffsetY = 0f } }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("首页顶栏顺序（${filteredVisible.size}）", color = c.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("拖动右侧 ≡ 或长按整行排序", color = c.tertiary, fontSize = 11.5.sp)
+                Text("首页顶栏顺序（${filteredTop.size}）", color = c.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("点击置顶或拖动右侧 ≡ 排序", color = c.tertiary, fontSize = 11.5.sp)
             }
             Column(Modifier.fillMaxWidth().dsCard(16.dp)) {
-                filteredVisible.forEachIndexed { idx, item ->
-                    key(item.key) {
-                        val isDragging = draggingKey == item.key
+                filteredTop.forEachIndexed { idx, entry ->
+                    key(entry.token) {
+                        val isDragging = draggingToken == entry.token
+                        val label = when (entry) {
+                            is HomeTopEntry.Source -> entry.page.label
+                            is HomeTopEntry.Folder -> entry.folder.name
+                            is HomeTopEntry.Group -> entry.group.label
+                        }
                         Box(
                             Modifier.fillMaxWidth().height(52.dp)
                                 .zIndex(if (isDragging) 10f else 0f)
@@ -782,12 +824,12 @@ private fun ChannelOrderBody(
                                         .background(c.card).border(1.5.dp, c.accent, RoundedCornerShape(14.dp))
                                     else Modifier,
                                 )
-                                .pointerInput(item.key) {
+                                .pointerInput(entry.token) {
                                     detectDragGesturesAfterLongPress(
-                                        onDragStart = { draggingKey = item.key; dragOffsetY = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
-                                        onDrag = { change, dragAmount -> change.consume(); onDragDelta(item.key, dragAmount.y) },
-                                        onDragEnd = { draggingKey = null; dragOffsetY = 0f },
-                                        onDragCancel = { draggingKey = null; dragOffsetY = 0f },
+                                        onDragStart = { draggingToken = entry.token; dragOffsetY = 0f; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                        onDrag = { change, dragAmount -> change.consume(); onDragDelta(entry.token, dragAmount.y) },
+                                        onDragEnd = { draggingToken = null; dragOffsetY = 0f },
+                                        onDragCancel = { draggingToken = null; dragOffsetY = 0f },
                                     )
                                 },
                         ) {
@@ -805,40 +847,62 @@ private fun ChannelOrderBody(
                                     modifier = Modifier.width(24.dp),
                                     textAlign = TextAlign.Center,
                                 )
+                                if (entry is HomeTopEntry.Folder) {
+                                    val lockedNow = entry.folder.locked && entry.folder.id !in settings.unlockedFolderIds
+                                    Icon(folderIconVector(entry.folder.icon, lockedNow), null, tint = c.accent, modifier = Modifier.size(16.dp))
+                                }
                                 Text(
-                                    item.label,
+                                    label,
                                     color = if (isDragging) c.accent else c.text,
                                     fontSize = 15.sp,
-                                    fontWeight = if (isDragging) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = if (isDragging || entry is HomeTopEntry.Folder) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (item.kind.isImported) DSTag(item.kind.label)
-                                if (item.canHideFromHome) {
+                                when (entry) {
+                                    is HomeTopEntry.Folder -> {
+                                        val lockedNow = entry.folder.locked && entry.folder.id !in settings.unlockedFolderIds
+                                        DSTag(if (lockedNow) "隐私锁" else "文件夹 · ${entry.members.size}")
+                                    }
+                                    is HomeTopEntry.Source -> if (entry.page.kind.isImported) DSTag(entry.page.kind.label)
+                                    is HomeTopEntry.Group -> Unit
+                                }
+                                if (idx > 0) {
                                     Box(
-                                        Modifier.size(34.dp).clip(CircleShape)
-                                            .pressClick(0.92f, label = "从首页收起 ${item.label}") { settings.setHomeHidden(item.key, true) },
+                                        Modifier.size(32.dp).clip(CircleShape)
+                                            .pressClick(0.92f, label = "置顶 $label") {
+                                                settings.pinTopBarToken(entry.token, latestTop.map { it.token })
+                                            },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(Icons.Rounded.VisibilityOff, "从首页收起 ${item.label}", tint = c.secondary, modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Rounded.VerticalAlignTop, "置顶 $label", tint = c.secondary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                if (entry is HomeTopEntry.Source && entry.page.canHideFromHome) {
+                                    Box(
+                                        Modifier.size(34.dp).clip(CircleShape)
+                                            .pressClick(0.92f, label = "从首页收起 $label") { settings.setHomeHidden(entry.page.key, true) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.VisibilityOff, "从首页收起 $label", tint = c.secondary, modifier = Modifier.size(17.dp))
                                     }
                                 }
                                 Box(
-                                    Modifier.size(40.dp, 52.dp).pointerInput(item.key) {
+                                    Modifier.size(40.dp, 52.dp).pointerInput(entry.token) {
                                         detectVerticalDragGestures(
-                                            onDragStart = { draggingKey = item.key; dragOffsetY = 0f; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-                                            onVerticalDrag = { change, dragAmount -> change.consume(); onDragDelta(item.key, dragAmount) },
-                                            onDragEnd = { draggingKey = null; dragOffsetY = 0f },
-                                            onDragCancel = { draggingKey = null; dragOffsetY = 0f },
+                                            onDragStart = { draggingToken = entry.token; dragOffsetY = 0f; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                                            onVerticalDrag = { change, dragAmount -> change.consume(); onDragDelta(entry.token, dragAmount) },
+                                            onDragEnd = { draggingToken = null; dragOffsetY = 0f },
+                                            onDragCancel = { draggingToken = null; dragOffsetY = 0f },
                                         )
                                     },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.DragHandle, "拖动排序 ${item.label}", tint = if (isDragging) c.accent else c.tertiary, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.DragHandle, "拖动排序 $label", tint = if (isDragging) c.accent else c.tertiary, modifier = Modifier.size(20.dp))
                                 }
                             }
-                            if (!isDragging && idx < filteredVisible.lastIndex) {
+                            if (!isDragging && idx < filteredTop.lastIndex) {
                                 Hairline(Modifier.align(Alignment.BottomCenter).padding(start = 40.dp))
                             }
                         }
@@ -847,7 +911,7 @@ private fun ChannelOrderBody(
             }
         }
     } else {
-        Text("当前筛选下没有首页显示的频道", color = c.tertiary, fontSize = 13.5.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp))
+        Text("当前筛选下没有首页显示的顶栏条目", color = c.tertiary, fontSize = 13.5.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp))
     }
 
     if (hiddenItems.isNotEmpty()) {
@@ -890,6 +954,8 @@ internal fun ChannelBar(
     onRenameSource: (HomePageRef) -> Unit,
     onSearchFolder: (String) -> Unit,
     onToast: (String) -> Unit,
+    onFolderSensitive: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
+    onFolderEnableLock: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
 ) {
     val c = IdjThemeColors
     val app = IdjApp.instance
@@ -1062,27 +1128,30 @@ internal fun ChannelBar(
                             DropdownMenuItem(
                                 text = { Text("编辑文件夹") },
                                 leadingIcon = { Icon(Icons.Outlined.Edit, null, modifier = Modifier.size(18.dp)) },
-                                onClick = { menuToken = null; onEditFolder(entry.folder) },
+                                onClick = { menuToken = null; val action = { onEditFolder(entry.folder) }; if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action() },
                             )
                             DropdownMenuItem(
                                 text = { Text("添加 / 移出片源") },
                                 leadingIcon = { Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp)) },
-                                onClick = { menuToken = null; onEditFolder(entry.folder) },
+                                onClick = { menuToken = null; val action = { onEditFolder(entry.folder) }; if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action() },
                             )
                             DropdownMenuItem(
                                 text = { Text("仅搜此文件夹") },
                                 leadingIcon = { Icon(Icons.Filled.Search, null, tint = c.accent, modifier = Modifier.size(18.dp)) },
-                                onClick = { menuToken = null; onSearchFolder(entry.folder.id) },
+                                onClick = { menuToken = null; val action = { onSearchFolder(entry.folder.id) }; if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action() },
                             )
                             DropdownMenuItem(
                                 text = { Text("整组停用片源") },
                                 leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     menuToken = null
-                                    val pIds = entry.members.mapNotNull { (it.target as? PluginStore.Installed)?.id }
-                                    if (pIds.isNotEmpty()) app.plugins.setEnabledBatch(pIds.toSet(), false)
-                                    entry.members.mapNotNull { (it.target as? CMSSite)?.key }.forEach { app.cms.setEnabled(it, false) }
-                                    onToast("已整组停用「${entry.folder.name}」片源")
+                                    val action = {
+                                        val pIds = entry.members.mapNotNull { (it.target as? PluginStore.Installed)?.id }
+                                        if (pIds.isNotEmpty()) app.plugins.setEnabledBatch(pIds.toSet(), false)
+                                        entry.members.mapNotNull { (it.target as? CMSSite)?.key }.forEach { app.cms.setEnabled(it, false) }
+                                        onToast("已整组停用「${entry.folder.name}」片源")
+                                    }
+                                    if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action()
                                 },
                             )
                             DropdownMenuItem(
@@ -1090,7 +1159,8 @@ internal fun ChannelBar(
                                 leadingIcon = { Icon(if (entry.folder.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     menuToken = null
-                                    settings.updateFolder(entry.folder.copy(locked = !entry.folder.locked))
+                                    val action = { if (!entry.folder.locked) settings.updateFolder(entry.folder.copy(locked = true)) else { settings.markFolderUnlocked(entry.folder.id, true); settings.updateFolder(entry.folder.copy(locked = false)); settings.markFolderUnlocked(entry.folder.id, false) } }
+                                    if (entry.folder.locked && onFolderSensitive != null) onFolderSensitive(entry.folder, action) else if (!entry.folder.locked && onFolderEnableLock != null) onFolderEnableLock(entry.folder, action) else action()
                                 },
                             )
                             DropdownMenuItem(
@@ -1108,8 +1178,8 @@ internal fun ChannelBar(
                                 leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     menuToken = null
-                                    settings.dissolveFolder(entry.folder.id)
-                                    onToast("已解散「${entry.folder.name}」，片源已放回顶栏")
+                                    val action = { settings.dissolveFolder(entry.folder.id); onToast("已解散「${entry.folder.name}」，片源已放回顶栏") }
+                                    if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action()
                                 },
                             )
                         }
@@ -1262,6 +1332,9 @@ internal fun HomeFolderEditorDialog(
     onDismiss: () -> Unit,
     onSave: (com.iduanju.jiebudiao.data.HomeFolder) -> Unit,
     onDissolve: (() -> Unit)? = null,
+    onBeforeDisableLock: (((() -> Unit)) -> Unit)? = null,
+    onManageFallbackPassword: (() -> Unit)? = null,
+    fallbackPasswordSet: Boolean = false,
 ) {
     val c = IdjThemeColors
     val candidates = remember(allSources) { allSources.filter { it.canHideFromHome } }
@@ -1300,9 +1373,16 @@ internal fun HomeFolderEditorDialog(
             Box(
                 Modifier.clip(CircleShape).background(if (locked) c.accentSoft else c.card)
                     .border(0.8.dp, if (locked) c.accent else c.cardBorder, CircleShape)
-                    .clickable { locked = !locked }.padding(horizontal = 10.dp, vertical = 5.dp),
+                    .clickable { if (locked && initialFolder != null && onBeforeDisableLock != null) onBeforeDisableLock { locked = false } else locked = !locked }.padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(if (locked) "隐私锁: 开" else "隐私锁: 关", color = if (locked) c.accent else c.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (initialFolder != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("兜底密码：${if (fallbackPasswordSet) "已设置" else "未设置"}", color = c.secondary, fontSize = 13.sp)
+                GlassButton(if (fallbackPasswordSet) "设置 / 修改" else "设置", onClick = { onManageFallbackPassword?.invoke() })
             }
         }
         if (candidates.size > 6) {

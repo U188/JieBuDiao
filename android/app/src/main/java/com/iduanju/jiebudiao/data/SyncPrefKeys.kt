@@ -31,8 +31,8 @@ internal object SyncPrefKeys {
         PREFS_NOVEL to setOf("rankSource"),
     )
     private val deviceLocalPrefixes = mapOf(
-        // 插件设置（含 secret）只存本机：备份导出、恢复与三方同步都不带出。
-        PREFS_IDJ to listOf("stv.huangguo.", PluginSettingsStore.KEY_PREFIX),
+        // 插件设置（含 secret）与文件夹锁守卫只存本机：备份导出、恢复与三方同步都不带出。
+        PREFS_IDJ to listOf("stv.huangguo.", PluginSettingsStore.KEY_PREFIX, "stv.folderLock.guard."),
         PREFS_NOVEL to listOf("cloudShelf."),
     )
 

@@ -1243,16 +1243,21 @@ struct NovelWebDetailView: View {
         .sheet(isPresented: $choosingSource) { sourceSheet }
         .fullScreenCover(isPresented: $showingMedia) {
             if let source {
+                let saved = onShelf.flatMap { store.progress[$0.id] }
+                let safeMediaChapter = min(max(0, mediaChapter), max(0, (toc?.count ?? 0) - 1))
+                let resumeSec = (saved?.chapter == mediaChapter && saved?.chapter == safeMediaChapter) ? (saved?.audioPositionSec ?? 0) : 0
                 NovelMediaPlayer(
                     source: source,
                     chapters: toc ?? [],
-                    startIndex: mediaChapter,
+                    startIndex: safeMediaChapter,
                     book: [
                         "cover": info?.cover.novelNonEmpty ?? item.cover,
                         "name": info?.name.isEmpty == false ? info!.name : item.name,
                         "author": info?.author.isEmpty == false ? info!.author : item.author,
                         "bookUrl": item.bookURL,
-                    ]
+                    ],
+                    shelfBook: onShelf,
+                    startPositionSec: resumeSec
                 )
             }
         }
@@ -1487,9 +1492,18 @@ struct NovelWebDetailView: View {
     }
 
     private func read(open: Bool, chapter: Int? = nil) {
-        if source?.isMedia == true { if open { mediaChapter = chapter ?? 0; showingMedia = true }; return }
         if let saved = onShelf, let toc, !toc.isEmpty, saved.chapterURLs != toc.map(\.url) { store.updateToc(saved, toc) }
         let b = onShelf ?? store.addWeb(item, info: info, toc: toc ?? [])
+        if source?.isMedia == true {
+            if open {
+                guard let toc, !toc.isEmpty else { return }
+                if let old = resumeFrom, old.id != b.id { store.transferProgress(from: old, to: b) }
+                let requestedChapter = chapter ?? (store.progress[b.id]?.chapter ?? 0)
+                mediaChapter = min(max(0, requestedChapter), toc.count - 1)
+                showingMedia = true
+            }
+            return
+        }
         if open {
             if let old = resumeFrom, old.id != b.id { store.transferProgress(from: old, to: b) }
             if let chapter, b.chapters.indices.contains(chapter) { store.record(b, chapter: chapter, offset: 0) }

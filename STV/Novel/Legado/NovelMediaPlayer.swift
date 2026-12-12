@@ -41,6 +41,8 @@ struct NovelMediaPlayer: View {
     let chapters: [LegadoChapter]
     let startIndex: Int
     let book: [String: String]
+    var shelfBook: NovelBook? = nil
+    var startPositionSec: Double = 0
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Int?
     @State private var player: AVPlayer?
@@ -48,8 +50,11 @@ struct NovelMediaPlayer: View {
     @StateObject private var clock = AudioClock()
     @State private var showQueue = false
     @State private var failure: String?
+    @State private var didPlaySuccessfully = false
     @State private var retry = 0
-    private var index: Int { selected ?? startIndex }
+    @State private var pendingResumeSec: Double? = nil
+    @State private var lastSavedAt: TimeInterval = 0
+    private var index: Int { min(max(0, selected ?? startIndex), max(0, chapters.count - 1)) }
     private var title: String { book["name"] ?? source.bookSourceName }
     private var chapterName: String { chapters.indices.contains(index) ? chapters[index].title : title }
 
@@ -59,7 +64,7 @@ struct NovelMediaPlayer: View {
                 let series = HGSeries(source: .legado, seriesId: source.id + "|" + (book["bookUrl"] ?? title), title: title, cover: book["cover"] ?? "", orientation: "landscape")
                 let episodes = chapters.enumerated().map { HGEpisode(ep: $0.offset + 1, vid: String($0.offset), duration: 0, title: $0.element.title) }
                 let detail = HGSeriesDetail(source: series.source, seriesId: series.seriesId, title: title, cover: series.cover, author: book["author"], actors: [], onlineTime: 0, totalEps: episodes.count, episodes: episodes)
-                PlayerScreen(series: series, startIndex: startIndex, detail: detail, resolve: { i in .direct(try await mediaURL(i)) })
+                PlayerScreen(series: series, startIndex: index, detail: detail, resolve: { i in .direct(try await mediaURL(i)) })
             } else { audio }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("novel.media.player")
     }
@@ -101,7 +106,11 @@ struct NovelMediaPlayer: View {
         }
         .sheet(isPresented: $showQueue) {
             DSSheet("章节列表", subtitle: "共 \(chapters.count) 章") {
-                DSOptionList(options: Array(chapters.indices), selected: index, label: { chapters.indices.contains($0) ? chapters[$0].title : "" }) { i in selected = i; showQueue = false }
+                DSOptionList(options: Array(chapters.indices), selected: index, label: { chapters.indices.contains($0) ? chapters[$0].title : "" }) { i in
+                    persistAudioProgress(chapter: index, positionSec: clock.elapsed, forceSync: true)
+                    selected = i
+                    showQueue = false
+                }
             }
             .dsSheetChrome()
         }
@@ -109,20 +118,43 @@ struct NovelMediaPlayer: View {
         .task(id: "\(index)-\(retry)") { await playAudio() }
         .task(id: "\(index)-\(retry)-\(clock.playing)") {
             clock.tick()
+            if !clock.playing && clock.elapsed > 0 && didPlaySuccessfully {
+                persistAudioProgress(chapter: index, positionSec: clock.elapsed, forceSync: true)
+            }
             guard clock.playing || (player != nil && failure == nil && clock.duration <= 0) else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { break }
                 clock.tick()
+                if clock.playing {
+                    let now = Date().timeIntervalSince1970
+                    if now - lastSavedAt >= 5 {
+                        persistAudioProgress(chapter: index, positionSec: clock.elapsed, forceSync: false)
+                    }
+                }
                 if !clock.playing && clock.duration > 0 { break }
             }
         }
         .onReceive(clock.$failed) { if $0 { failure = "本章暂时无法播放" } }
+        .onReceive(clock.$playing) { if $0 { didPlaySuccessfully = true } }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { notification in
-            if let item = notification.object as? AVPlayerItem, item === player?.currentItem, index + 1 < chapters.count { selected = index + 1 }
+            guard let item = notification.object as? AVPlayerItem, item === player?.currentItem else { return }
+            if index + 1 < chapters.count {
+                persistAudioProgress(chapter: index, positionSec: clock.elapsed, forceSync: true)
+                selected = index + 1
+                persistAudioProgress(chapter: index + 1, positionSec: 0, forceSync: true)
+            } else {
+                persistAudioProgress(chapter: index, positionSec: 0, forceSync: true)
+            }
         }
-        .onAppear { MusicPlayerEngine.shared.enterImmersive("novelAudio") }
+        .onAppear {
+            if pendingResumeSec == nil { pendingResumeSec = startPositionSec > 1 ? startPositionSec : 0 }
+            MusicPlayerEngine.shared.enterImmersive("novelAudio")
+        }
         .onDisappear {
+            if player != nil && failure == nil && didPlaySuccessfully {
+                persistAudioProgress(chapter: index, positionSec: clock.elapsed, forceSync: true)
+            }
             MusicPlayerEngine.shared.leaveImmersive("novelAudio")
             stop()
         }
@@ -145,10 +177,18 @@ struct NovelMediaPlayer: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            AudioScrubber(clock: clock)
+            AudioScrubber(clock: clock) { position in
+                persistAudioProgress(chapter: index, positionSec: position, forceSync: true)
+            }
             AudioTransport(clock: clock, loading: player == nil && failure == nil, usable: player != nil && failure == nil,
-                           previous: index > 0 ? { selected = index - 1 } : nil,
-                           next: index + 1 < chapters.count ? { selected = index + 1 } : nil)
+                            previous: index > 0 ? {
+                                persistAudioProgress(chapter: index, positionSec: clock.elapsed, forceSync: true)
+                                selected = index - 1
+                            } : nil,
+                            next: index + 1 < chapters.count ? {
+                                persistAudioProgress(chapter: index, positionSec: clock.elapsed, forceSync: true)
+                                selected = index + 1
+                            } : nil)
         }
         .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 14)
         .liquidGlass(corner: 34, tone: .panel, onMedia: true)
@@ -166,8 +206,27 @@ struct NovelMediaPlayer: View {
         guard !Task.isCancelled, let url = URL(string: local) else { if let token = LocalHLSProxy.token(of: local) { LocalHLSProxy.shared.release(token) }; throw CancellationError() }
         return url
     }
+    @MainActor private func persistAudioProgress(chapter chapterIdx: Int, positionSec: Double, forceSync: Bool) {
+        guard let shelfBook, chapters.indices.contains(chapterIdx) else { return }
+        let target = NovelStore.shared.book(shelfBook.id) ?? shelfBook
+        let cleanPos = (positionSec.isFinite && positionSec > 0) ? positionSec : 0
+        NovelStore.shared.record(
+            target,
+            chapter: chapterIdx,
+            offset: 0,
+            audioPositionSec: .some(cleanPos > 0 ? cleanPos : nil),
+            forceSync: forceSync
+        )
+        lastSavedAt = Date().timeIntervalSince1970
+    }
+
     @MainActor private func playAudio() async {
-        stop(releasingAudio: false); failure = nil
+        stop(releasingAudio: false); failure = nil; didPlaySuccessfully = false
+        let resumeAt = (index == startIndex && (pendingResumeSec ?? (startPositionSec > 1 ? startPositionSec : 0)) > 1)
+            ? (pendingResumeSec ?? startPositionSec)
+            : 0
+        pendingResumeSec = 0
+        persistAudioProgress(chapter: index, positionSec: resumeAt, forceSync: false)
         do {
             let url = try await mediaURL(index)
             let nextToken = LocalHLSProxy.token(of: url.absoluteString)
@@ -178,7 +237,12 @@ struct NovelMediaPlayer: View {
             token = nextToken
             AppAudioArbiter.shared.claim(.novelAudio)
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-            let next = AVPlayer(url: url); player = next; clock.player = next; next.play()
+            let next = AVPlayer(url: url)
+            if resumeAt > 1 {
+                await next.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
+                clock.elapsed = resumeAt
+            }
+            player = next; clock.player = next; next.play()
         } catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }
     @MainActor private func stop(releasingAudio: Bool = true) {
@@ -193,13 +257,19 @@ struct NovelMediaPlayer: View {
 
 private struct AudioScrubber: View {
     @ObservedObject var clock: AudioClock
+    var onSeek: (Double) -> Void
     @State private var drag: Double?
     private func text(_ seconds: Double) -> String { String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60) }
     var body: some View {
         VStack(spacing: 2) {
             DSSlider(value: Binding(get: { drag ?? min(clock.elapsed, clock.duration) }, set: { drag = $0 }), range: 0...max(clock.duration, 1), step: nil,
                      tint: .white, track: .white.opacity(0.24), valueLabel: { text($0) }) { editing in
-                if !editing, let target = drag { clock.player?.seek(to: CMTime(seconds: target, preferredTimescale: 600)); clock.elapsed = target; drag = nil }
+                 if !editing, let target = drag {
+                     clock.player?.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+                     clock.elapsed = target
+                     drag = nil
+                     onSeek(target)
+                 }
             }
             .disabled(clock.duration <= 0).accessibilityLabel("播放进度")
             HStack {

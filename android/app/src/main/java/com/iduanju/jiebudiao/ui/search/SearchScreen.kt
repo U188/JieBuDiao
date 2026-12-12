@@ -276,8 +276,12 @@ fun SearchScreen(
                                 val t = fid.removePrefix("type:")
                                 ia.plugins.visible(ia.cms.adultUnlocked).filter { it.type == t }.map { "plugin:" + it.id }
                             } else {
-                                val fKeys = ia.settings.homeFolders.firstOrNull { it.id == fid }?.sourceKeys?.toSet().orEmpty()
-                                sources.map { it.first }.filter { it in fKeys }.ifEmpty { sources.take(6).map { it.first } }
+                                val folder = ia.settings.homeFolders.firstOrNull { it.id == fid }
+                                if (folder?.locked == true && fid !in ia.settings.unlockedFolderIds) emptyList()
+                                else {
+                                    val fKeys = folder?.sourceKeys?.toSet().orEmpty()
+                                    sources.map { it.first }.filter { it in fKeys }.ifEmpty { sources.take(6).map { it.first } }
+                                }
                             }
                         } else {
                             val pinned = ia.settings.pinnedSearchSources.toSet()

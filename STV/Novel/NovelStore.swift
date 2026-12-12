@@ -31,6 +31,8 @@ struct NovelProgress: Codable, Hashable {
     /// UTF-16 offset inside the chapter where the current page starts.
     var offset: Int
     var updatedAt: Date
+    /// Optional audio playback position in seconds for audiobook / 听书 resume.
+    var audioPositionSec: Double? = nil
 }
 
 /// LWW deletion tombstones for novel shelf books so removals propagate across devices.
@@ -243,7 +245,7 @@ final class NovelStore: ObservableObject {
         let title = old.chapters.indices.contains(progress.chapter) ? normal(old.chapters[progress.chapter].title) : ""
         let index = new.chapters.firstIndex { !title.isEmpty && normal($0.title) == title } ?? min(progress.chapter, new.chapters.count - 1)
         // Chapter bodies differ between sources: preserve the chapter, start at its beginning.
-        record(new, chapter: index, offset: 0)
+        record(new, chapter: index, offset: 0, audioPositionSec: .some(nil))
     }
 
     /// Adds a book found through a 书源 (or returns the one already on the shelf).
@@ -373,8 +375,11 @@ final class NovelStore: ObservableObject {
                 return nil
             }()
             if cloudMs > localMs, let index = resolvedIndex, !book.chapters.isEmpty {
-                progress[book.id] = NovelProgress(chapter: min(index, max(0, book.chapters.count - 1)), offset: 0,
-                                                  updatedAt: Date(timeIntervalSince1970: Double(cloudMs) / 1000.0))
+                let mergedIndex = min(index, max(0, book.chapters.count - 1))
+                let localProgress = progress[book.id]
+                progress[book.id] = NovelProgress(chapter: mergedIndex, offset: 0,
+                                                  updatedAt: Date(timeIntervalSince1970: Double(cloudMs) / 1000.0),
+                                                  audioPositionSec: localProgress?.chapter == mergedIndex ? localProgress?.audioPositionSec : nil)
                 applied += 1
                 if shelfMeta.deletedBooks.removeValue(forKey: cKey) != nil { save(shelfMeta, "stv.novel.meta") }
             }
@@ -453,7 +458,7 @@ final class NovelStore: ObservableObject {
         d.set(readTime, forKey: "stv.novel.readTime")
     }
 
-    func record(_ b: NovelBook, chapter: Int, offset: Int, forceSync: Bool = false) {
+    func record(_ b: NovelBook, chapter: Int, offset: Int, audioPositionSec: Double?? = nil, forceSync: Bool = false) {
         let cKey = Self.canonicalKey(for: b)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         let prevDel = shelfMeta.deletedBooks[cKey] ?? 0
@@ -461,7 +466,21 @@ final class NovelStore: ObservableObject {
         if shelfMeta.deletedBooks.removeValue(forKey: cKey) != nil {
             save(shelfMeta, "stv.novel.meta")
         }
-        progress[b.id] = NovelProgress(chapter: chapter, offset: offset, updatedAt: Date(timeIntervalSince1970: Double(stampMs) / 1000.0))
+        let previous = progress[b.id]
+        let sameChapter = previous?.chapter == chapter
+        let retainedAudio: Double?
+        switch audioPositionSec {
+        case .none:
+            retainedAudio = sameChapter ? previous?.audioPositionSec : nil
+        case .some(let value):
+            retainedAudio = value.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
+        }
+        progress[b.id] = NovelProgress(
+            chapter: chapter,
+            offset: offset,
+            updatedAt: Date(timeIntervalSince1970: Double(stampMs) / 1000.0),
+            audioPositionSec: retainedAudio
+        )
         save(progress, "stv.novel.progress")
         reportPluginProgress(b, chapter: chapter, offset: offset, atMs: stampMs, force: forceSync)
     }
