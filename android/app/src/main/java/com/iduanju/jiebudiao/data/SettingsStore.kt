@@ -181,6 +181,7 @@ class SettingsStore(ctx: Context) {
         val folder = HomeFolder(id = fid, name = cleanName, icon = icon, sourceKeys = normKeys, lastActiveKey = normKeys.firstOrNull(), locked = locked)
         val nextFolders = cleanedExisting + folder
         homeFolders = nextFolders
+        if (locked) unlockedFolderIds = unlockedFolderIds - fid
         writeFolders(nextFolders)
         setHomeHiddenBatch(normKeys, false)
 

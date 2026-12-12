@@ -72,6 +72,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
     var editUpdateMirror by remember { mutableStateOf(false) }
     var showStartupLog by remember { mutableStateOf(false) }
     var showCrashLog by remember { mutableStateOf(false) }
+    var showReleaseList by remember { mutableStateOf(false) }
     var backupBusy by vm::backupBusy
     // Most rows sit far above the footer that shows the outcome, so it is also announced as a toast.
     val notify: (String) -> Unit = { message = it; GlassToast.show(it, long = true) }
@@ -253,6 +254,22 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             }
             RowDivider()
             LinkRow(
+                "版本列表与回退",
+                ProfileIcons.update,
+                sub = "查看所有 Android 历史版本，更新异常时可下载旧版回退",
+            ) { showReleaseList = true }
+            RowDivider()
+            SwitchRow(
+                "自动检测更新",
+                ProfileIcons.update,
+                "启动时自动检查 GitHub 新版本，关闭后仍可手动检查",
+                up.autoCheckEnabled,
+            ) { enabled ->
+                up.updateAutoCheckEnabled(enabled)
+                notify(if (enabled) "已开启启动自动检测更新" else "已关闭自动检测更新")
+            }
+            RowDivider()
+            LinkRow(
                 "更新加速镜像",
                 ProfileIcons.update,
                 sub = "国内更新可配置 GitHub 镜像前缀，下载强制校验 SHA-256",
@@ -408,6 +425,9 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
     if (showStartupLog) StartupLogDialog({ showStartupLog = false }, notify)
 
     if (showCrashLog) CrashLogDialog({ showCrashLog = false }, notify)
+    if (showReleaseList) {
+        com.iduanju.jiebudiao.update.ReleaseListDialog(ia.updater) { showReleaseList = false }
+    }
 
     if (editUpdateMirror) {
         var mirrorDraft by remember(ia.updater.mirrorPrefix) { mutableStateOf(ia.updater.mirrorPrefix) }
@@ -608,7 +628,7 @@ private fun AppearanceRows() {
         GlassAlert(
             onDismissRequest = { confirmTvSwitch = false },
             title = "切换为电视版界面？",
-            message = "将进入横屏遥控器布局。在触屏手机/平板上可随时点击右上角「返回手机版」，或在「我的」页一键切回。",
+            message = "将进入横屏遥控器布局。随时可在左侧栏「我的 → 切换为触屏手机/平板界面」一键切回。",
             actions = listOf(
                 DialogAction("进入电视版", ButtonTone.Primary) {
                     confirmTvSwitch = false

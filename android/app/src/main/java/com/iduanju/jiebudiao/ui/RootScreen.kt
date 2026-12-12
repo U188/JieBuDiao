@@ -293,7 +293,10 @@ fun RootScreen(initialRoute: String? = null) {
         // push, which poisoned the back stack ([home, profile, novel]) so the 我的 tab could
         // only restore novel. See decideNavigate.
         val navigate: (String) -> Unit = { r ->
-            if (r == "home/music") {
+            val targetTabIdx = tabRoutes.indexOf(r)
+            if (targetTabIdx >= 0) {
+                onSelectTab(targetTabIdx)
+            } else if (r == "home/music") {
                 val musicIdx = tabRoutes.indexOf("music")
                 if (musicIdx >= 0) onSelectTab(musicIdx) else nav.navigate("music")
             } else if (r.startsWith("home/")) {
@@ -489,6 +492,21 @@ fun RootScreen(initialRoute: String? = null) {
                             com.iduanju.jiebudiao.tg.TDChatScreen(
                                 chatId = args.getLong("chatId"),
                                 title = android.net.Uri.decode(args.getString("title").orEmpty()),
+                                onBack = { nav.popBackStack() },
+                                onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
+                            )
+                        }
+                        composable(
+                            "tg/preview/{username}?msgId={msgId}",
+                            arguments = listOf(
+                                navArgument("username") { type = NavType.StringType },
+                                navArgument("msgId") { type = NavType.IntType; defaultValue = 0 },
+                            ),
+                        ) { e ->
+                            val args = requireNotNull(e.arguments)
+                            com.iduanju.jiebudiao.tg.TGChannelPreviewScreen(
+                                username = android.net.Uri.decode(args.getString("username").orEmpty()),
+                                focusMsgId = args.getInt("msgId"),
                                 onBack = { nav.popBackStack() },
                                 onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
                             )

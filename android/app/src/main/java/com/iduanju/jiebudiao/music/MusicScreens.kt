@@ -145,6 +145,7 @@ import com.iduanju.jiebudiao.data.SearchHistoryStore
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -194,6 +195,7 @@ fun MusicHomePage(
     var searchText by vm::searchText
     var searchResults by vm::searchResults
     var searching by vm::searching
+    var searchPlaylists by vm::searchPlaylists
     var showYueqian by remember { mutableStateOf(false) }
     var yueqianHook by vm::yueqianHook
     var archiveIndex by remember { mutableIntStateOf(0) }
@@ -216,12 +218,19 @@ fun MusicHomePage(
         searchHistory.add(q)
         scope.launch {
             searching = true
-            searchResults = MusicProviderHub.searchAll(
-                q,
-                store.enabledOnlineSources,
-                store.nasTracks,
-                store.cookieMap(),
-            )
+            val tracksTask = async {
+                MusicProviderHub.searchAll(
+                    q,
+                    store.enabledOnlineSources,
+                    store.nasTracks,
+                    store.cookieMap(),
+                )
+            }
+            val playlistsTask = async {
+                MusicProviderHub.searchPlaylists(q, 16)
+            }
+            searchResults = tracksTask.await()
+            searchPlaylists = playlistsTask.await()
             searching = false
         }
     }
@@ -369,7 +378,10 @@ fun MusicHomePage(
                     searchText = searchText,
                     onSearchTextChange = {
                         searchText = it
-                        if (it.isBlank()) searchResults = emptyList()
+                        if (it.isBlank()) {
+                            searchResults = emptyList()
+                            searchPlaylists = emptyList()
+                        }
                     },
                     onSearchSubmit = { submitSearch() },
                     searchHistoryEntries = searchHistory.entries,
@@ -378,6 +390,7 @@ fun MusicHomePage(
                     onClearHistory = searchHistory::clear,
                     searching = searching,
                     searchResults = searchResults,
+                    searchPlaylists = searchPlaylists,
                     searchPlaceholder = searchPlaceholder,
                     heroTracks = heroTracks,
                     charts = visibleCharts,
@@ -584,6 +597,7 @@ internal class MusicHomeViewModel : androidx.lifecycle.ViewModel() {
     var loadingCharts by mutableStateOf(false)
     var searchText by mutableStateOf("")
     var searchResults by mutableStateOf<List<MusicTrack>>(emptyList())
+    var searchPlaylists by mutableStateOf<List<MusicPlaylist>>(emptyList())
     var searching by mutableStateOf(false)
     var yueqianHook by mutableStateOf("谁都只得那双手 靠拥抱亦难任你拥有")
     var toast by mutableStateOf<String?>(null)

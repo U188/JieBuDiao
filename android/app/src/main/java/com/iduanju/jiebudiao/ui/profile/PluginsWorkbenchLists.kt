@@ -528,6 +528,8 @@ internal fun PluginsTopBarTrailing(
     enableCMS: Boolean,
     addMenuOpen: Boolean,
     onToggleAddMenu: (Boolean) -> Unit,
+    allowInsecure: Boolean,
+    onToggleInsecure: (Boolean) -> Unit,
     onRefreshSub: (PluginSubscription) -> Unit,
     onDeleteSub: (PluginSubscription) -> Unit,
     onRefreshAll: () -> Unit,
@@ -561,6 +563,12 @@ internal fun PluginsTopBarTrailing(
                     if (enableCMS) {
                         GlassMenuItem("添加采集站（苹果 CMS）", icon = ProfileIcons.server) { onToggleAddMenu(false); onOpenDialog("cms") }
                     }
+                    GlassMenuDivider()
+                    GlassMenuItem(
+                        "允许不安全的订阅/插件地址",
+                        selected = allowInsecure,
+                        detail = if (allowInsecure) "已开启" else "已关闭",
+                    ) { onToggleInsecure(!allowInsecure) }
                 }
             }
         }

@@ -223,6 +223,7 @@ return {
 | `trackDetail` | `{ id }` | `Track`；Android 可选，用于搜索候选的完整版本名、真实时长与 `extraHash`，返回 ID 必须与请求一致 |
 | `charts` | `{ limit? }` | `{ items: [{ id, name, subtitle?, updatedLabel?, cover?, tracks: [Track] }] }` |
 | `playlists` | `{ limit? }` | `{ items: [{ id, name, subtitle?, cover?, trackCount?, playCountText?, tracks?: [Track] }], personalized? }` |
+| `searchPlaylists` | `{ keyword, page?, limit? }` | `{ items: [{ id, name, subtitle?, cover?, trackCount?, playCountText?, tracks?: [Track] }] }`（在线搜索歌单，点开后复用 `playlistDetail`） |
 | `playlistDetail` | `{ id }` | `{ tracks: [Track] }` |
 | `daily` | `{ limit? }` | `{ items: [Track], personalized? }` |
 | `fm` | `{ limit? }` | `{ items: [Track], personalized?, sourceLabel? }` |

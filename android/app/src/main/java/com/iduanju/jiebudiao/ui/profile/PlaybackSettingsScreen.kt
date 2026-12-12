@@ -56,6 +56,7 @@ fun PlaybackSettingsScreen(onBack: () -> Unit) {
     }
     var autoNext by remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
     var autoContinueNextDrama by remember { mutableStateOf(PlayerPrefs.getAutoContinueNextDrama(ctx)) }
+    var backgroundPlay by remember { mutableStateOf(PlayerPrefs.getBackgroundPlay(ctx)) }
     var resumeBufferMs by remember { mutableIntStateOf(PlaybackSettings.resumeBufferMs) }
     var maxPrebufferMb by remember { mutableIntStateOf(PlaybackSettings.maxPrebufferMb) }
 
@@ -91,6 +92,11 @@ fun PlaybackSettingsScreen(onBack: () -> Unit) {
             SwitchRow("播完连刷推荐", ProfileIcons.film, "追完最后一集后自动衔接推荐短剧", autoContinueNextDrama) {
                 autoContinueNextDrama = it
                 PlayerPrefs.setAutoContinueNextDrama(ctx, it)
+            }
+            RowDivider()
+            SwitchRow("后台播放（熄屏听剧）", ProfileIcons.play, "切到后台或锁屏时保持音频继续播放", backgroundPlay) {
+                backgroundPlay = it
+                PlayerPrefs.setBackgroundPlay(ctx, it)
             }
             RowDivider()
             SwitchRow("去广告", ProfileIcons.adblock, "去掉 HLS 片源里插播的广告片段（adjump、异域名短片段、重复片段）", adStrip) {

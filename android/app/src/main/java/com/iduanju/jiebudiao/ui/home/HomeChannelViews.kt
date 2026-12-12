@@ -307,6 +307,14 @@ internal fun ChannelSheet(
                     fallbackPasswordSet = fallbackPasswordSet,
                 )
             } else {
+                val topEntries = homeTopBarEntries(allItems)
+                val filteredTop = if (q.isEmpty()) topEntries else topEntries.filter { entry ->
+                    when (entry) {
+                        is HomeTopEntry.Source -> entry.page.label.lowercase().contains(q)
+                        is HomeTopEntry.Folder -> entry.folder.name.lowercase().contains(q) ||
+                            entry.members.any { it.label.lowercase().contains(q) }
+                    }
+                }
                 ChannelOrderBody(
                     topEntries = topEntries,
                     filteredTop = filteredTop,
@@ -849,7 +857,12 @@ private fun ChannelOrderBody(
                                 )
                                 if (entry is HomeTopEntry.Folder) {
                                     val lockedNow = entry.folder.locked && entry.folder.id !in settings.unlockedFolderIds
-                                    Icon(folderIconVector(entry.folder.icon, lockedNow), null, tint = c.accent, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        folderIconVector(entry.folder.icon, lockedNow),
+                                        null,
+                                        tint = c.accent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 }
                                 Text(
                                     label,
@@ -863,7 +876,7 @@ private fun ChannelOrderBody(
                                 when (entry) {
                                     is HomeTopEntry.Folder -> {
                                         val lockedNow = entry.folder.locked && entry.folder.id !in settings.unlockedFolderIds
-                                        DSTag(if (lockedNow) "隐私锁" else "文件夹 · ${entry.members.size}")
+                                        DSTag(if (lockedNow) "隐私锁 · ${entry.members.size}" else "文件夹 · ${entry.members.size}")
                                     }
                                     is HomeTopEntry.Source -> if (entry.page.kind.isImported) DSTag(entry.page.kind.label)
                                     is HomeTopEntry.Group -> Unit
@@ -881,7 +894,7 @@ private fun ChannelOrderBody(
                                 }
                                 if (entry is HomeTopEntry.Source && entry.page.canHideFromHome) {
                                     Box(
-                                        Modifier.size(34.dp).clip(CircleShape)
+                                        Modifier.size(32.dp).clip(CircleShape)
                                             .pressClick(0.92f, label = "从首页收起 $label") { settings.setHomeHidden(entry.page.key, true) },
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -953,6 +966,9 @@ internal fun ChannelBar(
     onNewFolderWithSource: (String) -> Unit,
     onRenameSource: (HomePageRef) -> Unit,
     onSearchFolder: (String) -> Unit,
+    onToggleFolderLock: (com.iduanju.jiebudiao.data.HomeFolder) -> Unit = { f ->
+        IdjApp.instance.settings.updateFolder(f.copy(locked = !f.locked))
+    },
     onToast: (String) -> Unit,
     onFolderSensitive: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
     onFolderEnableLock: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,

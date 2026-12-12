@@ -1,7 +1,5 @@
 package com.iduanju.jiebudiao.tg
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -334,29 +331,16 @@ fun TDChatScreen(
     var botSheet by remember { mutableStateOf<TGBotLink?>(null) }
 
     val channel = remember(title, chatId) { TGChannel(username = "td$chatId", title = title) }
-    val openExternal: (String) -> Unit = remember(ctx) {
-        { u -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-    }
-    val openUrl: (String) -> Unit = { u ->
-        val bot = TGBotLink.parse(u)
-        if (bot != null) botSheet = bot else openExternal(u)
-    }
+    val (actions, actionOverlays) = rememberTGActions(
+        onPlay = onPlay,
+        chatId = chatId,
+        channelTitleHint = title,
+    )
 
     fun loadPage(reset: Boolean) = vm.loadPage(chatId, reset)
 
     LaunchedEffect(chatId) { vm.ensureLoaded(chatId) }
 
-    val onMedia: (TGPost, Int) -> Unit = { p, idx ->
-        val m = p.media[idx]
-        if (m.kind == TGMedia.Kind.photo) {
-            openExternal(m.link.ifEmpty { p.permalink })
-        } else if (m.video != null) {
-            td.cachePosts(listOf(p), chatId)
-            onPlay(TGVideo.tdSid(chatId, p, idx))
-        } else {
-            openExternal(m.link.ifEmpty { p.permalink })
-        }
-    }
 
     SubPage(title, onBack, { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 4 }) { top ->
         LazyColumn(
@@ -400,7 +384,14 @@ fun TDChatScreen(
             }
             items(posts, key = { it.id }) { p ->
                 Column {
-                    PostCard(p, channel, blocked = false, open = openUrl, onMedia = onMedia) {
+                    PostCard(
+                        p = p,
+                        ch = channel,
+                        blocked = false,
+                        open = actions.openUrl,
+                        onMedia = actions.onMedia,
+                        openExternal = actions.openExternalTelegram,
+                    ) {
                         GlassToast.show("私有频道可在「频道管理 → 屏蔽规则」配置全局屏蔽词")
                     }
                     Hairline(Modifier.padding(start = 66.dp))
@@ -427,9 +418,7 @@ fun TDChatScreen(
         }
     }
 
-    botSheet?.let { link ->
-        TGBotSheet(link = link, onDismiss = { botSheet = null }, onOpenUrl = openExternal, onPlay = onPlay)
-    }
+    actionOverlays()
 }
 
 /**
@@ -442,7 +431,8 @@ internal fun TGBotSheet(
     link: TGBotLink,
     onDismiss: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onPlay: (String) -> Unit,
+    onOpenExternal: (String) -> Unit = onOpenUrl,
+    onMedia: (TGPost, Int) -> Unit,
 ) {
     val c = IdjThemeColors
     val td = IdjApp.instance.tdlib
@@ -465,7 +455,7 @@ internal fun TGBotSheet(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassButton("在 Telegram 中打开", modifier = Modifier.weight(1f), tone = ButtonTone.Tinted) {
-                    onOpenUrl(link.webUrl)
+                    onOpenExternal(link.webUrl)
                 }
                 if (td.authState.isReady) {
                     GlassButton(
@@ -485,15 +475,8 @@ internal fun TGBotSheet(
                     ch = null,
                     blocked = false,
                     open = onOpenUrl,
-                    onMedia = { post, idx ->
-                        val m = post.media[idx]
-                        if (m.kind == TGMedia.Kind.photo) onOpenUrl(m.link.ifEmpty { post.permalink })
-                        else if (m.video != null) {
-                            td.cachePosts(listOf(post))
-                            onDismiss()
-                            onPlay(TGVideo.sid(post, idx))
-                        } else onOpenUrl(m.link.ifEmpty { post.permalink })
-                    },
+                    onMedia = onMedia,
+                    openExternal = onOpenExternal,
                     onBlock = {},
                 )
                 Hairline()

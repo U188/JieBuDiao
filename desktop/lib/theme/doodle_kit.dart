@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui';
+
 import 'package:material_ui/material_ui.dart';
 import 'design_tokens.dart';
 import 'idj_theme.dart';
@@ -70,13 +71,7 @@ class YMDockSurface extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final bool circle;
 
-  const YMDockSurface({
-    super.key,
-    required this.child,
-    this.radius = 28,
-    this.padding,
-    this.circle = false,
-  });
+  const YMDockSurface({super.key, required this.child, this.radius = 28, this.padding, this.circle = false});
 
   @override
   Widget build(BuildContext context) {
@@ -159,8 +154,8 @@ class _YMControlSurfaceState extends State<YMControlSurface> {
     final rimColor = widget.focused
         ? c.accentLine
         : _hovered
-            ? (widget.onMedia || c.dark ? Colors.white.withValues(alpha: 0.30) : Colors.black.withValues(alpha: 0.22))
-            : (widget.onMedia ? c.sketchRimOnMedia : c.sketchRim);
+        ? (widget.onMedia || c.dark ? Colors.white.withValues(alpha: 0.30) : Colors.black.withValues(alpha: 0.22))
+        : (widget.onMedia ? c.sketchRimOnMedia : c.sketchRim);
     final bgColor = widget.onMedia ? c.controlBgOnMedia : c.controlBg;
 
     Widget surface = CustomPaint(
@@ -185,21 +180,11 @@ class _YMControlSurfaceState extends State<YMControlSurface> {
     // Applying per-pill BackdropFilter across dozens of chips / nested inside YMDockSurface
     // causes severe frame drops on Windows D3D/Skia during typing and scrolling.
     if (widget.onMedia) {
-      surface = BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: surface,
-      );
+      surface = BackdropFilter(filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14), child: surface);
     }
-    Widget clipped = ClipRRect(
-      borderRadius: br,
-      child: surface,
-    );
+    Widget clipped = ClipRRect(borderRadius: br, child: surface);
     if (widget.onTap != null) {
-      clipped = GestureDetector(
-        onTap: widget.onTap,
-        behavior: HitTestBehavior.opaque,
-        child: clipped,
-      );
+      clipped = GestureDetector(onTap: widget.onTap, behavior: HitTestBehavior.opaque, child: clipped);
     }
     Widget content = MouseRegion(
       cursor: widget.onTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
@@ -311,7 +296,8 @@ class _YMTextFieldState extends State<YMTextField> {
               style: TextStyle(
                 color: c.text,
                 fontSize: 13.5,
-                fontFamily: widget.mono ? IdjFonts.mono : null, fontFamilyFallback: widget.mono ? IdjFonts.monoFallback : null,
+                fontFamily: widget.mono ? IdjFonts.mono : null,
+                fontFamilyFallback: widget.mono ? IdjFonts.monoFallback : null,
               ),
               decoration: InputDecoration(
                 isDense: true,
@@ -328,7 +314,7 @@ class _YMTextFieldState extends State<YMTextField> {
 }
 
 /// Double-pass crayon stroke navigation glyphs (1:1 with `YMTabGlyph` in YimengDesignKit.swift).
-enum YMTabGlyph { home, discover, player, tvbox, comic, novel, audiobook, music, plugins, profile, search }
+enum YMTabGlyph { home, discover, player, tvbox, comic, novel, audiobook, music, telegram, plugins, profile, search }
 
 class YMTabIcon extends StatelessWidget {
   final YMTabGlyph glyph;
@@ -336,13 +322,7 @@ class YMTabIcon extends StatelessWidget {
   final bool active;
   final Color? colorOverride;
 
-  const YMTabIcon({
-    super.key,
-    required this.glyph,
-    this.size = 21,
-    this.active = false,
-    this.colorOverride,
-  });
+  const YMTabIcon({super.key, required this.glyph, this.size = 21, this.active = false, this.colorOverride});
 
   @override
   Widget build(BuildContext context) {
@@ -391,10 +371,9 @@ class _YMTabIconPainter extends CustomPainter {
         p.close();
         break;
       case YMTabGlyph.player:
-        p.addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0.12 * s, 0.20 * s, 0.76 * s, 0.60 * s),
-          Radius.circular(0.14 * s),
-        ));
+        p.addRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0.12 * s, 0.20 * s, 0.76 * s, 0.60 * s), Radius.circular(0.14 * s)),
+        );
         p.moveTo(0.42 * s, 0.37 * s);
         p.lineTo(0.64 * s, 0.50 * s);
         p.lineTo(0.42 * s, 0.63 * s);
@@ -405,30 +384,26 @@ class _YMTabIconPainter extends CustomPainter {
         p.lineTo(0.50 * s, 0.30 * s);
         p.moveTo(0.66 * s, 0.14 * s);
         p.lineTo(0.50 * s, 0.30 * s);
-        p.addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0.14 * s, 0.30 * s, 0.72 * s, 0.54 * s),
-          Radius.circular(0.14 * s),
-        ));
+        p.addRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0.14 * s, 0.30 * s, 0.72 * s, 0.54 * s), Radius.circular(0.14 * s)),
+        );
         p.moveTo(0.44 * s, 0.47 * s);
         p.lineTo(0.62 * s, 0.57 * s);
         p.lineTo(0.44 * s, 0.67 * s);
         p.close();
         break;
       case YMTabGlyph.comic:
-        p.addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0.14 * s, 0.16 * s, 0.32 * s, 0.68 * s),
-          Radius.circular(0.08 * s),
-        ));
-        p.addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0.54 * s, 0.16 * s, 0.32 * s, 0.68 * s),
-          Radius.circular(0.08 * s),
-        ));
+        p.addRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0.14 * s, 0.16 * s, 0.32 * s, 0.68 * s), Radius.circular(0.08 * s)),
+        );
+        p.addRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0.54 * s, 0.16 * s, 0.32 * s, 0.68 * s), Radius.circular(0.08 * s)),
+        );
         break;
       case YMTabGlyph.novel:
-        p.addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH(0.18 * s, 0.14 * s, 0.64 * s, 0.72 * s),
-          Radius.circular(0.08 * s),
-        ));
+        p.addRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0.18 * s, 0.14 * s, 0.64 * s, 0.72 * s), Radius.circular(0.08 * s)),
+        );
         p.moveTo(0.34 * s, 0.14 * s);
         p.lineTo(0.34 * s, 0.86 * s);
         p.moveTo(0.44 * s, 0.32 * s);
@@ -447,6 +422,17 @@ class _YMTabIconPainter extends CustomPainter {
         p.lineTo(0.38 * s, 0.22 * s);
         p.lineTo(0.76 * s, 0.16 * s);
         p.lineTo(0.76 * s, 0.64 * s);
+        break;
+      case YMTabGlyph.telegram:
+        p.moveTo(0.86 * s, 0.16 * s);
+        p.lineTo(0.12 * s, 0.46 * s);
+        p.lineTo(0.38 * s, 0.56 * s);
+        p.lineTo(0.48 * s, 0.84 * s);
+        p.lineTo(0.60 * s, 0.66 * s);
+        p.lineTo(0.76 * s, 0.80 * s);
+        p.close();
+        p.moveTo(0.84 * s, 0.18 * s);
+        p.lineTo(0.38 * s, 0.56 * s);
         break;
       case YMTabGlyph.plugins:
         p.moveTo(0.16 * s, 0.30 * s);
@@ -507,8 +493,7 @@ class _YMTabIconPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _YMTabIconPainter old) =>
-      old.glyph != glyph || old.ink != ink || old.active != active;
+  bool shouldRepaint(covariant _YMTabIconPainter old) => old.glyph != glyph || old.ink != ink || old.active != active;
 }
 
 /// Top source tab with organic hand-drawn `YMScribbleCircle` + curved `YMScribbleUnderline`.
@@ -517,12 +502,7 @@ class YMDoodleTab extends StatelessWidget {
   final bool active;
   final VoidCallback onTap;
 
-  const YMDoodleTab({
-    super.key,
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
+  const YMDoodleTab({super.key, required this.label, required this.active, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -533,9 +513,7 @@ class YMDoodleTab extends StatelessWidget {
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: CustomPaint(
-          painter: active
-              ? _ScribbleCircleAndUnderlinePainter(color: c.accent, seed: label.hashCode)
-              : null,
+          painter: active ? _ScribbleCircleAndUnderlinePainter(color: c.accent, seed: label.hashCode) : null,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
             child: Text(
@@ -608,8 +586,7 @@ class _ScribbleCircleAndUnderlinePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ScribbleCircleAndUnderlinePainter old) =>
-      old.color != color || old.seed != seed;
+  bool shouldRepaint(covariant _ScribbleCircleAndUnderlinePainter old) => old.color != color || old.seed != seed;
 }
 
 /// Section header with 4-point `YMDoodleSparkle` + heavy title + short curved underline (`DSSectionHeader`).
@@ -618,12 +595,7 @@ class YMDoodleSectionHeader extends StatelessWidget {
   final String? note;
   final Widget? trailing;
 
-  const YMDoodleSectionHeader({
-    super.key,
-    required this.title,
-    this.note,
-    this.trailing,
-  });
+  const YMDoodleSectionHeader({super.key, required this.title, this.note, this.trailing});
 
   @override
   Widget build(BuildContext context) {
@@ -633,11 +605,7 @@ class YMDoodleSectionHeader extends StatelessWidget {
       children: [
         Transform.rotate(
           angle: -0.17,
-          child: SizedBox(
-            width: 11,
-            height: 11,
-            child: CustomPaint(painter: _SparklePainter(c.accent)),
-          ),
+          child: SizedBox(width: 11, height: 11, child: CustomPaint(painter: _SparklePainter(c.accent))),
         ),
         const SizedBox(width: 7),
         CustomPaint(
@@ -646,12 +614,7 @@ class YMDoodleSectionHeader extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(
               title,
-              style: TextStyle(
-                color: c.text,
-                fontSize: 17.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
-              ),
+              style: TextStyle(color: c.text, fontSize: 17.5, fontWeight: FontWeight.w800, letterSpacing: -0.2),
             ),
           ),
         ),
@@ -719,11 +682,7 @@ class YMToggleSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool> onChanged;
 
-  const YMToggleSwitch({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
+  const YMToggleSwitch({super.key, required this.value, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -738,12 +697,7 @@ class YMToggleSwitch extends StatelessWidget {
           child: CustomPaint(
             foregroundPainter: value
                 ? null
-                : SketchRimPainter(
-                    color: c.text.withValues(alpha: 0.24),
-                    radius: 999,
-                    dash: 3.0,
-                    gap: 3.0,
-                  ),
+                : SketchRimPainter(color: c.text.withValues(alpha: 0.24), radius: 999, dash: 3.0, gap: 3.0),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
@@ -760,9 +714,7 @@ class YMToggleSwitch extends StatelessWidget {
                       child: SizedBox(
                         width: 19,
                         height: 10,
-                        child: CustomPaint(
-                          painter: _StaticWavePainter(c.onAccent.withValues(alpha: 0.36)),
-                        ),
+                        child: CustomPaint(painter: _StaticWavePainter(c.onAccent.withValues(alpha: 0.36))),
                       ),
                     ),
                   AnimatedAlign(
@@ -835,13 +787,7 @@ class YMCrayonWave extends StatefulWidget {
   final double height;
   final Color? color;
 
-  const YMCrayonWave({
-    super.key,
-    required this.active,
-    this.width = 24,
-    this.height = 12,
-    this.color,
-  });
+  const YMCrayonWave({super.key, required this.active, this.width = 24, this.height = 12, this.color});
 
   @override
   State<YMCrayonWave> createState() => _YMCrayonWaveState();
@@ -931,8 +877,7 @@ class _FlowingWavePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _FlowingWavePainter old) =>
-      old.phase != phase || old.color != color;
+  bool shouldRepaint(covariant _FlowingWavePainter old) => old.phase != phase || old.color != color;
 }
 
 /// Segmented control (`SegmentedTabs` from DesignKit.swift): solid inverted pill thumb inside dashed rim track.
@@ -957,19 +902,11 @@ class YMSegmentedTabs extends StatelessWidget {
       builder: (_, box) {
         final stretch = box.hasTightWidth && box.maxWidth.isFinite;
         return CustomPaint(
-          foregroundPainter: SketchRimPainter(
-            color: c.sketchRim,
-            radius: 999,
-            dash: 5.0,
-            gap: 3.5,
-          ),
+          foregroundPainter: SketchRimPainter(color: c.sketchRim, radius: 999, dash: 5.0, gap: 3.5),
           child: Container(
             height: height,
             padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: c.text.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(999),
-            ),
+            decoration: BoxDecoration(color: c.text.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(999)),
             child: Row(
               mainAxisSize: stretch ? MainAxisSize.max : MainAxisSize.min,
               children: List.generate(labels.length, (i) {
@@ -1016,13 +953,7 @@ class YMTicketStub extends StatelessWidget {
   final String subtitle;
   final VoidCallback? onTap;
 
-  const YMTicketStub({
-    super.key,
-    required this.tag,
-    required this.quote,
-    required this.subtitle,
-    this.onTap,
-  });
+  const YMTicketStub({super.key, required this.tag, required this.quote, required this.subtitle, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1072,7 +1003,8 @@ class YMTicketStub extends StatelessWidget {
                             style: TextStyle(
                               color: ticketInk.withValues(alpha: 0.48),
                               fontSize: 10.5,
-                              fontFamily: IdjFonts.mono, fontFamilyFallback: IdjFonts.monoFallback,
+                              fontFamily: IdjFonts.mono,
+                              fontFamilyFallback: IdjFonts.monoFallback,
                             ),
                           ),
                         ],
@@ -1082,9 +1014,7 @@ class YMTicketStub extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 11),
                       child: SizedBox(
                         width: 1,
-                        child: CustomPaint(
-                          painter: _VerticalDashedPainter(ticketInk.withValues(alpha: 0.24)),
-                        ),
+                        child: CustomPaint(painter: _VerticalDashedPainter(ticketInk.withValues(alpha: 0.24))),
                       ),
                     ),
                     Expanded(
@@ -1110,11 +1040,7 @@ class YMTicketStub extends StatelessWidget {
                               subtitle,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: ticketInk.withValues(alpha: 0.58),
-                                fontSize: 11.5,
-                                height: 1.35,
-                              ),
+                              style: TextStyle(color: ticketInk.withValues(alpha: 0.58), fontSize: 11.5, height: 1.35),
                             ),
                           ],
                         ),
@@ -1140,8 +1066,7 @@ class _TicketClipper extends CustomClipper<Path> {
 
   @override
   Path getClip(Size size) {
-    final p = Path()
-      ..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(14)));
+    final p = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(14)));
     final notches = Path()
       ..addOval(Rect.fromCircle(center: Offset(notchX, 0), radius: notchRadius))
       ..addOval(Rect.fromCircle(center: Offset(notchX, size.height), radius: notchRadius));
@@ -1149,8 +1074,7 @@ class _TicketClipper extends CustomClipper<Path> {
   }
 
   @override
-  bool shouldReclip(covariant _TicketClipper old) =>
-      old.notchX != notchX || old.notchRadius != notchRadius;
+  bool shouldReclip(covariant _TicketClipper old) => old.notchX != notchX || old.notchRadius != notchRadius;
 }
 
 class _VerticalDashedPainter extends CustomPainter {

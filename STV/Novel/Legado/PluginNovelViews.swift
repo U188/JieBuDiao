@@ -916,24 +916,8 @@ struct PluginNovelAudioView: View {
     let startPositionSec: Double
 
     @Environment(\.dismiss) private var dismiss
-    @State private var index: Int
-    @State private var resolvedShelfBook: NovelBook?
-    @State private var pendingResumeSec: Double
-    @State private var lastSavedAt: TimeInterval = 0
-    @State private var player: AVPlayer?
-    @State private var playing = false
-    @State private var audioClaimed = false
-    @State private var loading = false
-    @State private var error: String?
-    @State private var duration = 0.0
-    @State private var toneID: String?
-    @State private var tones: [PluginNovelAudioTone] = []
-    @State private var progress = 0.0
-    @State private var dragging = false
-    @State private var loadTask: Task<Void, Never>?
-    @State private var loadToken = UUID()
-    @State private var endObserver: NSObjectProtocol?
-    private let ticker = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
+    @ObservedObject private var engine = NovelAudioEngine.shared
+    @State private var dragProgress: Double?
 
     init(
         pluginID: String,
@@ -949,13 +933,16 @@ struct PluginNovelAudioView: View {
         self.startIndex = startIndex
         self.shelfBook = shelfBook
         self.startPositionSec = startPositionSec
-        _index = State(initialValue: max(0, min(startIndex, max(0, chapters.count - 1))))
-        _resolvedShelfBook = State(initialValue: shelfBook)
-        _pendingResumeSec = State(initialValue: startPositionSec > 1 ? startPositionSec : 0)
     }
 
-    private var chapter: PluginNovelChapter? { chapters.indices.contains(index) ? chapters[index] : nil }
-    private var provider: JSNovelProvider { JSNovelProvider(pluginID: pluginID) }
+    private var activeIndex: Int {
+        if case let .plugin(pid, b, _, _) = engine.session, pid == pluginID, b.id == book.id {
+            return engine.chapterIndex
+        }
+        return max(0, min(startIndex, max(0, chapters.count - 1)))
+    }
+
+    private var chapter: PluginNovelChapter? { chapters.indices.contains(activeIndex) ? chapters[activeIndex] : nil }
 
     var body: some View {
         NavigationStack {
@@ -965,55 +952,60 @@ struct PluginNovelAudioView: View {
                     .frame(width: 168, height: 236)
                 Text(book.title).dsFont(19, .bold, relativeTo: .title3).foregroundStyle(STVTheme.text).lineLimit(1)
                 Text(chapter?.title ?? "—").font(.system(size: 13)).foregroundStyle(STVTheme.secondary).lineLimit(1)
-                if loading {
+                if engine.isLoading {
                     ProgressView().tint(STVTheme.accent)
-                } else if let error {
-                    Text(error).font(.system(size: 12)).foregroundStyle(STVTheme.accentWarm)
-                        .multilineTextAlignment(.center).padding(.horizontal, 24)
+                } else if let error = engine.error {
+                    VStack(spacing: 8) {
+                        Text(error).font(.system(size: 12)).foregroundStyle(STVTheme.accentWarm)
+                            .multilineTextAlignment(.center).padding(.horizontal, 24)
+                        Button("重试") { engine.retry() }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(STVTheme.accent)
+                    }
                 } else {
                     VStack(spacing: 4) {
                         Slider(
                             value: Binding(
-                                get: { min(max(0, progress), max(1, duration)) },
-                                set: { progress = $0 }
+                                get: { min(max(0, dragProgress ?? engine.elapsed), max(1, engine.duration)) },
+                                set: { dragProgress = $0 }
                             ),
-                            in: 0...max(1, duration),
+                            in: 0...max(1, engine.duration),
                             onEditingChanged: { editing in
-                                dragging = editing
-                                if !editing, let player, duration > 0 {
-                                    player.seek(to: CMTime(seconds: progress, preferredTimescale: 600))
-                                    persistProgress(chapter: index, positionSec: progress, forceSync: false)
+                                engine.isScrubbing = editing
+                                if !editing, let target = dragProgress {
+                                    engine.seek(to: target)
+                                    dragProgress = nil
                                 }
                             }
                         )
                         .tint(STVTheme.accent)
-                        .disabled(duration <= 0)
+                        .disabled(engine.duration <= 0)
                         HStack {
-                            Text(Self.formatTime(progress)).font(.system(size: 11).monospacedDigit()).foregroundStyle(STVTheme.tertiary)
+                            Text(Self.formatTime(dragProgress ?? engine.elapsed)).font(.system(size: 11).monospacedDigit()).foregroundStyle(STVTheme.tertiary)
                             Spacer()
-                            Text(Self.formatTime(duration)).font(.system(size: 11).monospacedDigit()).foregroundStyle(STVTheme.tertiary)
+                            Text(Self.formatTime(engine.duration)).font(.system(size: 11).monospacedDigit()).foregroundStyle(STVTheme.tertiary)
                         }
                     }
                     .padding(.horizontal, 32)
                 }
                 HStack(spacing: 30) {
-                    Button { go(index - 1) } label: { Image(systemName: "backward.end.fill").font(.system(size: 20)) }
-                        .disabled(index <= 0)
-                    Button { toggle() } label: {
-                        Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 54))
+                    Button { engine.previousChapter() } label: { Image(systemName: "backward.end.fill").font(.system(size: 20)) }
+                        .disabled(!engine.hasPrevious)
+                    Button { engine.togglePlayPause() } label: {
+                        Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 54))
                     }
-                    .disabled(loading)
-                    Button { go(index + 1) } label: { Image(systemName: "forward.end.fill").font(.system(size: 20)) }
-                        .disabled(index >= chapters.count - 1)
+                    .disabled(engine.isLoading)
+                    Button { engine.nextChapter() } label: { Image(systemName: "forward.end.fill").font(.system(size: 20)) }
+                        .disabled(!engine.hasNext)
                 }
                 .foregroundStyle(STVTheme.text)
                 .padding(.top, 4)
-                if tones.count > 1 {
+                if engine.tones.count > 1 {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            ForEach(tones, id: \.id) { tone in
-                                Button { toneID = tone.id; load() } label: { Text(tone.name) }
-                                    .buttonStyle(ToneChipStyle(on: toneID == tone.id, small: true))
+                            ForEach(engine.tones, id: \.id) { tone in
+                                Button { engine.selectTone(tone.id) } label: { Text(tone.name) }
+                                    .buttonStyle(ToneChipStyle(on: engine.toneID == tone.id, small: true))
                             }
                         }.padding(.horizontal, 16)
                     }
@@ -1025,36 +1017,32 @@ struct PluginNovelAudioView: View {
             .frame(maxWidth: .infinity)
             .dsAmbient(cool: true)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { Button("收起") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("停止") {
+                        engine.stop()
+                        dismiss()
+                    }
+                    .foregroundStyle(STVTheme.secondary)
+                }
             }
             .navigationTitle("听书")
             .navigationBarTitleDisplayMode(.inline)
-            .task { load() }
-            .onReceive(ticker) { _ in
-                guard let item = player?.currentItem else { return }
-                if !dragging {
-                    let t = player?.currentTime().seconds ?? 0
-                    if t.isFinite { progress = max(0, t) }
-                }
-                let d = item.duration.seconds
-                if d.isFinite, d > 0 { duration = d }
-                if let e = player?.currentItem?.error {
-                    error = e.localizedDescription
-                    playing = false
-                    releaseAudio()
-                }
-                if playing && !dragging {
-                    let now = Date().timeIntervalSince1970
-                    if now - lastSavedAt >= 5 {
-                        persistProgress(chapter: index, positionSec: progress, forceSync: false)
-                    }
-                }
+            .onAppear {
+                engine.isFullViewVisible = true
+                engine.miniBarDismissed = false
+                engine.openPlugin(
+                    pluginID: pluginID,
+                    book: book,
+                    chapters: chapters,
+                    startIndex: startIndex,
+                    shelfBook: shelfBook,
+                    startPositionSec: startPositionSec
+                )
             }
             .onDisappear {
-                if progress > 0 || player != nil {
-                    persistProgress(chapter: index, positionSec: progress, forceSync: true)
-                }
-                cleanup()
+                engine.isFullViewVisible = false
+                engine.persistCurrentProgress(forceSync: true)
             }
         }
     }
@@ -1063,138 +1051,5 @@ struct PluginNovelAudioView: View {
         guard sec.isFinite && sec > 0 else { return "00:00" }
         let s = Int(sec.rounded())
         return String(format: "%02d:%02d", s / 60, s % 60)
-    }
-
-    private func cleanup() {
-        loadTask?.cancel()
-        loadTask = nil
-        loadToken = UUID()
-        if let obs = endObserver { NotificationCenter.default.removeObserver(obs); endObserver = nil }
-        player?.pause()
-        player = nil
-        playing = false
-        releaseAudio()
-    }
-
-    private func releaseAudio() {
-        guard audioClaimed else { return }
-        audioClaimed = false
-        AppAudioArbiter.shared.release(.novelAudio)
-    }
-
-    private func go(_ next: Int) {
-        guard chapters.indices.contains(next) else { return }
-        persistProgress(chapter: index, positionSec: progress, forceSync: true)
-        pendingResumeSec = 0
-        index = next
-        persistProgress(chapter: next, positionSec: 0, forceSync: true)
-        load()
-    }
-
-    private func toggle() {
-        guard let player else { return }
-        if playing {
-            player.pause()
-            persistProgress(chapter: index, positionSec: progress, forceSync: true)
-            releaseAudio()
-        } else {
-            if !audioClaimed {
-                AppAudioArbiter.shared.claim(.novelAudio)
-                audioClaimed = true
-            }
-            player.play()
-        }
-        playing.toggle()
-    }
-
-    private func ensureShelfBook() -> NovelBook? {
-        if let existing = resolvedShelfBook {
-            return NovelStore.shared.book(existing.id) ?? existing
-        }
-        guard !chapters.isEmpty else { return nil }
-        let added = NovelStore.shared.addPluginBook(pluginID: pluginID, item: book, chapters: chapters)
-        PluginAccountManager.shared.syncNovelShelfItemAsync(pluginID: pluginID, bookID: book.id, inShelf: true)
-        resolvedShelfBook = added
-        return added
-    }
-
-    private func persistProgress(chapter chapterIdx: Int, positionSec: Double, forceSync: Bool) {
-        guard chapters.indices.contains(chapterIdx), let target = ensureShelfBook() else { return }
-        let cleanPos = (positionSec.isFinite && positionSec > 0) ? positionSec : 0
-        NovelStore.shared.record(
-            target,
-            chapter: chapterIdx,
-            offset: 0,
-            audioPositionSec: .some(cleanPos > 0 ? cleanPos : nil),
-            forceSync: forceSync
-        )
-        lastSavedAt = Date().timeIntervalSince1970
-    }
-
-    private func load() {
-        guard let chapter else { return }
-        cleanup()
-        let token = UUID()
-        loadToken = token
-        loading = true
-        error = nil
-        let resumeAt = (index == startIndex && pendingResumeSec > 1) ? pendingResumeSec : 0
-        pendingResumeSec = 0
-        progress = resumeAt
-        duration = 0
-        let targetIndex = index
-        let selectedTone = toneID
-        persistProgress(chapter: targetIndex, positionSec: resumeAt, forceSync: false)
-        loadTask = Task {
-            do {
-                let audio = try await provider.audio(bookID: book.id, chapterID: chapter.id, toneID: selectedTone)
-                guard !Task.isCancelled, loadToken == token else { return }
-                guard let asset = PluginNovelAudioRequest.asset(for: audio) else {
-                    throw PluginError.runtime(code: "E_PARSE", message: "音频地址无效")
-                }
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-                try? AVAudioSession.sharedInstance().setActive(true)
-                tones = audio.tones
-                if audio.durationMs > 0 { duration = Double(audio.durationMs) / 1000.0 }
-                let item = AVPlayerItem(asset: asset)
-                let p = AVPlayer(playerItem: item)
-                player = p
-                if resumeAt > 1 {
-                    await p.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
-                }
-                guard !Task.isCancelled, loadToken == token else { return }
-                endObserver = NotificationCenter.default.addObserver(
-                    forName: .AVPlayerItemDidPlayToEndTime,
-                    object: item,
-                    queue: .main
-                ) { _ in
-                    if targetIndex + 1 < chapters.count {
-                        go(targetIndex + 1)
-                    } else {
-                        playing = false
-                        persistProgress(chapter: targetIndex, positionSec: 0, forceSync: true)
-                        progress = 0
-                        player?.pause()
-                        player = nil
-                        if let obs = endObserver {
-                            NotificationCenter.default.removeObserver(obs)
-                            endObserver = nil
-                        }
-                        releaseAudio()
-                    }
-                }
-                AppAudioArbiter.shared.claim(.novelAudio)
-                audioClaimed = true
-                p.play()
-                playing = true
-                persistProgress(chapter: targetIndex, positionSec: resumeAt, forceSync: false)
-            } catch {
-                if !Task.isCancelled, loadToken == token {
-                    self.error = error.localizedDescription
-                    releaseAudio()
-                }
-            }
-            if loadToken == token { loading = false }
-        }
     }
 }
