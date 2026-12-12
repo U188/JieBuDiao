@@ -313,6 +313,8 @@ internal fun ChannelSheet(
                         is HomeTopEntry.Source -> entry.page.label.lowercase().contains(q)
                         is HomeTopEntry.Folder -> entry.folder.name.lowercase().contains(q) ||
                             entry.members.any { it.label.lowercase().contains(q) }
+                        is HomeTopEntry.Group -> entry.group.label.lowercase().contains(q.lowercase()) ||
+                            entry.members.any { it.label.lowercase().contains(q.lowercase()) }
                     }
                 }
                 ChannelOrderBody(
