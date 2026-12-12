@@ -1,9 +1,8 @@
 name: release on tag
 
-# Pushing a release tag (e.g. v1.0.3-release) builds iOS unsigned IPA, signed Android APK,
+# Pushing a release tag (e.g. v1.0.3-release) builds signed Android APK, iOS unsigned IPA,
 # macOS Apple Silicon DMG, and Windows x64 portable ZIP in parallel, verifies signatures/manifests/
-# checksums, and publishes GitHub Releases (main tag with iOS + macOS + Windows + companion *-android
-# tag for the Android in-app AppUpdater).
+# checksums, and publishes all four platforms in a single GitHub Release on the pushed tag.
 on:
   push:
     tags:
@@ -182,7 +181,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: verify and publish GitHub Releases
+    name: verify and publish GitHub Release
     needs: [ios, apk, desktop-macos, desktop-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -198,19 +197,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ios-unsigned
-          path: dist/ios
+          path: dist/incoming-ios
       - uses: actions/download-artifact@v4
         with:
           name: desktop-macos
-          path: dist/desktop-macos
+          path: dist/incoming-desktop-macos
       - uses: actions/download-artifact@v4
         with:
           name: desktop-windows
-          path: dist/desktop-windows
+          path: dist/incoming-desktop-windows
       - uses: actions/download-artifact@v4
         with:
           name: android-apk
-          path: dist/android
+          path: dist/incoming-android
       - name: Verify APK signature and manifest
         env:
           HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
@@ -219,13 +218,13 @@ jobs:
         run: |
           set -euo pipefail
           TOOLS=$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$TOOLS/apksigner" verify --verbose --print-certs dist/android/app-release.apk > apk-signature.txt
+          "$TOOLS/apksigner" verify --verbose --print-certs dist/incoming-android/app-release.apk > apk-signature.txt
           if [ "$HAS_KEYSTORE" = "true" ]; then
             [[ "$EXPECTED_CERT_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
             grep -Fqi "$EXPECTED_CERT_SHA256" apk-signature.txt
           fi
-          "$TOOLS/aapt" dump badging dist/android/app-release.apk > apk-manifest.txt
-      - name: Verify IPA, derive tags, and compute checksums
+          "$TOOLS/aapt" dump badging dist/incoming-android/app-release.apk > apk-manifest.txt
+      - name: Verify packages, stage release assets, and compute checksums
         shell: bash
         run: |
           python3 - <<'PY'
@@ -240,7 +239,7 @@ jobs:
           assert m, f'Unexpected APK package/version: {badging[:300]}'
           android_code, android_version = m.groups()
 
-          ipa_files = list(pathlib.Path('dist/ios').glob('*.ipa'))
+          ipa_files = list(pathlib.Path('dist/incoming-ios').glob('*.ipa'))
           assert len(ipa_files) == 1, f'Expected one IPA, found {ipa_files}'
           ipa = ipa_files[0]
           with zipfile.ZipFile(ipa) as archive:
@@ -253,23 +252,49 @@ jobs:
           assert re.fullmatch(r'\d+\.\d+(?:\.\d+)?', ios_version)
           assert re.fullmatch(r'\d+', ios_build)
 
+          # Tag/package version consistency: the in-app update check derives the
+          # offered version from the tag (AppRelease.parseVersion takes the leading
+          # dotted number, so a beta tag like v1.5b15-novel-ui reads as 1.5), while
+          # the installed version comes from the package itself. If the tag is ahead
+          # of the packages (e.g. v1.0.26-release over a 1.0.25 APK), users who
+          # install this release are offered the same update forever. Refuse to
+          # publish instead of shipping a mismatched tag; bump the package versions
+          # (or fix the tag) and re-tag.
+          tag_match = re.match(r'^v(\d+(?:\.\d+)*)', pushed_tag)
+          assert tag_match, f'Cannot parse numeric version from tag: {pushed_tag}'
+          tag_version = tag_match.group(1)
+          def version_tuple(v):
+              parts = [int(p) for p in v.split('.')]
+              while len(parts) > 1 and parts[-1] == 0:
+                  parts.pop()
+              return parts
+          assert version_tuple(android_version) == version_tuple(tag_version), (
+              f'Tag {pushed_tag} (version {tag_version}) does not match APK versionName '
+              f'{android_version}-android; bump android versionName or fix the tag')
+          assert version_tuple(ios_version) == version_tuple(tag_version), (
+              f'Tag {pushed_tag} (version {tag_version}) does not match iOS '
+              f'CFBundleShortVersionString {ios_version}; bump MARKETING_VERSION or fix the tag')
+
           suffix_match = re.match(r'^v\d+(?:\.\d+)*(?:b\d+)?-([a-zA-Z0-9][a-zA-Z0-9._-]*)$', pushed_tag)
           suffix = suffix_match.group(1) if suffix_match else ''
           suffix_dash = f'-{suffix}' if suffix else ''
-          ios_tag = pushed_tag
-          android_tag = f'v{android_version}{suffix_dash}-android'
+          release_tag = pushed_tag
 
-          apk = pathlib.Path('dist/android/app-release.apk')
-          apk = apk.rename(apk.with_name(f'JieBuDiao-{android_version}{suffix_dash}-android.apk'))
+          release_dir = pathlib.Path('dist/release')
+          release_dir.mkdir(parents=True, exist_ok=True)
 
-          dmg_files = list(pathlib.Path('dist/desktop-macos').glob('*.dmg'))
+          apk_src = pathlib.Path('dist/incoming-android/app-release.apk')
+          apk = apk_src.rename(release_dir / f'JieBuDiao-{android_version}{suffix_dash}-android.apk')
+          ipa = ipa.rename(release_dir / ipa.name)
+
+          dmg_files = list(pathlib.Path('dist/incoming-desktop-macos').glob('*.dmg'))
           assert len(dmg_files) == 1, f'Expected one macOS DMG, found {dmg_files}'
           dmg = dmg_files[0]
           assert dmg.stat().st_size > 5 * 1024 * 1024, f'Unexpectedly small DMG: {dmg.stat().st_size}'
-          dmg_dest = pathlib.Path('dist/ios') / dmg.name
+          dmg_dest = release_dir / dmg.name
           dmg.rename(dmg_dest)
 
-          win_zips = list(pathlib.Path('dist/desktop-windows').glob('*.zip'))
+          win_zips = list(pathlib.Path('dist/incoming-desktop-windows').glob('*.zip'))
           assert len(win_zips) == 1, f'Expected one Windows ZIP, found {win_zips}'
           win_zip = win_zips[0]
           with zipfile.ZipFile(win_zip) as wz:
@@ -277,38 +302,32 @@ jobs:
               names = wz.namelist()
               assert any(n.endswith('jiebudiao_desktop.exe') for n in names), 'Missing jiebudiao_desktop.exe in Windows ZIP'
               assert any(n.endswith('idj_core.dll') for n in names), 'Missing idj_core.dll in Windows ZIP'
-          win_dest = pathlib.Path('dist/ios') / win_zip.name
+          win_dest = release_dir / win_zip.name
           win_zip.rename(win_dest)
 
-          apk_digest = hashlib.sha256(apk.read_bytes()).hexdigest()
-          apk.with_name('SHA256SUMS.txt').write_text(f'{apk_digest}  {apk.name}\n')
-          print(f'Verified {apk.name}: SHA256 {apk_digest}')
-
-          main_sums = []
-          for package in (ipa, dmg_dest, win_dest):
+          sums = []
+          for package in (apk, ipa, dmg_dest, win_dest):
               digest = hashlib.sha256(package.read_bytes()).hexdigest()
-              main_sums.append(f'{digest}  {package.name}\n')
+              sums.append(f'{digest}  {package.name}\n')
               print(f'Verified {package.name}: SHA256 {digest}')
-          pathlib.Path('dist/ios/SHA256SUMS.txt').write_text(''.join(main_sums))
+          (release_dir / 'SHA256SUMS.txt').write_text(''.join(sums))
 
           with open(os.environ['GITHUB_ENV'], 'a') as out:
               out.write(f'ANDROID_VERSION={android_version}\nANDROID_CODE={android_code}\n')
               out.write(f'IOS_VERSION={ios_version}\nIOS_BUILD={ios_build}\n')
-              out.write(f'IOS_TAG={ios_tag}\nANDROID_TAG={android_tag}\n')
+              out.write(f'RELEASE_TAG={release_tag}\n')
           PY
-      - name: Stage and publish both Releases
+      - name: Stage and publish Release
         shell: bash
         run: |
           set -euo pipefail
           BUILD_SHA=$(git rev-parse HEAD)
           RUN_URL="https://github.com/$GH_REPO/actions/runs/${GITHUB_RUN_ID}"
 
-          for tag in "$ANDROID_TAG" "$IOS_TAG"; do
-            if gh release view "$tag" >/dev/null 2>&1; then
-              echo "Release $tag already exists; refusing to overwrite." >&2
-              exit 1
-            fi
-          done
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; refusing to overwrite." >&2
+            exit 1
+          fi
 
           NOTES_SRC=""
           if [ -f "docs/releases/${PUSHED_TAG}.md" ]; then
@@ -317,25 +336,19 @@ jobs:
             NOTES_SRC="docs/releases/v${IOS_VERSION}.md"
           fi
 
-          for platform in android ios; do
-            if [ "$platform" = android ]; then
-              tag="$ANDROID_TAG"
-              title="戒不掉 Android ${ANDROID_VERSION} (${tag})"
-              install="包内版本为 ${ANDROID_VERSION}-android（versionCode ${ANDROID_CODE}）。使用统一分发证书签名，可直接覆盖同签名旧版。"
-            else
-              tag="$IOS_TAG"
-              title="戒不掉 ${IOS_VERSION} (iOS / macOS / Windows · ${tag})"
-              install=$(printf '%s\n%s\n%s' \
-                "- **iOS**：包内版本 ${IOS_VERSION} build ${IOS_BUILD}（IPA 未签名，最低 iOS 16，请自签或巨魔安装）。" \
-                '- **macOS (Apple Silicon)**：下载 `.dmg` 后将「戒不掉」拖入「应用程序」；首次启动如提示已损坏，在终端运行一次 `xattr -cr /Applications/戒不掉.app`。' \
-                '- **Windows (x64)**：下载 `.zip` 解压后直接双击 `jiebudiao_desktop.exe` 运行（绿色便携包，内置 Rust 核心 `idj_core.dll` 与 `libmpv`）。')
-            fi
+          title="戒不掉 ${IOS_VERSION} (Android / iOS / macOS / Windows · ${RELEASE_TAG})"
+          install=$(printf '%s\n%s\n%s\n%s\n%s' \
+            "- **Android**：包内版本为 ${ANDROID_VERSION}-android（versionCode ${ANDROID_CODE}）。使用统一分发证书签名，可直接覆盖同签名旧版。" \
+            "- **iOS**：包内版本 ${IOS_VERSION} build ${IOS_BUILD}（IPA 未签名，最低 iOS 16，请自签或巨魔安装）。" \
+            '- **macOS (Apple Silicon)**：下载 `.dmg` 后将「戒不掉」拖入「应用程序」；首次启动如提示已损坏，在终端运行一次 `xattr -cr /Applications/戒不掉.app`。' \
+            '- **Windows (x64)**：下载 `.zip` 解压后直接双击 `jiebudiao_desktop.exe` 运行（绿色便携包，内置 Rust 核心 `idj_core.dll` 与 `libmpv`）。' \
+            '- **旧版 Android 更新提示**：≤1.0.25 的应用内更新只认 *-android tag，无法发现本 release；请手动下载 APK 安装一次，之后应用内更新恢复正常。')
 
-            if [ -n "$NOTES_SRC" ]; then
-              cp -- "$NOTES_SRC" "$platform-notes.md"
-              printf '\n---\n%s\n\n请选择 Assets 中的对应平台安装包（APK / IPA / DMG / ZIP），不要下载 Source code。SHA-256 见附件。\n构建源码：%s\n自动构建：%s\n' "$install" "$BUILD_SHA" "$RUN_URL" >> "$platform-notes.md"
-            else
-              cat > "$platform-notes.md" <<EOF
+          if [ -n "$NOTES_SRC" ]; then
+            cp -- "$NOTES_SRC" release-notes.md
+            printf '\n---\n%s\n\n请选择 Assets 中的对应平台安装包（APK / IPA / DMG / ZIP），不要下载 Source code。SHA-256 见附件。\n构建源码：%s\n自动构建：%s\n' "$install" "$BUILD_SHA" "$RUN_URL" >> release-notes.md
+          else
+            cat > release-notes.md <<EOF
           $title
 
           $install
@@ -344,24 +357,22 @@ jobs:
           构建源码：$BUILD_SHA
           自动构建：$RUN_URL
           EOF
-            fi
+          fi
 
-            gh release create "$tag" dist/"$platform"/* --target "$BUILD_SHA" --title "$title" --notes-file "$platform-notes.md" --draft
-            gh release view "$tag" --json assets > "$platform-assets.json"
-            PLATFORM="$platform" python3 - <<'PY'
-          import hashlib, json, os, pathlib
-          platform = os.environ['PLATFORM']
-          assets = {a['name']: a for a in json.load(open(platform + '-assets.json'))['assets']}
-          for file in pathlib.Path('dist', platform).iterdir():
+          gh release create "$RELEASE_TAG" dist/release/* --target "$BUILD_SHA" --title "$title" --notes-file release-notes.md --draft
+          gh release view "$RELEASE_TAG" --json assets > release-assets.json
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          assets = {a['name']: a for a in json.load(open('release-assets.json'))['assets']}
+          files = sorted(pathlib.Path('dist/release').iterdir())
+          assert set(assets) == {file.name for file in files}, f'Asset mismatch: {sorted(assets)} vs {[file.name for file in files]}'
+          for file in files:
               asset = assets[file.name]
               assert asset['size'] == file.stat().st_size
               digest = asset.get('digest')
               if digest:
                   assert digest == 'sha256:' + hashlib.sha256(file.read_bytes()).hexdigest()
           PY
-          done
 
-          # Publish both platforms atomically after both uploads and digests verify.
-          for tag in "$ANDROID_TAG" "$IOS_TAG"; do
-            gh release edit "$tag" --draft=false --prerelease=false
-          done
+          # Publish only after the upload and digests verify.
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false

@@ -795,13 +795,16 @@ class PluginStore(private val ctx: Context,
             if(u.scheme!="https"||u.username.isNotEmpty()||u.password.isNotEmpty()||u.port!=443||com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(u.host))throw PluginException("E_INSTALL","插件/订阅地址只支持无凭证的 HTTPS 公网域名和443端口")
             return u
         }
+        /** Every download hop is built here so the client header rides along on redirects too. */
+        internal fun downloadRequest(u:okhttp3.HttpUrl):okhttp3.Request =
+            okhttp3.Request.Builder().url(u).header("X-JieBuDiao-Client","JieBuDiao-App/1").build()
         /** Validate every redirect BEFORE fetching it; no implicit HTTPS downgrade or private target. */
         fun download(url:String):String {
             var next=url
             for(hop in 0..5){
                 val u=checkedDownloadURL(next)
                 if(com.iduanju.jiebudiao.core.util.NetGuard.resolvesToBlocked(u.host))throw PluginException("E_INSTALL","插件/订阅地址解析到本机或内网，已拦截")
-                http.newCall(okhttp3.Request.Builder().url(u).build()).execute().use{r->
+                http.newCall(downloadRequest(u)).execute().use{r->
                     val location=r.header("Location")
                     if(r.code in listOf(301,302,303,307,308)&&location!=null){
                         if(hop==5)throw PluginException("E_INSTALL","插件跳转过多")

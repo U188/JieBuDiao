@@ -4,7 +4,7 @@ import com.iduanju.jiebudiao.core.util.NetGuard
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 
-/** One Android build published as a GitHub release (tag `v<x.y.z>-android`, one .apk asset). */
+/** One Android build published as a GitHub release (legacy tag `v<x.y.z>-android` or unified tag `v<x.y.z>-release`, one .apk asset). */
 data class AppRelease(
     val tag: String,
     val version: List<Int>,
@@ -77,14 +77,14 @@ data class AppRelease(
             return 0
         }
 
-        /** Newest non-draft `*-android` release that carries an .apk, from the GitHub releases list JSON. */
+        /** Newest non-draft release with a parseable version tag that carries an .apk (legacy `*-android` or unified `*-release` tags), from the GitHub releases list JSON. */
         fun newestAndroid(json: String): AppRelease? {
             val arr = JSONArray(json)
             val out = mutableListOf<AppRelease>()
             for (i in 0 until arr.length()) {
                 val r = arr.optJSONObject(i) ?: continue
                 val tag = r.optString("tag_name")
-                if (r.optBoolean("draft") || !tag.endsWith("-android")) continue
+                if (r.optBoolean("draft")) continue
                 val ver = parseVersion(tag) ?: continue
                 val assets = r.optJSONArray("assets") ?: continue
                 val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }

@@ -89,6 +89,61 @@ import kotlin.math.sqrt
 /** The root tab pages: they cross-fade, everything else is pushed. */
 private val RootRoutes = setOf("home", "tvbox", "category", "music", "novel", "audiobook", "profile")
 
+/** How a bottom-tab tap should be served; see [decideTabAction]. */
+enum class TabAction { PopToTarget, TabNavigate }
+
+/** How a [LocalNavigate] request should be served; see [decideNavigate]. */
+enum class NavigateAction { TabSwitch, TabNavigateHidden, Push }
+
+/**
+ * Pure tab-tap decision (defence against a poisoned back stack).
+ *
+ * A poisoned stack has one root page pushed on top of another, e.g.
+ * `[home, profile, novel]` (deep link, or a bare push before the source fix in
+ * [decideNavigate]). Serving a tap on 我的 with the usual
+ * `popUpTo(start) { saveState = true }` + `restoreState = true` would restore the
+ * saved `[profile, novel]` stack, landing back on novel — the tab looks dead.
+ * When the current route is a root route and [target] already sits below it in the
+ * stack, pop straight back to [target] instead, without save/restore.
+ *
+ * Sub-pages are deliberately not affected: `[home, profile, sources]` tapping 我的
+ * keeps the existing save/restore tab semantics rather than popping to the root.
+ *
+ * [stackRoutes] is bottom-to-top `destination.route` values from
+ * `navController.currentBackStack` (null for the graph entry). Root routes take no
+ * arguments, so their route template equals the actual value and plain equality is
+ * exact; argument routes (templates like `detail/{sid}`) never equal a root target.
+ */
+fun decideTabAction(stackRoutes: List<String?>, target: String): TabAction {
+    val current = stackRoutes.lastOrNull()
+    if (current == null || current == target || current !in RootRoutes) return TabAction.TabNavigate
+    return if (target in stackRoutes.dropLast(1)) TabAction.PopToTarget else TabAction.TabNavigate
+}
+
+/**
+ * Pure [LocalNavigate] decision (source fix for the poisoned back stack).
+ *
+ * Root routes must never be bare-pushed on top of another root page: from 我的,
+ * `go("novel")` as a plain push built `[home, profile, novel]`, after which the
+ * 我的 tab could only restore that same stack (see [decideTabAction]). So a root
+ * [route] goes through tab-switch semantics: [NavigateAction.TabSwitch] when its
+ * tab is visible in [tabRoutes] (the caller runs `onSelectTab(indexOf(route))`;
+ * `home` is always a visible tab, so it lands in `onSelectTab`'s `goHome()`
+ * branch), or [NavigateAction.TabNavigateHidden] when the tab is hidden (the
+ * caller navigates with `popUpTo(start) { saveState = true }`, `launchSingleTop`
+ * and `restoreState`, leaving e.g. `[home, novel]` with profile state saved so
+ * 我的 restores normally). Everything else — sub-pages such as `music/settings`,
+ * `library/history`, `plugins` — stays a plain [NavigateAction.Push].
+ *
+ * The `home/music` and `home/<source>` shorthands are intercepted by the caller before
+ * this decision and keep their existing behaviour.
+ */
+fun decideNavigate(route: String, tabRoutes: List<String>): NavigateAction = when {
+    route !in RootRoutes -> NavigateAction.Push
+    route in tabRoutes -> NavigateAction.TabSwitch
+    else -> NavigateAction.TabNavigateHidden
+}
+
 /** Lets deep rows (继续观看 · 全部) open a route without threading callbacks through every page. */
 val LocalNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
 
@@ -154,14 +209,11 @@ fun RootScreen(initialRoute: String? = null) {
     val route = back?.destination?.route ?: "home"
     val activeTab = tabRoutes.indexOf(route).takeIf { it >= 0 } ?: tab.coerceIn(0, (tabRoutes.size - 1).coerceAtLeast(0))
     LaunchedEffect(activeTab) { tab = activeTab }
-    LaunchedEffect(showTVBoxTab, showMusicTab, showNovelTab, route) {
-        if ((!showMusicTab && route == "music") || (!showNovelTab && route == "novel") || (!showTVBoxTab && route == "tvbox")) {
-            nav.navigate("home") {
-                popUpTo(nav.graph.id) { inclusive = true }
-                launchSingleTop = true
-            }
-        }
-    }
+    // No hidden-tab bounce guard here: hiding a bottom tab (music/novel/tvbox/audiobook)
+    // only removes its tab entry, the page itself stays reachable from 我的 via
+    // LocalNavigate (TabNavigateHidden lands on e.g. [home, novel]). A guard that
+    // navigates home whenever route is a hidden root page would fire right after that
+    // explicit navigation and bounce the user back to 首页, making the entry dead.
     val atRoot = route in RootRoutes
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
 
@@ -218,17 +270,28 @@ fun RootScreen(initialRoute: String? = null) {
             if (target == "home") {
                 goHome()
             } else if (cur != target) {
-                if (cur == "search" || cur?.startsWith("actorSearch/") == true) nav.popBackStack()
-                nav.navigate(target) {
-                    popUpTo(nav.graph.startDestinationId) { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
+                // Poisoned stack (e.g. deep link built [home, profile, novel]): pop straight
+                // back to the target root instead of save/restore, which would restore the
+                // poisoned stack and make the tab look dead. See decideTabAction.
+                val stackRoutes = nav.currentBackStack.value.map { it.destination.route }
+                if (decideTabAction(stackRoutes, target) == TabAction.PopToTarget) {
+                    nav.popBackStack(target, inclusive = false)
+                } else {
+                    if (cur == "search" || cur?.startsWith("actorSearch/") == true) nav.popBackStack()
+                    nav.navigate(target) {
+                        popUpTo(nav.graph.startDestinationId) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
                 }
             }
             tab = tabRoutes.indexOf(nav.currentBackStackEntry?.destination?.route).takeIf { it >= 0 } ?: i
         }
 
         // "home/<source>" (我的 → Telegram 频道 / 漫画) switches to the 首页 tab and shows that source page.
+        // Root routes (我的 → 小说/听书 etc.) go through tab-switch semantics instead of a bare
+        // push, which poisoned the back stack ([home, profile, novel]) so the 我的 tab could
+        // only restore novel. See decideNavigate.
         val navigate: (String) -> Unit = { r ->
             if (r == "home/music") {
                 val musicIdx = tabRoutes.indexOf("music")
@@ -237,7 +300,15 @@ fun RootScreen(initialRoute: String? = null) {
                 com.iduanju.jiebudiao.ui.home.HomeJump.label = mapOf("channels" to "频道", "manga" to "漫画")[r.removePrefix("home/")]
                 tab = 0
                 goHome()
-            } else nav.navigate(r)
+            } else when (decideNavigate(r, tabRoutes)) {
+                NavigateAction.TabSwitch -> onSelectTab(tabRoutes.indexOf(r))
+                NavigateAction.TabNavigateHidden -> nav.navigate(r) {
+                    popUpTo(nav.graph.startDestinationId) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+                NavigateAction.Push -> nav.navigate(r)
+            }
         }
         val reduceMotion = rememberSystemReduceMotion()
         val fullMusicVisible = musicPlayer.showFullPlayer && musicPlayer.currentTrack != null

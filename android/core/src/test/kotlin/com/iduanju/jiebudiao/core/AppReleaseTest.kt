@@ -33,5 +33,14 @@ class AppReleaseTest {
         assertEquals("修复\n- a", AppRelease.plainNotes(r.notes))
     }
 
+    @Test fun picksUnifiedReleaseTagAboveLegacyAndroid() {
+        val json = "[" + listOf(rel("v1.0.25-release-android"), rel("v1.0.28-release", apk = false),
+            rel("v1.0.27-release", draft = true), rel("v1.0.26-release")).joinToString(",") + "]"
+        val r = AppRelease.newestAndroid(json)!!
+        assertEquals("v1.0.26-release", r.tag)
+        assertEquals("1.0.26", r.versionName)
+        assertEquals("https://dl/v1.0.26-release.apk", r.apkUrl)
+    }
+
     @Test fun noneWhenEmpty() { assertNull(AppRelease.newestAndroid("[]")) }
 }

@@ -469,6 +469,23 @@ final class PluginTests: XCTestCase {
         XCTAssertNil(headers["Referer"]);XCTAssertNil(headers["Authorization"]);XCTAssertEqual(headers["User-Agent"],"safe")
     }
 
+    func testInstallerDownloadSendsClientHeaderOnEveryRedirectHop() async throws {
+        var seen:[URLRequest]=[]
+        PluginFixtures.responder={ request in
+            seen.append(request)
+            return seen.count==1
+                ? .init(status:302,headers:["Location":"https://example.org/final"],body:Data())
+                : .init(status:200,body:Data("ok".utf8))
+        }
+        defer {PluginFixtures.responder=nil}
+        let data=try await PluginInstaller.download("https://example.org/start",limit:1024)
+        XCTAssertEqual(String(decoding:data,as:UTF8.self),"ok")
+        XCTAssertEqual(seen.count,2,"302 then 200 must be two manually followed hops")
+        for request in seen {
+            XCTAssertEqual(request.value(forHTTPHeaderField:"X-JieBuDiao-Client"),"JieBuDiao-App/1","every hop must carry the client header: \(request.url?.absoluteString ?? "")")
+        }
+    }
+
     func testAIMirrorRequiresCatalogNotLandingPage() {
         XCTAssertFalse(HuangguoClient.isAICatalogResponse(status:200,data:Data("<title>最新地址入口</title><div class='hg-drama-card'>".utf8)))
         XCTAssertFalse(HuangguoClient.isAICatalogResponse(status:404,data:Data(#"{"data":{"items":[]}}"#.utf8)))

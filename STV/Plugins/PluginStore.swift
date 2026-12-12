@@ -571,6 +571,7 @@ enum PluginInstaller {
             let u=try checkedDownloadURL(next)
             var req=URLRequest(url:u)
             req.setValue("STV/\(AppInfo.version) plugin-installer",forHTTPHeaderField:"User-Agent")
+            req.setValue("JieBuDiao-App/1",forHTTPHeaderField:"X-JieBuDiao-Client")
             let data:Data;let response:HTTPURLResponse
             #if DEBUG
             let fixture=PluginFixtures.responder?(req)
