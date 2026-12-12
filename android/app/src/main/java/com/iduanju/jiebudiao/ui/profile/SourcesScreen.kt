@@ -38,12 +38,11 @@ import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.player.DanmakuPrefs
 import com.iduanju.jiebudiao.ui.player.PlayerPrefs
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * iOS SourcesView (我的 → 片源管理): 内置 sources, adult gate (with 18+ confirmation), 插件与采集站 link,
- * playback options. The 红果 device override is an advanced option, folded at the bottom.
+ * 内容过滤词表入口与全局弹幕偏好. The 红果 device override is an advanced option, folded at the bottom.
  */
 @Composable
 fun SourcesScreen(onBack: () -> Unit) {
@@ -52,16 +51,6 @@ fun SourcesScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val go = LocalNavigate.current
     var confirmAdult by remember { mutableStateOf(false) }
-    var adStrip by remember { mutableStateOf(com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled) }
-    var prefetch by remember { mutableStateOf(ia.settings.prefetchEnabled) }
-    var cacheMB by remember { mutableIntStateOf(ia.settings.playbackCacheMB) }
-    val speedOptions = remember { listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
-    var defaultSpeed by remember {
-        val saved = PlayerPrefs.getSpeed(ctx)
-        mutableFloatStateOf(speedOptions.minByOrNull { abs(it - saved) } ?: 1.0f)
-    }
-    var autoNext by remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
-    var autoContinueNextDrama by remember { mutableStateOf(PlayerPrefs.getAutoContinueNextDrama(ctx)) }
     var danmakuOn by remember { mutableStateOf(PlayerPrefs.getDanmaku(ctx)) }
     val vm: SourcesViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "sources")
     var message by vm::message
@@ -125,60 +114,13 @@ fun SourcesScreen(onBack: () -> Unit) {
                 if (it) confirmAdult = true else { ia.cms.adultUnlocked = false; message = "已隐藏成人片源" }
             }
         }
-        Group("播放设置") {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("默认播放倍速", color = c.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text(
-                        String.format(Locale.US, if (defaultSpeed % 1f == 0f) "%.1f×" else "%.2f×", defaultSpeed),
-                        color = c.accent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                PreferencePillRow(
-                    labels = listOf("0.75×", "1.0×", "1.25×", "1.5×", "2.0×"),
-                    selectedIndex = speedOptions.indexOf(defaultSpeed).coerceAtLeast(0),
-                    onSelect = { idx ->
-                        val v = speedOptions[idx]
-                        defaultSpeed = v
-                        PlayerPrefs.setSpeed(ctx, v)
-                    },
-                )
-            }
-            RowDivider()
-            SwitchRow("自动连播下一集", ProfileIcons.play, "当前剧集播完后自动切至下一集", autoNext) {
-                autoNext = it
-                PlayerPrefs.setAutoNext(ctx, it)
-            }
-            RowDivider()
-            SwitchRow("播完连刷推荐", ProfileIcons.film, "追完最后一集后自动衔接推荐短剧", autoContinueNextDrama) {
-                autoContinueNextDrama = it
-                PlayerPrefs.setAutoContinueNextDrama(ctx, it)
-            }
-            RowDivider()
-            SwitchRow("去广告", ProfileIcons.adblock, "去掉 HLS 片源里插播的广告片段（adjump、异域名短片段、重复片段）", adStrip) {
-                adStrip = it; com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled = it
-                ia.settings.adStripEnabled = it
-            }
-            RowDivider()
-            SwitchRow("预加载下一集", ProfileIcons.download, "播放时提前缓存下一集，可减少切集等待", prefetch) {
-                prefetch = it; ia.settings.prefetchEnabled = it
-            }
-            RowDivider()
-            SwitchRow("实验：MPV 播放器（杜比视界）", ProfileIcons.play, "默认关闭；开启后支持的片源改用 libmpv 播放，画质增强暂不可用", ia.settings.experimentalMpv) {
-                ia.settings.updateExperimentalMpv(it)
-            }
-            RowDivider()
-            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("播放缓存上限", color = c.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text("${cacheMB} MB", color = c.secondary, fontSize = 14.sp)
-                }
-                GlassSlider(cacheMB.toFloat(), { cacheMB = (it / 100f).roundToInt() * 100 }, valueRange = 100f..2000f, steps = 18,
-                    onValueChangeFinished = { ia.settings.playbackCacheMB = cacheMB }, label = "播放缓存上限", valueText = { "${it.roundToInt()} MB" })
-            }
+        Group("内容过滤") {
+            LinkRow(
+                "内容过滤词表",
+                ProfileIcons.sources,
+                sub = "自维护未成年人与非自愿题材词表，保存后立即生效",
+                trailing = if (ia.contentFilter.isDefault) "默认" else "已自定义",
+            ) { go("content-filter") }
         }
         Group("全局弹幕偏好") {
             SwitchRow("默认开启弹幕", ProfileIcons.telegram, "进入播放器时默认展示弹幕流", danmakuOn) {
@@ -258,7 +200,7 @@ fun SourcesScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun PreferencePillRow(
+internal fun PreferencePillRow(
     labels: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,

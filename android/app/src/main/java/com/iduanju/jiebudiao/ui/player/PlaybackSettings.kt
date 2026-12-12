@@ -11,8 +11,9 @@ import com.iduanju.jiebudiao.IdjApp
  * - [resumeBufferMs]：卡顿恢复（rebuffer）后重新起播所需的缓冲时长；
  * - [maxPrebufferMb]：预缓冲上限（MB）。
  *
- * 两项都只取合法集内的值：缺失或非法（旧版本残留、手工改 prefs）经 normalize 回默认值，
- * setter 也先 normalize 再落盘，prefs 里不会出现合法集外的值。
+ * 两项都只取合法区间内的值，区间内原样保留（不吸附到步进格点，旧枚举值如 100/150MB
+ * 读回不变）：缺失或区间外（旧版本残留、手工改 prefs）经 normalize 回默认值，
+ * setter 也先 normalize 再落盘，prefs 里不会出现区间外的值。
  * 缓冲偏好与本机内存/网络状况相关，两键在 SyncPrefKeys 里登记为设备本地，不参与同步/备份。
  */
 internal class PlaybackSettingsStore(private val sp: SharedPreferences) {
@@ -49,14 +50,16 @@ internal class PlaybackSettingsStore(private val sp: SharedPreferences) {
         const val DEFAULT_RESUME_BUFFER_MS = 500
         const val DEFAULT_MAX_PREBUFFER_MB = 150
 
-        val RESUME_OPTIONS_MS = listOf(500, 1000, 2500, 5000)
-        val PREBUFFER_OPTIONS_MB = listOf(64, 100, 150, 256)
+        const val RESUME_MIN_MS = 500
+        const val RESUME_MAX_MS = 5000
+        const val PREBUFFER_MIN_MB = 64
+        const val PREBUFFER_MAX_MB = 512
 
         fun normalizeResumeBufferMs(value: Int): Int =
-            if (value in RESUME_OPTIONS_MS) value else DEFAULT_RESUME_BUFFER_MS
+            if (value in RESUME_MIN_MS..RESUME_MAX_MS) value else DEFAULT_RESUME_BUFFER_MS
 
         fun normalizeMaxPrebufferMb(value: Int): Int =
-            if (value in PREBUFFER_OPTIONS_MB) value else DEFAULT_MAX_PREBUFFER_MB
+            if (value in PREBUFFER_MIN_MB..PREBUFFER_MAX_MB) value else DEFAULT_MAX_PREBUFFER_MB
     }
 }
 
@@ -66,8 +69,10 @@ internal class PlaybackSettingsStore(private val sp: SharedPreferences) {
  */
 object PlaybackSettings {
 
-    val RESUME_OPTIONS_MS: List<Int> get() = PlaybackSettingsStore.RESUME_OPTIONS_MS
-    val PREBUFFER_OPTIONS_MB: List<Int> get() = PlaybackSettingsStore.PREBUFFER_OPTIONS_MB
+    const val RESUME_MIN_MS = PlaybackSettingsStore.RESUME_MIN_MS
+    const val RESUME_MAX_MS = PlaybackSettingsStore.RESUME_MAX_MS
+    const val PREBUFFER_MIN_MB = PlaybackSettingsStore.PREBUFFER_MIN_MB
+    const val PREBUFFER_MAX_MB = PlaybackSettingsStore.PREBUFFER_MAX_MB
 
     private val store by lazy {
         PlaybackSettingsStore(IdjApp.instance.getSharedPreferences("idj", Context.MODE_PRIVATE))

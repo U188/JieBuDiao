@@ -27,7 +27,7 @@ import com.iduanju.jiebudiao.core.util.ContentFilter
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
 /**
- * 我的 → 内容过滤词表：把宿主过滤词表交给用户自己维护。
+ * 我的 → 片源管理 → 内容过滤词表：把宿主过滤词表交给用户自己维护。
  *
  * 默认值是随包分发的种子（含未成年人与非自愿两组），保存后立刻推入 [ContentFilter] 与黄果的
  * `HuangguoClient.nonConsent`，对所有插件 / 采集站 / TVBox / 黄果结果生效；清空即关闭对应一组。

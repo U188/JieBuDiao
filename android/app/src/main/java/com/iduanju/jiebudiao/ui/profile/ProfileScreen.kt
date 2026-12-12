@@ -239,18 +239,11 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             RowDivider()
             LinkRow("插件", ProfileIcons.plugin, trailing = n.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
             RowDivider()
-            LinkRow("播放设置", ProfileIcons.play, sub = "恢复缓冲与最大预缓冲") { go("playback-settings") }
+            LinkRow("播放设置", ProfileIcons.play, sub = "倍速、连播、缓存与缓冲") { go("playback-settings") }
             RowDivider()
             LinkRow("起播性能日志", ProfileIcons.history, sub = "最近 100 条起播分段计时") { showStartupLog = true }
             RowDivider()
             LinkRow("崩溃日志", Icons.Outlined.BugReport, sub = "未捕获异常与堆栈记录") { showCrashLog = true }
-            RowDivider()
-            LinkRow(
-                "内容过滤词表",
-                ProfileIcons.sources,
-                sub = "自维护未成年人与非自愿题材词表，保存后立即生效",
-                trailing = if (ia.contentFilter.isDefault) "默认" else "已自定义",
-            ) { go("content-filter") }
             RowDivider()
             LinkRow("开源许可", ProfileIcons.license) { go("licenses") }
             RowDivider()

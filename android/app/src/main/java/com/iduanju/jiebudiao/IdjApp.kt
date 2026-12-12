@@ -9,7 +9,7 @@ import com.iduanju.jiebudiao.data.SettingsStore
 class IdjApp : Application(), coil.ImageLoaderFactory {
     lateinit var settings: SettingsStore
         private set
-    /** 用户可配置的内容过滤词表（我的 → 内容过滤词表）；启动时把保存的词推入 core 过滤器。 */
+    /** 用户可配置的内容过滤词表（我的 → 片源管理 → 内容过滤词表）；启动时把保存的词推入 core 过滤器。 */
     lateinit var contentFilter: com.iduanju.jiebudiao.data.ContentFilterStore
         private set
     lateinit var hongguo: HongguoClient
