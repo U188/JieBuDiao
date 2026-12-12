@@ -126,8 +126,20 @@ object DecoderCaps {
     }
 
     /** [prefer] = the quality label the viewer chose for this series. */
-    fun pick(streams: List<HGStream>, prefer: String? = null): HGStream? = (prefer?.let { q -> streams.firstOrNull { it.quality == q && canPlay(it) } }
-        ?: streams.firstOrNull { canPlay(it) } ?: streams.firstOrNull()).also { p ->
-        android.util.Log.i("idj", "DecoderCaps.pick " + streams.joinToString { "${it.quality}/${it.codec}/${it.width}x${it.height}" } + " -> " + p?.let { "${it.quality}/${it.codec}" })
+    fun pick(streams: List<HGStream>, prefer: String? = null): HGStream? {
+        // Completeness beats the quality preference: a preview/incomplete stream
+        // (HGStream.preview, plugin JSON key `preview`) is only picked when no
+        // complete stream exists. Within a subset the old rule stands:
+        // preferred quality -> first playable -> first.
+        fun pickFrom(subset: List<HGStream>): HGStream? =
+            prefer?.let { q -> subset.firstOrNull { it.quality == q && canPlay(it) } }
+                ?: subset.firstOrNull { canPlay(it) } ?: subset.firstOrNull()
+        val complete = streams.filter { !it.preview }
+        val p = if (complete.isNotEmpty()) pickFrom(complete) else pickFrom(streams.filter { it.preview })
+        // runCatching: android.util.Log is a stub in JVM unit tests; on device it logs as before.
+        runCatching {
+            android.util.Log.i("idj", "DecoderCaps.pick " + streams.joinToString { "${it.quality}/${it.codec}/${it.width}x${it.height}${if (it.preview) "/preview" else ""}" } + " -> " + p?.let { "${it.quality}/${it.codec}${if (it.preview) "/preview" else ""}" })
+        }
+        return p
     }
 }

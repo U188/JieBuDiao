@@ -114,7 +114,16 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
         d?.lines?.getOrNull(i)?.let { lib.setPreferredLine(activeSid, it.id) }
     }
     LaunchedEffect(eps, resume?.episodeNumber, activeSid) {
-        if (eps.isEmpty() || !activeSid.all { it.isDigit() } || !IdjApp.instance.settings.prefetchEnabled) return@LaunchedEffect
+        // Capability guard, not an id-shape gate: plugin series ids (plugin:<pid>:…) warm like
+        // numeric ones; TVBox and live episodes cannot be head-warmed. Leaving the detail page
+        // cancels this effect, which stops the byte prefetch but keeps the shared resolve task.
+        val eligible = com.iduanju.jiebudiao.ui.player.WarmEligibility.eligible(
+            prefetchEnabled = IdjApp.instance.settings.prefetchEnabled,
+            episodeCount = eps.size,
+            isTVBox = com.iduanju.jiebudiao.data.Catalog.isTVBox(activeSid),
+            isLive = com.iduanju.jiebudiao.data.Catalog.isLive(activeSid),
+        )
+        if (!eligible) return@LaunchedEffect
         kotlinx.coroutines.delay(1_200)
         val ep = eps.firstOrNull { it.ep == resume?.episodeNumber } ?: eps.first()
         com.iduanju.jiebudiao.ui.player.EpisodeCache.warm(ep, lib.preferredQuality(activeSid))

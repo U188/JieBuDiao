@@ -61,8 +61,33 @@ internal object FeedGridCache {
     /** Per source+parent: last child the user picked, restored when switching back. */
     val selectedChild = java.util.concurrent.ConcurrentHashMap<String, String>()
     val buckets = java.util.concurrent.ConcurrentHashMap<String, Bucket>()
+    /** Per-key invalidation generation; composables key `remember` on it so a stale bucket is dropped. */
+    private val generations = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     fun bucket(key: String, cat: String): Bucket = buckets.computeIfAbsent("$key|$cat") { Bucket() }
+
+    fun generation(key: String): Int = generations[key] ?: 0
+
+    /** A plugin update invalidates its feed cache only when a previous version exists and differs. */
+    fun shouldInvalidate(prevVersion: String?, newVersion: String): Boolean =
+        prevVersion != null && prevVersion != newVersion
+
+    /**
+     * Drops every cached entry of one plugin (categories, tree, selection, child picks and page
+     * buckets) and bumps its generation, so the next composition gets a fresh `loaded = false`
+     * bucket and reloads categories through the empty-cat path. Other plugins are untouched.
+     */
+    fun invalidate(pluginId: String) {
+        val key = "plugin:$pluginId"
+        categories.remove(key)
+        catTrees.remove(key)
+        selectedTab.remove(key)
+        selectedPath.remove(key)
+        val prefix = "$key|"
+        selectedChild.keys.filter { it.startsWith(prefix) }.forEach { selectedChild.remove(it) }
+        buckets.keys.filter { it.startsWith(prefix) }.forEach { buckets.remove(it) }
+        generations.compute(key) { _, v -> (v ?: 0) + 1 }
+    }
 }
 
 /** iOS HomeFeedPage for `.site(cms)`. */
@@ -86,8 +111,8 @@ fun SiteFeedPage(site: CMSSite, onOpen: (String) -> Unit, isPrimary: Boolean = f
 @Composable
 fun PluginFeedPage(p: com.iduanju.jiebudiao.plugin.PluginStore.Installed, onOpen: (String) -> Unit, isPrimary: Boolean = false) {
     val cacheKey = "plugin:" + p.id
-    var cats by remember(p.id) { mutableStateOf(FeedGridCache.categories[cacheKey] ?: listOf("" to "推荐")) }
-    var catTree by remember(p.id) { mutableStateOf(FeedGridCache.catTrees[cacheKey] ?: emptyList()) }
+    var cats by remember(p.id, p.version) { mutableStateOf(FeedGridCache.categories[cacheKey] ?: listOf("" to "推荐")) }
+    var catTree by remember(p.id, p.version) { mutableStateOf(FeedGridCache.catTrees[cacheKey] ?: emptyList()) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     FeedGrid(cacheKey, cats, { cat, page ->
         val v = IdjApp.instance.plugins.video(p.id)
@@ -179,7 +204,11 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     }
     val activeCat = if (treeMode) adaptivePath.lastOrNull()?.id ?: "" else cats.getOrNull(safeSel)?.first ?: ""
     val isHomeCat = if (treeMode) adaptivePath.isEmpty() else safeSel == 0
-    val bucket = remember(key, activeCat) { FeedGridCache.bucket(key, activeCat) }
+    // Generation in the key: after a plugin update invalidates the cache this yields a fresh
+    // loaded=false bucket (and bind re-seeds the ViewModel), so the empty-cat load below refetches
+    // categories and the existing write-back refreshes cats/catTree.
+    val cacheGeneration = FeedGridCache.generation(key)
+    val bucket = remember(key, activeCat, cacheGeneration) { FeedGridCache.bucket(key, activeCat) }
     val vm: FeedGridViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "feedgrid-$key")
     remember(vm, bucket) { vm.bind(bucket) }
     val items = vm.items
@@ -188,7 +217,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     val error = vm.error
     val verify = vm.verify
     // One scroll position per category; the chip row keeps its own across them.
-    val grid = rememberSaveable(key, activeCat, saver = LazyGridState.Saver) { LazyGridState(bucket.firstIndex, bucket.firstOffset) }
+    val grid = rememberSaveable(key, activeCat, cacheGeneration, saver = LazyGridState.Saver) { LazyGridState(bucket.firstIndex, bucket.firstOffset) }
     val chips = rememberLazyListState()
     val chips2 = rememberLazyListState()
     val chips3 = rememberLazyListState()
@@ -202,7 +231,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     }
 
     suspend fun more(reset: Boolean = false) = vm.more(load, activeCat, reset)
-    LaunchedEffect(key, activeCat) {
+    LaunchedEffect(key, activeCat, bucket) {
         if (!bucket.loaded && items.isEmpty()) more()
     }
     val nearEnd by remember(grid) { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 6 } }

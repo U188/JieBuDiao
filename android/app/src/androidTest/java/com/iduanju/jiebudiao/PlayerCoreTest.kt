@@ -5,6 +5,7 @@ import com.iduanju.jiebudiao.core.cenc.CENCDecryptor
 import com.iduanju.jiebudiao.core.hongguo.HGDanmaku
 import com.iduanju.jiebudiao.core.hongguo.HGEpisode
 import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
+import com.iduanju.jiebudiao.core.plugin.StreamFormat
 import com.iduanju.jiebudiao.ui.components.EpisodeNames
 import com.iduanju.jiebudiao.ui.player.CencLayout
 import com.iduanju.jiebudiao.ui.player.ExternalDanmaku
@@ -86,6 +87,21 @@ class PlayerCoreTest {
         assertEquals(MediaKind.Progressive, MediaKinds.guess("http://a/live.flv"))
         assertNull(MediaKinds.guess("http://a:8080/live/1"))
         assertNull(MediaKinds.guess("http://a/play", "application/octet-stream"))
+    }
+
+    @Test fun streamFormatMappingIsConsumedByGuess() {
+        val plain = "https://a/play/1"
+        assertEquals(MediaKind.Hls, MediaKinds.guess(plain, StreamFormat.map("m3u8", HGStreamKind.hls, plain, false), HGStreamKind.hls))
+        assertEquals(MediaKind.Dash, MediaKinds.guess(plain, StreamFormat.map("mpd", HGStreamKind.mp4Clear, plain, false), HGStreamKind.mp4Clear))
+        assertEquals(MediaKind.Progressive, MediaKinds.guess(plain, StreamFormat.map("mp4", HGStreamKind.mp4Clear, plain, false), HGStreamKind.mp4Clear))
+        assertEquals(MediaKind.Progressive, MediaKinds.guess(plain, StreamFormat.map("mkv", HGStreamKind.mp4Clear, plain, false), HGStreamKind.mp4Clear))
+        assertEquals("video/x-msvideo", StreamFormat.map("avi", HGStreamKind.mp4Clear, plain, false))
+        assertEquals(MediaKind.Progressive, MediaKinds.guess(plain, StreamFormat.map("avi", HGStreamKind.mp4Clear, plain, false), HGStreamKind.mp4Clear))
+        // Mislabelled hint is refused by the mapping, so the extension decides.
+        assertNull(StreamFormat.map("mp4", HGStreamKind.mp4Clear, "https://a/b.m3u8", false))
+        assertEquals(MediaKind.Hls, MediaKinds.guess("https://a/b.m3u8", StreamFormat.map("mp4", HGStreamKind.mp4Clear, "https://a/b.m3u8", false), HGStreamKind.mp4Clear))
+        // Unknown format stays unset and guess stays null, so sniff still runs.
+        assertNull(MediaKinds.guess(plain, StreamFormat.map("xyz", HGStreamKind.mp4Clear, plain, false), HGStreamKind.mp4Clear))
     }
 
     @Test fun externalCommentsParse() {

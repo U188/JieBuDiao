@@ -98,6 +98,8 @@ data class HGStream(
     val height: Int = 0,
     val codec: String = "",
     val size: Int = 0,
+    /** 该流文件字节数；未知为 0。 */
+    val sizeBytes: Long = 0,
     val bitrate: Int = 0,
     val audio: HGStreamAudio? = null,
     val kind: HGStreamKind = HGStreamKind.mp4Clear,
@@ -113,6 +115,8 @@ data class HGStream(
     /** Plugin-declared `proxy.parallelRange` (0 = off): concurrent Range blocks for progressive files. */
     val parallelConnections: Int = 0,
     val parallelBlockBytes: Int = 0,
+    /** Plugin stream JSON key `preview`: true = preview/incomplete stream; absent or false = complete stream. */
+    val preview: Boolean = false,
 ) {
     val id: String get() = streamId
 }

@@ -27,7 +27,7 @@ android {
         minSdk = MIN_SDK_VERSION
         targetSdk = 35
         // The parallel audiobook QA app needs a visibly higher version so an install cannot be mistaken for the previous build.
-        versionCode = if (isolatedAudiobook) 126 else 124
+        versionCode = if (isolatedAudiobook) 134 else 133
         versionName = "1.0.24-android"
         manifestPlaceholders["appLabel"] = "戒不掉"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -36,8 +36,17 @@ android {
         if (withPython) ndk { abiFilters += providers.gradleProperty("idj.abis").orElse("arm64-v8a,armeabi-v7a").get().split(',').map { it.trim() } }
     }
     val localKeystore = rootProject.file("../local-plugins/iduanju-local.jks")
+    val debugKeystore = rootProject.file("../local-plugins/iduanju-debug.jks")
     val envKeystore = System.getenv("ANDROID_KEYSTORE_PATH")
     signingConfigs {
+        if (debugKeystore.isFile) {
+            create("debugFixed") {
+                storeFile = debugKeystore
+                storePassword = "iduanju-debug"
+                keyAlias = "iduanju-debug"
+                keyPassword = "iduanju-debug"
+            }
+        }
         if (isolatedAudiobook) {
             create("audiobookTest") {
                 storeFile = file(providers.gradleProperty("idjAudiobookKeystore")
@@ -70,6 +79,10 @@ android {
             signingConfig = signingConfigs.getByName("distribution")
         }
         debug {
+            // Fixed local debug signer so successive debug APKs share one certificate; absent keystore keeps AGP default.
+            if (!isolatedAudiobook && debugKeystore.isFile) {
+                signingConfig = signingConfigs.getByName("debugFixed")
+            }
             // Opt-in parallel QA install; never re-sign/uninstall or overwrite the owner's existing app.
             when (providers.gradleProperty("idjIsolatedQa").orNull) {
                 "true" -> applicationIdSuffix = ".legadoport"

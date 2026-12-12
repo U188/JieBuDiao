@@ -3,8 +3,10 @@ package com.iduanju.jiebudiao.data
 import com.iduanju.jiebudiao.music.MusicStore
 import com.iduanju.jiebudiao.audiobook.AudiobookLibraryState
 import com.iduanju.jiebudiao.novel.NovelProgressStore
+import com.iduanju.jiebudiao.plugin.PluginSettingsStore
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.tg.TGStore
+import com.iduanju.jiebudiao.ui.player.PlaybackSettingsStore
 
 /**
  * 原生设置（归档里的 `androidPrefsBase64`）中各键在 WebDAV 同步里的归属：
@@ -23,11 +25,14 @@ internal object SyncPrefKeys {
         PREFS_IDJ to setOf(
             "stv.onboarding.done", "update.lastCheck", "update.ignoredTag", "stv.danmaku.did", "stv.danmaku.iid",
             "hg.purePlayerDevice", "dev.playerSystemProxy", "playbackCacheMB", MusicStore.CLOUD_PLAYLISTS_KEY,
+            // 播放缓冲偏好与本机内存/网络状况相关，设备本地不同步。
+            PlaybackSettingsStore.KEY_RESUME_BUFFER_MS, PlaybackSettingsStore.KEY_MAX_PREBUFFER_MB,
         ),
         PREFS_NOVEL to setOf("rankSource"),
     )
     private val deviceLocalPrefixes = mapOf(
-        PREFS_IDJ to listOf("stv.huangguo."),
+        // 插件设置（含 secret）只存本机：备份导出、恢复与三方同步都不带出。
+        PREFS_IDJ to listOf("stv.huangguo.", PluginSettingsStore.KEY_PREFIX),
         PREFS_NOVEL to listOf("cloudShelf."),
     )
 

@@ -17,7 +17,6 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -72,9 +71,18 @@ internal object PlayerHttp {
         }
         return baseClient
     }
-    /** Range workers need one OkHttp request slot per plugin-declared connection; default per-host limit is only 5. */
-    fun rangeClient(lan: Boolean, targetUrl: String?, connections: Int): OkHttpClient {
-        val count = connections.coerceIn(2, 16)
+    /**
+     * Range workers need one OkHttp request slot per connection they may open; the default
+     * per-host limit is only 5. Sized to the adaptive [ceiling] itself (48 for a
+     * declared-48 source, 96 for a declared 96, 8 for the undeclared default path,
+     * 6 for a declared 6), not the initial count:
+     * sizing to the start count would clamp AdaptiveConnections there even after it grows on
+     * a throttled CDN. [ceiling] <= 0 = unset, keeping the historic undeclared capacity of 8.
+     * The MPV proxy shares this client and the same sizing.
+     */
+    fun rangeClient(lan: Boolean, targetUrl: String?, ceiling: Int): OkHttpClient {
+        val count = if (ceiling > 0) ceiling.coerceIn(1, AdaptiveConnections.MAX_CONNECTIONS)
+            else AdaptiveConnections.UNDECLARED_CEILING
         val dispatcher = Dispatcher().apply {
             maxRequests = maxOf(64, count)
             maxRequestsPerHost = count
@@ -167,8 +175,8 @@ internal object MediaKinds {
         }
     }
 
-    /** One small request within [ms]: content type, final address after redirects, then the first bytes. */
-    fun sniff(url: String, headers: Map<String, String>, lan: Boolean, ms: Long): MediaKind {
+    /** One small request within [ms]: content type, final address after redirects, then the first bytes. [onHttp] receives the final answer's status code (including 4xx/5xx). */
+    fun sniff(url: String, headers: Map<String, String>, lan: Boolean, ms: Long, onHttp: (Int) -> Unit = {}): MediaKind {
         val client = PlayerHttp.quick(lan, ms, url)
         val until = System.nanoTime() + ms * 1_000_000
         fun request(ranged: Boolean) = Request.Builder().url(url)
@@ -182,6 +190,7 @@ internal object MediaKinds {
             client.newCall(request(false)).apply { timeout().timeout((until - System.nanoTime()).coerceAtLeast(1_000_000), TimeUnit.NANOSECONDS) }.execute()
         }
         return answer.use { resp ->
+            onHttp(resp.code)
             if (!resp.isSuccessful) return MediaKind.Progressive
             val type = resp.header("Content-Type")
             byMime(type)?.takeIf { it != MediaKind.Progressive }?.let { return it }
@@ -215,32 +224,152 @@ internal object MediaKinds {
     }
 }
 
-/** First bytes of the next episode, so its start needs no round trip. Playback only reads it, it never fills it. */
+/**
+ * Picks the next eviction victim (C4): the least-recently-used key that is not [activeKey],
+ * or null when [total] is already within [max] (eviction stops at the cap) or only the
+ * active key remains. Pure so the protection rule is unit-testable without a real cache.
+ */
+internal fun pickEvictionKey(lruOrder: List<String>, sizes: Map<String, Long>, activeKey: String?, total: Long, max: Long): String? {
+    if (total <= max) return null
+    return lruOrder.firstOrNull { it != activeKey && (sizes[it] ?: 0L) > 0L }
+}
+
+/**
+ * LRU evictor that never evicts the currently playing episode's key (C4): a long episode
+ * must not have its own spans evicted by the next episode's warm-up. Thin wrapper — the
+ * victim choice itself is [pickEvictionKey]. SimpleCache disk behaviour (span commit,
+ * restart recovery) cannot be exercised by the local unit-test stack; it is verified on
+ * device, and only the key/eviction logic is unit-tested here.
+ */
+internal class ActiveProtectedEvictor(
+    private val maxBytes: Long,
+    private val activeKeyProvider: () -> String?,
+) : androidx.media3.datasource.cache.CacheEvictor {
+    // Least-recently-used first; touched/added keys move to the tail.
+    private val lruOrder = ArrayList<String>()
+    // False until the pre-existing on-disk keys have been folded into lruOrder. Media3's
+    // onCacheInitialized() receives no Cache, so the rebuild happens on the first
+    // cache-bearing callback (or eagerly via seedFromCache right after SimpleCache opens).
+    private var seeded = false
+
+    override fun requiresCacheSpanTouches(): Boolean = true
+
+    override fun onCacheInitialized() {
+        // No Cache handle here; mark unseeded so the first callback rebuilds the order
+        // (and therefore the byte total evict() computes) from cache.getKeys().
+        seeded = false
+        lruOrder.clear()
+    }
+
+    /**
+     * Rebuilds the LRU order from the spans a previous process left on disk and enforces
+     * the cap immediately, so the byte limit holds across restarts — including orphaned
+     * keys from an older key scheme, which no current session would ever touch.
+     */
+    fun seedFromCache(cache: androidx.media3.datasource.cache.Cache) {
+        ensureSeeded(cache)
+        evict(cache)
+    }
+
+    private fun ensureSeeded(cache: androidx.media3.datasource.cache.Cache) {
+        if (seeded) return
+        seeded = true
+        // Oldest last-touch first (LRU head); keys holding no cached bytes are not
+        // eviction candidates and stay out of the order. Key name breaks timestamp ties
+        // deterministically (spans restored from disk may share a touch time).
+        val rebuilt = cache.getKeys().mapNotNull { key ->
+            val cached = cache.getCachedSpans(key).filter { it.isCached }
+            if (cached.isEmpty()) null else key to (cached.maxOfOrNull { it.lastTouchTimestamp } ?: Long.MIN_VALUE)
+        }.sortedWith(compareBy({ it.second }, { it.first })).map { it.first }
+        lruOrder.clear()
+        lruOrder.addAll(rebuilt)
+    }
+
+    override fun onSpanAdded(cache: androidx.media3.datasource.cache.Cache, span: androidx.media3.datasource.cache.CacheSpan) {
+        ensureSeeded(cache)
+        touch(span.key)
+        evict(cache)
+    }
+
+    override fun onSpanRemoved(cache: androidx.media3.datasource.cache.Cache, span: androidx.media3.datasource.cache.CacheSpan) {
+        if (cache.getCachedSpans(span.key).none { it.isCached }) lruOrder.remove(span.key)
+    }
+
+    override fun onSpanTouched(cache: androidx.media3.datasource.cache.Cache, oldSpan: androidx.media3.datasource.cache.CacheSpan, newSpan: androidx.media3.datasource.cache.CacheSpan) {
+        ensureSeeded(cache)
+        touch(newSpan.key)
+    }
+
+    override fun onStartFile(cache: androidx.media3.datasource.cache.Cache, key: String, position: Long, length: Long) {
+        ensureSeeded(cache)
+        touch(key)
+        evict(cache, incomingBytes = length)
+    }
+
+    private fun touch(key: String) {
+        lruOrder.remove(key)
+        lruOrder.add(key)
+    }
+
+    private fun evict(cache: androidx.media3.datasource.cache.Cache, incomingBytes: Long = 0L) {
+        ensureSeeded(cache)
+        while (true) {
+            val sizes = lruOrder.associateWith { key -> cache.getCachedSpans(key).filter { it.isCached }.sumOf { it.length } }
+            val total = sizes.values.sum()
+            val victim = pickEvictionKey(lruOrder, sizes, activeKeyProvider(), total + incomingBytes, maxBytes) ?: return
+            cache.removeResource(victim)
+            lruOrder.remove(victim)
+        }
+    }
+}
+
+/**
+ * First bytes of the next episode, so its start needs no round trip. Playback reads it and
+ * (C4) now also writes through it, so a re-watch or a signed-URL refresh reuses the bytes.
+ */
 internal object MediaHeadCache {
     private const val MAX_BYTES = 96L shl 20
     private var opened = false
     private var cache: SimpleCache? = null
+    @Volatile private var activeKey: String? = null
+
+    /** Marks the playing episode's key as eviction-protected (set from PlayerSession's Exo branch). */
+    fun setActiveKey(key: String?) { activeKey = key }
 
     @Synchronized fun get(): SimpleCache? {
         if (!opened) {
             opened = true
             val app = IdjApp.instance
-            cache = runCatching { SimpleCache(File(app.cacheDir, "media-head"), LeastRecentlyUsedCacheEvictor(MAX_BYTES), StandaloneDatabaseProvider(app)) }
+            val evictor = ActiveProtectedEvictor(MAX_BYTES) { activeKey }
+            cache = runCatching { SimpleCache(File(app.cacheDir, "media-head"), evictor, StandaloneDatabaseProvider(app)) }
                 .onFailure { android.util.Log.w("IDJ", "media head cache unavailable", it) }.getOrNull()
+                // Fold last session's spans into the evictor now (onCacheInitialized gets no
+                // Cache), so the 96MiB cap is enforced from startup, not from first touch.
+                ?.also { runCatching { evictor.seedFromCache(it) } }
         }
         return cache
     }
 
-    /** Fetches [bytes] of [url] (all of it when 0); failures only mean no warm start. */
-    suspend fun warm(context: Context, url: String, headers: Map<String, String>, bytes: Long) {
-        if (!url.startsWith("http", true)) return
-        val c = get() ?: return
+    /**
+     * Fetches [bytes] of [url] (all of it when 0). True only when the CacheWriter ran to
+     * completion; failures and aborts return false (cancellation still propagates).
+     * [cacheKey] is the episode key for the main resource, written through the same key
+     * factory playback reads with ([PlaybackCacheKeys.keyFactory]), so warm and play share
+     * one key; segment warms pass null and keep default URI keys.
+     */
+    suspend fun warm(context: Context, url: String, headers: Map<String, String>, bytes: Long, cacheKey: String? = null): Boolean {
+        if (!url.startsWith("http", true)) return false
+        // Manifests are never written through: a cached playlist replays expired
+        // segment signatures (see PlaybackCacheKeys.isManifestRequest).
+        if (PlaybackCacheKeys.isManifestUri(url)) return false
+        val c = get() ?: return false
         val spec = DataSpec.Builder().setUri(url).apply { if (bytes > 0) setPosition(0).setLength(bytes) }.build()
-        val source = CacheDataSource.Factory().setCache(c).setUpstreamDataSourceFactory(PlayerSources.http(headers)).createDataSource()
-        try {
+        val source = CacheDataSource.Factory().setCache(c).setCacheKeyFactory(PlaybackCacheKeys.keyFactory(url, cacheKey)).setUpstreamDataSourceFactory(PlayerSources.http(headers)).createDataSource()
+        return try {
             runInterruptible(Dispatchers.IO) { CacheWriter(source, spec, null, null).cache() }
+            true
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
-        } catch (e: Exception) { android.util.Log.i("IDJ", "warm-up skipped: ${e.javaClass.simpleName}") }
+        } catch (e: Exception) { android.util.Log.i("IDJ", "warm-up skipped: ${e.javaClass.simpleName}"); false }
     }
 }
 
@@ -253,7 +382,7 @@ internal object PlayerSources {
             .setDefaultRequestProperties(safe.filterKeys { !it.equals("user-agent", true) })
     }
 
-    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0): DataSource.Factory {
+    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0): DataSource.Factory {
         val http = http(headers, lan, targetUrl)
         val local = DefaultDataSource.Factory(context, http)
         return DataSource.Factory {
@@ -261,17 +390,41 @@ internal object PlayerSources {
                 files = { lan || runCatching { File(it.path.orEmpty()).canonicalPath.startsWith(EpisodeCache.folder) }.getOrDefault(false) },
                 local = { local.createDataSource() },
                 http = {
-                    // 插件声明 parallelRange 的渐进式文件：并行分块拉取（不支持 Range 时数据源内部回落普通 HTTP）。
+                    // 渐进式文件并行分块拉取（C1 默认启用，EpisodeCache 已算有效值；不支持 Range 时数据源内部回落普通 HTTP）。
+                    // The Playable's ceiling (from the raw declaration) sizes both the
+                    // OkHttp dispatcher/pool and the data source's adaptive cap, so a
+                    // declared 48 really gets 48 slots (declared 96 gets 96) and a
+                    // declared 6 stays at 6.
+                    // Unset (0, Playable built outside EpisodeCache.open) derives the
+                    // historic ceiling from the effective count, as before.
+                    val ceiling = if (parallelCeiling > 0) parallelCeiling
+                        else AdaptiveConnections.ceilingFor(parallelConnections)
                     val upstream: DataSource.Factory = if (parallelConnections > 1 && !live) {
                         ParallelRangeDataSource.Factory(
-                            PlayerHttp.rangeClient(lan, targetUrl, parallelConnections), PlayerHttp.safe(headers),
-                            parallelConnections, parallelBlockBytes, http,
+                            PlayerHttp.rangeClient(lan, targetUrl, ceiling), PlayerHttp.safe(headers),
+                            parallelConnections, parallelBlockBytes, http, cacheKey = cacheKey,
+                            // D2/D3: the Playable's startup connection tier and stream
+                            // bitrate ride into every range source this factory builds.
+                            startLimit = startupConnections, bitrateBps = bitrateBps,
+                            ceiling = ceiling,
                         )
                     } else http
                     val c = if (live) null else MediaHeadCache.get()
+                    // C4: write-through is on (no null write sink): playback fills the cache
+                    // under the episode key for the main URI; segments keep default keys via
+                    // the shared factory. Manifest requests bypass the cache entirely
+                    // (neither read nor written): a playlist cached under its stable URL
+                    // would replay expired segment signatures, and keeping it off the
+                    // episode key alone does not stop that (see isManifestRequest). Live
+                    // never reaches here (c == null). SimpleCache disk integration is
+                    // device-verified; unit tests cover the key/bypass logic.
                     val base = if (c == null) upstream.createDataSource()
-                    else CacheDataSource.Factory().setCache(c).setCacheWriteDataSinkFactory(null).setUpstreamDataSourceFactory(upstream)
-                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR).createDataSource()
+                    else ManifestBypassingDataSource(
+                        cached = { CacheDataSource.Factory().setCache(c).setCacheKeyFactory(PlaybackCacheKeys.keyFactory(targetUrl, cacheKey)).setUpstreamDataSourceFactory(upstream)
+                            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR).createDataSource() },
+                        direct = { upstream.createDataSource() },
+                        bypass = { uri -> PlaybackCacheKeys.isManifestRequest(uri, targetUrl, mainKind, kindUnknown) },
+                    )
                     RoUdUnwrappingDataSource(base)
                 },
             )
@@ -286,18 +439,43 @@ internal object PlayerSources {
         }
     }
 
-    fun create(context: Context, p: Playable): MediaSource {
+    /**
+     * The MediaItem for [p]: same uri/mime/subtitle mapping as playback, with the Playable
+     * itself as tag so the preload manager's factory can rebuild the full media source.
+     */
+    fun mediaItem(p: Playable): MediaItem {
         val uri = if (p.uri.startsWith("/")) Uri.fromFile(File(p.uri)) else Uri.parse(p.uri)
         val kind = p.kind ?: if (p.hls) MediaKind.Hls else null
-        val item = MediaItem.Builder().setUri(uri)
+        return MediaItem.Builder().setUri(uri)
             .apply { kind?.mime?.let { setMimeType(it) } }
             .setSubtitleConfigurations(p.subtitles.mapNotNull(::subtitle).mapIndexed { i, s -> if (i == 0) s.buildUpon().setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build() else s })
+            .setTag(p)
             .build()
+    }
+
+    fun create(context: Context, p: Playable): MediaSource {
         val extractors = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
-        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes), extractors)
-            .setLoadErrorHandlingPolicy(errorPolicy).createMediaSource(item)
+        // Belt and braces with EpisodeCache: only a progressive main resource may carry
+        // the episode key into the cache, and manifest requests bypass the cache
+        // entirely (see isManifestRequest).
+        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling), extractors)
+            .setLoadErrorHandlingPolicy(errorPolicy).createMediaSource(mediaItem(p))
+    }
+
+    /** Factory for DefaultPreloadManager: rebuilds the per-Playable source from the MediaItem tag. */
+    fun preloadFactory(context: Context): MediaSource.Factory {
+        val fallback = DefaultMediaSourceFactory(context)
+        return object : MediaSource.Factory {
+            override fun createMediaSource(mediaItem: MediaItem): MediaSource =
+                (mediaItem.localConfiguration?.tag as? Playable)?.let { create(context, it) } ?: fallback.createMediaSource(mediaItem)
+            override fun getSupportedTypes(): IntArray = fallback.supportedTypes
+            override fun setDrmSessionManagerProvider(provider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider): MediaSource.Factory =
+                apply { fallback.setDrmSessionManagerProvider(provider) }
+            override fun setLoadErrorHandlingPolicy(policy: LoadErrorHandlingPolicy): MediaSource.Factory =
+                apply { fallback.setLoadErrorHandlingPolicy(policy) }
+        }
     }
 
     private fun subtitle(s: HGSubtitle): MediaItem.SubtitleConfiguration? {
@@ -315,26 +493,74 @@ internal object PlayerSources {
 }
 
 /**
- * Picks the delegate by scheme when a request is opened (local playlist, network segment, decrypting stream …). [files]: which
- * local addresses may be read (a playlist of an unknown source may name any).
+ * Picks the delegate per request: manifest requests ([bypass]) go straight to the
+ * upstream, everything else goes through the write-through cache. Manifests must
+ * not be read from or written to the disk cache — a cached playlist replays
+ * expired segment signatures (see [PlaybackCacheKeys.isManifestRequest]). Entries
+ * a previous version cached under a manifest key are simply never read again and
+ * age out through the evictor.
  */
-private class RoutingDataSource(private val files: (Uri) -> Boolean, private val local: () -> DataSource, private val http: () -> DataSource) : DataSource {
+internal class ManifestBypassingDataSource(
+    private val cached: () -> DataSource,
+    private val direct: () -> DataSource,
+    private val bypass: (String) -> Boolean,
+) : DataSource {
     private val listeners = ArrayList<TransferListener>(2)
     private var current: DataSource? = null
 
     override fun addTransferListener(transferListener: TransferListener) { listeners.add(transferListener) }
 
     override fun open(dataSpec: DataSpec): Long {
-        val source = when (dataSpec.uri.scheme?.lowercase()) {
-            CENC_SCHEME -> CencDataSource()
-            com.iduanju.jiebudiao.core.tg.TDFileRef.SCHEME -> com.iduanju.jiebudiao.tg.TDLibDataSource()
-            "http", "https" -> http()
-            null, "file", "content", "asset", "rawresource", "android.resource" -> if (files(dataSpec.uri)) local() else throw IOException("不支持的播放地址")
-            else -> local()
-        }
+        val source = if (bypass(dataSpec.uri.toString())) direct() else cached()
         listeners.forEach(source::addTransferListener)
         current = source
         return source.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = checkNotNull(current).read(buffer, offset, length)
+    override fun getUri(): Uri? = current?.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = current?.responseHeaders ?: emptyMap()
+    override fun close() { try { current?.close() } finally { current = null } }
+}
+
+/**
+ * Picks the delegate by scheme when a request is opened (local playlist, network segment, decrypting stream …). [files]: which
+ * local addresses may be read (a playlist of an unknown source may name any).
+ */
+private class RoutingDataSource(private val files: (Uri) -> Boolean, private val local: () -> DataSource, private val http: () -> DataSource) : DataSource {
+    private val listeners = ArrayList<TransferListener>(2)
+    private var current: DataSource? = null
+    /** Startup generation this source was created for, so a late open cannot land on the next episode's trace. */
+    private val startupGen = StartupLog.generation()
+
+    override fun addTransferListener(transferListener: TransferListener) { listeners.add(transferListener) }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val openStart = StartupLog.now()
+        val scheme = dataSpec.uri.scheme?.lowercase()
+        try {
+            val source = when (scheme) {
+                CENC_SCHEME -> CencDataSource()
+                com.iduanju.jiebudiao.core.tg.TDFileRef.SCHEME -> com.iduanju.jiebudiao.tg.TDLibDataSource()
+                "http", "https" -> http()
+                null, "file", "content", "asset", "rawresource", "android.resource" -> if (files(dataSpec.uri)) local() else throw IOException("不支持的播放地址")
+                else -> local()
+            }
+            listeners.forEach(source::addTransferListener)
+            current = source
+            val length = source.open(dataSpec)
+            val openElapsed = StartupLog.now() - openStart
+            if (scheme == "http" || scheme == "https") StartupLog.markHttpOpen(startupGen)
+            // Exo has no separate length-probe round trip: the length discovery is fused into open, so a known
+            // length records the open elapsed as the probe time. LENGTH_UNSET keeps probeMs unset ("-").
+            // The ParallelRange path records its real probe inside open (SharedRangeBlockCache) before this
+            // returns, and first-record-wins keeps that value.
+            if (length > 0L) StartupLog.recordProbe(startupGen, openElapsed)
+            return length
+        } finally {
+            // Recorded even when open throws; first-record-wins keeps later opens out of the startup trace.
+            StartupLog.recordOpen(startupGen, StartupLog.now() - openStart)
+        }
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int = checkNotNull(current).read(buffer, offset, length)
@@ -433,27 +659,96 @@ internal object PlayerWarmup {
 
 /** The tuned player every screen uses. */
 internal object PlayerFactory {
-    fun create(context: Context): ExoPlayer = ExoPlayer.Builder(context, DecoderCaps.renderers(context))
-        .setLoadControl(loadControl(context))
+    /**
+     * A player and the preload manager sharing its renderers, load control and media-source factory.
+     * [currentPlayingIndex] mirrors the playing episode for the manager's status control, which
+     * Media3 only ever feeds the absolute ranking index (see [PreloadPolicy.statusForIndex]);
+     * it is read on the preload thread, hence atomic. Update it through [setCurrentPlayingIndex]
+     * so the control, the manager's ranking and re-staging never disagree.
+     */
+    class PlayerWithPreload(
+        val player: ExoPlayer,
+        val preloadManager: androidx.media3.exoplayer.source.preload.DefaultPreloadManager,
+        val currentPlayingIndex: java.util.concurrent.atomic.AtomicInteger,
+    ) {
+        /** Moves the playing position and re-stages preloads around it (distances, not absolute indices). */
+        fun setCurrentPlayingIndex(index: Int) {
+            currentPlayingIndex.set(index)
+            preloadManager.setCurrentPlayingIndex(index)
+            preloadManager.invalidate()
+        }
+    }
+
+    fun create(context: Context): ExoPlayer =
+        applySettings(ExoPlayer.Builder(context, DecoderCaps.renderers(context)))
+            .setLoadControl(loadControl(context))
+            .build()
+
+    /**
+     * Builds the player together with its DefaultPreloadManager so next-episode preloads reuse
+     * the player's components instead of a second stack. Staging comes from [PreloadPolicy]
+     * (the playlist-model PreloadConfiguration does not apply to single-source playback).
+     * Release the manager before the player.
+     */
+    fun createWithPreload(context: Context): PlayerWithPreload {
+        // The control receives the absolute index passed to add(item, index); PreloadPolicy
+        // converts it to a distance from this live playing index (Media3 never does).
+        val currentPlayingIndex = java.util.concurrent.atomic.AtomicInteger(-1)
+        val builder = androidx.media3.exoplayer.source.preload.DefaultPreloadManager.Builder(
+            context,
+            PreloadPolicy.statusControl { currentPlayingIndex.get() },
+        )
+            .setRenderersFactory(DecoderCaps.renderers(context))
+            .setLoadControl(loadControl(context))
+            .setMediaSourceFactory(PlayerSources.preloadFactory(context))
+        val manager = builder.build()
+        val player = builder.buildExoPlayer(applySettings(ExoPlayer.Builder(context)))
+        return PlayerWithPreload(player, manager, currentPlayingIndex)
+    }
+
+    /** The PlayerFactory settings every ExoPlayer gets, whichever builder path constructs it. */
+    private fun applySettings(builder: ExoPlayer.Builder): ExoPlayer.Builder = builder
         // Within a second a key frame is taken (instant); otherwise the exact position is decoded.
         .setSeekParameters(SeekParameters(1_000_000L, 1_000_000L))
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
-        .build()
 
-    /** First frame after ~0.8 s of media, 2 s after a rebuffer; the buffer is sized by the app's memory class. */
-    fun loadControl(context: Context): DefaultLoadControl {
+    /**
+     * Cold start after 1.5 s of media ([BufferPolicy.BUFFER_FOR_PLAYBACK_MS], the only
+     * cold threshold); post-start resumes (seek and rebuffer alike) wait for the user's
+     * [PlaybackSettings.resumeBufferMs], and the prebuffer byte ceiling is the user's
+     * [PlaybackSettings.maxPrebufferMb]. Settings are read here at build time — a new
+     * playback session builds a fresh control, so changes apply without an app restart;
+     * within a session the resume setting is also read dynamically by
+     * [AdaptiveLoadControl]'s provider, while the byte ceiling and the delegate's
+     * after-rebuffer value below take effect from the next session. Main playback, the
+     * preload manager and novel video all build through here, so all eat the same
+     * settings. The byte ceiling is a per-player target over the shared allocator
+     * pool (a shared-pool total calibre, not a precise per-stream ahead figure), and
+     * the largest tier is applied as set with no silent low-memory capping.
+     */
+    fun loadControl(context: Context): AdaptiveLoadControl {
         // 泛型 getSystemService(Class) 是 API 23 才有的，Android 5 上要用字符串版本
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val mb = if (am.isLowRamDevice) 128 else am.memoryClass
-        val target = when { mb < 192 -> 48 shl 20; mb < 384 -> 96 shl 20; else -> 144 shl 20 }
-        return DefaultLoadControl.Builder()
+        val delegate = DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
-            .setBufferDurationsMs(25_000, 60_000, 800, 3_500)
-            .setTargetBufferBytes(target)
+            .setBufferDurationsMs(
+                BufferPolicy.MIN_BUFFER_MS, BufferPolicy.MAX_BUFFER_MS,
+                BufferPolicy.BUFFER_FOR_PLAYBACK_MS, PlaybackSettings.resumeBufferMs,
+            )
+            .setTargetBufferBytes(BufferPolicy.prebufferBytes(PlaybackSettings.maxPrebufferMb))
+            // Byte ceiling vs duration cap: whichever binds first stops loading.
             .setPrioritizeTimeOverSizeThresholds(false)
-            .apply { if (mb >= 384) setBackBuffer(6_000, true) }
+            .apply { if (mb >= BufferPolicy.MEMORY_CLASS_HIGH_MB) setBackBuffer(BufferPolicy.BACK_BUFFER_MS, true) }
             .build()
+        // Wrapped so post-start resumes follow the user's resume setting uniformly
+        // (see AdaptiveLoadControl); cold start is the delegate's 1.5 s alone. Player
+        // and preload manager keep sharing this one instance, exactly as they shared
+        // the bare DefaultLoadControl; the wrapper's latch state is keyed by PlayerId,
+        // so preload lifecycle events cannot reset the main player's gate. The default
+        // resume provider reads PlaybackSettings dynamically per judgement.
+        return AdaptiveLoadControl(delegate)
     }
 }

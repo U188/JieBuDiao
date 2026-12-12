@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -67,9 +69,11 @@ import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.PillButton
 import com.iduanju.jiebudiao.ui.components.PillTone
 import com.iduanju.jiebudiao.ui.components.PlainIconButton
+import com.iduanju.jiebudiao.ui.components.StartupCrashLog
 import com.iduanju.jiebudiao.ui.components.dsCard
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.components.rowClick
+import com.iduanju.jiebudiao.ui.player.StartupLog
 import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.CoroutineScope
@@ -871,6 +875,107 @@ internal fun PluginDomainsDialog(
     }
 }
 
+/**
+ * Per-plugin settings editor for `manifest.settings` (text/select/secret), mirroring [PluginDomainsDialog]'s
+ * chrome. Values load from [PluginStore.pluginSettings] with each setting's default as fallback and save in
+ * one [PluginStore.setPluginSettings] call (which drops the live instance, so changes apply immediately).
+ * Secret values render only inside their masked field — never in labels, logs, or toasts.
+ */
+@Composable
+internal fun PluginSettingsDialog(
+    pluginId: String,
+    pluginName: String,
+    store: PluginStore,
+    onDismiss: () -> Unit,
+    onToast: (String?, String?) -> Unit,
+) {
+    val c = IdjThemeColors
+    // manifest 校验不拒绝重复 key：弹窗侧按 key 去重（保留首次声明），
+    // 避免 LazyColumn items key 重复抛 IllegalArgumentException，
+    // 也避免 values/save 以 key 为键时后声明覆盖先声明。
+    val settings = remember(pluginId) { store.manifest(pluginId)?.settings.orEmpty().distinctBy { it.key } }
+    val values = remember(pluginId) {
+        val stored = store.pluginSettings(pluginId)
+        mutableStateMapOf<String, String>().apply {
+            settings.forEach { s -> put(s.key, stored[s.key] ?: s.default ?: "") }
+        }
+    }
+
+    fun save() {
+        store.setPluginSettings(pluginId, settings.associate { s -> s.key to (values[s.key] ?: "") })
+        onToast("已保存，立即生效", null)
+        onDismiss()
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .heightIn(min = 260.dp, max = 580.dp)
+                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, fallbackAlpha = 2.4f)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Text("$pluginName · 插件设置", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("保存后立即生效，无需重启应用。密钥仅保存在本机，默认遮罩显示。", color = c.secondary, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+
+            if (settings.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("该插件未声明可配置项", color = c.tertiary, fontSize = 13.sp)
+                }
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(settings, key = { "setting_${it.key}" }) { s ->
+                        val label = s.name.ifBlank { s.key }
+                        val value = values[s.key] ?: ""
+                        when (s.type) {
+                            "secret" -> GlassTextField(
+                                value,
+                                { values[s.key] = it },
+                                label = label,
+                                secure = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                            )
+                            "select" -> if (s.options.isEmpty()) {
+                                GlassTextField(value, { values[s.key] = it }, label = label)
+                            } else {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(label, color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+                                    Row(
+                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        s.options.forEach { opt ->
+                                            WorkbenchChip(opt, value == opt) { values[s.key] = opt }
+                                        }
+                                    }
+                                }
+                            }
+                            else -> GlassTextField(value, { values[s.key] = it }, label = label)
+                        }
+                    }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                TextAction("取消", onClick = onDismiss)
+                Spacer(Modifier.width(10.dp))
+                PillButton(title = "保存", small = true, enabled = settings.isNotEmpty()) { save() }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PluginLogDialog(
     pluginId: String,
@@ -936,6 +1041,168 @@ internal fun PluginLogDialog(
                             lineHeight = 16.sp,
                             fontFamily = FontFamily.Monospace,
                         )
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextAction("关闭", onClick = onDismiss)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StartupLogDialog(
+    onDismiss: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val c = IdjThemeColors
+    val clip = LocalClipboardManager.current
+    var lines by remember { mutableStateOf(StartupLog.snapshot()) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .heightIn(min = 240.dp, max = 560.dp)
+                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, fallbackAlpha = 2.4f)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("起播性能日志", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("共 ${lines.size} 条记录", color = c.secondary, fontSize = 12.sp)
+                }
+                TextAction("刷新") { lines = StartupLog.snapshot() }
+                if (lines.isNotEmpty()) {
+                    TextAction("复制") {
+                        clip.setText(androidx.compose.ui.text.AnnotatedString(lines.joinToString("\n")))
+                        onToast("已复制")
+                    }
+                    com.iduanju.jiebudiao.ui.components.GlassTextButton("清空", color = c.danger, fontSize = 13.sp) {
+                        StartupLog.clearBuffer()
+                        lines = emptyList()
+                    }
+                }
+            }
+            if (lines.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("暂无起播记录，播放任意一集后回来查看", color = c.tertiary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                }
+            } else {
+                LazyColumn(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.bg.copy(alpha = 0.55f))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(lines.asReversed()) { line ->
+                        Text(
+                            line,
+                            color = c.text,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextAction("关闭", onClick = onDismiss)
+            }
+        }
+    }
+}
+
+/** Splits `crash.log` text into whole entries (newest last); a marker-less tail stays one entry. */
+private fun crashLogEntries(content: String): List<String> {
+    if (content.isBlank()) return emptyList()
+    val marker = StartupCrashLog.ENTRY_MARKER
+    if (!content.contains(marker)) return listOf(content.trim())
+    val out = mutableListOf<String>()
+    content.split(marker).forEachIndexed { i, part ->
+        if (part.isNotBlank()) out.add(if (i == 0) part.trim() else "$marker$part".trim())
+    }
+    return out
+}
+
+@Composable
+internal fun CrashLogDialog(
+    onDismiss: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val c = IdjThemeColors
+    val clip = LocalClipboardManager.current
+    val ctx = LocalContext.current
+    var content by remember { mutableStateOf(StartupCrashLog.readCrashLog(ctx)) }
+    val entries = remember(content) { crashLogEntries(content) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .heightIn(min = 240.dp, max = 560.dp)
+                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, fallbackAlpha = 2.4f)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("崩溃日志", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("共 ${entries.size} 条记录", color = c.secondary, fontSize = 12.sp)
+                }
+                TextAction("刷新") { content = StartupCrashLog.readCrashLog(ctx) }
+                if (content.isNotBlank()) {
+                    TextAction("复制") {
+                        clip.setText(androidx.compose.ui.text.AnnotatedString(content))
+                        onToast("已复制")
+                    }
+                    com.iduanju.jiebudiao.ui.components.GlassTextButton("清空", color = c.danger, fontSize = 13.sp) {
+                        if (StartupCrashLog.clearCrashLog(ctx)) {
+                            content = ""
+                        } else {
+                            content = StartupCrashLog.readCrashLog(ctx)
+                            onToast("清空失败")
+                        }
+                    }
+                }
+            }
+            if (content.isBlank()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("暂无崩溃记录", color = c.tertiary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                }
+            } else {
+                LazyColumn(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.bg.copy(alpha = 0.55f))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(entries.asReversed()) { entry ->
+                        SelectionContainer {
+                            Text(
+                                entry,
+                                color = c.text,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
                     }
                 }
             }

@@ -80,6 +80,7 @@ class PluginStore(private val ctx: Context,
     }
 
     private val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
+    private val settingsStore = PluginSettingsStore(sp)
     private val root = File(ctx.filesDir, "plugins")
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     val plugins = mutableStateListOf<Installed>()
@@ -226,11 +227,20 @@ class PluginStore(private val ctx: Context,
         synchronized(logs) { logs.remove(id) }
     }
 
+    /** Stored manifest-settings values for [id] (secret values included; never log them). */
+    fun pluginSettings(id: String): Map<String, String> = settingsStore.get(id)
+
+    /** Replaces the stored settings for [id] and drops the live instance so the next call reloads them. */
+    fun setPluginSettings(id: String, values: Map<String, String>) {
+        settingsStore.setAll(id, values)
+        synchronized(live) { invalidateLive(live, id) { it.inst.close() } }
+    }
+
     /** Validates + test-loads in a fresh engine before saving (a broken plugin never gets installed). */
     fun install(text: String, origin: String = "manual"): Installed {
         val b = PluginBundle.parse(text)
         val dir = File(root, b.manifest.id)
-        val probe = PluginInstance(b, PluginHost(b.manifest, dir, log = { log(b.manifest.id, it) }), ::QuickJSEngine)
+        val probe = PluginInstance(b, settingsStore.hostFor(b.manifest, dir) { log(b.manifest.id, it) }, ::QuickJSEngine)
         try {
             val missing = b.manifest.type?.required.orEmpty().filterNot { probe.has(it) }
             if (missing.isNotEmpty()) {
@@ -244,6 +254,8 @@ class PluginStore(private val ctx: Context,
         synchronized(live) { live.remove(b.manifest.id)?.inst?.close() }
         refreshDanmakuCap(b.manifest.id, b)
         val m = b.manifest
+        // 升级后剪除新 manifest 已删除的设置键，避免旧 secret 残留。
+        settingsStore.prune(m.id, m.settings.map { it.key }.toSet())
         var rec: Installed? = null
         onMainSync {
             val prev = plugins.firstOrNull { it.id == m.id }
@@ -268,6 +280,10 @@ class PluginStore(private val ctx: Context,
             com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(m.id)
             com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(m.id)
             com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(m.id)
+            // 版本变化才失效首页分类/分页缓存；同版本重装不闪烁重载，首次安装无缓存可清。
+            if (com.iduanju.jiebudiao.ui.home.FeedGridCache.shouldInvalidate(prev?.version, m.version)) {
+                com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate(m.id)
+            }
             com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
             // 顶栏自动组：首次安装加入声明的 homeGroup、更新改组时迁移（失败不影响安装本身）。
@@ -284,6 +300,7 @@ class PluginStore(private val ctx: Context,
 
     fun remove(id: String) {
         synchronized(live) { live.remove(id)?.inst?.close() }
+        settingsStore.remove(id)
         danmakuCaps.remove(id)
         manifestCache.remove(id)
         capsCache.remove(id)
@@ -298,6 +315,7 @@ class PluginStore(private val ctx: Context,
             com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
             com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(id)
             com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(id)
+            com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate(id)
             com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
         }
@@ -306,6 +324,7 @@ class PluginStore(private val ctx: Context,
 
     fun clearData(id: String) {
         synchronized(live) { live.remove(id)?.inst?.close() }
+        settingsStore.remove(id)
         val dir = File(root, id)
         runCatching { File(dir, "cookies.json").delete() }
         runCatching { File(dir, "storage.json").delete() }
@@ -480,6 +499,7 @@ class PluginStore(private val ctx: Context,
             for (id in ids) live.remove(id)?.inst?.close()
         }
         for (id in ids) {
+            settingsStore.remove(id)
             danmakuCaps.remove(id)
             manifestCache.remove(id)
             capsCache.remove(id)
@@ -497,6 +517,9 @@ class PluginStore(private val ctx: Context,
                     com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
                     com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(id)
                     com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(id)
+                    // Same as single remove(): without this the feed's category/page cache survives
+                    // a batch uninstall, and a later reinstall (prev=null) never invalidates it.
+                    com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate(id)
                 }
                 com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
                 com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
@@ -566,7 +589,7 @@ class PluginStore(private val ctx: Context,
         val b = PluginBundle.parse(text)
         refreshDanmakuCap(id, b)
         val initialExtra = extraDomains(id)
-        val host = PluginHost(b.manifest, File(root, id), extraDomains = initialExtra, log = { log(id, it) }).apply {
+        val host = settingsStore.hostFor(b.manifest, File(root, id), initialExtra) { log(id, it) }.apply {
             onVerifyRequired = { url ->
                 val probeUrls = authorizedCookieProbeUrls(id)
                 com.iduanju.jiebudiao.ui.components.SiteVerifyHost.requestUserVerificationBlocking(

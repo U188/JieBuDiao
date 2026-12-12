@@ -234,11 +234,21 @@ object GlassRenderSafety {
 }
 
 /**
- * Persists uncaught Java/Kotlin crashes to `filesDir/last_crash.txt` before forwarding to the system
- * handler so device-specific startup failures can always be inspected without adb.
+ * Persists uncaught Java/Kotlin crashes before forwarding to the system handler so device-specific
+ * startup failures can always be inspected without adb.
+ *
+ * Two files are maintained in `filesDir`:
+ * - `last_crash.txt` (legacy): overwritten with the most recent crash only, format unchanged.
+ * - `crash.log`: append-only history capped at [MAX_CRASH_LOG_BYTES] UTF-8 bytes. When the cap is
+ *   exceeded the oldest entries are dropped at entry boundaries so the newest entry stays complete.
  */
 object StartupCrashLog {
     private const val TAG = "IDJ-CrashLog"
+    const val CRASH_LOG_FILE_NAME = "crash.log"
+    const val LAST_CRASH_FILE_NAME = "last_crash.txt"
+    const val MAX_CRASH_LOG_BYTES = 256 * 1024
+    const val ENTRY_MARKER = "===== CRASH ENTRY ====="
+
     @Volatile private var installed = false
 
     fun install(context: Context) {
@@ -249,22 +259,190 @@ object StartupCrashLog {
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
                 val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-                val header = buildString {
-                    appendLine("time=$ts")
-                    appendLine("thread=${thread.name}")
-                    appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
-                    appendLine("sdk=${Build.VERSION.SDK_INT} release=${Build.VERSION.RELEASE}")
-                    appendLine("display=${Build.DISPLAY}")
-                    appendLine("fingerprint=${Build.FINGERPRINT}")
-                    appendLine("app=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                    appendLine("renderSafeMode=${GlassRenderSafety.hardwareBlurDisabled} agslDisabled=${GlassRenderSafety.agslDisabled}")
-                    appendLine()
-                    append(throwable.stackTraceToString())
-                }
-                File(dir, "last_crash.txt").writeText(header)
+                recordCrash(
+                    dir = dir,
+                    threadName = thread.name,
+                    throwable = throwable,
+                    timestamp = ts,
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    deviceInfo = buildString {
+                        appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
+                        appendLine("sdk=${Build.VERSION.SDK_INT} release=${Build.VERSION.RELEASE}")
+                        appendLine("display=${Build.DISPLAY}")
+                        appendLine("fingerprint=${Build.FINGERPRINT}")
+                        append("renderSafeMode=${GlassRenderSafety.hardwareBlurDisabled} agslDisabled=${GlassRenderSafety.agslDisabled}")
+                    },
+                )
                 Log.e(TAG, "Uncaught exception on ${thread.name}", throwable)
             }
             previous?.uncaughtException(thread, throwable)
         }
+    }
+
+    /**
+     * Formats one crash entry for `crash.log`: marker line, time, versionName, exception class,
+     * message, optional thread/device info, then the full stack trace. Pure and unit-testable.
+     */
+    fun formatCrashEntry(
+        throwable: Throwable,
+        timestamp: String,
+        versionName: String,
+        threadName: String = "",
+        deviceInfo: String = "",
+    ): String = buildString {
+        appendLine(ENTRY_MARKER)
+        appendLine("time=$timestamp")
+        appendLine("versionName=$versionName")
+        if (threadName.isNotEmpty()) appendLine("thread=$threadName")
+        appendLine("exception=${throwable.javaClass.name}")
+        appendLine("message=${throwable.message ?: ""}")
+        if (deviceInfo.isNotEmpty()) appendLine(deviceInfo)
+        append(throwable.stackTraceToString())
+        if (!endsWith("\n")) appendLine()
+    }
+
+    /**
+     * Caps [content] at [maxBytes] UTF-8 bytes, dropping the oldest entries first. The result
+     * starts at a complete entry boundary whenever one fits, so the newest entry stays whole.
+     * Only when the newest entry alone exceeds the cap is it cut mid-entry (header kept, byte
+     * budget respected); content without entry markers keeps its newest tail instead. Pure.
+     */
+    fun truncateCrashLog(content: String, maxBytes: Int = MAX_CRASH_LOG_BYTES): String {
+        if (maxBytes <= 0) return ""
+        if (content.isEmpty()) return content
+        if (content.toByteArray(Charsets.UTF_8).size <= maxBytes) return content
+        val starts = entryStartIndices(content)
+        for (start in starts) {
+            val suffix = content.substring(start)
+            if (suffix.toByteArray(Charsets.UTF_8).size <= maxBytes) return suffix
+        }
+        if (starts.isNotEmpty()) return headWithinByteLimit(content.substring(starts.last()), maxBytes)
+        return tailWithinByteLimit(content, maxBytes)
+    }
+
+    /** Pure append+truncate over in-memory content: [entry] goes last, cap enforced by [truncateCrashLog]. */
+    fun appendToCrashLogContent(
+        existing: String,
+        entry: String,
+        maxBytes: Int = MAX_CRASH_LOG_BYTES,
+    ): String = truncateCrashLog(existing + entry, maxBytes)
+
+    fun crashLogFile(dir: File): File = File(dir, CRASH_LOG_FILE_NAME)
+
+    /** Appends [entry] to `crash.log` under [dir], rewriting truncated content only when the cap is exceeded. */
+    fun appendCrashEntry(dir: File, entry: String, maxBytes: Int = MAX_CRASH_LOG_BYTES) {
+        val file = crashLogFile(dir)
+        file.appendText(entry, Charsets.UTF_8)
+        if (file.length() > maxBytes) {
+            file.writeText(truncateCrashLog(file.readText(Charsets.UTF_8), maxBytes), Charsets.UTF_8)
+        }
+    }
+
+    /** Full `crash.log` text for UI display; empty string when the file is missing or unreadable. */
+    fun readCrashLog(dir: File): String = runCatching {
+        val file = crashLogFile(dir)
+        if (file.isFile) file.readText(Charsets.UTF_8) else ""
+    }.getOrDefault("")
+
+    fun readCrashLog(context: Context): String =
+        readCrashLog((context.applicationContext ?: context).filesDir)
+
+    /** Removes `crash.log` under [dir]. Returns true when no log remains (including already-absent). */
+    fun clearCrashLog(dir: File): Boolean = runCatching {
+        val file = crashLogFile(dir)
+        if (file.exists()) file.delete() else true
+    }.getOrDefault(false)
+
+    fun clearCrashLog(context: Context): Boolean =
+        clearCrashLog((context.applicationContext ?: context).filesDir)
+
+    /**
+     * Records one crash: overwrites the legacy `last_crash.txt` and appends a formatted entry to
+     * `crash.log`. Each write is isolated so a failure never propagates and masks the original crash.
+     */
+    fun recordCrash(
+        dir: File,
+        threadName: String,
+        throwable: Throwable,
+        timestamp: String,
+        versionName: String,
+        versionCode: Int = -1,
+        deviceInfo: String = "",
+    ) {
+        runCatching {
+            val legacy = buildString {
+                appendLine("time=$timestamp")
+                appendLine("thread=$threadName")
+                if (deviceInfo.isNotEmpty()) appendLine(deviceInfo)
+                appendLine(if (versionCode >= 0) "app=$versionName ($versionCode)" else "app=$versionName")
+                appendLine()
+                append(throwable.stackTraceToString())
+            }
+            File(dir, LAST_CRASH_FILE_NAME).writeText(legacy)
+        }
+        runCatching {
+            appendCrashEntry(
+                dir,
+                formatCrashEntry(
+                    throwable = throwable,
+                    timestamp = timestamp,
+                    versionName = versionName,
+                    threadName = threadName,
+                    deviceInfo = deviceInfo,
+                ),
+            )
+        }
+    }
+
+    private fun entryStartIndices(content: String): List<Int> {
+        val starts = mutableListOf<Int>()
+        var idx = content.indexOf(ENTRY_MARKER)
+        while (idx >= 0) {
+            if (idx == 0 || content[idx - 1] == '\n') starts.add(idx)
+            idx = content.indexOf(ENTRY_MARKER, idx + 1)
+        }
+        return starts
+    }
+
+    private fun utf8Bytes(codePoint: Int): Int = when {
+        codePoint < 0x80 -> 1
+        codePoint < 0x800 -> 2
+        codePoint < 0x10000 -> 3
+        else -> 4
+    }
+
+    /** Longest prefix of [text] within [maxBytes] UTF-8 bytes, cut back to the last full line. */
+    private fun headWithinByteLimit(text: String, maxBytes: Int): String {
+        var bytes = 0
+        var end = 0
+        while (end < text.length) {
+            val cp = text.codePointAt(end)
+            val n = utf8Bytes(cp)
+            if (bytes + n > maxBytes) break
+            bytes += n
+            end += Character.charCount(cp)
+        }
+        var head = text.substring(0, end)
+        val lastNewline = head.lastIndexOf('\n')
+        if (lastNewline > 0) head = head.substring(0, lastNewline + 1)
+        return head
+    }
+
+    /** Newest suffix of [text] within [maxBytes] UTF-8 bytes, advanced past the first partial line. */
+    private fun tailWithinByteLimit(text: String, maxBytes: Int): String {
+        var bytes = 0
+        var start = text.length
+        while (start > 0) {
+            val cp = text.codePointBefore(start)
+            val n = utf8Bytes(cp)
+            if (bytes + n > maxBytes) break
+            bytes += n
+            start -= Character.charCount(cp)
+        }
+        var tail = text.substring(start)
+        val firstNewline = tail.indexOf('\n')
+        if (firstNewline >= 0 && firstNewline < tail.length - 1) tail = tail.substring(firstNewline + 1)
+        return tail
     }
 }

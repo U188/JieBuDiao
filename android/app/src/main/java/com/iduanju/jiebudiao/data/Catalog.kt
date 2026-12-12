@@ -12,6 +12,7 @@ import com.iduanju.jiebudiao.core.util.ProviderException
 import com.iduanju.jiebudiao.core.tg.TGVideo
 import com.iduanju.jiebudiao.core.tvbox.LiveKey
 import com.iduanju.jiebudiao.core.tvbox.TVBoxId
+import com.iduanju.jiebudiao.ui.player.StartupLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -198,7 +199,10 @@ object Catalog {
         }
         TVBoxId.isTVBox(ep.vid) -> IdjApp.instance.tvbox.resolve(ep)
         isCMS(ep.vid) -> MacCMS.resolve(cmsSite(ep.vid), ep)
-        PluginVideo.isPlugin(ep.vid) -> friendly { plugin(ep.vid).resolve(ep) }
+        PluginVideo.isPlugin(ep.vid) -> {
+            val pluginStart = StartupLog.now()
+            try { friendly { plugin(ep.vid).resolve(ep) } } finally { StartupLog.recordPlugin(ep.vid, StartupLog.now() - pluginStart) }
+        }
         com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(ep.vid) -> IdjApp.instance.huangguo.resolve(ep)
         TGVideo.isTG(ep.vid) -> {
             val app = IdjApp.instance
@@ -208,7 +212,8 @@ object Catalog {
         else -> {
             val hgPlugin = activeHongguoPlugin()
             if (hgPlugin != null) {
-                friendly { hgPlugin.resolve(ep.copy(vid = PluginVideo.epVid("com.iduanju.hongguo", "", ep.vid))) }
+                val pluginStart = StartupLog.now()
+                try { friendly { hgPlugin.resolve(ep.copy(vid = PluginVideo.epVid("com.iduanju.hongguo", "", ep.vid))) } } finally { StartupLog.recordPlugin(ep.vid, StartupLog.now() - pluginStart) }
             } else {
                 IdjApp.instance.hongguo.resolve(ep.vid, force)
             }

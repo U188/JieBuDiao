@@ -427,6 +427,7 @@ fun RootScreen(initialRoute: String? = null) {
                         composable("sources") { com.iduanju.jiebudiao.ui.profile.SourcesScreen(onBack = { nav.popBackStack() }) }
                         composable("plugins") { com.iduanju.jiebudiao.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
                         composable("content-filter") { com.iduanju.jiebudiao.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
+                        composable("playback-settings") { com.iduanju.jiebudiao.ui.profile.PlaybackSettingsScreen(onBack = { nav.popBackStack() }) }
                         composable("novel") { com.iduanju.jiebudiao.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, isRootTab = true, onFullScreenChange = { novelImmersive = it }) }
                         composable("music") { com.iduanju.jiebudiao.music.MusicHomePage(isRootTab = true, onBack = { nav.popBackStack() }) }
                         composable("audiobook") { com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen() }

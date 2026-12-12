@@ -131,9 +131,12 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         }
     }
 
-    fun load(url: String, headers: Map<String, String>, startMs: Long, lan: Boolean = true, hls: Boolean = false, live: Boolean = false, parallelConnections: Int = 0, parallelBlockBytes: Int = 0) {
+    fun load(url: String, headers: Map<String, String>, startMs: Long, lan: Boolean = true, hls: Boolean = false, live: Boolean = false, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0) {
         loaded = true; eof = false; width = 0; height = 0; posMs = startMs.coerceAtLeast(0L); firstFrameSent = false
         loadStartedAtMs = android.os.SystemClock.elapsedRealtime()
+        // StartupLog-clock twin of loadStartedAtMs, captured at the same instant: trace durations are measured
+        // on StartupLog.now()'s clock, and subtracting across clocks (elapsedRealtime vs nanoTime) is garbage.
+        val loadStartNow = StartupLog.now()
         seeking = false; seekTargetMs = -1L
         cacheStartMs = startMs.coerceAtLeast(0L); cacheEndMs = cacheStartMs
         // Hide any stale buffer from the previous session until the first correctly-sized frame arrives.
@@ -141,7 +144,7 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         h.post {
             val p = mpv ?: create().also { mpv = it }
             proxy?.close(); proxy = null
-            val px = if (MpvHttpProxy.eligible(url, hls, live) && parallelConnections > 1) runCatching { MpvHttpProxy(url, headers, lan, parallelConnections, parallelBlockBytes) }
+            val px = if (MpvHttpProxy.eligible(url, hls, live) && parallelConnections > 1) runCatching { MpvHttpProxy(url, headers, lan, parallelConnections, parallelBlockBytes, cacheKey, startupConnections, bitrateBps, parallelCeiling) }
                 .onFailure { Log.w(TAG, "proxy start failed, direct", it) }.getOrNull() else null
             proxy = px
             @Suppress("NAME_SHADOWING") val url = px?.url ?: url
@@ -150,8 +153,21 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
             if (headers.isNotEmpty()) p.setProperty("http-header-fields", headers.entries.joinToString(",") { "${it.key}: ${it.value}".replace(",", "\\,") })
             p.setProperty("start", if (startMs > 0) "%.3f".format(startMs / 1000.0) else "none")
             p.setProperty("pause", !playWhenReady)
+            val startupGen = StartupLog.generation()
             val go: () -> Unit = {
+                // Buffer settings are (re)issued right before loadfile, not only at create():
+                // the mpv instance is prewarm-reused, so values read at create() may be stale
+                // by the time a load actually happens. See applyBufferSettings for the
+                // MPV-vs-ExoPlayer resume-cushion difference.
+                applyBufferSettings(p)
                 p.setProperty("speed", speed.toDouble())
+                if (px == null) {
+                    // Direct route: mpv's internal HTTP open is not observable from here, so openMs is the
+                    // loadfile dispatch instant relative to load start. The proxy route must not pre-record
+                    // here: recordOpen is first-write-wins and would shadow the proxy's measured openMs.
+                    // probeMs stays "-" on this route: direct mpv exposes no length-probe hook.
+                    StartupLog.recordOpen(startupGen, StartupLog.now() - loadStartNow)
+                }
                 p.command("loadfile", url)
                 Log.i(TAG, "load startMs=$startMs headers=${headers.keys} surface=${surface != null}")
             }
@@ -164,6 +180,39 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
             }
         }
         invalidateState()
+    }
+
+    /** Resume cushion in seconds from settings; defaults if prefs are unreadable, never throws into load. */
+    private fun resumeBufferSec(): Double =
+        runCatching { PlaybackSettings.resumeBufferMs }.getOrDefault(PlaybackSettingsStore.DEFAULT_RESUME_BUFFER_MS) / 1000.0
+
+    /** Prebuffer byte ceiling in MiB from settings; defaults if prefs are unreadable, never throws into load. */
+    private fun maxPrebufferMb(): Int =
+        runCatching { PlaybackSettings.maxPrebufferMb }.getOrDefault(PlaybackSettingsStore.DEFAULT_MAX_PREBUFFER_MB)
+
+    /**
+     * Issues the current buffer settings to a live mpv instance before loadfile.
+     *
+     * MPV difference vs ExoPlayer: cache-pause-wait is a single knob governing
+     * both the initial pause and resume-after-cache, so Exo's split (cold
+     * start ~1.5 s, resume per setting) cannot be expressed. cache-pause-initial=no
+     * therefore lets cold playback show a frame as soon as data arrives, while
+     * cache-pause-wait carries the user's resume setting. Whether a seek's
+     * paused-for-cache also waits cache-pause-wait, and whether these
+     * properties are writable at runtime on this libmpv build, still need
+     * on-device verification — a failed write is logged, never fatal.
+     */
+    private fun applyBufferSettings(p: MpvPlayer) {
+        val settings = listOf(
+            "cache-pause-wait" to resumeBufferSec().toString(),
+            "demuxer-max-bytes" to "${maxPrebufferMb()}MiB",
+            "cache-pause-initial" to "no",
+        )
+        for ((name, value) in settings) {
+            runCatching { p.setProperty(name, value) }
+                .onFailure { Log.w(TAG, "buffer setting $name=$value failed", it) }
+        }
+        Log.i(TAG, "buffer settings " + settings.joinToString(" ") { "${it.first}=${it.second}" })
     }
 
     private fun create(): MpvPlayer {
@@ -192,9 +241,16 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
             // Proxy streams default to ~1 s readahead; at 2-3x hold-to-speed-up that drains instantly and
             // stalls on release. Force a real cache and drop late frames at the decoder (mediacodec-copy is copy-bound).
             setOption("cache", "yes")
+            // Duration ceilings stay: cache-secs/readahead and the byte ceiling
+            // below race, whichever hits first wins (Exo's 90 s differs; that
+            // pre-existing gap is not closed here). The PlaybackSettings reads
+            // are initial values only — load() re-issues them via setProperty
+            // before loadfile because this instance may be prewarm-reused.
             setOption("cache-secs", "30")
             setOption("demuxer-readahead-secs", "20")
-            setOption("demuxer-max-bytes", "64MiB")
+            setOption("demuxer-max-bytes", "${maxPrebufferMb()}MiB")
+            setOption("cache-pause-wait", resumeBufferSec().toString())
+            setOption("cache-pause-initial", "no")
             setOption("demuxer-max-back-bytes", "16MiB")
             setOption("framedrop", "decoder+vo")
             setOption("msg-level", "all=warn")

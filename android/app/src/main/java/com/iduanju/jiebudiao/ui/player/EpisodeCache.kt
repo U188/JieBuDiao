@@ -39,7 +39,221 @@ data class Playable(
     /** Plugin-declared parallel Range fetching (0 = off). */
     val parallelConnections: Int = 0,
     val parallelBlockBytes: Int = 0,
+    /**
+     * Adaptive ceiling for [parallelConnections] ([AdaptiveConnections.ceilingFor] on the
+     * raw plugin declaration, computed in [EpisodeCache.open]): declared counts are
+     * honoured up to 96 (declared 48 caps at 48, 96 at 96, declared 6 caps at 6,
+     * never pulled up), the undeclared default path keeps its historic ceiling
+     * of 8. Carried separately because the effective
+     * connection count alone cannot distinguish undeclared (effective 4, ceiling 8)
+     * from a declared 4 (ceiling 4). 0 = unset (local/decrypting paths, or a Playable
+     * built outside [EpisodeCache.open]); consumers then derive the historic ceiling
+     * from [parallelConnections].
+     */
+    val parallelCeiling: Int = 0,
+    /** Stream bitrate in bits per second ([StartupBitratePolicy.estimateBitrateBps]); 0 = unknown. */
+    val bitrateBps: Long = 0,
+    /**
+     * Parallel Range connections playback should start at ([StartupBitratePolicy.startupLimitFor]);
+     * only meaningful when [parallelConnections] > 1. 0 = no startup override (local/decrypting paths).
+     */
+    val startupConnections: Int = 0,
+    /** Measured sniff time in [EpisodeCache.open] (0 = guess hit / CENC); null = not measured (e.g. from disk). */
+    val sniffMs: Long? = null,
+    /** Measured local-playlist preparation time; set only when an HLS VOD playlist attempt ran. */
+    val plMs: Long? = null,
+    /** The stream is a preview/incomplete fragment (HGStream.preview), not a whole episode. */
+    val preview: Boolean = false,
+    /**
+     * [kind] is only a fallback: sniffing threw, so the main resource may really be a
+     * manifest wearing a progressive label. Such a resource must not be disk-cached
+     * under any key until a sniff actually identifies it (see
+     * [PlaybackCacheKeys.isManifestRequest]).
+     */
+    val kindUnknown: Boolean = false,
+    /**
+     * Stable playback cache key (C4, [PlaybackCacheKeys.episodeKey]): identifies the episode
+     * stream across signed-URL refreshes so disk and memory caches survive re-resolves.
+     * Null = legacy behaviour (cache key is the URL itself).
+     */
+    val cacheKey: String? = null,
 )
+
+/**
+ * Startup connection tiering by bitrate (D2 pass-through foundation): [EpisodeCache.open]
+ * stamps each [Playable] with the stream's bitrate and the parallel-Range limit playback
+ * should start at, so downstream consumers inherit both without re-deriving them.
+ * High-bitrate streams start at the adaptive ceiling (up to the 96-connection
+ * maximum, so a declared-48 source starts at 48 and a declared 96 at 96, without
+ * relying on the adaptive climb) — a throttled CDN starves them first — and
+ * unknown-bitrate streams do too, since an unmeasured stream may well be
+ * high-bitrate; low-bitrate streams start at the normal start count (4). The adaptive
+ * ceiling bounds both tiers: a small explicit declaration (e.g. 6, see
+ * [AdaptiveConnections.ceilingFor]) is never pulled up past its ceiling, and the
+ * undeclared path (ceiling 8) keeps its historic start of 8 (high/unknown) or 4 (low).
+ */
+internal object StartupBitratePolicy {
+    /** At or above this bitrate a stream starts at the connection maximum. */
+    const val HIGH_BITRATE_BPS = 2_000_000L
+
+    /**
+     * The stream's bitrate in bits per second: the declared bitrate when the source
+     * provides one, else file size over duration, else 0 (unknown).
+     */
+    fun estimateBitrateBps(sizeBytes: Long, durationSec: Int, declaredBitrate: Int): Long = when {
+        declaredBitrate > 0 -> declaredBitrate.toLong()
+        sizeBytes > 0 && durationSec > 0 -> sizeBytes * 8 / durationSec
+        else -> 0L
+    }
+
+    /**
+     * Parallel connections to start at for [bitrateBps] under adaptive [ceiling]:
+     * unknown (<= 0) or high bitrate starts at the maximum, low bitrate at the normal
+     * start count; the ceiling clamps both.
+     */
+    fun startupLimitFor(bitrateBps: Long, ceiling: Int): Int =
+        if (bitrateBps <= 0L || bitrateBps >= HIGH_BITRATE_BPS) minOf(AdaptiveConnections.MAX_CONNECTIONS, ceiling)
+        else minOf(AdaptiveConnections.START_CONNECTIONS, ceiling)
+}
+
+/**
+ * Playback cache-key space (C4). Keys must be stable across re-resolves of the same episode
+ * stream: signed URLs rotate, and the streamId ordinal (`p$i`) is not stable across resolves,
+ * so neither may enter the key. The key is built from the episode id plus the stream's
+ * quality/codec/dimensions/size and a file identity taken from the URL (path plus the
+ * non-volatile query parameters). The file identity always enters the key: without it, two
+ * different encodes sharing vid/quality/codec/dimensions/size — or two files distinguished
+ * only by query on a generic path — would share one key and SimpleCache would splice their
+ * spans by position. Host and signature parameters stay out, so a signed-URL refresh (or a
+ * CDN host rotation) for the same file still hits the same key.
+ */
+internal object PlaybackCacheKeys {
+    fun episodeKey(vid: String, stream: HGStream): String {
+        val base = "$vid|${stream.quality.orEmpty()}|${stream.codec}|${stream.width}|${stream.height}|${stream.sizeBytes}"
+        return "idj1:" + md5(base + "|" + md5(fileIdentity(stream.url)))
+    }
+
+    /**
+     * The episode key for a stream of [kind], or null when the kind must not carry one.
+     * Only a progressive main resource may be written through under the stable episode
+     * key: an HLS/DASH/SmoothStreaming manifest cached under a stable key would survive
+     * its signed segment URLs and replay with expired segment addresses. A
+     * sniff-failure fallback ([kindUnknown]) carries no key either: the resource may
+     * be an extensionless manifest, and caching it under the episode key would poison
+     * every later re-resolve of the episode.
+     */
+    fun episodeKeyForKind(vid: String, stream: HGStream, kind: MediaKind?, kindUnknown: Boolean = false): String? =
+        if (kind == MediaKind.Progressive && !kindUnknown) episodeKey(vid, stream) else null
+
+    /** URL without query/fragment: the stable path part of a signed address. */
+    fun urlPath(url: String): String = url.substringBefore('?').substringBefore('#')
+
+    /**
+     * File identity of [url] for keying: the path (scheme/host excluded, so CDN host
+     * rotation keeps the key) plus the query parameters that identify the file. Volatile
+     * signing/expiry parameters are dropped so a signature refresh keeps the key; every
+     * other parameter stays, so files distinguished only by query do not collide. When
+     * in doubt a parameter is kept — a needless key change costs a cache miss, a dropped
+     * file-identifying parameter costs spliced, corrupt playback.
+     */
+    fun fileIdentity(url: String): String {
+        val noFragment = url.substringBefore('#')
+        val pathPart = noFragment.substringBefore('?')
+        val afterScheme = pathPart.substringAfter("://", pathPart)
+        val path = if (afterScheme === pathPart) pathPart else "/" + afterScheme.substringAfter('/', "")
+        val query = noFragment.substringAfter('?', "")
+        val stable = query.split('&').filter { it.isNotEmpty() }.mapNotNull { pair ->
+            val name = pair.substringBefore('=')
+            if (isVolatileParam(name)) null else pair
+        }.sorted()
+        return if (stable.isEmpty()) path else path + "?" + stable.joinToString("&")
+    }
+
+    private val volatileParams = setOf(
+        "sig", "sign", "signature", "token", "access_token", "auth", "auth_key", "authkey",
+        "expires", "expire", "exp", "expiry", "deadline", "timestamp", "ts", "t",
+        "wssecret", "wstime", "policy", "credential", "session", "key-pair-id",
+    )
+
+    private fun isVolatileParam(name: String): Boolean {
+        val n = name.lowercase()
+        return n in volatileParams || "signature" in n || n.startsWith("x-amz-") || n.startsWith("x-goog-") ||
+            n.startsWith("q-sign-") || n.startsWith("q-key-")
+    }
+
+    /** Playlist/manifest addresses (HLS, DASH, SmoothStreaming), by path or query hint. */
+    fun isManifestUri(uri: String): Boolean {
+        val path = uri.substringBefore('#').substringBefore('?').lowercase()
+        when (path.substringAfterLast('/').substringAfterLast('.', "")) {
+            "m3u8", "m3u", "mpd", "ism", "isml" -> return true
+        }
+        if (path.endsWith("/manifest") && ".ism" in path) return true
+        val query = uri.substringAfter('?', "").substringBefore('#').lowercase()
+        return ".m3u8" in query || "type=m3u8" in query || "format=m3u8" in query || ".mpd" in query
+    }
+
+    /**
+     * Whether one request must bypass the disk cache entirely — neither read from it
+     * nor written through to it. Manifests are mutable indexes into segment URLs
+     * whose signatures expire: a manifest cached under a stable (unsigned) URL is
+     * replayed on the next play, its segments answer 403, the error policy does not
+     * retry 4xx, and a re-resolve returns the same stable manifest URL and hits the
+     * same stale copy again. Merely keeping manifests off the episode key (see
+     * [cacheKeyFor]) does not prevent that; only bypassing the cache does. A request
+     * is a manifest request when its URI looks like one ([isManifestUri]), when it
+     * is the main resource of a manifest kind (the extensionless playlist a sniff
+     * identified by content), when it is the main resource of a sniff-failure
+     * fallback ([kindUnknown] — possibly an extensionless manifest), or when it is
+     * a sub-request of a manifest source that is not positively a media
+     * segment/key/subtitle (a variant playlist may be extensionless too; bypassing
+     * an unidentifiable segment costs a cache miss, caching a playlist costs
+     * playback).
+     */
+    fun isManifestRequest(uri: String, targetUrl: String?, mainKind: MediaKind?, kindUnknown: Boolean = false): Boolean {
+        if (isManifestUri(uri)) return true
+        val manifestKind = mainKind == MediaKind.Hls || mainKind == MediaKind.Dash || mainKind == MediaKind.Ss
+        if (uri == targetUrl) return manifestKind || kindUnknown
+        return manifestKind && !isCacheableSegmentUri(uri)
+    }
+
+    /** Segment/key/subtitle addresses by extension; anything else under a manifest source may be a playlist. */
+    fun isCacheableSegmentUri(uri: String): Boolean {
+        val ext = uri.substringBefore('#').substringBefore('?').lowercase().substringAfterLast('/').substringAfterLast('.', "")
+        return ext in segmentExtensions
+    }
+
+    private val segmentExtensions = setOf(
+        "ts", "m2ts", "mts", "m4s", "mp4", "m4v", "mov", "mkv", "webm", "flv", "f4v",
+        "aac", "mp3", "m4a", "flac", "ogg", "opus", "wav", "cmfv", "cmfa", "cmfs",
+        "vtt", "webvtt", "srt", "ttml", "dfxp", "key", "bin",
+    )
+
+    /**
+     * The cache key for one request: the episode key only for a progressive main resource
+     * ([uri] == [targetUrl] and not a manifest) when one exists; everything else (HLS
+     * segments, keys, or no episode key) keeps the default key (the URI), so segments
+     * never collide with the main resource's key. Manifest requests never reach this
+     * decision in playback — [isManifestRequest] bypasses the cache for them first;
+     * the manifest branch here is defense in depth for any caller that does not.
+     */
+    fun cacheKeyFor(uri: String, targetUrl: String?, cacheKey: String?): String =
+        if (!cacheKey.isNullOrEmpty() && uri == targetUrl && !isManifestUri(uri)) cacheKey else uri
+
+    /**
+     * The one CacheKeyFactory shared by playback reads (PlayerSources) and head warm-up
+     * (MediaHeadCache.warm), so warm writes and playback reads always land on the same key.
+     * Requests whose DataSpec carries an explicit key keep Media3's default handling.
+     */
+    fun keyFactory(targetUrl: String?, cacheKey: String?): androidx.media3.datasource.cache.CacheKeyFactory =
+        androidx.media3.datasource.cache.CacheKeyFactory { spec ->
+            val uri = spec.uri.toString()
+            val key = cacheKeyFor(uri, targetUrl, cacheKey)
+            if (key == uri) androidx.media3.datasource.cache.CacheKeyFactory.DEFAULT.buildCacheKey(spec) else key
+        }
+
+    private fun md5(s: String): String =
+        java.security.MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+}
 
 /**
  * Resolving, opening and warming up episodes.
@@ -63,7 +277,10 @@ object EpisodeCache {
     private class Resolving(val vid: String, val task: Deferred<HGResolvedVideo>)
     private val resolving = ConcurrentHashMap<String, Resolving>()
     private val inflight = ConcurrentHashMap<String, Deferred<Playable>>()
+    /** Opened Playables by vid. Presence means "opened", not "head bytes downloaded" — see [warmTracker]. */
     private val ready = ConcurrentHashMap<String, Stamped<Playable>>()
+    /** Head-byte warm-up progress per vid; gates the startup-log `ready` label. */
+    private val warmTracker = WarmTracker()
     /** Decrypted episodes on disk by vid, so a re-watch needs no network at all. */
     private val disk = ConcurrentHashMap<String, File>()
     @Volatile private var indexed = false
@@ -111,7 +328,7 @@ object EpisodeCache {
                 when {
                     cf == null || cf.isClosed -> ready.remove(vid)
                     cf.complete && cf.target.length() > 0 -> {
-                        val local = Playable(cf.target.absolutePath, p.quality, p.codec, true, subtitles = p.subtitles)
+                        val local = Playable(cf.target.absolutePath, p.quality, p.codec, true, subtitles = p.subtitles, sniffMs = p.sniffMs, plMs = p.plMs, preview = p.preview, bitrateBps = p.bitrateBps)
                         ready[vid] = Stamped(local)
                         return local
                     }
@@ -176,18 +393,50 @@ object EpisodeCache {
     fun abandon(keep: String?) { resolving.values.filter { it.vid != keep && TVBoxId.isTVBox(it.vid) }.forEach { it.task.cancel() } }
 
     /** [live] streams are always played from their own address: a rewritten playlist would be a snapshot. */
-    suspend fun open(vid: String, s: HGStream, live: Boolean = false, forceSniff: Boolean = false, onStatus: (String) -> Unit = {}): Playable = withContext(Dispatchers.IO) {
-        if (s.key.isNotEmpty() && s.kind == HGStreamKind.mp4Cenc) return@withContext openCenc(vid, s)
+    suspend fun open(vid: String, s: HGStream, live: Boolean = false, forceSniff: Boolean = false, durationSec: Int = 0, onStatus: (String) -> Unit = {}): Playable = withContext(Dispatchers.IO) {
+        // D2 pass-through: the stream's bitrate rides on every Playable this open returns.
+        val bitrateBps = StartupBitratePolicy.estimateBitrateBps(s.sizeBytes, durationSec, s.bitrate)
+        // CENC plays from a local/decrypting file: bitrate passes through, no parallel-Range startup limit applies.
+        if (s.key.isNotEmpty() && s.kind == HGStreamKind.mp4Cenc) return@withContext openCenc(vid, s).copy(sniffMs = 0L, bitrateBps = bitrateBps).also { StartupLog.recordSniff(vid, 0L, false, MediaKind.Progressive.name) }
+        val sniffStart = StartupLog.now()
         var kind = if (forceSniff) null else MediaKinds.guess(s.url, s.format, s.kind)
         val sniffed = kind == null
-        if (kind == null) kind = try { runInterruptible { MediaKinds.sniff(s.url, s.headers, s.lan, if (live) 3_000 else 4_000) } } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            android.util.Log.i("IDJ", "sniff failed: ${e.javaClass.simpleName}"); MediaKind.Progressive
+        // A sniff that threw identifies nothing: the Progressive below is a guess, and
+        // the resource may be an extensionless manifest. kindUnknown keeps it out of
+        // the disk cache (no episode key, manifest bypass) until a sniff succeeds.
+        var kindUnknown = false
+        if (kind == null) kind = try { runInterruptible { MediaKinds.sniff(s.url, s.headers, s.lan, if (live) 3_000 else 4_000) { StartupLog.recordHttp(vid, it) } } } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            android.util.Log.i("IDJ", "sniff failed: ${e.javaClass.simpleName}"); kindUnknown = true; MediaKind.Progressive
         }
+        // A guess hit costs no request: sniffMs=0, sniffed=false.
+        val sniffMs = if (sniffed) StartupLog.now() - sniffStart else 0L
+        StartupLog.recordSniff(vid, sniffMs, sniffed, kind.name)
+        // C1 default-enable + C4 stable cache key, computed once here so every downstream
+        // consumer (Exo sources, MPV proxy, warm-up) inherits the same effective values.
+        val (effConnections, effBlockBytes) = ParallelRangePolicy.effective(kind, live, s.parallelConnections, s.parallelBlockBytes, s.sizeBytes)
+        // The ceiling rides along as the third effective value: it must come from the
+        // raw declaration, not effConnections — ceilingFor(4) would read the undeclared
+        // default path (effective 4) as a declared 4 and clamp it at 4 instead of its
+        // historic 8, while a declared 6/48/96 must cap at exactly 6/48/96 (方案A:
+        // the plugin declaration is the control, never pulled up to 8/96).
+        val parallelCeiling = AdaptiveConnections.ceilingFor(s.parallelConnections)
+        // D2: the startup limit tiers on bitrate, bounded by that same ceiling:
+        // unknown/high bitrate starts at min(MAX, ceiling) (declared 48 starts at 48,
+        // declared 96 at 96, undeclared at the historic 8), low bitrate at
+        // min(4, ceiling).
+        val startupConnections = StartupBitratePolicy.startupLimitFor(bitrateBps, parallelCeiling)
+        var plMs: Long? = null
         if (kind == MediaKind.Hls && !live) {
             onStatus("解析播放列表…")
-            localPlaylist(vid, s)?.let { return@withContext it.copy(sniffed = sniffed) }
+            val plStart = StartupLog.now()
+            val local = localPlaylist(vid, s)
+            // Recorded even when localPlaylist returns null at once (near 0): the attempt really cost that.
+            plMs = StartupLog.now() - plStart
+            local?.let { return@withContext it.copy(sniffed = sniffed, sniffMs = sniffMs, plMs = plMs, bitrateBps = bitrateBps, startupConnections = startupConnections, parallelCeiling = parallelCeiling) }
         }
-        Playable(s.url, s.quality, s.codec, false, hls = kind == MediaKind.Hls, headers = s.headers, kind = kind, subtitles = s.subtitles, live = live, sniffed = sniffed, lan = s.lan, parallelConnections = s.parallelConnections, parallelBlockBytes = s.parallelBlockBytes)
+        // Episode key only for progressive streams: a remote HLS/DASH manifest must keep
+        // its default (signed-URL) key, never the stable episode key (see episodeKeyForKind).
+        Playable(s.url, s.quality, s.codec, false, hls = kind == MediaKind.Hls, headers = s.headers, kind = kind, subtitles = s.subtitles, live = live, sniffed = sniffed, lan = s.lan, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes, parallelCeiling = parallelCeiling, bitrateBps = bitrateBps, startupConnections = startupConnections, sniffMs = sniffMs, plMs = plMs, preview = s.preview, kindUnknown = kindUnknown, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, kind, kindUnknown))
     }
 
     private fun hexToBytes(hex: String): ByteArray? {
@@ -237,29 +486,32 @@ object EpisodeCache {
         val f = File(dir(), safeName(vid) + "-" + md5(s.url).take(8) + ".m3u8")
         f.writeText(text)
         val note = if (prep.removed > 0) "已去广告 ${prep.removed} 段 · ${prep.removedSeconds.toInt()}s" else null
-        return Playable(f.absolutePath, s.quality, s.codec, false, hls = true, headers = s.headers, note = note, kind = MediaKind.Hls, subtitles = s.subtitles, lan = s.lan)
+        // Local HLS playlist: no episode key — its segments keep default URI keys and the
+        // playlist file itself is read locally, never written through the disk cache.
+        return Playable(f.absolutePath, s.quality, s.codec, false, hls = true, headers = s.headers, note = note, kind = MediaKind.Hls, subtitles = s.subtitles, lan = s.lan, preview = s.preview, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, MediaKind.Hls))
     }
 
     private fun openCenc(vid: String, s: HGStream): Playable {
         val f = File(dir(), "${safeName(vid)}.${safePart(s.quality)}.${safePart(s.codec)}.mp4")
-        if (f.length() > 0) return Playable(f.absolutePath, s.quality, s.codec, true, subtitles = s.subtitles)
+        if (f.length() > 0) return Playable(f.absolutePath, s.quality, s.codec, true, subtitles = s.subtitles, preview = s.preview)
         val id = md5(f.name)
         val urls = listOfNotNull(s.url, s.backupURL?.takeIf { it.isNotBlank() && it != s.url })
         CencStore.open(id, urls) {
             CencFile(id, urls, mapOf("User-Agent" to "com.phoenix.read/73932"), s.key, f) { file ->
                 disk[safeName(vid)] = file
-                ready[vid] = Stamped(Playable(file.absolutePath, s.quality, s.codec, true, subtitles = s.subtitles))
+                ready[vid] = Stamped(Playable(file.absolutePath, s.quality, s.codec, true, subtitles = s.subtitles, preview = s.preview))
                 trim(file)
                 scope.launch { cacheFirstFrame(vid, file.absolutePath) }
                 done.tryEmit(vid)
             }
         }
-        return Playable("$CENC_SCHEME://$id", s.quality, s.codec, true, kind = MediaKind.Progressive, subtitles = s.subtitles)
+        return Playable("$CENC_SCHEME://$id", s.quality, s.codec, true, kind = MediaKind.Progressive, subtitles = s.subtitles, preview = s.preview)
     }
 
     /** Remembers what the player opened, so coming back to the episode is instant. */
     fun remember(vid: String, p: Playable) { if (!p.live) ready[vid] = Stamped(p) }
     fun forget(ep: HGEpisode) {
+        warmTracker.reset(ep.vid)
         val prev = ready.remove(ep.vid)?.value
         if (prev != null && prev.uri.startsWith("$CENC_SCHEME://")) {
             CencStore.remove(prev.uri.removePrefix("$CENC_SCHEME://"))
@@ -278,13 +530,35 @@ object EpisodeCache {
 
     // ── warm-up ─────────────────────────────────────────────────────────────────────────────────────────
 
-    /** Resolve + best stream + open, shared by everyone asking for the same episode. */
+    /** Head-byte warm-up progress of [vid]; [WarmState.Done] only after its download finished. */
+    fun warmState(vid: String): WarmState = warmTracker.state(vid)
+
+    /**
+     * Startup-log `cache` label for [vid]: `ready` only when its head bytes are local (warm
+     * done or a complete local file), `opened` when a Playable exists but the download has
+     * not finished, `cold` when nothing was opened.
+     */
+    fun cacheLabel(vid: String): String {
+        val p = peek(vid) ?: return "cold"
+        return warmTracker.label(
+            vid,
+            opened = true,
+            localComplete = p.uri.startsWith("/") && !p.hls,
+            streamingDecrypt = p.uri.startsWith("$CENC_SCHEME://"),
+        )
+    }
+
+    /**
+     * Resolve + best stream + open, shared by everyone asking for the same episode. The opened
+     * Playable is remembered for instant playback, but that alone is not readiness: only
+     * [warm] finishing its byte download marks the episode warm (see [cacheLabel]).
+     */
     fun get(ep: HGEpisode, prefer: String? = null): Deferred<Playable> = synchronized(inflight) {
         peek(ep.vid)?.takeIf { prefer == null || it.quality == prefer }?.let { return@synchronized CompletableDeferred(it) }
         inflight[ep.vid]?.takeIf { it.isActive } ?: scope.async(start = CoroutineStart.LAZY) {
             val r = resolve(ep).await()
             val s = DecoderCaps.pick(r.streams, prefer) ?: throw Exception(r.err ?: "无可用流")
-            open(ep.vid, s).also { p ->
+            open(ep.vid, s, durationSec = ep.duration.takeIf { it > 0 } ?: r.duration.toInt()).also { p ->
                 remember(ep.vid, p)
                 if (p.uri.startsWith("$CENC_SCHEME://")) CencStore.get(p.uri.removePrefix("$CENC_SCHEME://"))?.prefetch(CENC_WARM_BYTES)
                 else if (p.uri.startsWith("/") && !p.hls) scope.launch { cacheFirstFrame(ep.vid, p.uri) }
@@ -296,14 +570,39 @@ object EpisodeCache {
         }
     }
 
-    /** Next-episode warm-up: resolved, opened, and its first bytes local. Cancelling stops the byte prefetch. */
-    suspend fun warm(ep: HGEpisode, prefer: String? = null) {
-        val p = try { get(ep, prefer).await() } catch (e: CancellationException) { throw e } catch (e: Exception) { return }
+    /**
+     * Next-episode warm-up: resolved, opened, and its first bytes local. Returns true only when
+     * the byte download ran to completion ([WarmState.Done]); any failure or abort leaves the
+     * episode [WarmState.Failed] and merely opened. Cancelling the caller stops the byte
+     * prefetch but never the shared resolve/open task, which runs on [scope] for other callers.
+     */
+    suspend fun warm(ep: HGEpisode, prefer: String? = null): Boolean {
+        warmTracker.begin(ep.vid)
+        val p = try { get(ep, prefer).await() } catch (e: CancellationException) { warmTracker.complete(ep.vid, false); throw e }
+            catch (e: Exception) { warmTracker.complete(ep.vid, false); return false }
+        val ok = try { warmBytes(p) } catch (e: CancellationException) { warmTracker.complete(ep.vid, false); throw e }
+        warmTracker.complete(ep.vid, ok)
+        return ok
+    }
+
+    /** The cancellable byte-prefetch half of [warm]: true when the head bytes are local. */
+    private suspend fun warmBytes(p: Playable): Boolean {
         val ctx = IdjApp.instance
-        when {
-            p.live || p.uri.startsWith("$CENC_SCHEME://") -> Unit
-            p.hls && p.uri.startsWith("/") -> firstSegments(p.uri).forEach { MediaHeadCache.warm(ctx, it, p.headers, 0L) }
-            p.kind == MediaKind.Progressive -> MediaHeadCache.warm(ctx, p.uri, p.headers, WARM_BYTES)
+        return when {
+            // Nothing to fetch: live plays from its address, CENC prefetches via its store, a local file is already here.
+            p.live || p.uri.startsWith("$CENC_SCHEME://") || (p.uri.startsWith("/") && !p.hls) -> true
+            p.hls && p.uri.startsWith("/") -> {
+                val segments = firstSegments(p.uri)
+                // Segments keep their default (URI) keys, exactly as playback reads them:
+                // the episode key belongs to the main resource only (see cacheKeyFor).
+                segments.isNotEmpty() && segments.all { MediaHeadCache.warm(ctx, it, p.headers, 0L) }
+            }
+            // Pass the episode key so the warm write and the playback read share one key (C4).
+            // A sniff-failure fallback is not warmed: it may be a manifest, and manifests
+            // are never written through (see PlaybackCacheKeys.isManifestRequest).
+            p.kind == MediaKind.Progressive && !p.kindUnknown -> MediaHeadCache.warm(ctx, p.uri, p.headers, WARM_BYTES, p.cacheKey)
+            // Remote HLS without a local playlist: opened, but no head bytes were prefetched.
+            else -> false
         }
     }
 

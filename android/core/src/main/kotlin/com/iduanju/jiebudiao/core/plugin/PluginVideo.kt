@@ -237,13 +237,23 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         val title = PluginOut.s(o.opt("title"), 200)
         val tags = PluginOut.strings(o.opt("tags"))
         if (ContentFilter.isBlocked(listOf(title) + tags)) throw ProviderException.unsupported("该内容已被过滤")
+        val isLiveRoom = m.type == PluginType.live || o.optBoolean("live", false)
         val rawLines = PluginOut.objs(o.opt("lines"), 20)
         val playLines = rawLines.mapIndexedNotNull { li, line ->
             val lineName = PluginOut.s(line.opt("name"), 40).ifEmpty { "线路 ${li + 1}" }
-            val lineEps = PluginOut.objs(line.opt("episodes"), 3000).mapIndexedNotNull { i, e ->
+            // Collect raw (eid, duration, raw name) first: sorting must run on
+            // the original names, before fallback naming ("第N集" would encode
+            // the pre-sort position) and before renumbering ep. Whole triples
+            // move together so duration/vid travel with their episode.
+            val rawEps = PluginOut.objs(line.opt("episodes"), 3000).mapNotNull { e ->
                 val eid = PluginOut.s(e.opt("id"), 2000); if (eid.isEmpty()) null
-                else HGEpisode(i + 1, epVid(pid, id, eid), e.optInt("duration"), PluginOut.s(e.opt("name"), 80).ifEmpty { "第${i + 1}集" }, page = lineName)
-            }.mapIndexed { i, e -> e.copy(ep = i + 1) }
+                else Triple(eid, e.optInt("duration"), PluginOut.s(e.opt("name"), 80))
+            }
+            // Live lines are channel lists, not numbered episodes: pass through.
+            val ordered = if (isLiveRoom) rawEps else EpisodeOrder.sortedIfDisordered(rawEps) { it.third }
+            val lineEps = ordered.mapIndexed { i, (eid, duration, rawName) ->
+                HGEpisode(i + 1, epVid(pid, id, eid), duration, rawName.ifEmpty { "第${i + 1}集" }, page = lineName)
+            }
             if (lineEps.isEmpty()) null else HGPlayLine(id = "l$li", name = lineName, episodes = lineEps)
         }
         val eps = playLines.firstOrNull()?.episodes.orEmpty()
@@ -264,7 +274,6 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         }
         val actorNames = if (cast.isNotEmpty()) cast.map { it.name } else PluginOut.strings(o.opt("actors"))
         val epLabel = PluginOut.s(o.opt("episodeLabel"), 40)
-        val isLiveRoom = m.type == PluginType.live || o.optBoolean("live", false)
         return HGSeriesDetail(
             seriesId = seriesSid,
             title = title,
@@ -328,7 +337,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             if (url == null || host == null || url.scheme != "https" || url.rawUserInfo != null || (url.port!=-1 && url.port!=443) || NetGuard.isIPLiteral(host) || (inst.host.fixture==null && NetGuard.resolvesToBlocked(host))) {
                 inst.host.log("✕ 丢弃非公网 HTTPS 的流地址 ${host ?: u.take(40)}"); return@mapIndexedNotNull null
             }
-            val fmt = st.optString("format").ifEmpty { if (u.contains(".m3u8")) "hls" else "mp4" }
+            val rawFormat = st.optString("format")
             var key = PluginOut.s(st.opt("key"), 64)
             var inlineManifest: String? = null
             val rawM = st.optString("hlsManifest")
@@ -349,21 +358,22 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                     }
                 }
             }
-            val kind = when {
-                fmt == "cenc" -> HGStreamKind.mp4Cenc
-                fmt == "hls" || inlineManifest != null -> HGStreamKind.hls
-                key.isNotEmpty() -> HGStreamKind.mp4Cenc
-                else -> HGStreamKind.mp4Clear
-            }
+            // Derive kind through the whitelist family so the "m3u8" alias lands on
+            // HGStreamKind.hls like "hls" does; a bare fmt == "hls" check dropped
+            // m3u8 to mp4Clear and StreamFormat.map then refused the HLS hint.
+            val kind = StreamFormat.deriveKind(rawFormat, u, inlineManifest != null, key.isNotEmpty())
             val h = PluginOut.headers(st.opt("headers")).toMutableMap()
             if (h.keys.none { it.equals("user-agent", true) }) h["User-Agent"] = inst.host.learnedUA ?: PluginHost.DEFAULT_UA
             val pr = st.optJSONObject("proxy")?.optJSONObject("parallelRange")
             HGStream(
                 "p$i", PluginOut.s(st.opt("name"), 40).ifEmpty { host }, u, key = key, kind = kind, headers = h, hlsManifest = inlineManifest,
+                format = StreamFormat.map(rawFormat, kind, u, inlineManifest != null),
+                sizeBytes = StreamFormat.mapSizeBytes(st.optLong("size")),
+                preview = st.optBoolean("preview", false),
                 width = st.optInt("width"),
                 height = st.optInt("height"),
                 // The plugin controls requested concurrency; this is only a generous malformed-input safety ceiling.
-                parallelConnections = (pr?.optInt("connections", 0) ?: 0).coerceIn(0, 16),
+                parallelConnections = (pr?.optInt("connections", 0) ?: 0).coerceIn(0, 96),
                 parallelBlockBytes = (pr?.optLong("blockBytes", 0L) ?: 0L).coerceIn(0L, 4L * 1024 * 1024).toInt(),
             )
         }

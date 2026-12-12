@@ -105,6 +105,7 @@ internal fun LazyListScope.channelWorkbenchItems(
     onOpenLogin: (String) -> Unit,
     onOpenLogs: (String, String) -> Unit,
     onOpenDomains: (String, String) -> Unit,
+    onOpenSettings: (String, String) -> Unit,
     onRemove: (String, String) -> Unit,
     report: (String?, String?) -> Unit,
     runTask: (suspend () -> String) -> Unit,
@@ -258,6 +259,9 @@ internal fun LazyListScope.channelWorkbenchItems(
                                             }
                                         })
                                     }
+                                }
+                                if (!manifest?.settings.isNullOrEmpty()) {
+                                    add("插件设置" to { onOpenSettings(p.id, p.name) })
                                 }
                                 val domLabel = if (p.extraDomains.isNotEmpty()) "域名权限（+${p.extraDomains.size}）" else "域名权限"
                                 add(domLabel to { onOpenDomains(p.id, p.name) })
@@ -609,6 +613,7 @@ internal fun PluginsMainList(
     onOpenLogin: (String) -> Unit,
     onOpenLogs: (String, String) -> Unit,
     onOpenDomains: (String, String) -> Unit,
+    onOpenSettings: (String, String) -> Unit,
     onRemove: (String, String) -> Unit,
     report: (String?, String?) -> Unit,
     runTask: (suspend () -> String) -> Unit,
@@ -710,6 +715,7 @@ internal fun PluginsMainList(
                 onOpenLogin = onOpenLogin,
                 onOpenLogs = onOpenLogs,
                 onOpenDomains = onOpenDomains,
+                onOpenSettings = onOpenSettings,
                 onRemove = onRemove,
                 report = report,
                 runTask = runTask,
@@ -765,6 +771,9 @@ internal fun PluginsScreenDialogs(
     managingDomainsPlugin: Pair<String, String>?,
     onManagingDismiss: () -> Unit,
     onDomainsToast: (String?, String?) -> Unit,
+    settingsPlugin: Pair<String, String>?,
+    onSettingsDismiss: () -> Unit,
+    onSettingsToast: (String?, String?) -> Unit,
     removing: Pair<String, String>?,
     onRemoveDismiss: () -> Unit,
     onConfirmRemove: (String, String) -> Unit,
@@ -805,6 +814,15 @@ internal fun PluginsScreenDialogs(
             store = store,
             onDismiss = onManagingDismiss,
             onToast = { ok, err -> onDomainsToast(ok, err) },
+        )
+    }
+    settingsPlugin?.let { (pid, pname) ->
+        PluginSettingsDialog(
+            pluginId = pid,
+            pluginName = pname,
+            store = store,
+            onDismiss = onSettingsDismiss,
+            onToast = { ok, err -> onSettingsToast(ok, err) },
         )
     }
     removing?.let { (key, name) ->

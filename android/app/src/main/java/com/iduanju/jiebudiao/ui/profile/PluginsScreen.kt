@@ -142,6 +142,7 @@ fun PluginsScreen(onBack: () -> Unit) {
     var loginPluginId by remember { mutableStateOf<String?>(null) }
     var viewingLogPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
     var managingDomainsPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var settingsPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
@@ -399,6 +400,7 @@ fun PluginsScreen(onBack: () -> Unit) {
                     onOpenLogin = { loginPluginId = it },
                     onOpenLogs = { id, name -> viewingLogPlugin = id to name },
                     onOpenDomains = { id, name -> managingDomainsPlugin = id to name },
+                    onOpenSettings = { id, name -> settingsPlugin = id to name },
                     onRemove = { key, name -> removing = key to name },
                     report = ::report,
                     runTask = ::run,
@@ -454,6 +456,9 @@ fun PluginsScreen(onBack: () -> Unit) {
         managingDomainsPlugin = managingDomainsPlugin,
         onManagingDismiss = { managingDomainsPlugin = null },
         onDomainsToast = { ok, err -> report(ok, err) },
+        settingsPlugin = settingsPlugin,
+        onSettingsDismiss = { settingsPlugin = null },
+        onSettingsToast = { ok, err -> report(ok, err) },
         removing = removing,
         onRemoveDismiss = { removing = null },
         onConfirmRemove = { key, name ->
