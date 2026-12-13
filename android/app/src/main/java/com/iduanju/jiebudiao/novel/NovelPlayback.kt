@@ -97,10 +97,10 @@ object NovelPlayback {
         // guard and the socket factory to reject the proxy itself and fail
         // every Legado media request. Direct is the intended route.
         OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).protocols(listOf(Protocol.HTTP_1_1)).socketFactory(GuardedMediaSocketFactory()).dns(object : Dns {
-            // Filter, don't reject the whole batch: beside a fake-exempt address the private companions
-            // are dropped here, so the socket factory downstream never sees a private address from the batch.
-            // Only a truly blocked batch (no usable address, no-fake public+private mix, private-only)
-            // throws, carrying the host and every resolved address.
+            // Filter, don't reject the whole batch: whenever a usable public or fake-exempt address
+            // exists the blocked companions are dropped here, so the socket factory downstream never
+            // sees a blocked address from the batch. Only a batch with no usable address at all
+            // (all blocked) throws, carrying the host and every resolved address.
             override fun lookup(hostname: String): List<InetAddress> {
                 val addresses = Dns.SYSTEM.lookup(hostname)
                 val filtered = NetGuard.filterUsableAddresses(hostname, addresses)

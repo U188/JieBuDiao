@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Installed idj1 plugins (iOS PluginStore): files/plugins/<id>/{bundle.idjplugin,storage.json}; index in prefs. */
@@ -643,8 +644,10 @@ class PluginStore(private val ctx: Context,
      */
     fun grantEndpoint(pluginId: String, canonical: String): Boolean {
         val normalized = Installed.canonicalEndpoint(canonical) ?: return false
-        val declared = manifest(pluginId)?.endpoints?.any { it.canonical == normalized } == true
-        if (!declared) return false
+        // Same unified endpoint判定 as media loading: only a manifest-declared
+        // exact endpoint can ever be granted.
+        val url = normalized.toHttpUrlOrNull() ?: return false
+        if (declaredEndpoint(pluginId, url) == null) return false
         var granted = false
         var changed = false
         onMainSync {
@@ -792,10 +795,98 @@ class PluginStore(private val ctx: Context,
         val v = video(id); val m = v.inst.bundle.manifest
         return com.iduanju.jiebudiao.core.plugin.PluginComic(v.inst, m.name, m.description ?: "JS 插件")
     }
-    /** Media allow-list for idjimg:// refs (manifest media + http + extra domains); null when the plugin is missing or disabled. */
-    fun mediaPolicy(id: String): com.iduanju.jiebudiao.core.plugin.DomainPolicy? {
-        if (plugins.none { it.id == id && it.enabled }) return null
-        return manifest(id)?.let { com.iduanju.jiebudiao.core.plugin.DomainPolicy(it.mediaDomains + it.httpDomains + extraDomains(id)) }
+    /**
+     * Unified media判定 for one plugin, usable without a live instance: the
+     * domain channel (manifest media + http + user-granted [Installed.extraDomains],
+     * the same口径 as the live host's media policy and the audiobook side) OR the
+     * endpoint channel (a manifest-declared exact `scheme://publicIPv4:port` that
+     * is also in the persisted [Installed.grantedEndpoints]). A snapshot: callers
+     * re-fetch it per request/hop, so a grant or [removeEndpoint] revocation takes
+     * effect on the very next判定 (established connections / cached bytes aside).
+     * This is the single endpoint-matching implementation on the app side; image
+     * loading, granting and the bare-cover guard all go through it.
+     */
+    class MediaPolicy internal constructor(
+        private val domains: DomainPolicy,
+        private val declaredEndpoints: List<PluginEndpoint>,
+        private val grantedEndpoints: Set<String>,
+    ) {
+        /** Domain channel only; an IP literal can never match a domain rule. */
+        fun allowsHost(host: String): Boolean = domains.allows(host)
+
+        /**
+         * The manifest declaration [url] exactly matches, or null: http/https, no
+         * userinfo, strict public IPv4 host, and scheme+IP+port all equal to the
+         * declaration (re-validated, so a private/reserved declaration never
+         * matches). Undeclared or异 IP/端口 targets return null and never prompt.
+         */
+        fun declaredEndpoint(url: HttpUrl): PluginEndpoint? {
+            if (url.scheme != "https" && url.scheme != "http") return null
+            if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+            val host = url.host.lowercase()
+            if (!PluginEndpoint.isStrictPublicIPv4(host)) return null
+            val endpoint = declaredEndpoints.firstOrNull { it.canonical == "${url.scheme}://$host:${url.port}" }
+                ?: return null
+            if (endpoint.scheme.lowercase() != url.scheme || endpoint.host != host || endpoint.port != url.port) return null
+            if (!PluginEndpoint.isStrictPublicIPv4(endpoint.host)) return null
+            return endpoint
+        }
+
+        /** True only for a declared endpoint with a persisted user grant. Never prompts. */
+        fun isGrantedEndpoint(url: HttpUrl): Boolean =
+            declaredEndpoint(url)?.canonical?.let { it in grantedEndpoints } == true
+
+        /** Domain whitelist OR granted exact endpoint; scheme/userinfo are always checked. */
+        fun allows(url: HttpUrl): Boolean {
+            if (url.scheme != "https" && url.scheme != "http") return false
+            if (url.username.isNotEmpty() || url.password.isNotEmpty()) return false
+            return if (com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(url.host)) {
+                isGrantedEndpoint(url)
+            } else {
+                allowsHost(url.host)
+            }
+        }
+    }
+
+    private fun policyFor(id: String, requireEnabled: Boolean): MediaPolicy? {
+        val rec = plugins.firstOrNull { it.id == id } ?: return null
+        if (requireEnabled && !rec.enabled) return null
+        val m = manifest(id) ?: return null
+        return MediaPolicy(
+            DomainPolicy(m.mediaDomains + m.httpDomains + rec.extraDomains),
+            m.endpoints,
+            rec.grantedEndpoints.toSet(),
+        )
+    }
+
+    /** Media policy for idjimg:// refs; null when the plugin is missing or disabled. Fresh on every call. */
+    fun mediaPolicy(id: String): MediaPolicy? = policyFor(id, requireEnabled = true)
+
+    /**
+     * Manifest-declared endpoint [url] exactly matches for [id], or null. Works
+     * without a live instance (manifest + installed record only); a disabled
+     * plugin still reports its declaration so callers can refuse attribution
+     * bypasses, while actual media loading goes through [mediaPolicy].
+     */
+    fun declaredEndpoint(id: String, url: HttpUrl): PluginEndpoint? =
+        policyFor(id, requireEnabled = false)?.declaredEndpoint(url)
+
+    /** Declared + persisted-grant endpoint判定 without a live instance. Never prompts. */
+    fun isGrantedEndpoint(id: String, url: HttpUrl): Boolean =
+        policyFor(id, requireEnabled = false)?.isGrantedEndpoint(url) == true
+
+    /** Enabled plugin media判定 (domain OR granted endpoint), fresh on every call. */
+    fun allowsMedia(id: String, url: HttpUrl): Boolean = mediaPolicy(id)?.allows(url) == true
+
+    /**
+     * Id of an installed plugin declaring [url] as an exact endpoint, or null.
+     * A bare (non-idjimg) cover URL matching a declaration has no plugin
+     * attribution, so the image loader refuses it: plugin covers must carry
+     * their plugin id in an idjimg ref and pass [mediaPolicy] per hop.
+     */
+    fun declaredEndpointOwner(url: HttpUrl): String? {
+        if (!com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(url.host)) return null
+        return plugins.firstOrNull { declaredEndpoint(it.id, url) != null }?.id
     }
 
     // MARK: subscriptions (iOS PluginStore.subscriptions, key stv.plugins.subscriptions)

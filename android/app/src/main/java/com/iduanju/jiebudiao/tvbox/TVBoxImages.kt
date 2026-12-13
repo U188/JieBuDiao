@@ -58,11 +58,11 @@ open class TVBoxAddressGuard(private val lan: () -> Boolean, private val proxyAw
             if (proxyAware && all.isNotEmpty() && TVBoxNet.isSystemProxyHost(hostname)) all
             else throw LanRefused(hostname, all)
         if (lan()) return all.filter { allowed(hostname, it) }.ifEmpty { refused() }
-        // Shared NetGuard filtering: a fake-exempt address in the batch proves a
-        // proxy synthesized part of it, so blocked companions are dropped and the
-        // fake + public addresses stay usable instead of refusing the whole
-        // batch. Only a batch with nothing usable, a no-fake public + private
-        // mix, or a private-only batch is refused — with host + all addresses.
+        // Shared NetGuard filtering: whenever a usable public or fake-exempt
+        // address exists, blocked companions are dropped and only the usable
+        // addresses are dialed instead of refusing the whole batch. Only a
+        // batch with nothing usable (all blocked) is refused — with host +
+        // all addresses.
         return NetGuard.filterUsableAddresses(hostname, all).usable.ifEmpty { refused() }
     }
 

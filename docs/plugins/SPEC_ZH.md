@@ -27,8 +27,8 @@ manga18fx/
 | `minAppVersion` | ✓ | 低于这个版本的 App 拒绝安装 |
 | `entry` | ✓ | 入口脚本文件名 |
 | `permissions.http` | ✓* | 脚本能请求的域名。只能写 `a.com` 或 `*.a.com`；不能写 `*`、IP、端口。*与 `permissions.endpoints` 至少声明其一（见 §2.1） |
-| `permissions.endpoints` | ✓* | 受控端点：精确的公网 IPv4 + 端口直连声明，如 `[{ "scheme": "http", "host": "1.2.3.4", "port": 8080 }]`。最多 1 个，须用户授权后才能访问（见 §2.1） |
-| `permissions.media` | | 播放器/图片加载器能去的域名（CDN 常和网页不同）。不写 = 同 `http`。端点不进入媒体白名单，播放/图片地址仍只能走域名白名单 |
+| `permissions.endpoints` | ✓* | 受控端点：精确的公网 IPv4 + 端口直连声明，如 `[{ "scheme": "http", "host": "1.2.3.4", "port": 8080 }]`。最多 1 个；声明不等于授权，经用户授权后该精确端点放行到 `host.http`、播放流、图片、下载全路径（仅 Android，见 §2.1） |
+| `permissions.media` | | 播放器/图片加载器能去的域名（CDN 常和网页不同）。不写 = 同 `http`。媒体地址除域名白名单外，也可走 `permissions.endpoints` 声明且经用户授权的精确端点（见 §2.1）；未声明或未授权的 IP:port 仍拦截 |
 | `permissions.cloudflare` | | `true` = 允许 App 在后台浏览器里替它过 CF 验证（只对 `http` 里的域名） |
 | `permissions.storage` | | `true` = 可用 `host.storage`（每插件 1MB，互相看不到） |
 | `permissions.login` | | `true` = 支持通用账号登录与云同步（独立 Cookie Jar 持久化、可选二维码登录或独立浏览器 `loginUrl` 登录） |
@@ -44,7 +44,7 @@ manga18fx/
 
 ### 2.1 受控端点 `permissions.endpoints`
 
-源站只能用「公网 IP + 非标准端口」（无域名、或明文 HTTP）访问时，用端点声明代替域名白名单。声明格式是对象数组，每个元素恰好描述一个端点：
+源站只能用「公网 IP + 非标准端口」（无域名、或明文 HTTP）访问时，用端点声明代替域名白名单。`permissions.endpoints` 声明的精确端点经用户授权后，放行到 `host.http`、播放流、图片、下载全路径；未授权前不放行任何路径。声明格式是对象数组，每个元素恰好描述一个端点：
 
 ```json
 "permissions": {
@@ -66,11 +66,13 @@ manga18fx/
 
 授权与撤销语义（**声明 ≠ 授权**）：
 
-- 安装插件不会自动授权任何端点。插件首次用 `host.http` 访问某个已声明但未授权的端点时，宿主弹窗请用户确认该精确地址（`scheme://IP:port`）；用户同意后授权按插件持久化在本机（不写回 manifest），之后访问同一端点不再弹窗；用户拒绝则该请求以 `E_PERMISSION` 拦截、不会发出，下次访问仍会再问。插件管理页里未授权端点只展示、不能预授权，授权只经首次使用弹窗。
-- 授权是**精确匹配**：只覆盖声明的那个 scheme + IP + 端口。同 IP 的其他端口、换 scheme、其他 IP 都不在授权范围内；访问未声明的 IP:port 直接以 `E_PERMISSION` 拦截，**不会弹窗**（弹窗只针对 manifest 已声明的端点）。
-- 每次请求与每一跳重定向都重新校验：重定向到未声明端点会被拦截，重定向到已声明但未授权的端点会走同样的弹窗确认。网址携带 userinfo（`http://user:pass@IP:port/`）一律拒绝，已授权端点也不例外。被动查询 `host.http.allowed(url)` 不弹窗，未授权端点返回 `false`。
-- 端点只放行 `host.http` 请求。播放、图片等媒体地址不认端点：`permissions.media`/`http` 域名白名单与公网 HTTPS 等媒体规则不变，把端点 IP 写进播放地址仍会被拦截。
-- 用户可在插件管理页逐个**撤销**已授权端点：撤销立即生效（宿主关闭该插件的活实例），下次访问该端点重新弹窗确认。插件升级时只保留新 manifest 仍声明的端点授权，被移除或改动（scheme/IP/端口任一变化）的端点授权自动失效、须重新授权。
+- **声明不等于授权**：安装插件不会自动授权任何端点。在**用户动作路径**上（如点播放、打开章节/漫画页、点击下载，或用户操作触发的插件调用里用 `host.http`）首次访问某个已声明但未授权的端点时，宿主弹窗请用户确认该精确地址（`scheme://IP:port`）；用户同意后授权按插件持久化在本机（不写回 manifest），之后访问同一端点不再弹窗；用户拒绝则该请求以 `E_PERMISSION` 拦截、不会发出，下次在用户动作路径上访问仍会再问。插件管理页里未授权端点只展示、不能预授权，授权只经首次使用弹窗。
+- **弹窗只发生在用户动作路径**：列表解析期（如 `home`/`category`/`search`/`detail` 解析及随之的封面/列表图片加载）访问已声明但未授权的端点时**不弹窗**、该次访问不放行，须等用户动作路径上再确认；已授权端点在列表解析期可正常访问。
+- 授权是**精确匹配**：只覆盖声明的那个 scheme + IP + 端口。同 IP 的其他端口、换 scheme、其他 IP 都不在授权范围内；访问未声明的 IP:port 直接以 `E_PERMISSION` 拦截，**不会弹窗**（弹窗只针对 manifest 已声明的端点）。私网/内网/保留地址仍一律拦截，声明与授权都不能放行私网地址。
+- 每次请求与每一跳重定向都重新校验：重定向到未声明端点会被拦截，重定向到已声明但未授权的端点仅在用户动作路径上走同样的弹窗确认（列表解析期不弹窗、不放行）。网址携带 userinfo（`http://user:pass@IP:port/`）一律拒绝，已授权端点也不例外。被动查询 `host.http.allowed(url)` 不弹窗，未授权端点返回 `false`。
+- 授权后该精确端点放行到**全路径**：`host.http` 请求、播放流（含播放器拉取的流地址及其重定向/HLS 子列表/分段/密钥等后续请求）、图片（封面、海报、blocks 图片、漫画页图等）、下载。各路径都按同一精确匹配（scheme/IP/port）与私网拦截规则逐次校验；除已授权端点这一例外外，`permissions.media`/`http` 域名白名单与公网 HTTPS 等媒体规则不变，未声明或未授权的 IP:port 写进播放/图片/下载地址仍会被拦截。
+- 用户可在插件管理页逐个**撤销**已授权端点：撤销对**后续请求**立即生效（宿主关闭该插件的活实例），下次在用户动作路径上访问该端点重新弹窗确认；撤销**不中断**已建立的连接，也不清除或作废已缓存的字节。插件升级时只保留新 manifest 仍声明的端点授权，被移除或改动（scheme/IP/端口任一变化）的端点授权自动失效、须重新授权。
+- **平台范围：仅 Android**。iOS 与 desktop（桌面端）无 `permissions.endpoints` 实现，不得依赖端点放行 `host.http`、播放流、图片或下载；只靠端点才能访问的源在 iOS/desktop 上不可用。
 
 ## 3. 要写哪些函数
 
@@ -84,7 +86,7 @@ manga18fx/
 | `search` | `{ keyword, page }` | `{ items, page, hasMore }` | 全局搜索会并发调用所有开着的插件 |
 | `detail` | `{ id }` | 视频：`{ title, cover, desc, lines:[{name, episodes:[{id,name}]}], blocks?, mode?, items? }`；漫画：`{ title, cover, desc, chapters:[{id,name}] }` | 进详情页或二级列表 |
 | `play` | `{ line, episodeId, id }` | `{ streams:[{ url, format, headers, proxy? }], subtitles?, danmaku?, skip? }` | 点播放；`expiresAt` 到期前会再调 |
-| `pages` | `{ chapterId }` | `{ images:[{ url, transform? }], headers? }` | 漫画进章节 |
+| `pages` | `{ chapterId }` | `{ images:[{ url, transform? }], headers? }`（图片 `url` 须在 `permissions.media`/`http` 白名单内，或为 `permissions.endpoints` 声明且经用户授权的精确端点，见 §2.1） | 漫画进章节 |
 | `danmaku` | `{ episodeKey, episodeId, seriesId, id, line, title, episodeName, ep, url, from, to }` | `{ items:[{ time, text, color?, mode?, likes? }], truncated? }` 等 | 可选；支持独立 `danmaku()` 导出或由 `play()` 直接返回 |
 | `filterPanel` | `{ genre? }` | `{ rows:[{ type, name, selectType?: "single"\|"multi"\|1\|2, items:[{ id, name }] }] }` | 可选；分类找片多维筛选面板（配合 `category({ id: "__filter", filters, offset, sessionId, seenIds })`） |
 | `suggestions` | `{ keyword, limit? }` | `{ items:[{ id, title, cover?, remarks?, tags? }] }` | 可选；搜索输入联想 |
@@ -127,10 +129,10 @@ blocks: [
 | 字段 | 说明 |
 |---|---|
 | `text.text` | 纯文本；保留换行。`style: "heading"` 使用标题样式，默认正文样式。 |
-| `image.url` | 图片 HTTPS 地址；`caption` 可选。`headers` 与 `transform` 沿用封面图片规则（支持 `aes` / `xor` / `stripes`）。 |
-| `video.url` | 视频公网 HTTPS 443 地址；`format` 可为 `hls` 或 `mp4`。可选提供 `poster`、`posterHeaders`、`posterTransform`、`headers`、`caption`。 |
+| `image.url` | 图片 HTTPS 地址，或 `permissions.endpoints` 声明且经用户授权的精确端点地址（见 §2.1）；`caption` 可选。`headers` 与 `transform` 沿用封面图片规则（支持 `aes` / `xor` / `stripes`）。 |
+| `video.url` | 视频公网 HTTPS 443 地址，或 `permissions.endpoints` 声明且经用户授权的精确端点地址（见 §2.1）；`format` 可为 `hls` 或 `mp4`。可选提供 `poster`、`posterHeaders`、`posterTransform`、`headers`、`caption`（`poster` 同图片规则）。 |
 
-约束：最多读取 80 个块；文本单块最多 12,000 字；图片和视频域名均须在 `permissions.media`（或 `http`）白名单内且受内容过滤与公网 DNS 防 SSRF 校验。单个块无效时 App 跳过该块，其余块正常渲染。
+约束：最多读取 80 个块；文本单块最多 12,000 字；图片和视频域名均须在 `permissions.media`（或 `http`）白名单内、或为已授权的精确端点（scheme/IP/port 精确匹配，见 §2.1），且受内容过滤与公网 DNS 防 SSRF 校验，私网地址仍拦截。详情/列表解析期访问未授权端点不弹窗、不放行（该块按无效跳过），授权弹窗只发生在用户动作路径（如点击视频块播放时）。单个块无效时 App 跳过该块，其余块正常渲染。
 
 ### 二级列表详情（可选）
 
@@ -168,6 +170,8 @@ return {
 流对象还可带 `width`/`height`（整数，像素）：宿主原样透传到流模型，插件应只在有实测依据时填写（如文件名/转码响应中的分辨率），不要凭码率猜测。
 
 图片同理：`transform: {type:'stripes', segments: 10}` 让 App 原生把打乱的横条拼回去（18comic 这类）；`{type:'aes', ...}` 解密加密图片（黄果封面这类）。
+
+播放流、图片（封面/海报/漫画页图）与下载地址除 `permissions.media`/`http` 域名白名单外，也可使用 `permissions.endpoints` 声明且经用户授权的精确端点（scheme/IP/port 精确匹配、私网仍拦，见 §2.1）；声明不等于授权，未授权端点在列表解析期不弹窗、不放行，弹窗只发生在用户动作路径（如点播放、打开漫画章节、点击下载）。
 
 ### 4.1 三方插件弹幕接口（参考红果插件实现）
 
@@ -252,7 +256,7 @@ return {
 
 | 导出函数 | 入参 | 返回结构 |
 | :--- | :--- | :--- |
-| `play`（必需） | `{ id, title?, artist?, quality?, extraHash? }` | `{ url, headers?, quality?, entitlement?: "full"\|"preview" }` 或 `{ streams: [...] }`（`url` 需在 `permissions.media`/`http` 白名单内） |
+| `play`（必需） | `{ id, title?, artist?, quality?, extraHash? }` | `{ url, headers?, quality?, entitlement?: "full"\|"preview" }` 或 `{ streams: [...] }`（`url` 需在 `permissions.media`/`http` 白名单内，或为 `permissions.endpoints` 声明且经用户授权的精确端点，见 §2.1） |
 | `search` | `{ keyword, page?, limit? }` | `{ items: [Track] }` |
 | `trackDetail` | `{ id }` | `Track`；Android 可选，用于搜索候选的完整版本名、真实时长与 `extraHash`，返回 ID 必须与请求一致 |
 | `charts` | `{ limit? }` | `{ items: [{ id, name, subtitle?, updatedLabel?, cover?, tracks: [Track] }] }` |
@@ -290,7 +294,7 @@ return {
 | `contentBatch` | `{ bookId, chapterIds: [string] }` | `{ chapters: [{ chapterId, paragraphs?, text?, images? }] }`（预取用；不支持时宿主逐章调用 `content`） |
 | `reviews` | `{ bookId, page?, cursor? }` | `{ items: [{ id, author, avatar?, rating?, content, likes?, createdAtMs? }], hasMore, nextCursor? }` |
 | `paragraphComments` | `{ bookId, chapterId, paraIndex, cursor? }` | `{ items: [{ id, author, avatar?, content, likes?, createdAtMs? }], hasMore, nextCursor? }` |
-| `audioPlay` | `{ bookId, chapterId, toneId? }` | `{ url, headers?, format?, durationMs?, tones?: [{ id, name }] }`（`url` 须在 `permissions.media`/`http` 白名单内） |
+| `audioPlay` | `{ bookId, chapterId, toneId? }` | `{ url, headers?, format?, durationMs?, tones?: [{ id, name }] }`（`url` 须在 `permissions.media`/`http` 白名单内，或为 `permissions.endpoints` 声明且经用户授权的精确端点，见 §2.1） |
 | `accountBookshelf` | `{ page?, group? }` | `{ groups?: [{ id, name, count? }], items: [{ id, title, author?, cover?, groupId?, groupName?, pinned?, sortOrder?, latestChapter?, chapterId?, chapterIndex?, progressRatio?, addedAtMs?, updatedAtMs?, readAtMs? }], hasMore? }` |
 | `accountSetBookshelf` | `{ bookId, inShelf, groupId? }` | `{ ok, message? }` |
 | `accountReportNovelProgress` | `{ bookId, chapterId, chapterIndex, progressRatio?, readAtMs? }` | `{ ok, message? }` |
@@ -308,7 +312,7 @@ ChapterItem= { id, title, index?, volume?, isVip?, wordCount?, updatedAtMs? }
 - `content` 的正文二选一：`paragraphs`（推荐，段评按 `index` 绑定）或 `text`（整段纯文本，宿主自行分段）；两者都为空视为**解析失败**，请 `throw host.error('E_PARSE', …)`。
 - `isVip` 章节若当前账号/游客无权访问，直接 `throw host.error('E_LOGIN_REQUIRED', …)` 或 `E_NOT_FOUND`。**插件不得内置绕过付费/会员校验的逻辑**，只展示当前身份本就有权访问的内容。
 - `reviews` / `paragraphComments` **只读**：不发评、不点赞、不签到、不刷阅读时长。
-- 封面/插图/音频地址走 `permissions.media` 白名单；带防盗链时在 `coverHeaders`/`headers` 里声明允许的请求头（`referer`/`user-agent`/`origin`/`accept`/`accept-language`）。
+- 封面/插图/音频地址走 `permissions.media` 白名单，或走 `permissions.endpoints` 声明且经用户授权的精确端点（scheme/IP/port 精确匹配、私网仍拦，见 §2.1；列表解析期未授权不弹窗、不放行）；带防盗链时在 `coverHeaders`/`headers` 里声明允许的请求头（`referer`/`user-agent`/`origin`/`accept`/`accept-language`）。
 - 章节正文只在 **App 私有缓存目录**落地（单本清理、预取开关、阅读时前向预取 N 章都由宿主控制）；**不提供 TXT / EPUB 导出**，换设备只同步书架元数据与阅读进度。
 - 阅读进度上报按宿主节流（默认 30 秒一次 + 退出阅读器时一次），插件不要自行计时或在 `content` 里上报。
 
@@ -350,7 +354,7 @@ AudioChapter = { id, title, durationMs?, isVip? }
 
 - 书籍、章节 ID 为稳定、不透明字符串，不得塞入 Cookie/token 或短期签名地址。进度按插件＋书籍保存，恢复时以章节 ID 定位，目录序号不作为替代身份。
 - 目录必须按旧到新返回；正倒序仅影响界面展示，自动连播仍按原目录顺序。单页最多 5000 章，建议分页 50–200 章。宿主按需续拉目录，重复页、重复游标且仍声称有后续时报告错误，不把缺章伪装成完整目录。
-- `play` 返回公网 HTTPS 地址，域名必须属于 `permissions.media` / `permissions.http`；音频重定向、HLS 子列表、分段、密钥同样逐次校验。允许的请求头沿用 `PluginOut.headers`；登录凭据由宿主隔离 Cookie Jar 注入。
+- `play` 返回公网 HTTPS 地址，域名必须属于 `permissions.media` / `permissions.http`；或返回 `permissions.endpoints` 声明且经用户授权的精确端点地址（scheme/IP/port 精确匹配、私网仍拦，见 §2.1）。音频重定向、HLS 子列表、分段、密钥同样逐次校验（端点路径亦然）。允许的请求头沿用 `PluginOut.headers`；登录凭据由宿主隔离 Cookie Jar 注入。
 - `isVip` 只是章节标记，不代表当前用户有权播放；需要登录/购买的章节应返回现有标准错误码，不得绕过访问控制。
 - 播放、倍速、后台服务、锁屏控制、每 5 秒及暂停/切章进度落盘、睡眠定时均由宿主管理。音频 URL 不持久化，恢复时重新调用 `play`。
 - 听书历史、收藏、已听章节与倍速保存在 Android 本机，并随 Android 完整备份/WebDAV 合并。历史和收藏删除带时间戳墓碑，防止旧备份恢复已删除项。已听章节仅由宿主在自然播放结束时记录，插件无需上报；尚无 iOS/桌面端听书进度契约。
@@ -377,7 +381,7 @@ Room = { id, title, cover, author?, remarks?: "在线 1.2万", orientation: "lan
 
 - 分类层数由插件通过 `children` 自行定义（`home` 返回的 `categories` 可嵌套，每项 `{ id, name, children?, selectable? }`），宿主最多展示 3 层、超过部分截断；`selectable: false` 的节点只展开子分类，宿主自动选中第一个子分类加载房间列表。
 - 房间 `id` 为稳定不透明字符串，不得包含签名或 token；流地址每次 `play` 现取，宿主不缓存、不持久化。
-- `streams` 按清晰度从高到低排列，`name` 即界面显示的清晰度名；地址须为公网 HTTPS（443），FLV 由宿主自动交给 FFmpeg 内核播放。
+- `streams` 按清晰度从高到低排列，`name` 即界面显示的清晰度名；地址须为公网 HTTPS（443），或为 `permissions.endpoints` 声明且经用户授权的精确端点地址（scheme/IP/port 精确匹配、私网仍拦，仅 Android，见 §2.1），FLV 由宿主自动交给 FFmpeg 内核播放。
 - 主播未开播时 `play` 返回 `E_NOT_FOUND`（消息如「主播未开播」）；需要登录才有的清晰度应只在登录后返回，不得绕过平台权限。
 - 打开房间时宿主拉取 `detail` 获取线路与 `related` 频道列表，详情页以频道列表呈现；`related` 用于播放器内上下滑换台（最多 60 条）。
 - 沙箱无 WebSocket，实时聊天弹幕暂不支持；`danmaku` 可选，仅用于可 HTTP 拉取的弹幕。

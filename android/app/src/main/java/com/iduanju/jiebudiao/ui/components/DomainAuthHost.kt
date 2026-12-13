@@ -300,6 +300,29 @@ object DomainAuthHost {
             onGrant = onGrant,
         )
     }
+
+    /**
+     * Suspend form of [requestEndpointApprovalBlocking] for coroutine callers
+     * (e.g. image loading at actual fetch time). All endpoint safeguards live in
+     * the blocking form and are retained verbatim: canonical public-IP endpoint
+     * only (private/reserved never prompts), 60s denial cooldown, and concurrent
+     * requests for the same endpoint coalescing onto one prompt. Persisting the
+     * grant stays with the caller (PluginStore.grantEndpoint, manifest-declared
+     * endpoints only), exactly as in the live-host consent path.
+     */
+    suspend fun requestEndpointApprovalSuspend(
+        pluginId: String,
+        pluginName: String,
+        canonical: String,
+        isAlreadyAllowed: () -> Boolean = { false },
+    ): Boolean = withContext(Dispatchers.IO) {
+        requestEndpointApprovalBlocking(
+            pluginId = pluginId,
+            pluginName = pluginName,
+            canonical = canonical,
+            isAlreadyAllowed = isAlreadyAllowed,
+        )
+    }
 }
 
 @Composable

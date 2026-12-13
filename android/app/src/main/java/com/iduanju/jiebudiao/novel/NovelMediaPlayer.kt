@@ -66,12 +66,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** Defense before TCP connect (network interceptors run after connect, and IP literals may skip Dns). */
-internal class GuardedMediaSocketFactory:SocketFactory(){
+/**
+ * Defense before TCP connect (network interceptors run after connect, and IP literals may skip Dns).
+ * Standard ports on non-private addresses pass as before. A non-standard port passes only on an
+ * exact IP:port pair from [allowedEndpoints] — the caller supplies just the user-authorized,
+ * manifest-declared endpoints, and the provider is re-read on every connect so a revocation
+ * blocks the next connection. Private/blocked addresses are rejected even if listed (a granted
+ * endpoint is a strict public IPv4, so it never needs that exemption); the fake-IP exemption
+ * likewise never opens a non-standard port. Novel (Legado) audio uses the default empty set:
+ * same parameterized guard, no endpoint allowance. Audiobook passes its granted set.
+ */
+internal class GuardedMediaSocketFactory(
+ private val allowedEndpoints: () -> Set<Pair<String, Int>> = { emptySet() },
+):SocketFactory(){
  override fun createSocket():Socket=object:Socket(){
   override fun connect(endpoint:SocketAddress?,timeout:Int){
    val target=endpoint as? InetSocketAddress
-   if(target?.address==null || target.port !in listOf(80,443) || (NetGuard.isBlockedIP(target.address.hostAddress.orEmpty()) && !NetGuard.isFakeExempt(target.address)))throw IOException("媒体连接拒绝内网地址或非标准端口 host=${target?.hostString} addr=${target?.address?.hostAddress} port=${target?.port}")
+   val address=target?.address
+   val rawBlocked=address==null || NetGuard.isBlockedIP(address.hostAddress.orEmpty())
+   val blocked=rawBlocked && !(address!=null && NetGuard.isFakeExempt(address))
+   val exactEndpoint=target!=null && address!=null && !rawBlocked &&
+    (address.hostAddress.orEmpty().lowercase() to target.port) in allowedEndpoints()
+   if(target==null || blocked || (target.port !in listOf(80,443) && !exactEndpoint))throw IOException("媒体连接拒绝内网地址或非标准端口 host=${target?.hostString} addr=${address?.hostAddress} port=${target?.port}")
    super.connect(endpoint,timeout)
   }
  }

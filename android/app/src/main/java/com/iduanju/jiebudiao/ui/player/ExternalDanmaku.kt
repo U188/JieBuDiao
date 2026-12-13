@@ -19,9 +19,15 @@ internal object ExternalDanmaku {
     private const val MAX_TIME = 360_000.0
     private val node = Regex("""<d\s+[^>]*?p="([^"]*)"[^>]*>(.*?)</d>""", RegexOption.DOT_MATCHES_ALL)
 
-    /** Blocking; call off the main thread. [lan]: may the address lead into the local network. */
-    fun fetch(url: String, lan: Boolean = true): HGDanmakuResult = try {
-        val text = PlayerHttp.client(lan).newCall(Request.Builder().url(url).header("User-Agent", com.iduanju.jiebudiao.core.cms.MacCMS.UA).build()).execute().use { resp ->
+    /**
+     * Blocking; call off the main thread. [lan]: may the address lead into the
+     * local network. [endpointPluginId] set (the playing stream is a plugin
+     * endpoint stream): the fetch shares that stream's per-request guard, so a
+     * danmaku redirect cannot jump to another IP:port or off-whitelist domain
+     * and revoking the grant blocks the next fetch.
+     */
+    fun fetch(url: String, lan: Boolean = true, endpointPluginId: String? = null): HGDanmakuResult = try {
+        val text = PlayerHttp.client(if (endpointPluginId != null) false else lan, url, endpointPluginId).newCall(Request.Builder().url(url).header("User-Agent", com.iduanju.jiebudiao.core.cms.MacCMS.UA).build()).execute().use { resp ->
             if (!resp.isSuccessful) return HGDanmakuResult(emptyList(), error = "弹幕 HTTP ${resp.code}")
             val body = resp.body ?: return HGDanmakuResult(emptyList())
             // OkHttp only undoes gzip; the Bilibili endpoint answers with a raw deflate stream.

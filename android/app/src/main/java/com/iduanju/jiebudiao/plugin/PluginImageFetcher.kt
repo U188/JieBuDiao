@@ -21,35 +21,68 @@ import com.iduanju.jiebudiao.core.util.NetGuard
 import okio.Buffer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** Coil fetcher for `idjimg://` plugin image refs (iOS PluginMedia.load): allow-list per hop, allowed headers only, no cookies, ≤30 MB, transforms. */
+/**
+ * Coil fetcher for `idjimg://` plugin image refs (iOS PluginMedia.load): per-hop
+ * domain-whitelist OR granted-exact-endpoint check (PluginStore.MediaPolicy,
+ * re-fetched every hop so revocation applies to the next request/redirect),
+ * allowed headers only, no cookies, ≤30 MB, transforms. A declared-but-ungranted
+ * endpoint prompts only for a user-action ref (comic/novel chapter images the
+ * user explicitly opened, PluginMedia.Ref.userAction); list/detail covers carry
+ * no such mark, so opening a list can never pop the consent dialog — the cover
+ * is refused until a user-action path grants the endpoint (SPEC §2.1).
+ * Undeclared / private /异 IP/端口 targets never prompt and are refused.
+ */
 class PluginImageFetcher(private val ref: String, private val options: Options) : Fetcher {
     override suspend fun fetch(): FetchResult {
         val r = PluginMedia.parse(ref) ?: error("图片地址无效")
         val store = IdjApp.instance.plugins
-        var policy = store.mediaPolicy(r.plugin) ?: error("插件未启用")
+        store.mediaPolicy(r.plugin) ?: error("插件未启用")
         suspend fun check(u: okhttp3.HttpUrl) {
             if ((u.scheme != "https" && u.scheme != "http") ||
-                u.encodedUsername.isNotEmpty() || u.encodedPassword.isNotEmpty() || NetGuard.isIPLiteral(u.host)) {
+                u.encodedUsername.isNotEmpty() || u.encodedPassword.isNotEmpty()) {
                 error("图片域名未授权：${u.host}")
             }
-            if (!policy.allows(u.host)) {
+            // Fresh policy per hop: grant/revoke/disable since the last hop counts now.
+            var policy = store.mediaPolicy(r.plugin) ?: error("插件未启用")
+            if (!policy.allows(u)) {
                 val pName = store.manifest(r.plugin)?.name ?: r.plugin
-                val granted = com.iduanju.jiebudiao.ui.components.DomainAuthHost.requestApprovalSuspend(
-                    pluginId = r.plugin,
-                    pluginName = pName,
-                    rawHost = u.host,
-                    isAlreadyAllowed = { store.mediaPolicy(r.plugin)?.allows(u.host) == true },
-                    onGrant = { ruleText -> store.addDomain(r.plugin, ruleText) },
-                )
-                if (granted) {
-                    policy = store.mediaPolicy(r.plugin) ?: policy
+                if (NetGuard.isIPLiteral(u.host)) {
+                    // Endpoint channel: only an exact manifest declaration may prompt,
+                    // and only on a user-action ref — a cover/list image (or a cover
+                    // redirect landing on the endpoint) is refused without a dialog.
+                    val endpoint = policy.declaredEndpoint(u)
+                        ?: error("图片端点未授权：${u.scheme}://${u.host}:${u.port}")
+                    if (!r.userAction) error("图片端点未授权：${endpoint.canonical}")
+                    val approved = com.iduanju.jiebudiao.ui.components.DomainAuthHost.requestEndpointApprovalSuspend(
+                        pluginId = r.plugin,
+                        pluginName = pName,
+                        canonical = endpoint.canonical,
+                        isAlreadyAllowed = { store.isGrantedEndpoint(r.plugin, u) },
+                    )
+                    // Persist before loading; grantEndpoint re-checks the declaration.
+                    if (!approved || !store.grantEndpoint(r.plugin, endpoint.canonical)) {
+                        error("图片端点未授权：${endpoint.canonical}")
+                    }
+                } else {
+                    com.iduanju.jiebudiao.ui.components.DomainAuthHost.requestApprovalSuspend(
+                        pluginId = r.plugin,
+                        pluginName = pName,
+                        rawHost = u.host,
+                        isAlreadyAllowed = { store.mediaPolicy(r.plugin)?.allows(u) == true },
+                        onGrant = { ruleText -> store.addDomain(r.plugin, ruleText) },
+                    )
                 }
+                policy = store.mediaPolicy(r.plugin) ?: error("插件未启用")
             }
-            if (!policy.allows(u.host)) {
+            if (!policy.allows(u)) {
                 error("图片域名未授权：${u.host}")
             }
-            NetGuard.resolvesBlockedDetail(u.host)?.let { detail ->
-                error("图片域名未授权：${u.host}（$detail）")
+            // Endpoint hosts are strict public IPv4 literals (no DNS to rebind);
+            // domain hosts still get the resolution check on every hop.
+            if (!NetGuard.isIPLiteral(u.host)) {
+                NetGuard.resolvesBlockedDetail(u.host)?.let { detail ->
+                    error("图片域名未授权：${u.host}（$detail）")
+                }
             }
         }
         var url = r.url.toHttpUrlOrNull() ?: error("图片地址无效")

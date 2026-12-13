@@ -129,10 +129,10 @@ class PluginHost(
     // pre-check: OkHttp resolves again when dialing, so a rebinding answer that
     // slipped past the pre-check (or turned private between check and connect)
     // must never be dialable. Only the system resolution result is filtered —
-    // no extra resolution — through NetGuard's shared batch helper: beside a
-    // fake-exempt address the blocked companions are dropped and the fake +
-    // public addresses stay usable; with no fake proof a public + private mix,
-    // a private-only batch, or no usable address at all throws
+    // no extra resolution — through NetGuard's shared batch helper: whenever
+    // a usable public or fake-exempt address exists the blocked companions
+    // are dropped and only the usable addresses are dialed; only a batch
+    // with no usable address at all (all blocked) throws
     // UnknownHostException carrying the host and every resolved address.
     // Literal hosts are not relaxed: the helper blocks blocked literals itself,
     // and a user-granted endpoint is a strict public IPv4, so it stays usable.
@@ -266,7 +266,91 @@ class PluginHost(
     fun ensureHttpDomainAllowed(rawHost: String, skipDns: Boolean = fixture != null): Boolean =
         ensureHttpDomainGate(rawHost, skipDns) is HttpDomainGate.Allowed
 
-    fun allowsMedia(rawHost: String, promptIfBlocked: Boolean = true, skipDns: Boolean = fixture != null): Boolean {
+    // ---- controlled endpoints: the single gate every path shares ----
+    // A URL is an endpoint candidate only on an exact canonical
+    // scheme://publicIPv4:port match against a manifest declaration
+    // (permissions.endpoints). Declaration alone is not authorization: the
+    // canonical string must also be in the user-granted set (seeded from
+    // persisted grants, extended by the consent prompt). The strict public
+    // IPv4 check runs again at decision time, so a tampered grant record or a
+    // private/reserved declaration can never pass even if it was persisted as
+    // granted. Undeclared targets never prompt.
+    private fun declaredEndpoint(url: HttpUrl): PluginEndpoint? {
+        if (url.scheme != "https" && url.scheme != "http") return null
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+        val host = url.host.lowercase()
+        if (!PluginEndpoint.isStrictPublicIPv4(host)) return null
+        val endpoint = manifest.endpoints.firstOrNull { it.canonical == "${url.scheme}://$host:${url.port}" }
+            ?: return null
+        // Re-validate the declaration itself, not just the URL spelling.
+        if (endpoint.scheme.lowercase() != url.scheme || endpoint.host != host || endpoint.port != url.port) return null
+        if (!PluginEndpoint.isStrictPublicIPv4(endpoint.host)) return null
+        return endpoint
+    }
+
+    private fun isGrantedEndpoint(url: HttpUrl): Boolean {
+        val endpoint = declaredEndpoint(url) ?: return false
+        return synchronized(grantedEndpointSet) { endpoint.canonical in grantedEndpointSet }
+    }
+
+    /** True only for a declared endpoint the user has already authorized (exact scheme+IPv4+port, no userinfo). Never prompts. */
+    fun isGrantedEndpoint(rawUrl: String): Boolean {
+        val url = rawUrl.trim().toHttpUrlOrNull() ?: return false
+        return isGrantedEndpoint(url)
+    }
+
+    private fun ensureEndpointAllowed(url: HttpUrl, promptIfBlocked: Boolean): Boolean {
+        val endpoint = declaredEndpoint(url) ?: return false
+        if (isGrantedEndpoint(url)) return true
+        if (!promptIfBlocked) return false
+        val handler = onEndpointPermissionRequired ?: return false
+        if (!handler(endpoint)) return false
+        synchronized(grantedEndpointSet) { grantedEndpointSet.add(endpoint.canonical) }
+        return isGrantedEndpoint(url)
+    }
+
+    /**
+     * Endpoint gate with consent: already-granted endpoints pass silently; a
+     * declared-but-ungranted endpoint prompts once when [promptIfBlocked] and
+     * passes only on approval; undeclared / private / userinfo targets fail
+     * without ever prompting.
+     */
+    fun ensureEndpointAllowed(rawUrl: String, promptIfBlocked: Boolean = true): Boolean {
+        val url = rawUrl.trim().toHttpUrlOrNull() ?: return false
+        return ensureEndpointAllowed(url, promptIfBlocked)
+    }
+
+    /** Drop a grant (full URL or canonical `scheme://ip:port`) so later checks fail until re-authorized. */
+    fun revokeGrantedEndpoint(rawUrlOrCanonical: String): Boolean {
+        val raw = rawUrlOrCanonical.trim()
+        val canonical = if (raw.contains("://")) {
+            val url = raw.toHttpUrlOrNull() ?: return false
+            "${url.scheme}://${url.host.lowercase()}:${url.port}"
+        } else raw.lowercase()
+        return synchronized(grantedEndpointSet) { grantedEndpointSet.remove(canonical) }
+    }
+
+    /**
+     * Media gate: domain-whitelist channel OR granted-endpoint channel.
+     * Pass a full URL to use the endpoint channel (scheme+port are part of the
+     * authorization, so a bare IP host can never match an endpoint); the
+     * endpoint channel does not consult the media domain whitelist. A bare
+     * domain host keeps the legacy domain-only behavior for existing callers.
+     */
+    fun allowsMedia(rawUrlOrHost: String, promptIfBlocked: Boolean = true, skipDns: Boolean = fixture != null): Boolean {
+        val raw = rawUrlOrHost.trim()
+        if (raw.isEmpty()) return false
+        if (raw.contains("://")) {
+            val url = raw.toHttpUrlOrNull() ?: return false
+            if (url.scheme != "https" && url.scheme != "http") return false
+            if (url.username.isNotEmpty() || url.password.isNotEmpty()) return false
+            if (NetGuard.isIPLiteral(url.host)) return ensureEndpointAllowed(url, promptIfBlocked)
+            return allowsMediaDomain(url.host, promptIfBlocked, skipDns)
+        }
+        return allowsMediaDomain(raw, promptIfBlocked, skipDns)
+    }
+
+    private fun allowsMediaDomain(rawHost: String, promptIfBlocked: Boolean, skipDns: Boolean): Boolean {
         val host = rawHost.lowercase().trim()
         if (host.isEmpty() || NetGuard.isIPLiteral(host)) return false
         if (mediaPolicy.allows(host)) return true
@@ -428,20 +512,18 @@ class PluginHost(
         if (url.scheme != "https" && url.scheme != "http") reject("只允许 http/https：${u.take(80)}")
         if (url.username.isNotEmpty() || url.password.isNotEmpty()) reject("网址不可携带凭证")
         val host = url.host.lowercase()
-        // Controlled endpoints: only an exact scheme+host+port match against a manifest
-        // declaration may bypass the IP/port rejection below (url.port is already the
-        // scheme default 80/443 when the URL carries no explicit port). Authorization is
-        // per exact endpoint — no wildcard, no other port on the same IP — and applies
-        // only to this host.http gate, never to media (allowsMedia stays IP-rejecting).
-        // Undeclared IP/port targets fall through to the existing rejection, never prompt.
-        val endpoint = manifest.endpoints.firstOrNull { it.canonical == "${url.scheme}://$host:${url.port}" }
+        // Controlled endpoints go through the shared endpoint gate
+        // (declaredEndpoint/ensureEndpointAllowed, also used by allowsMedia):
+        // only an exact scheme+host+port match against a manifest declaration
+        // may bypass the IP/port rejection below (url.port is already the
+        // scheme default 80/443 when the URL carries no explicit port).
+        // Authorization is per exact endpoint — no wildcard, no other port or
+        // scheme on the same IP. Undeclared IP/port targets fall through to
+        // the existing rejection, never prompt.
+        val endpoint = declaredEndpoint(url)
         if (endpoint != null) {
-            synchronized(grantedEndpointSet) { if (endpoint.canonical in grantedEndpointSet) return url }
-            if (!promptIfBlocked) reject("端点未授权：${endpoint.canonical}")
-            val handler = onEndpointPermissionRequired ?: reject("端点未授权：${endpoint.canonical}")
-            if (!handler(endpoint)) reject("端点未授权：${endpoint.canonical}")
-            synchronized(grantedEndpointSet) { grantedEndpointSet.add(endpoint.canonical) }
-            return url
+            if (ensureEndpointAllowed(url, promptIfBlocked)) return url
+            reject("端点未授权：${endpoint.canonical}")
         }
         if (NetGuard.isIPLiteral(host)) reject("不允许直接访问 IP：$host")
         if (url.port != 443 && url.port != 80) reject("不允许非标准端口：$host:${url.port}")

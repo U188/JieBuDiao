@@ -90,64 +90,56 @@ object NetGuard {
     /**
      * Outcome of [filterUsableAddresses]: [usable] is the address list a
      * connection layer may actually dial (fake-exempt and public addresses,
-     * in resolution order), and [blockedDetail] is null when the batch is
-     * allowed, otherwise a string carrying the host and every resolved
-     * address. When blocked, [usable] is empty even if the batch contained a
-     * public address, so a caller cannot accidentally dial past the block.
-     * An empty input batch is not blocked (usable empty, detail null):
-     * a failed / empty resolution is the DNS layer's own error, not evidence
-     * of a private address.
+     * in resolution order, with blocked companions filtered out), and
+     * [blockedDetail] is null when the batch is allowed, otherwise a string
+     * carrying the host and every resolved address. A batch is blocked only
+     * when it is non-empty and every address in it is blocked, so [usable]
+     * is empty exactly then. An empty input batch is not blocked (usable
+     * empty, detail null): a failed / empty resolution is the DNS layer's
+     * own error, not evidence of a private address.
      */
     data class FilteredAddresses(val usable: List<InetAddress>, val blockedDetail: String?)
 
     private class Batch<T>(val usable: List<T>, val blocked: Boolean)
 
     /**
-     * The one batch rule behind every set predicate below. Filtering, not
-     * whole-batch rejection, when the batch proves a proxy synthesized part
-     * of it: if any address is fake-exempt (198.18.0.0/15 incl. the
-     * ::ffff: mapped form, or the fc00::/18 companion), the remaining
-     * blocked non-exempt addresses (fd00::/8, fc00:4000:: and beyond,
-     * 100.64.0.0/10, 192.168.0.0/16, loopback, ...) are dropped and the
-     * fake + public addresses stay usable — proxies routinely return such
-     * real-private companions beside the fake answer, and rejecting the
-     * batch broke otherwise-working proxied hosts. Without any fake-exempt
-     * address there is no such proof, so a public + private mix still
-     * blocks the whole batch (DNS-rebinding guard: the private address
-     * must never be dialable, and silently dropping it would hide the
-     * rebinding attempt), as does a private-only batch (nothing usable).
-     * Scheme-agnostic by design: Dns.lookup / socket factories never see a
-     * scheme, and the fake ranges are proxy-synthesized and cannot route
-     * to a real LAN.
+     * The one batch rule behind every set predicate below: filter, don't
+     * reject the whole batch. Blocked non-exempt addresses (fd00::/8,
+     * fc00:4000:: and beyond, 100.64.0.0/10, 192.168.0.0/16, loopback,
+     * ...) are always dropped, and the fake-exempt (198.18.0.0/15 incl.
+     * the ::ffff: mapped form, or the fc00::/18 companion) + public
+     * addresses stay usable in resolution order — a resolver may return a
+     * blocked companion beside a usable answer (seen on device:
+     * [::1, 221.228.32.13]), and rejecting the batch broke otherwise-
+     * working hosts while the blocked address itself was never dialable
+     * once filtered. The batch is blocked only when it is non-empty and
+     * usable is empty, i.e. every resolved address is blocked; an empty
+     * batch is not blocked. Scheme-agnostic by design: Dns.lookup /
+     * socket factories never see a scheme, and the fake ranges are
+     * proxy-synthesized and cannot route to a real LAN.
      */
     private fun <T> evaluateBatch(
         addrs: Collection<T>,
         isExempt: (T) -> Boolean,
         isBlocked: (T) -> Boolean,
     ): Batch<T> {
-        var hasFake = false
-        var hasBlockedNonExempt = false
         val usable = ArrayList<T>(addrs.size)
         for (a in addrs) {
-            when {
-                isExempt(a) -> { hasFake = true; usable.add(a) }
-                isBlocked(a) -> hasBlockedNonExempt = true
-                else -> usable.add(a)
-            }
+            if (isExempt(a) || !isBlocked(a)) usable.add(a)
         }
-        val blocked = addrs.isNotEmpty() && (usable.isEmpty() || (!hasFake && hasBlockedNonExempt))
-        return Batch(if (blocked) emptyList() else usable, blocked)
+        return Batch(usable, addrs.isNotEmpty() && usable.isEmpty())
     }
 
     /**
      * Shared filtering helper for the Dns / connection layers: given the
      * [host] and its resolved [addrs], returns the addresses that may be
      * dialed under the batch rule in [evaluateBatch] (blocked non-exempt
-     * addresses beside a fake-exempt one are filtered out, never returned),
-     * or an empty usable list plus a detail carrying the host and all
-     * resolved addresses when the batch is truly blocked. Connection
-     * layers must dial [FilteredAddresses.usable], not the raw resolution,
-     * whenever this returns an allow.
+     * addresses are filtered out, never returned, whenever a fake-exempt
+     * or public address remains usable), or an empty usable list plus a
+     * detail carrying the host and all resolved addresses when every
+     * address is blocked. Connection layers must dial
+     * [FilteredAddresses.usable], not the raw resolution, whenever this
+     * returns an allow.
      */
     fun filterUsableAddresses(host: String, addrs: Collection<InetAddress>): FilteredAddresses {
         // The fake exemption is only for addresses a hostname resolves to:
@@ -164,9 +156,9 @@ object NetGuard {
     /**
      * Set predicate over one resolution batch, shared by resolvesToBlocked
      * and the connection layers; same batch rule as [filterUsableAddresses]:
-     * a fake-exempt address in the batch makes blocked non-exempt companions
-     * filterable instead of batch-blocking, while a no-fake public + private
-     * mix and a private-only batch stay blocked.
+     * blocked non-exempt companions are filtered whenever a fake-exempt or
+     * public address remains usable, and the batch blocks only when it is
+     * non-empty and every address is blocked.
      */
     fun addressesBlocked(addrs: Collection<String>): Boolean =
         evaluateBatch(addrs, { isFakeExempt(it) }, { isBlockedIP(it) }).blocked
@@ -178,11 +170,12 @@ object NetGuard {
     /**
      * Diagnostic form of addressesBlocked for callers that already hold a
      * resolution result (Dns / socket layers): null when allowed (including
-     * a fake batch whose private companions are merely filtered), otherwise
-     * a string carrying the host and every resolved address, ready to splice
-     * into a log / exception message. Accepts String or InetAddress elements
-     * (a single Collection<*> overload, since the two typed overloads would
-     * clash after JVM erasure).
+     * a mixed batch whose blocked companions are merely filtered beside a
+     * fake-exempt or public address), otherwise — only when every address
+     * is blocked — a string carrying the host and every resolved address,
+     * ready to splice into a log / exception message. Accepts String or
+     * InetAddress elements (a single Collection<*> overload, since the two
+     * typed overloads would clash after JVM erasure).
      */
     fun blockedDetail(host: String, addrs: Collection<*>): String? {
         hostBlockedDetail(host)?.let { return it }
@@ -222,12 +215,15 @@ object NetGuard {
         synchronized(cache) { cache[h]?.let { (t, v) -> if (!v && System.currentTimeMillis() - t < 300_000) return null } }
         val addrs = resolverOverride?.invoke(h) ?: try { InetAddress.getAllByName(h).map { it.hostAddress ?: "" } } catch (_: Exception) { emptyList() }
         val blocked = blockedDetail(h, addrs)
-        // Do not cache an allow that relied on any fake exemption (198.18 or
-        // fc00::/18 companion, including a filtered fake + private batch):
-        // if the proxy is switched off, the next check must re-resolve
-        // instead of staying allowed until the cache expires. Blocked
-        // batches are never cached either; only a pure-public allow is.
-        if (blocked == null && addrs.isNotEmpty() && addrs.none { isFakeExempt(it) }) {
+        // Cache only a pure-usable allow: no fake exemption (198.18 or
+        // fc00::/18 companion) and no filtered-out blocked companion. A
+        // mixed allow (fake + private, or public + blocked) must re-resolve
+        // next time — if the proxy is switched off or the resolution turns
+        // all-blocked, the next check must see it instead of staying
+        // allowed until the cache expires. Blocked batches are never
+        // cached either.
+        if (blocked == null && addrs.isNotEmpty() &&
+            addrs.all { !isFakeExempt(it) && !isBlockedIP(it) }) {
             synchronized(cache) { cache[h] = System.currentTimeMillis() to false }
         }
         return blocked

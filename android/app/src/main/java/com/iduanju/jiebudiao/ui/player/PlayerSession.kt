@@ -354,6 +354,8 @@ class PlayerSession internal constructor(
     var quality by mutableStateOf<String?>(null)
         private set
     private var playable: Playable? = null
+    /** Plugin id when the playing stream is a granted-endpoint stream (aux fetches share its guard). */
+    val endpointPluginId: String? get() = playable?.endpointPluginId
 
     // ── state shown by the chrome ───────────────────────────────────────────────────────────────────────
 
@@ -1015,7 +1017,7 @@ class PlayerSession internal constructor(
         loadedAt = System.currentTimeMillis()
         // C4: the playing episode's cache key is eviction-protected while it plays (Exo branch).
         MediaHeadCache.setActiveKey(p.cacheKey)
-        if (!p.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(p.uri, p.headers, p.hls || channelList)
+        if (!p.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(p.uri, p.headers, p.hls || channelList, p.endpointPluginId)
         p.note?.let { android.util.Log.i("IDJ", "hls: $it") }
         CencStore.focus(p.uri.takeIf { it.startsWith("$CENC_SCHEME://") }?.removePrefix("$CENC_SCHEME://"))
         val (preloaded, preloadHit) = preloadedSource(ep, p)

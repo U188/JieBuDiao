@@ -386,7 +386,7 @@ class PluginHostTest {
     ): PluginHost {
         val m = endpointManifest(
             """["*.example.com"]""",
-            """[{"scheme":"http","host":"8.8.8.8","port":8080},{"scheme":"https","host":"1.1.1.1","port":8443}]""",
+            """[{"scheme":"http","host":"8.8.8.8","port":8080}]""",
         )
         assertEquals(emptyList<String>(), m.problems())
         return PluginHost(
@@ -396,7 +396,9 @@ class PluginHostTest {
     }
 
     @Test fun manifestEndpointsValidation() {
-        // Legal multi-endpoint declaration (http/https, standard + nonstandard ports).
+        // Each declaration shape is legal (http/https, standard + nonstandard ports,
+        // scheme case-normalized) and parses to its canonical form, but declaring
+        // more than MAX_ENDPOINTS=1 is itself the one problem.
         val ok = endpointManifest(
             """["*.example.com"]""",
             """[{"scheme":"http","host":"8.8.8.8","port":8080},
@@ -404,11 +406,18 @@ class PluginHostTest {
                 {"scheme":"http","host":"9.9.9.9","port":80},
                 {"scheme":"HTTPS","host":"8.8.4.4","port":443}]""",
         )
-        assertEquals(emptyList<String>(), ok.problems())
+        assertEquals(
+            listOf("permissions.endpoints 最多声明 1 个端点（当前 4 个）"),
+            ok.problems(),
+        )
         assertEquals(
             listOf("http://8.8.8.8:8080", "https://1.1.1.1:8443", "http://9.9.9.9:80", "https://8.8.4.4:443"),
             ok.endpoints.map { it.canonical },
         )
+        // A single legal declaration is fully valid.
+        assertEquals(emptyList<String>(), endpointManifest(
+            """["*.example.com"]""", """[{"scheme":"https","host":"1.1.1.1","port":8443}]"""
+        ).problems())
 
         fun problemsFor(endpoints: String) =
             endpointManifest("""["*.example.com"]""", endpoints).problems()
@@ -572,13 +581,120 @@ class PluginHostTest {
             assertEquals(listOf("$ep/start"), seen)
             assertTrue("redirect to undeclared endpoint must not prompt", asked.isEmpty())
         }
-        // Media path never honors endpoints, even declared + granted ones.
+        // Media honors a declared + granted endpoint via the endpoint channel
+        // (full URL: scheme+port are part of the authorization), without the
+        // media domain whitelist ever listing the IP. A bare IP host carries no
+        // scheme/port, so it still cannot match an endpoint.
         run {
-            val h = endpointHost(granted = setOf(ep)) { true }
+            val asked = mutableListOf<String>()
+            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
             h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertTrue(h.allowsMedia("$ep/video.mp4"))
+            assertTrue(h.allowsMedia("$ep/video.mp4", promptIfBlocked = true))
+            assertTrue("granted endpoint media must not prompt", asked.isEmpty())
             assertFalse(h.allowsMedia("8.8.8.8"))
-            assertFalse(h.allowsMedia("8.8.8.8", promptIfBlocked = true))
             assertFalse(h.currentMediaPolicy().allows("8.8.8.8"))
+        }
+    }
+
+    @Test fun endpointGateSingleChokePointAndMediaChannel() {
+        val ep = "http://8.8.8.8:8080"
+        // Granted: isGrantedEndpoint / ensure / media all pass silently, and the
+        // endpoint channel does not consult the media whitelist (IP not listed).
+        run {
+            val asked = mutableListOf<String>()
+            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertTrue(h.isGrantedEndpoint("$ep/api"))
+            assertTrue(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = false))
+            assertTrue(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
+            assertFalse(h.currentMediaPolicy().allows("8.8.8.8"))
+            assertTrue(asked.isEmpty())
+            // Same IP, different port / different scheme: not the authorized endpoint, no prompt.
+            for (url in listOf("http://8.8.8.8:9090/api", "https://8.8.8.8:8080/api")) {
+                assertFalse(url, h.isGrantedEndpoint(url))
+                assertFalse(url, h.ensureEndpointAllowed(url, promptIfBlocked = true))
+                assertFalse(url, h.allowsMedia(url, promptIfBlocked = true))
+            }
+            // Undeclared endpoint: no prompt on any path.
+            assertFalse(h.isGrantedEndpoint("http://9.9.9.9:8080/api"))
+            assertFalse(h.ensureEndpointAllowed("http://9.9.9.9:8080/api", promptIfBlocked = true))
+            assertFalse(h.allowsMedia("http://9.9.9.9:8080/v.mp4", promptIfBlocked = true))
+            // userinfo on the granted endpoint is rejected everywhere, no prompt.
+            assertFalse(h.isGrantedEndpoint("http://user:pass@8.8.8.8:8080/api"))
+            assertFalse(h.ensureEndpointAllowed("http://user:pass@8.8.8.8:8080/api", promptIfBlocked = true))
+            assertFalse(h.allowsMedia("http://user:pass@8.8.8.8:8080/v.mp4", promptIfBlocked = true))
+            assertTrue("mismatched/undeclared/userinfo targets must not prompt", asked.isEmpty())
+            // Revocation takes effect immediately on every path.
+            assertTrue(h.revokeGrantedEndpoint(ep))
+            assertFalse(h.isGrantedEndpoint("$ep/api"))
+            assertFalse(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = false))
+            assertFalse(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
+            assertFalse(h.allowed("$ep/api"))
+        }
+        // Declared but ungranted: passive checks fail without prompting; the
+        // prompting ensure asks once, then the grant sticks for media too.
+        run {
+            val asked = mutableListOf<String>()
+            val h = endpointHost { asked += it.canonical; true }
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertFalse(h.isGrantedEndpoint("$ep/api"))
+            assertFalse(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = false))
+            assertFalse(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
+            assertTrue("passive endpoint checks must not prompt", asked.isEmpty())
+            assertTrue(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = true))
+            assertEquals(listOf(ep), asked)
+            assertTrue(h.isGrantedEndpoint("$ep/api"))
+            assertTrue(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
+            assertEquals("grant must stick without re-prompting", listOf(ep), asked)
+        }
+        // Media path itself can drive the consent prompt for a declared endpoint.
+        run {
+            val asked = mutableListOf<String>()
+            val h = endpointHost { asked += it.canonical; true }
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertTrue(h.allowsMedia("$ep/v.mp4", promptIfBlocked = true))
+            assertEquals(listOf(ep), asked)
+            assertTrue(h.isGrantedEndpoint("$ep/api"))
+        }
+        // Consent denied via ensure: stays ungranted.
+        run {
+            val h = endpointHost { false }
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertFalse(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = true))
+            assertFalse(h.isGrantedEndpoint("$ep/api"))
+            assertFalse(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
+        }
+        // Private declaration is rejected at decision time even with a tampered
+        // persisted grant and an approving handler: no prompt, no pass anywhere.
+        run {
+            val priv = "http://192.168.1.10:8080"
+            val m = endpointManifest(
+                """["*.example.com"]""",
+                """[{"scheme":"http","host":"192.168.1.10","port":8080}]""",
+            )
+            assertTrue(m.problems().any { it.contains("endpoints.host") })
+            val asked = mutableListOf<String>()
+            val h = PluginHost(
+                m, Files.createTempDirectory("plg-ep-priv").toFile(),
+                grantedEndpoints = setOf(priv),
+                onEndpointPermissionRequired = { asked += it.canonical; true },
+            )
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertFalse(h.isGrantedEndpoint("$priv/api"))
+            assertFalse(h.ensureEndpointAllowed("$priv/api", promptIfBlocked = true))
+            assertFalse(h.allowsMedia("$priv/v.mp4", promptIfBlocked = true))
+            assertFalse(h.allowed("$priv/api"))
+            assertTrue("private endpoint must not prompt", asked.isEmpty())
+        }
+        // Tampered grant for an undeclared private target does not leak into a
+        // host whose declaration is the public endpoint.
+        run {
+            val h = endpointHost(granted = setOf("http://10.0.0.1:8080")) { true }
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertFalse(h.isGrantedEndpoint("http://10.0.0.1:8080/api"))
+            assertFalse(h.ensureEndpointAllowed("http://10.0.0.1:8080/api", promptIfBlocked = true))
+            assertFalse(h.allowsMedia("http://10.0.0.1:8080/v.mp4", promptIfBlocked = true))
         }
     }
 

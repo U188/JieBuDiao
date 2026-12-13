@@ -51,20 +51,43 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         return if (o.optString("type") in setOf("stripes", "aes", "xor")) o else null
     }
 
+    /** Parse-time domain check: never prompts (list/detail parsing must not pop authorization dialogs). */
     private fun allowsMediaHost(h: String): Boolean {
         if (NetGuard.isIPLiteral(h)) return false
         if (media.allows(h)) return true
-        return inst.host.allowsMedia(h)
+        return inst.host.allowsMedia(h, promptIfBlocked = false)
+    }
+
+    /**
+     * Auxiliary playback URL (danmaku/subtitles) gate, same caliber as media: domain whitelist or an
+     * already-granted exact endpoint (group1 unified decision in PluginHost). Never prompts here —
+     * an ungranted/undeclared/private target is dropped by the caller; if the stream itself lives on
+     * that endpoint, resolve() has already prompted and granted it before this runs.
+     */
+    private fun allowsAuxUrl(u: String): Boolean {
+        val uri = runCatching { java.net.URI(u) }.getOrNull() ?: return false
+        val host = uri.host ?: return false
+        if (uri.rawUserInfo != null) return false
+        if (NetGuard.isIPLiteral(host)) return inst.host.allowsMedia(u, promptIfBlocked = false)
+        val standardPort = when (uri.scheme) {
+            "https" -> uri.port == -1 || uri.port == 443
+            "http" -> uri.port == -1 || uri.port == 80
+            else -> false
+        }
+        if (!standardPort || !allowsMediaHost(host)) return false
+        return inst.host.fixture != null || NetGuard.resolvesBlockedDetail(host) == null
     }
 
     private fun cover(u: String, headers: Map<String, String> = emptyMap(), transform: JSONObject? = null): String {
-        val h = runCatching { java.net.URI(u).host }.getOrNull() ?: return ""
-        if (!allowsMediaHost(h)) return ""
-        // Ciphertext CDNs (黄果 pic.gwvoos.com 等) must go through PluginMedia so the fetcher can decrypt even
-        // when an older plugin omits coverTransform; handing the raw URL to Coil renders a broken poster.
-        val encrypted = transform != null ||
-            com.iduanju.jiebudiao.core.huangguo.CoverCrypto.kind(u) != com.iduanju.jiebudiao.core.huangguo.CoverCrypto.Kind.plain
-        return if (headers.isNotEmpty() || encrypted) PluginMedia.ref(pid, u, headers, transform) else u
+        val uri = runCatching { java.net.URI(u) }.getOrNull() ?: return ""
+        val h = uri.host ?: return ""
+        if (uri.rawUserInfo != null) return ""
+        // Endpoint-IP covers are not cleared at parse time and never prompt here: they become an
+        // idjimg ref so the downstream fetcher applies the group1 endpoint gate (exact declared
+        // endpoint + user grant; undeclared/private stays blocked there). Domain covers keep the
+        // whitelist check. Either way the bare URL never reaches Coil directly.
+        if (!NetGuard.isIPLiteral(h) && !allowsMediaHost(h)) return ""
+        return PluginMedia.ref(pid, u, headers, transform)
     }
 
     private fun series(o: JSONObject): HGSeries? {
@@ -312,6 +335,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                 skipDns = inst.host.fixture != null,
                 log = { inst.host.log(it) },
                 onCheckHost = { h -> allowsMediaHost(h) },
+                onCheckEndpoint = { u -> inst.host.isGrantedEndpoint(u) },
             ),
             nestedItems = if (PluginOut.s(o.opt("mode"), 20).equals("list", ignoreCase = true)) {
                 PluginOut.objs(o.opt("items"), 120).mapNotNull(::series).distinctBy { it.seriesId }
@@ -328,20 +352,49 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         skipDns: Boolean = false,
         log: (String) -> Unit = {},
         onCheckHost: ((String) -> Boolean)? = null,
-    ): List<HGDetailBlock> = Companion.parseBlocks(raw, media, pid, learnedUA, skipDns, log, onCheckHost)
+        onCheckEndpoint: ((String) -> Boolean)? = null,
+    ): List<HGDetailBlock> = Companion.parseBlocks(raw, media, pid, learnedUA, skipDns, log, onCheckHost, onCheckEndpoint)
 
     fun resolve(ep: HGEpisode): HGResolvedVideo {
         val (_, sidRaw, eid) = parseEp(ep.vid) ?: throw ProviderException.invalid("插件剧集 id 无效")
         val o = inst.call("play", JSONObject().put("line", ep.page ?: "").put("episodeId", eid).put("id", sidRaw)) as? JSONObject ?: JSONObject()
+        // Subtitles (top-level per SPEC, or per-stream `subtitles`/`subs`): validated with the same
+        // caliber as danmaku before passthrough — domain whitelist or already-granted endpoint,
+        // otherwise dropped. Parsed lazily per stream below, after any endpoint prompt for the
+        // stream itself, so subtitles on that same endpoint pass once it is granted.
+        fun subtitlesOf(raw: Any?): List<HGSubtitle> = PluginOut.objs(raw, 20).mapNotNull { s ->
+            val su = PluginOut.url(s.opt("url"))
+            if (su.isEmpty() || !allowsAuxUrl(su)) {
+                if (su.isNotEmpty()) inst.host.log("✕ 丢弃未授权的字幕地址 ${su.take(60)}")
+                return@mapNotNull null
+            }
+            val lang = PluginOut.s(s.opt("lang") ?: s.opt("language"), 20).ifEmpty { null }
+            HGSubtitle(
+                name = PluginOut.s(s.opt("name"), 40).ifEmpty { lang ?: "字幕" },
+                url = su,
+                language = lang,
+                format = PluginOut.s(s.opt("format"), 40).ifEmpty { null },
+            )
+        }
+        var endpointDenied = false
         val streams = PluginOut.objs(o.opt("streams"), 12).mapIndexedNotNull { i, st ->
             val u = PluginOut.url(st.opt("url"))
             val url = runCatching { java.net.URI(u) }.getOrNull(); val host = url?.host
-            // Session-authorized playback URLs: allow any public HTTPS-443 CDN host returned by play()
-            // while enforcing strict scheme/port/credential/non-IP/public-DNS SSRF guards.
-            val streamInvalid = url == null || host == null || url.scheme != "https" || url.rawUserInfo != null || (url.port!=-1 && url.port!=443) || NetGuard.isIPLiteral(host)
-            val streamBlocked = if (!streamInvalid && inst.host.fixture==null) NetGuard.resolvesBlockedDetail(host!!) else null
+            // Two channels, one caliber for video/shortdrama/live (all resolve here):
+            //  - domain: session-authorized public HTTPS-443 CDN host returned by play(), with
+            //    strict scheme/port/credential/public-DNS SSRF guards (unchanged);
+            //  - IP literal: only the group1 controlled-endpoint channel — exact declared
+            //    scheme/IP/port (incl. http + non-standard port), prompting for user authorization
+            //    on this user-action (tap-to-play) path; undeclared/private never prompts and a
+            //    refusal drops the stream (error below if nothing playable remains).
+            val isIp = host != null && NetGuard.isIPLiteral(host)
+            val streamInvalid = url == null || host == null || url.rawUserInfo != null ||
+                if (isIp) !inst.host.ensureEndpointAllowed(u, promptIfBlocked = true)
+                else url.scheme != "https" || (url.port != -1 && url.port != 443)
+            if (isIp && streamInvalid) endpointDenied = true
+            val streamBlocked = if (!streamInvalid && !isIp && inst.host.fixture == null) NetGuard.resolvesBlockedDetail(host!!) else null
             if (streamInvalid || streamBlocked != null) {
-                inst.host.log("✕ 丢弃非公网 HTTPS 的流地址 ${streamBlocked ?: host ?: u.take(40)}"); return@mapIndexedNotNull null
+                inst.host.log("✕ 丢弃非公网 HTTPS 或未授权端点的流地址 ${streamBlocked ?: host ?: u.take(40)}"); return@mapIndexedNotNull null
             }
             val rawFormat = st.optString("format")
             var key = PluginOut.s(st.opt("key"), 64)
@@ -381,11 +434,17 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                 // The plugin controls requested concurrency; this is only a generous malformed-input safety ceiling.
                 parallelConnections = (pr?.optInt("connections", 0) ?: 0).coerceIn(0, 96),
                 parallelBlockBytes = (pr?.optLong("blockBytes", 0L) ?: 0L).coerceIn(0L, 4L * 1024 * 1024).toInt(),
+                subtitles = subtitlesOf(st.opt("subtitles") ?: st.opt("subs")).ifEmpty { subtitlesOf(o.opt("subtitles") ?: o.opt("subs")) },
             )
         }
-        val first = streams.firstOrNull() ?: throw ProviderException.upstream("插件没有返回可播放的公网 HTTPS 地址")
+        val first = streams.firstOrNull() ?: throw ProviderException.upstream(
+            if (endpointDenied) "播放端点未授权或未声明，无法播放" else "插件没有返回可播放的公网 HTTPS 地址"
+        )
+        val danmakuUrl = PluginOut.url(o.opt("danmaku"))
         return HGResolvedVideo(ep.vid, first.url, streams = streams, expiresAt = o.optLong("expiresAt"),
-            danmaku = PluginOut.url(o.opt("danmaku")).ifEmpty { null })
+            danmaku = danmakuUrl.takeIf { it.isNotEmpty() && allowsAuxUrl(it) }.also {
+                if (danmakuUrl.isNotEmpty() && it == null) inst.host.log("✕ 丢弃未授权的弹幕地址 ${danmakuUrl.take(60)}")
+            })
     }
 
     fun hasDanmaku(): Boolean = "danmaku" in m.capabilities || DANMAKU_EXPORT_RE.containsMatchIn(inst.bundle.source)
@@ -513,6 +572,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             skipDns: Boolean = false,
             log: (String) -> Unit = {},
             onCheckHost: ((String) -> Boolean)? = null,
+            onCheckEndpoint: ((String) -> Boolean)? = null,
         ): List<HGDetailBlock> {
             val list = PluginOut.objs(raw, 80)
             if (list.isEmpty()) return emptyList()
@@ -522,9 +582,14 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             }
             fun hostAllowed(h: String): Boolean = !NetGuard.isIPLiteral(h) && (media.allows(h) || onCheckHost?.invoke(h) == true)
             fun safeImage(u: String, headers: Map<String, String> = emptyMap(), transform: JSONObject? = null): String {
-                val h = runCatching { java.net.URI(u).host }.getOrNull() ?: return ""
-                if (!hostAllowed(h)) return ""
-                return if (headers.isNotEmpty() || transform != null) PluginMedia.ref(pid, u, headers, transform) else u
+                val uri = runCatching { java.net.URI(u) }.getOrNull() ?: return ""
+                val h = uri.host ?: return ""
+                if (uri.rawUserInfo != null) return ""
+                // Endpoint-IP images/posters are not cleared at parse time and never prompt here:
+                // always an idjimg ref, downstream applies the group1 endpoint gate. Domain images
+                // keep the whitelist check; either way no bare URL reaches Coil.
+                if (!NetGuard.isIPLiteral(h) && !hostAllowed(h)) return ""
+                return PluginMedia.ref(pid, u, headers, transform)
             }
             val out = ArrayList<HGDetailBlock>()
             for ((idx, item) in list.withIndex()) {
@@ -547,9 +612,15 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                         val u = PluginOut.url(item.opt("url"))
                         val uri = runCatching { java.net.URI(u) }.getOrNull()
                         val host = uri?.host
-                        val blockInvalid = uri == null || host == null || uri.scheme != "https" || uri.rawUserInfo != null ||
-                            (uri.port != -1 && uri.port != 443) || !hostAllowed(host)
-                        val blockBlocked = if (!blockInvalid && !skipDns) NetGuard.resolvesBlockedDetail(host!!) else null
+                        // Same caliber as resolve(), minus the prompt: detail parsing never pops
+                        // authorization, so an IP video block passes only on an already-granted
+                        // exact endpoint (group1 decision via onCheckEndpoint); domain blocks keep
+                        // the https-443 + whitelist + public-DNS guards.
+                        val isIp = host != null && NetGuard.isIPLiteral(host)
+                        val blockInvalid = uri == null || host == null || uri.rawUserInfo != null ||
+                            if (isIp) onCheckEndpoint?.invoke(u) != true
+                            else uri.scheme != "https" || (uri.port != -1 && uri.port != 443) || !hostAllowed(host)
+                        val blockBlocked = if (!blockInvalid && !isIp && !skipDns) NetGuard.resolvesBlockedDetail(host!!) else null
                         if (blockInvalid || blockBlocked != null) {
                             log("✕ 丢弃非公网或未授权的详情视频块 ${blockBlocked ?: host ?: u.take(40)}")
                             continue

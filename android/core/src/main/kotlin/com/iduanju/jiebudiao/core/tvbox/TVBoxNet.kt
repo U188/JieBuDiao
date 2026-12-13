@@ -167,13 +167,12 @@ class TVBoxNet(
                     if (ok.isEmpty() || ok.size != all.size) return proxyRescue(hostname, all) ?: throw blocked()
                     return ok
                 }
-                // Ordinary hostname: the shared NetGuard batch rule. A fake-exempt
-                // address (198.18/15 or the fc00::/18 companion) proves a proxy
-                // synthesized part of the batch, so real blocked companions
-                // (private/loopback/CGNAT/real ULA) are filtered out and the
-                // fake + public addresses are dialed; without any fake-exempt
-                // address a public + private mix, and a private-only batch,
-                // stay blocked whole. Only an empty usable list throws.
+                // Ordinary hostname: the shared NetGuard batch rule. Whenever a
+                // usable public or fake-exempt address (198.18/15 or the
+                // fc00::/18 companion) exists, real blocked companions
+                // (private/loopback/CGNAT/real ULA) are filtered out and only
+                // the usable addresses are dialed. Only a batch with no usable
+                // address at all (all blocked) throws.
                 val filtered = NetGuard.filterUsableAddresses(hostname, all)
                 if (filtered.usable.isEmpty()) return proxyRescue(hostname, all) ?: throw blocked()
                 return filtered.usable
@@ -225,8 +224,9 @@ class TVBoxNet(
          * Strict per-address口径, only for literal hosts ([check] and hosts mappings
          * onto a literal) and the allowPrivate path in [dns]. A resolved hostname
          * batch must never be filtered through this: the bare isBlockedIP test would
-         * drop fake-exempt addresses and silently drop private companions in a
-         * no-fake mix — those batches go through NetGuard.filterUsableAddresses.
+         * also drop fake-exempt addresses — those batches go through
+         * NetGuard.filterUsableAddresses, which keeps usable public/fake
+         * addresses, drops blocked companions, and rejects only all-blocked.
          * Loopback/any-local/multicast are never allowed, allowPrivate or not;
          * allowPrivate otherwise keeps private/fake-range literals reachable.
          */

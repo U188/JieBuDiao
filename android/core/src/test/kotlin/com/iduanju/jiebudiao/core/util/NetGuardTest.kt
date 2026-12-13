@@ -13,9 +13,9 @@ import java.net.InetAddress
  * isFakeExempt): a hostname resolving to proxy-synthesized fake addresses is
  * allowed, each exempt address standing on its own, while the literal /
  * endpoint checks via isBlockedIP keep blocking both ranges. Batch rule:
- * with a fake-exempt address in the batch, real private companions are
- * filtered out instead of blocking the batch; without one, a public +
- * private mix and a private-only batch still block.
+ * blocked companions are filtered out whenever a fake-exempt or public
+ * address remains usable; the batch blocks only when it is non-empty and
+ * every address is blocked (an empty batch does not block).
  */
 class NetGuardTest {
     private var seq = 0
@@ -48,7 +48,7 @@ class NetGuardTest {
         assertFalse(resolves("fc00::1"))
         assertFalse(resolves("fc00:3fff::1"))
         assertFalse(resolves("fc00::1", "8.8.8.8"))
-        // Just outside fc00::/18 / real ULA, alone (no fake in batch): blocked.
+        // Just outside fc00::/18 / real ULA, alone (all blocked): blocked.
         assertTrue(resolves("fc00:4000::1"))
         assertTrue(resolves("fd00::1"))
         // Beside a fake IPv4 the same real-ULA addresses are filtered, not
@@ -64,8 +64,8 @@ class NetGuardTest {
 
     @Test
     fun fakeBatchFiltersRealPrivateAddresses() {
-        // A fake-exempt address in the batch proves proxy synthesis: real
-        // private companions are filtered, the batch is allowed.
+        // A fake-exempt address in the batch stays usable: real private
+        // companions are filtered, the batch is allowed.
         assertFalse(resolves("198.18.0.1", "192.168.1.1"))
         assertFalse(resolves("198.18.0.1", "127.0.0.1"))
         assertFalse(resolves("198.18.0.1", "100.64.0.1"))
@@ -76,22 +76,57 @@ class NetGuardTest {
         assertFalse(resolves("fc00::1", "100.64.0.1"))
         assertFalse(resolves("fc00::1", "fd00::1"))
         assertFalse(resolves("198.18.0.1", "8.8.8.8", "192.168.1.1"))
-        // No fake in the batch: public + private still blocks whole-batch
-        // (DNS-rebinding guard), and private-only has nothing usable.
-        assertTrue(resolves("8.8.8.8", "192.168.1.1"))
-        assertTrue(resolves("8.8.8.8", "127.0.0.1"))
-        assertTrue(resolves("8.8.8.8", "100.64.0.1"))
-        assertTrue(resolves("8.8.8.8", "fd00::1"))
-        assertTrue(resolves("8.8.8.8", "fc00:4000::1"))
+        // No fake either: a public address is usable on its own, so public
+        // + blocked mixes are allowed with the blocked companion filtered;
+        // only an all-blocked batch (nothing usable) blocks.
+        assertFalse(resolves("8.8.8.8", "192.168.1.1"))
+        assertFalse(resolves("8.8.8.8", "127.0.0.1"))
+        assertFalse(resolves("8.8.8.8", "100.64.0.1"))
+        assertFalse(resolves("8.8.8.8", "fd00::1"))
+        assertFalse(resolves("8.8.8.8", "fc00:4000::1"))
         assertTrue(resolves("10.0.0.1"))
         assertTrue(resolves("192.168.1.1", "fd00::1"))
         assertTrue(resolves("100.64.0.1"))
     }
 
     @Test
+    fun publicBatchFiltersBlockedCompanions() {
+        // On-device batch [::1, 221.228.32.13] (and reversed): the public
+        // address stays usable, ::1 is filtered, nothing blocks.
+        for (batch in listOf(listOf("::1", "221.228.32.13"), listOf("221.228.32.13", "::1"))) {
+            assertFalse(resolves(*batch.toTypedArray()))
+            assertFalse(NetGuard.addressesBlocked(batch))
+            assertFalse(NetGuard.inetAddressesBlocked(batch.map { InetAddress.getByName(it) }))
+            assertNull(NetGuard.blockedDetail("device.example.com", batch))
+            assertNull(NetGuard.blockedDetail("device.example.com", batch.map { InetAddress.getByName(it) }))
+            val filtered = NetGuard.filterUsableAddresses(
+                "device.example.com", batch.map { InetAddress.getByName(it) })
+            assertEquals(listOf(InetAddress.getByName("221.228.32.13")), filtered.usable)
+            assertNull(filtered.blockedDetail)
+        }
+        // Public beside each blocked kind: allowed, only the public remains.
+        for (blocked in listOf("192.168.1.1", "127.0.0.1", "100.64.0.1", "fd00::1", "fc00:4000::1")) {
+            assertFalse(resolves("8.8.8.8", blocked))
+            assertFalse(NetGuard.addressesBlocked(listOf("8.8.8.8", blocked)))
+            assertNull(NetGuard.blockedDetail("mix.example.com", listOf("8.8.8.8", blocked)))
+            val filtered = NetGuard.filterUsableAddresses(
+                "mix.example.com", listOf(InetAddress.getByName(blocked), InetAddress.getByName("8.8.8.8")))
+            assertEquals(listOf(InetAddress.getByName("8.8.8.8")), filtered.usable)
+            assertNull(filtered.blockedDetail)
+        }
+        // All-blocked and empty batches keep their meaning.
+        assertTrue(resolves("::1", "192.168.1.1"))
+        assertTrue(NetGuard.addressesBlocked(listOf("::1")))
+        assertFalse(resolves())
+        assertFalse(NetGuard.addressesBlocked(emptyList()))
+    }
+
+    @Test
     fun literalAndLocalHostsBlocked() {
         // Even a resolver that would answer public cannot exempt a literal host.
         NetGuard.resolverOverride = { listOf("8.8.8.8") }
+        assertTrue(NetGuard.resolvesToBlocked("::1"))
+        assertTrue(NetGuard.resolvesToBlocked("[::1]"))
         assertTrue(NetGuard.resolvesToBlocked("198.18.0.1"))
         assertTrue(NetGuard.resolvesToBlocked("fc00::1"))
         assertTrue(NetGuard.resolvesToBlocked("[fc00::1]"))
@@ -157,10 +192,11 @@ class NetGuardTest {
         assertFalse(NetGuard.addressesBlocked(listOf("198.18.0.1", "fc00:4000::1")))
         assertFalse(NetGuard.addressesBlocked(listOf("198.18.0.1", "fc01::1")))
         assertFalse(NetGuard.addressesBlocked(listOf("198.18.0.1", "fc10::1")))
-        // No fake: public + private mix and private-only stay blocked.
-        assertTrue(NetGuard.addressesBlocked(listOf("8.8.8.8", "192.168.1.1")))
-        assertTrue(NetGuard.addressesBlocked(listOf("8.8.8.8", "fd00::1")))
-        assertTrue(NetGuard.addressesBlocked(listOf("8.8.8.8", "100.64.0.1")))
+        // No fake: public + blocked mixes are allowed (blocked filtered);
+        // only all-blocked batches block.
+        assertFalse(NetGuard.addressesBlocked(listOf("8.8.8.8", "192.168.1.1")))
+        assertFalse(NetGuard.addressesBlocked(listOf("8.8.8.8", "fd00::1")))
+        assertFalse(NetGuard.addressesBlocked(listOf("8.8.8.8", "100.64.0.1")))
         assertTrue(NetGuard.addressesBlocked(listOf("10.0.0.1")))
         assertFalse(NetGuard.addressesBlocked(listOf("fc00::1")))
         assertFalse(NetGuard.addressesBlocked(listOf("fc00:3fff::1")))
@@ -171,13 +207,13 @@ class NetGuardTest {
         assertFalse(NetGuard.inetAddressesBlocked(listOf(InetAddress.getByName("fc00::1"), InetAddress.getByName("8.8.8.8"))))
         assertFalse(NetGuard.inetAddressesBlocked(listOf(InetAddress.getByName("fc00::1"), InetAddress.getByName("192.168.1.1"))))
         assertFalse(NetGuard.inetAddressesBlocked(listOf(InetAddress.getByName("198.18.0.1"), InetAddress.getByName("fd00::1"))))
-        assertTrue(NetGuard.inetAddressesBlocked(listOf(InetAddress.getByName("8.8.8.8"), InetAddress.getByName("192.168.1.1"))))
+        assertFalse(NetGuard.inetAddressesBlocked(listOf(InetAddress.getByName("8.8.8.8"), InetAddress.getByName("192.168.1.1"))))
         assertTrue(NetGuard.inetAddressesBlocked(listOf(InetAddress.getByName("fd00::1"))))
         assertFalse(NetGuard.addressesBlocked(listOf("198.18.0.1", "fc00:3fff::1")))
     }
 
     @Test
-    fun fakeExemptionNotCachedButPublicAllowIs() {
+    fun mixedAllowNotCachedButPurePublicAllowIs() {
         var answer = listOf("198.18.0.1")
         NetGuard.resolverOverride = { answer }
         val fakeHost = "cache-fake-${seq++}.example.com"
@@ -198,8 +234,17 @@ class NetGuardTest {
         answer = listOf("10.0.0.1") // proxy switched off: must re-resolve, not hit cache
         assertTrue(NetGuard.resolvesToBlocked(filteredHost))
 
-        // A blocked batch is not cached either: once it resolves public, allowed.
+        // A public + blocked mixed allow filtered a blocked companion, so
+        // it is not cached either: if the resolution turns all-blocked,
+        // the next check must block.
         answer = listOf("8.8.8.8", "192.168.1.1")
+        val mixedHost = "cache-mixed-${seq++}.example.com"
+        assertFalse(NetGuard.resolvesToBlocked(mixedHost))
+        answer = listOf("192.168.1.1", "::1")
+        assertTrue(NetGuard.resolvesToBlocked(mixedHost))
+
+        // A blocked batch is not cached either: once it resolves public, allowed.
+        answer = listOf("192.168.1.1")
         val blockedHost = "cache-blocked-${seq++}.example.com"
         assertTrue(NetGuard.resolvesToBlocked(blockedHost))
         answer = listOf("8.8.8.8")
@@ -215,31 +260,39 @@ class NetGuardTest {
     @Test
     fun blockedDetailDiagnostics() {
         // Allowed: null, for both entry points and both element types —
-        // including a fake batch whose private companion is only filtered.
+        // including mixed batches whose blocked companion is only filtered
+        // beside a fake-exempt or a public address.
         assertNull(NetGuard.blockedDetail("ok.example.com", listOf("fc00::1", "8.8.8.8")))
         assertNull(NetGuard.blockedDetail("ok.example.com", listOf("fc00::1", "192.168.1.1")))
+        assertNull(NetGuard.blockedDetail("ok.example.com", listOf("8.8.8.8", "192.168.1.1")))
         assertNull(NetGuard.blockedDetail("ok.example.com", listOf(InetAddress.getByName("198.18.0.1"))))
         assertNull(NetGuard.blockedDetail("ok.example.com", listOf(InetAddress.getByName("198.18.0.1"), InetAddress.getByName("fd00::1"))))
-        // Blocked (no fake): detail carries the host and every resolved address.
-        val d = NetGuard.blockedDetail("bad.example.com", listOf("8.8.8.8", "192.168.1.1"))
-        assertTrue(d != null && d.contains("bad.example.com") && d.contains("8.8.8.8") && d.contains("192.168.1.1"))
+        // Blocked (every address blocked): detail carries host + all addresses.
+        val d = NetGuard.blockedDetail("bad.example.com", listOf("::1", "192.168.1.1"))
+        assertTrue(d != null && d.contains("bad.example.com") && d.contains("::1") && d.contains("192.168.1.1"))
         val di = NetGuard.blockedDetail("bad.example.com", listOf(InetAddress.getByName("10.0.0.1")))
         assertTrue(di != null && di.contains("bad.example.com") && di.contains("10.0.0.1"))
 
-        // resolvesBlockedDetail resolves exactly once; allowed -> null.
+        // resolvesBlockedDetail resolves exactly once; a public + blocked
+        // mixed batch is allowed (blocked filtered) -> null.
         var calls = 0
         NetGuard.resolverOverride = { calls++; listOf("8.8.8.8", "192.168.1.1") }
         val host = "detail-${seq++}.example.com"
-        val rd = NetGuard.resolvesBlockedDetail(host)
-        assertTrue(rd != null && rd.contains(host) && rd.contains("8.8.8.8") && rd.contains("192.168.1.1"))
+        assertNull(NetGuard.resolvesBlockedDetail(host))
         assertTrue(calls == 1)
+        // All-blocked: detail carries the host and every resolved address.
+        NetGuard.resolverOverride = { calls++; listOf("::1", "192.168.1.1") }
+        val blockedHost2 = "detail-blocked-${seq++}.example.com"
+        val rd = NetGuard.resolvesBlockedDetail(blockedHost2)
+        assertTrue(rd != null && rd.contains(blockedHost2) && rd.contains("::1") && rd.contains("192.168.1.1"))
+        assertTrue(calls == 2)
         // Filtered fake + private batch: allowed, still exactly one resolve.
         NetGuard.resolverOverride = { calls++; listOf("fc00::1", "192.168.1.1") }
         assertNull(NetGuard.resolvesBlockedDetail("detail-filtered-${seq++}.example.com"))
-        assertTrue(calls == 2)
+        assertTrue(calls == 3)
         NetGuard.resolverOverride = { calls++; listOf("fc00::1") }
         assertNull(NetGuard.resolvesBlockedDetail("detail-ok-${seq++}.example.com"))
-        assertTrue(calls == 3)
+        assertTrue(calls == 4)
         // Literal fake-range hosts stay blocked in the detail form too.
         assertTrue(NetGuard.resolvesBlockedDetail("fc00::1")!!.contains("fc00::1"))
         assertTrue(NetGuard.resolvesBlockedDetail("198.18.0.1")!!.contains("198.18.0.1"))
@@ -261,7 +314,7 @@ class NetGuardTest {
         )
         assertEquals(listOf(addr("198.18.0.1"), addr("8.8.8.8")), usable)
         assertNull(detail)
-        // Companion alone proves the proxy too; its private companion drops.
+        // Companion alone stays usable too; its private companion drops.
         val (companionUsable, companionDetail) = usableHosts("mix.example.com", "fc00::1", "fd00::1", "192.168.1.1")
         assertEquals(listOf(addr("fc00::1")), companionUsable)
         assertNull(companionDetail)
@@ -269,13 +322,12 @@ class NetGuardTest {
         assertEquals(listOf(addr("8.8.8.8"), addr("1.1.1.1")), usableHosts("ok.example.com", "8.8.8.8", "1.1.1.1").first)
         assertEquals(listOf(addr("198.18.0.1")), usableHosts("ok.example.com", "198.18.0.1").first)
 
-        // No fake, public + private: blocked whole-batch, usable empty (the
-        // public address must not leak past the block), detail has host + all.
-        val (rebindUsable, rebindDetail) = usableHosts("rebind.example.com", "8.8.8.8", "192.168.1.1")
-        assertEquals(emptyList<InetAddress>(), rebindUsable)
-        assertTrue(rebindDetail != null && rebindDetail.contains("rebind.example.com") &&
-            rebindDetail.contains("8.8.8.8") && rebindDetail.contains("192.168.1.1"))
-        // Private-only: nothing usable, blocked with host + all addresses.
+        // No fake, public + private: allowed, private filtered out, only
+        // the public address is usable, no blocked detail.
+        val (mixedUsable, mixedDetail) = usableHosts("mixed.example.com", "8.8.8.8", "192.168.1.1")
+        assertEquals(listOf(addr("8.8.8.8")), mixedUsable)
+        assertNull(mixedDetail)
+        // All-blocked: nothing usable, blocked with host + all addresses.
         val (privateUsable, privateDetail) = usableHosts("lan.example.com", "192.168.1.1", "fd00::1")
         assertEquals(emptyList<InetAddress>(), privateUsable)
         assertTrue(privateDetail != null && privateDetail.contains("lan.example.com") &&

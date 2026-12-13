@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -110,12 +111,29 @@ class SeekPreviewExtractor {
     var generation by mutableIntStateOf(0)
         private set
 
-    /** Point at the current playable stream. [hls] (or an `.m3u8` URL) disables extraction; null detaches. */
-    fun setSource(url: String?, headers: Map<String, String> = emptyMap(), hls: Boolean = false) {
+    /**
+     * Point at the current playable stream. [hls] (or an `.m3u8` URL) disables
+     * extraction; null detaches. A plugin endpoint stream ([endpointPluginId]
+     * set, or a remote address exactly matching an installed plugin's declared
+     * endpoint) is never handed to [MediaMetadataRetriever]: it would dial the
+     * endpoint directly and follow redirects with no grant/whitelist check, so
+     * revocation could not stop it. Such streams fall back to the cover card;
+     * local files (incl. a finished CENC download) stay extractable.
+     */
+    fun setSource(url: String?, headers: Map<String, String> = emptyMap(), hls: Boolean = false, endpointPluginId: String? = null) {
         if (url == source?.url) return
         detach()
         if (url.isNullOrEmpty()) return
-        source = Source(url, headers, extractable = !hls && !url.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
+        val local = url.startsWith("/") || url.startsWith("file://")
+        val endpoint = !local && (endpointPluginId != null || isDeclaredEndpoint(url))
+        source = Source(url, headers, extractable = !endpoint && !hls && !url.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
+    }
+
+    /** Unattributed remote address that is exactly some plugin's declared endpoint. */
+    private fun isDeclaredEndpoint(url: String): Boolean {
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        if (!com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(parsed.host)) return false
+        return runCatching { com.iduanju.jiebudiao.IdjApp.instance.plugins.declaredEndpointOwner(parsed) }.getOrNull() != null
     }
 
     fun cached(positionMs: Long): ImageBitmap? = cache.get(bucketOf(positionMs))
