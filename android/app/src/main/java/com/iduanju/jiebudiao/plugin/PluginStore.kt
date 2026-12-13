@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -80,6 +81,7 @@ class PluginStore(private val ctx: Context,
     }
 
     private val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
+    private val subscriptionRefreshRunning = SubscriptionRefreshMutex()
     private val settingsStore = PluginSettingsStore(sp)
     private val root = File(ctx.filesDir, "plugins")
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -685,29 +687,67 @@ class PluginStore(private val ctx: Context,
         return updated
     }
 
-    fun refreshSubscriptions() {
+    fun refreshSubscriptions(automatic: Boolean = false) {
+        if (!subscriptionRefreshRunning.tryLock()) return
+        try {
+        if (automatic) {
+            val now = System.currentTimeMillis()
+            val hasSubscriptions = AtomicBoolean(false)
+            onMainSync { hasSubscriptions.set(subscriptions.isNotEmpty()) }
+            if (!SubscriptionRefreshPolicy.shouldRun(automatic, sp.getLong(AUTO_SUB_REFRESH_AT, 0L), now, hasSubscriptions.get())) return
+        }
         val snap = ArrayList<PluginSubscription>()
         onMainSync { snap.addAll(subscriptions) }
         if (snap.isEmpty()) return
         val workers = minOf(6, maxOf(1, snap.size))
         val pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
-        val updated = try {
+        val results = try {
             val futures = snap.map { s ->
-                pool.submit<PluginSubscription> {
-                    runCatching { PluginSubscription.apply(subscriptionLoader(s.url), s.url) }
-                        .getOrElse { s.copy(error = (it as? PluginException)?.friendly ?: it.message) }
+                pool.submit<Pair<PluginSubscription, Boolean>> {
+                    try {
+                        PluginSubscription.apply(subscriptionLoader(s.url), s.url) to true
+                    } catch (t: Throwable) {
+                        if (t is InterruptedException) throw t
+                        s.copy(error = (t as? PluginException)?.friendly ?: t.message) to false
+                    }
                 }
             }
-            futures.mapIndexed { idx, f ->
-                runCatching { f.get() }.getOrElse { snap[idx].copy(error = it.message ?: "刷新失败") }
+            try {
+                futures.mapIndexed { idx, f ->
+                    try {
+                        f.get()
+                    } catch (e: InterruptedException) {
+                        futures.forEach { it.cancel(true) }
+                        Thread.currentThread().interrupt()
+                        return
+                    } catch (e: Exception) {
+                        snap[idx].copy(error = e.cause?.message ?: e.message ?: "刷新失败") to false
+                    }
+                }
+            } catch (t: Throwable) {
+                futures.forEach { it.cancel(true) }
+                throw t
             }
         } finally {
             pool.shutdownNow()
         }
+        val successfulURLs = results.filter { it.second }.mapTo(HashSet()) { it.first.url }
+        val updatedByURL = results.associate { it.first.url to it.first }
         onMainSync {
-            subscriptions.clear()
-            subscriptions.addAll(updated)
+            // Apply only to entries that are still the exact snapshot value. This keeps adds,
+            // removals, and concurrent single-subscription refreshes made while fetching intact.
+            for (i in subscriptions.indices) {
+                val current = subscriptions[i]
+                val original = snap.firstOrNull { it.url == current.url } ?: continue
+                if (current == original) updatedByURL[current.url]?.let { subscriptions[i] = it }
+            }
             saveSubs()
+        }
+        if (automatic && successfulURLs.isNotEmpty()) {
+            sp.edit().putLong(AUTO_SUB_REFRESH_AT, System.currentTimeMillis()).apply()
+        }
+        } finally {
+            subscriptionRefreshRunning.unlock()
         }
     }
 
@@ -786,6 +826,8 @@ class PluginStore(private val ctx: Context,
         private val NATIVE_BUNDLED_SKIP_IDS = setOf("com.iduanju.hongguo", "com.iduanju.huangguo")
         const val KEY = "stv.plugins.index"
         const val SUBS = "stv.plugins.subscriptions"
+        private const val AUTO_SUB_REFRESH_AT = "stv.plugins.subscriptions.autoRefreshAt"
+        const val AUTO_SUB_REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1000
         const val ALLOW_INSECURE = "stv.plugins.allowInsecureURLs"
         private val KNOWN_OPTIONAL_EXPORTS = listOf(
             "danmaku", "filterPanel", "peopleRank", "person", "suggestions",
@@ -832,4 +874,16 @@ class PluginStore(private val ctx: Context,
             throw PluginException("E_INSTALL","插件跳转过多")
         }
     }
+}
+
+/** Automatic checks are throttled; explicit/manual refreshes bypass this policy. */
+internal object SubscriptionRefreshPolicy {
+    fun shouldRun(automatic: Boolean, lastAutomaticRefreshMs: Long, nowMs: Long, hasSubscriptions: Boolean): Boolean =
+        hasSubscriptions && (!automatic || lastAutomaticRefreshMs <= 0L || nowMs - lastAutomaticRefreshMs >= PluginStore.AUTO_SUB_REFRESH_INTERVAL_MS)
+}
+
+internal class SubscriptionRefreshMutex {
+    private val locked = AtomicBoolean(false)
+    fun tryLock(): Boolean = locked.compareAndSet(false, true)
+    fun unlock() { locked.set(false) }
 }

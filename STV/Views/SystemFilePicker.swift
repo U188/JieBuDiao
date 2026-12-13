@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Imperative wrapper around `UIDocumentPickerViewController(..., asCopy: true)`.
+/// Copies by default. With `asCopy: false`, callers must coordinate scoped access and never delete the original.
 ///
 /// Why not SwiftUI `.fileImporter`?
 /// 1. `.fileImporter` opens security-scoped URLs in-place (`asCopy: false`), which fails or blocks on external
@@ -18,7 +18,8 @@ enum SystemFilePicker {
 
     static func pick(
         types: [UTType] = [.item, .data, .content],
-        multiple: Bool = false
+        multiple: Bool = false,
+        asCopy: Bool = true
     ) async -> [URL] {
         guard activeSession == nil else { return [] }
         // Wait if a preceding sheet (e.g. import options) is still animating out so UIKit does not drop presentation.
@@ -27,13 +28,15 @@ enum SystemFilePicker {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         guard activeSession == nil, let presenter = topViewController() else { return [] }
-        // Always include `.item` and `.data` so custom extensions (.idjplugin, .m3u, .json/txt downloaded as public.data) are selectable.
+        // Broaden copied imports for custom extensions. In-place picks need their exact types, especially `.folder`.
         var allTypes = types
-        for fallback in [UTType.data, UTType.item] where !allTypes.contains(fallback) {
-            allTypes.append(fallback)
+        if asCopy {
+            for fallback in [UTType.data, UTType.item] where !allTypes.contains(fallback) {
+                allTypes.append(fallback)
+            }
         }
         return await withCheckedContinuation { cont in
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: allTypes, asCopy: true)
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: allTypes, asCopy: asCopy)
             picker.allowsMultipleSelection = multiple
             let session = Session(picker: picker, continuation: cont)
             activeSession = session

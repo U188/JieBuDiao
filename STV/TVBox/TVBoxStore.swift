@@ -128,6 +128,9 @@ final class TVBoxStore: ObservableObject {
     private var pending: Task<Void, Never>?
     private var speed: Task<Void, Never>?
     private var observer: NSObjectProtocol?
+    /// Scripts are published before their generated config; keep them alive across that gap.
+    private var pendingPythonFiles: Set<String> = []
+    private var pendingPythonFileCounts: [String: Int] = [:]
 
     private init() {
         observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -174,6 +177,78 @@ final class TVBoxStore: ObservableObject {
     nonisolated private static func write(_ f: URL, _ data: Data) throws {
         try FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: f, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    nonisolated private static let pythonReference = try! NSRegularExpression(pattern: #"clan://localhost/(tvbpy-[0-9a-f]{64}\.py)"#)
+    nonisolated private static let generatedPythonName = try! NSRegularExpression(pattern: #"\Atvbpy-[0-9a-f]{64}\.py\z"#)
+    nonisolated private static let generatedPythonURL = try! NSRegularExpression(pattern: #"\Aclan://localhost/(tvbpy-[0-9a-f]{64}\.py)\z"#)
+
+    nonisolated private static func pythonReferences(in value: Any) -> Set<String> {
+        if let string = value as? String {
+            let range = NSRange(string.startIndex..., in: string)
+            return Set(pythonReference.matches(in: string, range: range).compactMap {
+                Range($0.range(at: 1), in: string).map { String(string[$0]) }
+            })
+        }
+        if let object = value as? JSONObject {
+            return object.keys.reduce(into: Set<String>()) { $0.formUnion(pythonReferences(in: object[$1] ?? NSNull())) }
+        }
+        if let array = value as? [Any] {
+            return array.reduce(into: Set<String>()) { $0.formUnion(pythonReferences(in: $1)) }
+        }
+        return []
+    }
+
+    nonisolated private static func pythonReferences(in config: TVBoxConfig) -> Set<String> {
+        func walk(_ value: Any) -> Set<String> {
+            if let string = value as? String { return pythonReferences(in: string) }
+            let mirror = Mirror(reflecting: value)
+            guard mirror.displayStyle == .struct || mirror.displayStyle == .tuple || mirror.displayStyle == .collection || mirror.displayStyle == .dictionary || mirror.displayStyle == .optional else { return [] }
+            return mirror.children.reduce(into: Set<String>()) { $0.formUnion(walk($1.value)) }
+        }
+        return walk(config)
+    }
+
+    nonisolated static func pythonFiles(in value: Any) -> Set<String> {
+        if let string = value as? String {
+            let range = NSRange(string.startIndex..., in: string)
+            if let match = generatedPythonURL.firstMatch(in: string, range: range),
+               let nameRange = Range(match.range(at: 1), in: string) {
+                return [String(string[nameRange])]
+            }
+            // Some providers/config wrappers encode nested JSON as a string.
+            if let nested = try? LenientJson.parse(string), !(nested is String) {
+                return pythonFiles(in: nested)
+            }
+            return []
+        }
+        if let object = value as? JSONObject {
+            return object.keys.reduce(into: Set<String>()) { $0.formUnion(pythonFiles(in: object[$1] ?? NSNull())) }
+        }
+        if let array = value as? [Any] {
+            return array.reduce(into: Set<String>()) { $0.formUnion(pythonFiles(in: $1)) }
+        }
+        return []
+    }
+
+    /// Called on the serial disk queue after the owning config was removed or replaced.
+    nonisolated private static func cleanPythonFiles(keeping extra: Set<String>) {
+        let fm = FileManager.default
+        let directory = root.appendingPathComponent("repos", isDirectory: true)
+        guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        var keep = extra
+        for file in files where file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8),
+                  let value = try? LenientJson.parse(text) else { return }
+            keep.formUnion(pythonReferences(in: value))
+        }
+        guard let localFiles = try? fm.contentsOfDirectory(at: localDir, includingPropertiesForKeys: nil) else { return }
+        for file in localFiles {
+            let name = file.lastPathComponent
+            let range = NSRange(name.startIndex..., in: name)
+            guard generatedPythonName.firstMatch(in: name, range: range) != nil, !keep.contains(name) else { continue }
+            try? fm.removeItem(at: file)
+        }
     }
 
     nonisolated private static func read() -> Stored {
@@ -321,6 +396,7 @@ final class TVBoxStore: ObservableObject {
         let url = "clan://localhost/" + safe
         let file = Self.localDir.appendingPathComponent(safe)
         let keep = Self.attachments.contains(safe.substringAfterLast(".").lowercased())
+        if keep && PythonImport.isReserved(safe) { throw TVBoxError("这是 Python 脚本的保留文件名，请重命名后再导入") }
         let parsed = try await Self.onDisk { () -> (ParsedConfig, String)? in
             var read: (ParsedConfig, String)?
             // a file that cannot be read leaves the one of the same name alone
@@ -333,6 +409,37 @@ final class TVBoxStore: ObservableObject {
         }
         guard let (config, text) = parsed else { return .attachment(safe) }
         return try await accept(config, text, url, name ?? fileName.substringBeforeLast("."), nil, false)
+    }
+
+    /// Snapshot provider files off the store's disk queue, then publish the scripts before the config.
+    func importPython(folder: URL? = nil, file: URL? = nil) async throws -> ImportResult {
+        await ready()
+        let snapshot = try await Task.detached(priority: .userInitiated) { try PythonImport.scan(folder: folder, file: file) }.value
+        try Task.checkCancellation()
+        let names = Self.pythonFiles(in: (try? LenientJson.parse(String(decoding: snapshot.json, as: UTF8.self))) ?? NSNull())
+        pendingPythonFiles.formUnion(names)
+        for name in names { pendingPythonFileCounts[name, default: 0] += 1 }
+        do {
+            try await Self.onDisk { try snapshot.saveScripts(in: Self.localDir) }
+            let result = try await importLocal(snapshot.json, fileName: snapshot.fileName, name: snapshot.title)
+            releasePendingPythonFiles(names)
+            return result
+        } catch {
+            releasePendingPythonFiles(names)
+            throw error
+        }
+    }
+
+    private func releasePendingPythonFiles(_ names: Set<String>) {
+        for name in names {
+            let count = (pendingPythonFileCounts[name] ?? 1) - 1
+            if count <= 0 {
+                pendingPythonFileCounts[name] = nil
+                pendingPythonFiles.remove(name)
+            } else {
+                pendingPythonFileCounts[name] = count
+            }
+        }
     }
 
     /// A single 苹果 CMS site, collected in a config of its own.
@@ -376,14 +483,45 @@ final class TVBoxStore: ObservableObject {
         record.url = url
         record.depot = depot?.id ?? record.depot
         record.updatedAt = Catchup.nowMs
+        let data = Data(text.utf8)
+        let file = Self.repoFile(record.id)
+        // Read on the same serial queue as writes so a changed local config can
+        // have its trust downgrade committed before its code replaces the file.
+        let changedLocal = TVBoxUrl.isLocal(url) && (try await Self.onDisk {
+            guard let old = try? Data(contentsOf: file) else { return false }
+            return old != data
+        })
+        let oldRepo = known
+        if changedLocal {
+            record.trust = .ask
+            // Publish the downgrade before awaiting disk I/O. Any delayed flush
+            // created by this update therefore contains the downgraded record,
+            // never the trusted snapshot that could overwrite the transaction.
+            pending?.cancel()
+            pending = nil
+            if let i = repos.firstIndex(where: { $0.id == record.id }) { repos[i] = repos[i].with(record) }
+            var next = state
+            if let i = next.repos.firstIndex(where: { $0.id == record.id }) { next.repos[i] = record }
+            state = next
+            pushEngine()
+        }
         let fresh = record
-        var repo = try await Self.onDisk { () -> TVBoxRepo in
-            var r = fresh
-            let data = Data(text.utf8), file = Self.repoFile(r.id)
-            // another file under the same name may be somebody else's code
-            if TVBoxUrl.isLocal(url), let old = try? Data(contentsOf: file), old != data { r.trust = .ask }
+        let stateSnapshot = state
+        if changedLocal {
+            do {
+                try await Self.onDisk { try Self.write(Self.stateFile, Data(stateSnapshot.toJSON().toString().utf8)) }
+            } catch {
+                if let oldRepo {
+                    if let i = repos.firstIndex(where: { $0.id == oldRepo.id }) { repos[i] = repos[i].with(oldRepo.record) }
+                    if let i = state.repos.firstIndex(where: { $0.id == oldRepo.id }) { state.repos[i] = oldRepo.record }
+                    pushEngine()
+                }
+                throw error
+            }
+        }
+        var repo = try await Self.onDisk {
             try Self.write(file, data)
-            return Self.parseRepo(r)
+            return Self.parseRepo(fresh)
         }
         record = repo.record
         var alias: [String: String] = [:]
@@ -402,6 +540,14 @@ final class TVBoxStore: ObservableObject {
             s.aliases.merge(alias) { $1 }
         }
         pushEngine()
+        let inMemoryPythonReferences = repos.reduce(into: Set<String>()) { $0.formUnion(Self.pythonReferences(in: $1.config)) }
+        let pendingPythonReferences = pendingPythonFiles
+        _ = try? await Self.onDisk { Self.cleanPythonFiles(keeping: inMemoryPythonReferences.union(pendingPythonReferences)) }
+        if changedLocal {
+            let owners = (oldRepo?.sites.map(\.uid) ?? []) + (oldRepo?.lives.map { "live-" + $0.uid } ?? [])
+                + repo.sites.map(\.uid) + repo.lives.map { "live-" + $0.uid }
+            _ = try? await Self.onDisk { owners.forEach { Self.engine.clearCache($0) } }
+        }
         return .imported(repo)
     }
 
@@ -446,9 +592,12 @@ final class TVBoxStore: ObservableObject {
             s.depots.removeAll { d in d.id == gone.record.depot && !left.contains { $0.depot == d.id } }
         }
         pushEngine()
+        let inMemoryPythonReferences = repos.reduce(into: Set<String>()) { $0.formUnion(Self.pythonReferences(in: $1.config)) }
+        let pendingPythonReferences = pendingPythonFiles
         Self.disk.async {
             try? FileManager.default.removeItem(at: Self.repoFile(id))
             if gone.record.url.hasPrefix("clan://"), let f = Self.net.localFile(gone.record.url) { try? FileManager.default.removeItem(at: f) }
+            Self.cleanPythonFiles(keeping: inMemoryPythonReferences.union(pendingPythonReferences))
             gone.sites.forEach { Self.engine.clearCache($0.uid) }
             gone.lives.forEach { Self.engine.clearCache("live-" + $0.uid) }
         }

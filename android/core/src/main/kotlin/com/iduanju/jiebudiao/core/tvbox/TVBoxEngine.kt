@@ -611,7 +611,14 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
 
     // ------------------------------------------------------------------------------------------------------ lifecycle
 
-    fun clearCache(uid: String) { cache.clear(uid) }
+    fun clearCache(uid: String) {
+        cache.clear(uid)
+        if (uid.startsWith("live-")) {
+            val liveUid = uid.removePrefix("live-")
+            synchronized(liveMemory) { liveMemory.remove(liveUid) }
+            liveRefreshed.remove(liveUid)
+        }
+    }
     fun trimCaches() = cache.trim()
 
     /** Drops a config's running spiders and cached scripts, so an explicit refresh really runs the newest code. */

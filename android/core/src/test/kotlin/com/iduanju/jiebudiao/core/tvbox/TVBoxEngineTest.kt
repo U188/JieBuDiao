@@ -298,6 +298,19 @@ class TVBoxEngineTest {
         assertTrue(URL("http://127.0.0.1:${engine.proxyPort}/proxy?do=live&type=txt&ext=" + java.net.URLEncoder.encode(Bytes.b64(at("/live.txt").toByteArray()), "UTF-8")).readText().contains("CCTV1"))
     }
 
+    @Test fun clearingLiveCacheDropsParsedList() = runBlocking<Unit> {
+        var body = "组,#genre#\n旧频道,http://a.example/1"
+        routes["/live.txt"] = { MockResponse().setBody(body) }
+        val config = (TVBoxConfig.parse("""{"lives":[{"name":"直播","url":"${at("/live.txt")}"}]}""", "") as ParsedConfig.Config).config
+        engine.setRepos(listOf(RepoRuntime("r", "仓", config, true, false)), "r")
+        val uid = TVBoxConfig.liveUid("r", at("/live.txt"))
+
+        assertEquals("旧频道", engine.liveList(uid).list.channels.single().second.name)
+        body = "组,#genre#\n新频道,http://a.example/2"
+        engine.clearCache("live-$uid")
+        assertEquals("新频道", engine.liveList(uid).list.channels.single().second.name)
+    }
+
     @Test fun jarParseExtensionsRunThroughTheChain() = runBlocking<Unit> {
         routes["/t4"] = { r -> json("""{"parse":1,"jx":1,"url":"https://v.qq.example/x.html"}""") }
         val u = use("""{"spider":"https://j.example/a.jar","sites":[{"key":"t","name":"T","type":4,"api":"${at("/t4")}"}],"parses":[{"name":"包","type":2,"url":"Demo"},{"name":"j1","type":1,"url":"https://none.invalid/?url="}]}""")["t"]!!

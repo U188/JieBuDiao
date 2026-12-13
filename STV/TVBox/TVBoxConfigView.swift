@@ -24,10 +24,11 @@ struct TVBoxConfigView: View {
     private enum ListTab: CaseIterable { case sites, lives }
 
     private enum Panel: Identifiable {
-        case paste, manual, depot, menu(TVBoxRepo), parse, doh
+        case paste, python, manual, depot, menu(TVBoxRepo), parse, doh
         var id: String {
             switch self {
             case .paste: return "paste"
+            case .python: return "python"
             case .manual: return "manual"
             case .depot: return "depot"
             case .menu(let r): return "menu." + r.id
@@ -113,10 +114,12 @@ struct TVBoxConfigView: View {
                 .accessibilityIdentifier("tvbox.import")
             }
             LiquidGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
+                ChipWrap(spacing: 8) {
                     source("粘贴内容", "doc.on.clipboard", "tvbox.paste") { panel = .paste }
                     source("本地文件", "doc", "tvbox.file") { picking = true }
                     source("手动加站", "plus", "tvbox.manual") { panel = .manual }
+                    source("Python 文件/文件夹", "folder", "tvbox.python") { panel = .python }
+                        .disabled(busy != nil)
                 }
             }
             if let busy {
@@ -156,6 +159,19 @@ struct TVBoxConfigView: View {
                 return d
             }.value
             return try await store.importLocal(data, fileName: name)
+        }
+    }
+
+    private func importPython(_ source: TVBoxPythonSheet.Source) {
+        leave {
+            run("正在导入 Python 站点…") {
+                if case .path(let url) = source { return try await store.importPython(folder: url) }
+                let type: UTType = source == .folder ? .folder : (UTType(filenameExtension: "py") ?? .sourceCode)
+                let urls = await SystemFilePicker.pick(types: [type], asCopy: false)
+                guard let chosen = urls.first else { throw CancellationError() }
+                if source == .folder { return try await store.importPython(folder: chosen) }
+                return try await store.importPython(file: chosen)
+            }
         }
     }
 
@@ -347,6 +363,8 @@ struct TVBoxConfigView: View {
         switch p {
         case .paste:
             TVBoxPasteSheet(busy: busy, error: notice) { text in run("正在解析…") { try await store.importText(text) } }
+        case .python:
+            TVBoxPythonSheet(choose: importPython)
         case .manual:
             TVBoxManualSheet(adult: gate.unlocked, busy: busy, error: notice) { name, api, adult in run("正在添加…") { try await store.addManualSite(name: name, api: api, adult: adult) } }
         case .depot:
@@ -400,6 +418,47 @@ struct TVBoxConfigView: View {
         return f
     }()
     private static func date(_ ms: Int64) -> String { ms <= 0 ? "未更新" : clock.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)) }
+}
+
+private struct TVBoxPythonSheet: View {
+    enum Source: Equatable { case folder, file, path(URL) }
+    let choose: (Source) -> Void
+    @State private var path = ""
+    private var absolute: Bool { path.trimmed.hasPrefix("/") }
+
+    var body: some View {
+        DSSheet("导入 Python 站点", subtitle: "只扫描文件夹当前层的 .py 文件，跳过隐藏文件和 __init__.py。") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    DSSection(separatorInset: 58) {
+                        DSRow("选择文件夹", icon: "folder") { choose(.folder) }.accessibilityIdentifier("tvbox.python.folder")
+                        DSRow("选择单个 .py 文件", icon: "doc") { choose(.file) }.accessibilityIdentifier("tvbox.python.file")
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        DSTextField("应用沙盒内的文件夹绝对路径", text: $path, icon: "folder", id: "tvbox.python.path")
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .submitLabel(.go).onSubmit(importPath)
+                        Text("iOS 外部目录请用系统选择器").dsFont(13, relativeTo: .footnote).foregroundStyle(STVTheme.secondary)
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .padding(.vertical, 8)
+            }
+        } footer: {
+            DSSheetFooter {
+                Button(action: importPath) { PillButtonLabel(title: "按路径导入", expand: true) }
+                    .buttonStyle(PressScale(scale: 0.98))
+                    .disabled(!absolute).opacity(absolute ? 1 : 0.4)
+                    .accessibilityIdentifier("tvbox.python.path.import")
+            }
+        }
+        .dsSheetChrome([.height(420), .large])
+    }
+
+    private func importPath() {
+        guard absolute else { return }
+        choose(.path(URL(fileURLWithPath: path.trimmed, isDirectory: true)))
+    }
 }
 
 /// One site of the active config.

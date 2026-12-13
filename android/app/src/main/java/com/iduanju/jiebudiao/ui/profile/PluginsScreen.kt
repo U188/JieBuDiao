@@ -126,6 +126,10 @@ fun PluginsScreen(onBack: () -> Unit) {
     val appCtx = ctx.applicationContext
     val vm: PluginsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "plugins")
 
+    LaunchedEffect(store) {
+        withContext(Dispatchers.IO) { store.refreshSubscriptions(automatic = true) }
+    }
+
     val bundled by produceState(emptyList<Pair<String, PluginManifest>>()) {
         value = withContext(Dispatchers.IO) { store.bundledManifests() }
     }

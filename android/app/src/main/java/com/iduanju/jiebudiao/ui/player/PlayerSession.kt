@@ -134,6 +134,11 @@ class PlaybackClock {
     }
 }
 
+internal object MpvRoutePolicy {
+    fun canSwitchEngine(toMpv: Boolean, experimentalOptIn: Boolean): Boolean = !toMpv || experimentalOptIn
+    fun canRoute(isMpvPinned: Boolean, experimentalOptIn: Boolean): Boolean = isMpvPinned && experimentalOptIn
+}
+
 /** One selectable audio / subtitle track. */
 @Stable
 class TrackChoice(val label: String, val detail: String, val selected: Boolean, internal val group: Tracks.Group, internal val index: Int)
@@ -965,7 +970,11 @@ class PlayerSession internal constructor(
     private fun play(ep: HGEpisode, p: Playable, startAt: Long) {
         startupTrace?.let { t -> t.preview = p.preview; if (t.firstFrameMs == null) { t.kind = startupKindLabel(p); t.sniffed = p.sniffed; if (t.sniffMs == null) t.sniffMs = p.sniffMs ?: -1L; if (t.plMs == null) t.plMs = p.plMs ?: if (p.kind == MediaKind.Hls || p.hls) -1L else null } }
         if (p.preview) android.util.Log.i("IDJ", "预览兜底 ep=${StartupLog.epHash(ep.vid)} quality=${p.quality ?: "-"}")
-        if (BuildConfig.DEBUG && mpvLane(p, startAt)) return
+        if (playbackEngine == PlaybackEngine.MPV && !IdjApp.instance.settings.experimentalMpv) {
+            playbackEngine = PlaybackEngine.EXO
+            dropMpv()
+        }
+        if (BuildConfig.DEBUG && IdjApp.instance.settings.experimentalMpv && mpvLane(p, startAt)) return
         val useMpv = mpvRoute(p, startAt)
         android.util.Log.i("IDJ-ENGINE", "episode=${ep.vid} epIndex=$epIndex engineBefore=$playbackEngine selected=${if (useMpv) "MPV" else "EXO"} speed=${if (holding || holdLocked) holdSpeed else speed} uri=${p.uri.substringBefore('?').take(180)}")
         if (useMpv) return
@@ -1034,7 +1043,9 @@ class PlayerSession internal constructor(
             android.util.Log.i("IDJ-ENGINE", "MPV unavailable ep=${p.uri.hashCode()} reason=$incompatibleReason pinned=$playbackEngine")
             return false
         }
-        val allowed = playbackEngine == PlaybackEngine.MPV && MpvMediaPlayer.eligible(experimentalOptIn = true)
+        val experimentalOptIn = IdjApp.instance.settings.experimentalMpv
+        val allowed = MpvRoutePolicy.canRoute(playbackEngine == PlaybackEngine.MPV, experimentalOptIn) &&
+            MpvMediaPlayer.eligible(experimentalOptIn = experimentalOptIn)
         if (!runCatching { allowed }.getOrDefault(false)) {
             android.util.Log.i("IDJ-ENGINE", "MPV unavailable ep=${p.uri.hashCode()} reason=not-manually-selected-or-sdk pinned=$playbackEngine sdk=${android.os.Build.VERSION.SDK_INT}")
             return false
@@ -1087,11 +1098,15 @@ class PlayerSession internal constructor(
             hint = "已切换到 EXO"
             return
         }
+        if (!MpvRoutePolicy.canSwitchEngine(toMpv = true, experimentalOptIn = IdjApp.instance.settings.experimentalMpv)) {
+            hint = "请先在播放设置中开启实验：MPV 播放器"
+            return
+        }
         if (p.uri.startsWith("$CENC_SCHEME://")) {
             hint = "CENC 解密流暂不支持 MPV，请继续使用 EXO"
             return
         }
-        if (!MpvMediaPlayer.eligible(experimentalOptIn = true)) {
+        if (!MpvMediaPlayer.eligible(experimentalOptIn = IdjApp.instance.settings.experimentalMpv)) {
             hint = "当前设备不支持 MPV（需要 Android 7.0 或更高版本）"
             return
         }

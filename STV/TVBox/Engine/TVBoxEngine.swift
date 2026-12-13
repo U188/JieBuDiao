@@ -820,7 +820,15 @@ final class TVBoxEngine {
 
     // MARK: Lifecycle
 
-    func clearCache(_ uid: String) { cache.clear(uid) }
+    func clearCache(_ uid: String) {
+        cache.clear(uid)
+        locked {
+            guard uid.hasPrefix("live-") else { return }
+            let liveUID = String(uid.dropFirst("live-".count))
+            liveMemory[liveUID] = nil
+            _ = liveRefreshes.remove(liveUID)
+        }
+    }
     func trimCaches() { cache.trim() }
 
     /// Drops a config's running spiders and cached scripts, so an explicit refresh really runs the newest code.

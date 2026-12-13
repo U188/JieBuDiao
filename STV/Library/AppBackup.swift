@@ -332,11 +332,13 @@ enum AppBackup {
     enum BackupError: LocalizedError {
         case invalidFormat
         case corruptData
+        case pythonBundle(String)
 
         var errorDescription: String? {
             switch self {
             case .invalidFormat: return "不是有效的 戒不掉 备份文件（.idjbackup）"
             case .corruptData: return "备份文件已损坏或版本不受支持"
+            case .pythonBundle(let reason): return "Python 配置备份失败：\(reason)"
             }
         }
     }
@@ -348,6 +350,116 @@ enum AppBackup {
         guard data.first == UInt8(ascii: "{") else { return false }
         let head = String(decoding: data.prefix(256), as: UTF8.self)
         return head.contains("\"\(magicString)\"")
+    }
+
+    nonisolated static func pythonRequiredPaths(repoID: String, url: String, scripts: Set<String>) throws -> Set<String> {
+        guard repoID.range(of: #"\A[0-9a-f]{12}\z"#, options: .regularExpression) != nil,
+              url.range(of: #"\Aclan://localhost/python-[0-9a-f]{12}\.json\z"#, options: .regularExpression) != nil,
+              RepoRecord.id(url) == repoID else {
+            throw BackupError.pythonBundle("Python 仓库记录 ID 或配置 URL 无效：\(url)")
+        }
+        let configName = String(url.dropFirst("clan://localhost/".count))
+        return scripts.reduce(into: Set(["local/\(configName)", "repos/\(repoID).json"])) { paths, script in
+            guard script.range(of: #"\Atvbpy-[0-9a-f]{64}\.py\z"#, options: .regularExpression) != nil else { return }
+            paths.insert("local/\(script)")
+        }
+    }
+
+    nonisolated static func validatePythonBudget(currentBytes: Int, requiredSizes: [Int]) throws {
+        guard requiredSizes.allSatisfy({ $0 <= (4 << 20) }) else {
+            throw BackupError.pythonBundle("所需文件超过 4 MiB 单文件上限")
+        }
+        guard currentBytes + requiredSizes.reduce(0, +) <= (24 << 20) else {
+            throw BackupError.pythonBundle("所需文件总大小超过 24 MiB")
+        }
+    }
+
+    nonisolated static func pythonRequiredPaths(in repos: [[String: Any]]) throws -> Set<String> {
+        var paths = Set<String>()
+        for repo in repos {
+            guard let url = repo["url"] as? String, url.hasPrefix("clan://localhost/") else { continue }
+            let name = String(url.dropFirst("clan://localhost/".count))
+            guard name.hasPrefix("python-") else { continue }
+            guard let id = repo["id"] as? String, isSafeSingleName(id) else {
+                throw BackupError.pythonBundle("Python 仓库记录 ID 缺失或无效：\(url)")
+            }
+            paths.formUnion(try pythonRequiredPaths(repoID: id, url: url, scripts: []))
+        }
+        return paths
+    }
+
+    nonisolated static func readBoundedPythonBundleFile(handle: FileHandle, expectedSize: Int, path: String) throws -> Data {
+        guard expectedSize >= 0, expectedSize <= (4 << 20) else {
+            throw BackupError.pythonBundle("所需文件超过 4 MiB 单文件上限：\(path)")
+        }
+        var data = Data()
+        do {
+            while data.count <= expectedSize {
+                let remainingWithSentinel = expectedSize - data.count + 1
+                guard let chunk = try handle.read(upToCount: remainingWithSentinel), !chunk.isEmpty else { break }
+                data.append(chunk)
+                if data.count > expectedSize {
+                    throw BackupError.pythonBundle("文件在备份期间变大：\(path)")
+                }
+            }
+        } catch let error as BackupError {
+            throw error
+        } catch {
+            throw BackupError.pythonBundle("无法读取或文件在备份期间发生变化：\(path)")
+        }
+        guard data.count == expectedSize else {
+            throw BackupError.pythonBundle("无法读取或文件在备份期间发生变化：\(path)")
+        }
+        return data
+    }
+
+    nonisolated static func readBoundedPythonBundleFile(at url: URL, path: String) throws -> Data {
+        let values: URLResourceValues
+        do {
+            values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        } catch {
+            throw BackupError.pythonBundle("无法读取或文件在备份期间发生变化：\(path)")
+        }
+        guard values.isRegularFile == true, let expectedSize = values.fileSize else {
+            throw BackupError.pythonBundle("无法读取或文件在备份期间发生变化：\(path)")
+        }
+        guard expectedSize <= (4 << 20) else {
+            throw BackupError.pythonBundle("所需文件超过 4 MiB 单文件上限：\(path)")
+        }
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw BackupError.pythonBundle("无法读取或文件在备份期间发生变化：\(path)")
+        }
+        defer { try? handle.close() }
+        return try readBoundedPythonBundleFile(handle: handle, expectedSize: expectedSize, path: path)
+    }
+
+    nonisolated static func collectPythonFiles(root: URL, paths: Set<String>, currentBytes: Int) throws -> [String: Data] {
+        var sources: [(String, URL, Int)] = []
+        for path in paths.sorted() {
+            let url = root.appendingPathComponent(path)
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true, let size = values.fileSize, size <= (4 << 20) else {
+                throw BackupError.pythonBundle("缺少或无法读取 \(path)（单文件上限 4 MiB）")
+            }
+            sources.append((path, url, size))
+        }
+        try validatePythonBudget(currentBytes: currentBytes, requiredSizes: sources.map { $0.2 })
+        var files: [String: Data] = [:]
+        for (path, url, size) in sources {
+            guard let handle = try? FileHandle(forReadingFrom: url) else {
+                throw BackupError.pythonBundle("无法读取或文件在备份期间发生变化：\(path)")
+            }
+            let data: Data
+            do {
+                defer { try? handle.close() }
+                data = try readBoundedPythonBundleFile(handle: handle, expectedSize: size, path: path)
+            }
+            files[path] = data
+        }
+        return files
     }
 
     // MARK: Export
@@ -423,16 +535,66 @@ enum AppBackup {
             let tvboxRoot = TVBoxStore.backupRoot
             var tvboxBytes = 0
             let stateFile = tvboxRoot.appendingPathComponent("tvbox_store_v2.json")
-            if let d = try? Data(contentsOf: stateFile), d.count <= (4 << 20) {
+            let stateExists = fm.fileExists(atPath: stateFile.path)
+            // This is an ordinary TVBox backup file unless it can be parsed and contains
+            // Python repo references. Keep legacy export behavior for corrupt/oversized
+            // state files; required Python bundles below still use strict bounded reads.
+            let stateData = stateExists ? try? readBoundedPythonBundleFile(at: stateFile, path: "tvbox_store_v2.json") : nil
+            if let d = stateData {
                 archive.tvboxFiles["tvbox_store_v2.json"] = d.base64EncodedString()
                 tvboxBytes += d.count
+            }
+            let pythonConfig = try? NSRegularExpression(pattern: #"\Apython-[0-9a-f]{12}\.json\z"#)
+            let pythonScript = try? NSRegularExpression(pattern: #"\Atvbpy-[0-9a-f]{64}\.py\z"#)
+            var requiredPythonPaths = Set<String>()
+            if let stateData,
+               let state = try? JSONSerialization.jsonObject(with: stateData) as? [String: Any],
+               let repos = state["repos"] as? [[String: Any]] {
+                func referencedScripts(_ value: Any) -> Set<String> {
+                    if let object = value as? [String: Any] {
+                        var names = Set<String>()
+                        for (key, item) in object {
+                            if key == "api", let api = item as? String, api.hasPrefix("clan://localhost/") {
+                                let name = String(api.dropFirst("clan://localhost/".count))
+                                let range = NSRange(name.startIndex..<name.endIndex, in: name)
+                                if pythonScript?.firstMatch(in: name, range: range) != nil { names.insert(name) }
+                            }
+                            names.formUnion(referencedScripts(item))
+                        }
+                        return names
+                    }
+                    if let array = value as? [Any] { return array.reduce(into: Set<String>()) { $0.formUnion(referencedScripts($1)) } }
+                    return []
+                }
+                let configPaths = try pythonRequiredPaths(in: repos)
+                let configs = try collectPythonFiles(root: tvboxRoot, paths: configPaths, currentBytes: tvboxBytes)
+                let configBytes = configs.values.reduce(0) { $0 + $1.count }
+                requiredPythonPaths.formUnion(configPaths)
+                for (path, data) in configs {
+                    guard let json = try? JSONSerialization.jsonObject(with: data) else {
+                        throw BackupError.pythonBundle("无法解析 \(path)")
+                    }
+                    for script in referencedScripts(json) { requiredPythonPaths.insert("local/\(script)") }
+                }
+                let scriptPaths = requiredPythonPaths.subtracting(configPaths)
+                let scripts = try collectPythonFiles(root: tvboxRoot, paths: scriptPaths, currentBytes: tvboxBytes + configBytes)
+                for (path, data) in configs.merging(scripts, uniquingKeysWith: { first, _ in first }) {
+                    archive.tvboxFiles[path] = data.base64EncodedString()
+                    tvboxBytes += data.count
+                }
+            }
+            if !requiredPythonPaths.isEmpty, archive.tvboxFiles["tvbox_store_v2.json"] == nil {
+                throw BackupError.pythonBundle("tvbox_store_v2.json 缺失、无法读取或超过 4 MiB")
             }
             for sub in ["repos", "local"] {
                 let subDir = tvboxRoot.appendingPathComponent(sub, isDirectory: true)
                 let items = (try? fm.contentsOfDirectory(at: subDir, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles])) ?? []
-                for f in items {
+                for f in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                     let name = f.lastPathComponent
                     guard isSafeSingleName(name) else { continue }
+                    let matchRange = NSRange(name.startIndex..<name.endIndex, in: name)
+                    if pythonConfig?.firstMatch(in: name, range: matchRange) != nil || pythonScript?.firstMatch(in: name, range: matchRange) != nil { continue }
+                    if archive.tvboxFiles["\(sub)/\(name)"] != nil { continue }
                     let rv = try? f.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
                     let size = rv?.fileSize ?? 0
                     guard rv?.isRegularFile == true, size <= (8 << 20), tvboxBytes + size <= (24 << 20),

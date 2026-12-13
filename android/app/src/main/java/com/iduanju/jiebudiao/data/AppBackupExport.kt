@@ -19,6 +19,7 @@ import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.core.sync.SyncV2Archive
 import com.iduanju.jiebudiao.core.tg.TGChannel
 import com.iduanju.jiebudiao.core.tvbox.LenientJson
+import com.iduanju.jiebudiao.core.tvbox.RepoRecord
 import com.iduanju.jiebudiao.core.tvbox.TVBoxState
 import com.iduanju.jiebudiao.manga.MangaStore
 import com.iduanju.jiebudiao.music.LXDeclaredPlatform
@@ -59,6 +60,61 @@ import java.util.zip.Inflater
 import com.iduanju.jiebudiao.data.AppBackup.BackupException
 import com.iduanju.jiebudiao.data.AppBackup.RemoteCarryover
 import com.iduanju.jiebudiao.data.AppBackup.RestoreSummary
+
+internal fun pythonBackupRequiredPaths(repoId: String, url: String, scripts: Set<String> = emptySet()): Set<String> {
+    val configPattern = Regex("\\Aclan://localhost/python-[0-9a-f]{12}\\.json\\z")
+    val idPattern = Regex("\\A[0-9a-f]{12}\\z")
+    if (!idPattern.matches(repoId) || !configPattern.matches(url) || RepoRecord.id(url) != repoId) {
+        throw BackupException("Python 配置备份失败：仓库记录 ID 或配置 URL 无效：$url")
+    }
+    return buildSet {
+        add("local/${url.removePrefix("clan://localhost/")}")
+        add("repos/$repoId.json")
+        scripts.filter { Regex("\\Atvbpy-[0-9a-f]{64}\\.py\\z").matches(it) }
+            .forEach { add("local/$it") }
+    }
+}
+
+internal fun validatePythonBackupBudget(currentBytes: Int, requiredSizes: Collection<Int>) {
+    val totalLimit = 24L shl 20
+    if (currentBytes < 0 || currentBytes.toLong() > totalLimit) {
+        throw BackupException("Python 配置备份失败：所需文件总大小超过 24 MiB")
+    }
+    if (requiredSizes.any { it > (4 shl 20) }) {
+        throw BackupException("Python 配置备份失败：所需文件超过 4 MiB 单文件上限")
+    }
+    var total = currentBytes.toLong()
+    for (size in requiredSizes) {
+        if (size < 0 || size.toLong() > totalLimit - total) {
+            throw BackupException("Python 配置备份失败：所需文件总大小超过 24 MiB")
+        }
+        total += size.toLong()
+    }
+}
+
+internal fun fitsTvboxAttachmentBudget(currentBytes: Int, size: Long): Boolean =
+    currentBytes >= 0 && size >= 0 && size <= (8L shl 20) &&
+        currentBytes.toLong() <= (24L shl 20) - size
+
+internal fun collectPythonBackupFiles(root: File, paths: Set<String>, currentBytes: Int): Map<String, ByteArray> {
+    val sources = paths.sorted().map { path ->
+        val file = File(root, path)
+        if (!file.isFile || file.length() > (4 shl 20)) {
+            throw BackupException("Python 配置备份失败：缺少或无法读取 $path（单文件上限 4 MiB）")
+        }
+        Triple(path, file, file.length().toInt())
+    }
+    validatePythonBackupBudget(currentBytes, sources.map { it.third })
+    return sources.associate { (path, file, expectedSize) ->
+        val bytes = runCatching { file.readBytes() }.getOrElse {
+            throw BackupException("Python 配置备份失败：无法读取 $path")
+        }
+        if (bytes.size != expectedSize) {
+            throw BackupException("Python 配置备份失败：文件在备份期间发生变化：$path")
+        }
+        path to bytes
+    }
+}
 
 
 /** 未压缩的归档 JSON；WebDAV 同步在上传前还要往里写删除记录（portable.configTombstones）。 */
@@ -118,19 +174,77 @@ internal suspend fun AppBackup.createBackupJsonImpl(
                 tvboxBytes += bytes.size
             }
         }
+        val pythonConfigPattern = Regex("\\Apython-[0-9a-f]{12}\\.json\\z")
+        val pythonScriptPattern = Regex("\\Atvbpy-[0-9a-f]{64}\\.py\\z")
+        fun pythonScripts(value: Any?): Set<String> = when (value) {
+            is JSONObject -> buildSet {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val child = value.opt(key)
+                    if (key == "api" && child is String && child.startsWith("clan://localhost/")) {
+                        val name = child.removePrefix("clan://localhost/")
+                        if (pythonScriptPattern.matches(name)) add(name)
+                    }
+                    addAll(pythonScripts(child))
+                }
+            }
+            is JSONArray -> buildSet { for (i in 0 until value.length()) addAll(pythonScripts(value.opt(i))) }
+            else -> emptySet()
+        }
+        val requiredPythonPaths = sortedSetOf<String>()
+        if (!forDocOnly) {
+            // tvbox_store_v2.json is also an ordinary legacy backup file. Do not make
+            // unrelated backups fail just because it is unreadable, malformed, or over
+            // the Python bundle limit. Strict validation remains in force for every
+            // Python file discovered from a valid state/repos entry below.
+            val repos = if (stateFile.isFile && stateFile.length() <= (4 shl 20)) {
+                runCatching { JSONObject(stateFile.readText(Charsets.UTF_8)).optJSONArray("repos") }.getOrNull()
+            } else null
+            val configPaths = sortedSetOf<String>()
+            if (repos != null) for (i in 0 until repos.length()) {
+                val record = repos.optJSONObject(i) ?: continue
+                val id = record.optString("id")
+                val url = record.optString("url")
+                if (!url.startsWith("clan://localhost/")) continue
+                val name = url.removePrefix("clan://localhost/")
+                if (!name.startsWith("python-")) continue
+                configPaths += pythonBackupRequiredPaths(id, url)
+            }
+            val configs = collectPythonBackupFiles(File(ctx.filesDir, "tvbox"), configPaths, tvboxBytes)
+            val configBytes = configs.values.sumOf { it.size }
+            requiredPythonPaths += configPaths
+            for ((path, bytes) in configs) {
+                    val json = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrElse {
+                        throw BackupException("Python 配置备份失败：无法解析 $path")
+                    }
+                    pythonScripts(json).forEach { requiredPythonPaths += "local/$it" }
+            }
+            val scripts = collectPythonBackupFiles(File(ctx.filesDir, "tvbox"), requiredPythonPaths - configPaths, tvboxBytes + configBytes)
+            for ((path, bytes) in configs + scripts) {
+                tvboxFiles.put(path, b64(bytes))
+                tvboxBytes += bytes.size
+            }
+            if (requiredPythonPaths.isNotEmpty() && !tvboxFiles.has("tvbox_store_v2.json")) {
+                throw BackupException("Python 配置备份失败：tvbox_store_v2.json 缺失、无法读取或超过 4 MiB")
+            }
+        }
         if (!forDocOnly) {
             val tvboxRoot = File(ctx.filesDir, "tvbox")
             for (sub in listOf("repos", "local")) {
                 val subDir = File(tvboxRoot, sub)
-                subDir.listFiles()?.filter { it.isFile && isSafeSingleName(it.name) }?.forEach { f ->
+                subDir.listFiles()?.filter { it.isFile && isSafeSingleName(it.name) }?.sortedBy { it.name }?.forEach { f ->
                     val rel = "$sub/${f.name}"
                     if (excludeSyncV2LargeFiles && SyncV2Archive.isExcludedTvboxPath(rel)) return@forEach
-                    val sz = f.length().toInt()
-                    if (sz <= (8 shl 20) && tvboxBytes + sz <= (24 shl 20)) {
+                    if (pythonConfigPattern.matches(f.name) || pythonScriptPattern.matches(f.name) || tvboxFiles.has(rel)) return@forEach
+                    val sz = f.length()
+                    if (fitsTvboxAttachmentBudget(tvboxBytes, sz)) {
                         runCatching {
                             val bytes = f.readBytes()
-                            tvboxFiles.put(rel, b64(bytes))
-                            tvboxBytes += bytes.size
+                            if (fitsTvboxAttachmentBudget(tvboxBytes, bytes.size.toLong())) {
+                                tvboxFiles.put(rel, b64(bytes))
+                                tvboxBytes += bytes.size
+                            }
                         }
                     }
                 }

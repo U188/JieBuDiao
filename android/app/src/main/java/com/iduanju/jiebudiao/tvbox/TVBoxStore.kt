@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.tvbox
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -19,6 +20,7 @@ import com.iduanju.jiebudiao.core.tvbox.LiveParser
 import com.iduanju.jiebudiao.core.tvbox.LocalServer
 import com.iduanju.jiebudiao.core.tvbox.ParsedConfig
 import com.iduanju.jiebudiao.core.tvbox.Programme
+import com.iduanju.jiebudiao.core.tvbox.PythonImport
 import com.iduanju.jiebudiao.core.tvbox.RepoRecord
 import com.iduanju.jiebudiao.core.tvbox.RepoRuntime
 import com.iduanju.jiebudiao.core.tvbox.ScriptHost
@@ -49,6 +51,7 @@ import com.github.catvod.utils.Util as CatUtil
 import com.github.catvod.Init as CatInit
 import com.github.catvod.Proxy as CatProxy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,10 +61,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /** One imported config for the UI: what is persisted about it plus its parsed content. */
 class TVBoxRepo private constructor(val record: RepoRecord, val config: TVBoxConfig, val error: String?, val sites: List<TVBoxSiteRef>, val lives: List<TVBoxLiveRef>) {
@@ -104,6 +111,9 @@ class TVBoxStore(private val ctx: Context) {
     private val root = File(ctx.filesDir, "tvbox")
     private val stateFile = File(ctx.filesDir, "tvbox_store_v2.json")
     private val localDir = File(root, "local")
+    private val pendingPythonFiles = ConcurrentHashMap.newKeySet<String>()
+    /** Counts keep a shared content hash pending until every concurrent import has finished. */
+    private val pendingPythonFileCounts = mutableMapOf<String, Int>()
     private val ready = CompletableDeferred<Unit>()
 
     private lateinit var engineRef: TVBoxEngine
@@ -236,6 +246,29 @@ class TVBoxStore(private val ctx: Context) {
 
     private suspend fun flush() { val snap = state; withContext(disk) { runCatching { writeText(stateFile, snap.toJSON().toString()) } } }
 
+    /** Persist a security-sensitive state change without swallowing write errors or deleting the last good file. */
+    private fun writeStateRequired(s: TVBoxState) {
+        stateFile.parentFile?.mkdirs()
+        val tmp = File(stateFile.path + ".tmp")
+        FileOutputStream(tmp).use { out ->
+            out.write(s.toJSON().toString().toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        if (!tmp.renameTo(stateFile)) {
+            tmp.delete()
+            throw IllegalStateException("Could not persist TVBox state")
+        }
+    }
+
+    /** Stop a scheduled snapshot and persist the latest state before a serialized, synchronous state transition. */
+    private suspend fun flushPendingForRequiredWrite() {
+        val job = pending
+        pending = null
+        job?.cancelAndJoin()
+        val snap = state
+        withContext(disk) { writeStateRequired(snap) }
+    }
+
     suspend fun flushForBackup() {
         ready.await()
         pending?.cancel()
@@ -287,6 +320,38 @@ class TVBoxStore(private val ctx: Context) {
         return importLocal(t.toByteArray(), "paste-" + RepoRecord.id(t) + ".json", name.ifEmpty { "粘贴的配置" })
     }
 
+    private val pythonImports = Mutex()
+
+    suspend fun importPython(path: String = "", tree: Uri? = null, file: Uri? = null): ImportResult {
+        ready.await()
+        return pythonImports.withLock {
+            val snapshot = withContext(Dispatchers.IO) { ctx.contentResolver.readPython(path, tree, file) }
+            val names = PYTHON_FILE_REFERENCE.findAll(snapshot.json).map { it.groupValues[1] }.toSet()
+            synchronized(pendingPythonFiles) {
+                names.forEach { name ->
+                    pendingPythonFileCounts[name] = (pendingPythonFileCounts[name] ?: 0) + 1
+                    pendingPythonFiles.add(name)
+                }
+            }
+            try {
+                withContext(disk) { snapshot.saveScripts(localDir) }
+                // importLocal returns only after store() has persisted the repo JSON.
+                withContext(Dispatchers.Main.immediate) { importLocal(snapshot.json.toByteArray(), snapshot.fileName, snapshot.title) }
+            } finally {
+                synchronized(pendingPythonFiles) {
+                    names.forEach { name ->
+                        val count = (pendingPythonFileCounts[name] ?: 1) - 1
+                        if (count <= 0) {
+                            pendingPythonFileCounts.remove(name)
+                            pendingPythonFiles.remove(name)
+                        } else pendingPythonFileCounts[name] = count
+                    }
+                }
+                scope.launch(disk) { collectOrphanPythonFiles() }
+            }
+        }
+    }
+
     /** A picked file: configs and lists are imported, anything else is kept for local configs to reference as `./name`. */
     suspend fun importLocal(bytes: ByteArray, fileName: String, name: String = fileName.substringBeforeLast('.')): ImportResult {
         ready.await()
@@ -295,6 +360,7 @@ class TVBoxStore(private val ctx: Context) {
         val url = "clan://localhost/$safe"
         val file = File(localDir, safe)
         if (safe.substringAfterLast('.').lowercase() in ATTACHMENTS) {
+            if (PythonImport.isReservedName(safe)) throw ProviderException.invalid("此文件名保留给 Python 导入，请重命名后再试")
             val changed = withContext(disk) { (file.isFile && !file.readBytes().contentEquals(bytes)).also { localDir.mkdirs(); file.writeBytes(bytes) } }
             // other code under the name a trusted config refers to: that trust was given to something else
             if (changed) {
@@ -357,9 +423,22 @@ class TVBoxStore(private val ctx: Context) {
         val id = RepoRecord.id(url)
         val old = repos.firstOrNull { it.id == id }
         var record = (old?.record ?: RepoRecord(id, title.take(60), url)).copy(url = url, depot = depot?.id ?: old?.record?.depot.orEmpty(), updatedAt = System.currentTimeMillis())
-        val changed = withContext(disk) { (runCatching { repoFile(id).readText() }.getOrNull() != text).also { writeText(repoFile(id), text) } }
+        val changed = withContext(disk) { runCatching { repoFile(id).readText() }.getOrNull() != text }
         // a file of the same name is another config: what the user trusted was the old one
-        if (changed && TVBoxUrl.isLocal(url) && record.trust == Trust.Trusted) record = record.copy(trust = Trust.Ask)
+        val downgrade = changed && TVBoxUrl.isLocal(url) && record.trust == Trust.Trusted
+        if (downgrade) {
+            record = record.copy(trust = Trust.Ask)
+            flushPendingForRequiredWrite()
+            val nextState = state.copy(repos = listOf(record) + state.repos.filterNot { it.id == id })
+            withContext(disk) { writeStateRequired(nextState) }
+            state = nextState
+            repos = listOf(old!!.with(record)) + repos.filterNot { it.id == id }
+            pushEngine()
+        }
+        withContext(disk) {
+            if (changed) writeText(repoFile(id), text)
+            if (changed) collectOrphanPythonFiles()
+        }
         var repo = withContext(Dispatchers.Default) { parseRepo(record) }
         val alias = if (record.legacy.isEmpty()) emptyMap() else TVBoxState.aliases(record, repo.config)
         if (record.legacy.isNotEmpty()) {
@@ -371,6 +450,12 @@ class TVBoxStore(private val ctx: Context) {
         update { s -> s.copy(repos = listOf(record) + s.repos.filterNot { it.id == id }, active = id, aliases = s.aliases + alias) }
         jar.invalidate()
         pushEngine()
+        if (changed) withContext(Dispatchers.IO) {
+            old?.sites?.forEach { engine.clearCache(it.uid) }
+            old?.lives?.forEach { engine.clearCache("live-" + it.uid) }
+            repo.sites.forEach { engine.clearCache(it.uid) }
+            repo.lives.forEach { engine.clearCache("live-" + it.uid) }
+        }
         return ImportResult.Imported(repo)
     }
 
@@ -405,10 +490,49 @@ class TVBoxStore(private val ctx: Context) {
         pushEngine()
         scope.launch(disk) {
             repoFile(id).delete()
+            collectOrphanPythonFiles(excludedRepo = repoFile(id))
             if (gone.record.url.startsWith("clan://")) net.localFile(gone.record.url)?.delete()
             gone.sites.forEach { engine.clearCache(it.uid) }
             gone.lives.forEach { engine.clearCache("live-" + it.uid) }
             if (repos.isEmpty()) jar.purgeSandboxAndResidue()
+        }
+    }
+
+    /** Delete only generated Python snapshots that no persisted config or active import can reach. */
+    private fun collectOrphanPythonFiles(excludedRepo: File? = null) {
+        val reposDir = File(root, "repos")
+        val referenced = mutableSetOf<String>()
+        if (reposDir.exists()) {
+            if (!reposDir.isDirectory) return
+            val files = reposDir.listFiles() ?: return
+            for (file in files.filter { it.name.endsWith(".json", true) }) {
+                if (excludedRepo != null && file.absoluteFile == excludedRepo.absoluteFile) continue
+                val json = try {
+                    if (!file.isFile) return
+                    JSONObject(file.readText())
+                } catch (_: Exception) {
+                    return
+                }
+                collectPythonReferences(json, referenced)
+            }
+        }
+        synchronized(pendingPythonFiles) { referenced.addAll(pendingPythonFiles) }
+        if (!localDir.exists()) return
+        if (!localDir.isDirectory) return
+        val files = localDir.listFiles() ?: return
+        for (file in files) {
+            if (GENERATED_PYTHON_FILE.matches(file.name) && file.name !in referenced) file.delete()
+        }
+    }
+
+    private fun collectPythonReferences(value: Any?, into: MutableSet<String>) {
+        when (value) {
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) collectPythonReferences(value.opt(keys.next()), into)
+            }
+            is JSONArray -> for (i in 0 until value.length()) collectPythonReferences(value.opt(i), into)
+            is String -> PYTHON_FILE_REFERENCE.findAll(value).forEach { into.add(it.groupValues[1]) }
         }
     }
 
@@ -535,6 +659,8 @@ class TVBoxStore(private val ctx: Context) {
 
     companion object {
         const val BRIDGE_PORT = 9979
+        private val GENERATED_PYTHON_FILE = Regex("tvbpy-[0-9a-f]{64}\\.py")
+        private val PYTHON_FILE_REFERENCE = Regex("clan://localhost/(tvbpy-[0-9a-f]{64}\\.py)")
         private val ATTACHMENTS = setOf("jar", "js", "py", "dex", "png", "jpg", "jpeg", "gif", "zip")
         private val BUILTIN_DOH = listOf(
             TVBoxDoh("阿里 DNS", "https://dns.alidns.com/dns-query", listOf("223.5.5.5", "223.6.6.6")),

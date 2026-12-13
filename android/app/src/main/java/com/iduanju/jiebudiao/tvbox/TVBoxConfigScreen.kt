@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.tvbox
 
 import androidx.lifecycle.viewModelScope
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -9,11 +10,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -74,6 +75,7 @@ private val Section = Modifier.padding(top = 12.dp)
 internal class DepotPick(val depot: DepotRecord, /** The persisted depot entries belong to (nested lists are not kept). */ val owner: DepotRecord, val nested: Boolean)
 
 /** TVBox 配置: import, configs and depots, trust, sites and live sources of the active config, network policy, LAN bridge. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TVBoxConfigScreen(onBack: () -> Unit) {
     val c = IdjThemeColors
@@ -94,7 +96,7 @@ fun TVBoxConfigScreen(onBack: () -> Unit) {
     var menu by remember { mutableStateOf<TVBoxRepo?>(null) }
     var renaming by remember { mutableStateOf<TVBoxRepo?>(null) }
     var removing by remember { mutableStateOf<TVBoxRepo?>(null) }
-    var choosing by remember { mutableStateOf<String?>(null) } // parse | doh
+    var choosing by remember { mutableStateOf<String?>(null) } // parse | doh | python | pythonPath
     var confirmAllowJar by remember { mutableStateOf(false) }
     var sandboxBytes by vm::sandboxBytes
     var tab by remember { mutableStateOf("点播站点") }
@@ -131,6 +133,20 @@ fun TVBoxConfigScreen(onBack: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) run("正在读取文件…", { val (name, bytes) = withContext(Dispatchers.IO) { readFile(appCtx, uri) }; store.importLocal(bytes, name) })
     }
+    val pythonFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) run("正在导入 Python 文件…", { store.importPython(file = uri) })
+    }
+    val pythonTreePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) run("正在导入 Python 文件夹…", { store.importPython(tree = uri) })
+    }
+    fun launchPythonPicker(openPicker: () -> Unit) {
+        choosing = null
+        try {
+            openPicker()
+        } catch (_: ActivityNotFoundException) {
+            notice = "设备没有可用的系统选择器，请在「Python 文件/文件夹」中选择「输入文件夹路径」。" to true
+        }
+    }
     var pendingLanImportUrl by remember { mutableStateOf<String?>(null) }
     val localNetPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
         val target = pendingLanImportUrl
@@ -161,10 +177,15 @@ fun TVBoxConfigScreen(onBack: () -> Unit) {
                         TvField(url, { url = it }, "配置、多仓或直播列表地址", icon = Icons.Rounded.Link, ime = ImeAction.Go, keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri), onAction = submit) {
                             PillButton(if (busy != null) "…" else "导入", small = true, enabled = busy == null && url.isNotBlank(), onClick = submit)
                         }
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             CapsuleButton("粘贴内容", Icons.Rounded.ContentPaste) { pasting = true }
                             CapsuleButton("本地文件", Icons.Rounded.Description) { picker.launch(arrayOf("*/*")) }
                             CapsuleButton("手动加站", Icons.Rounded.Add) { addingManual = true }
+                            Box(Modifier.alpha(if (busy == null) 1f else 0.5f)) {
+                                CapsuleButton("Python 文件/文件夹", Icons.Rounded.Folder) {
+                                    if (busy == null) choosing = "python"
+                                }
+                            }
                         }
                         busy?.let { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { TvSpinner(14); Text(it, color = c.secondary, fontSize = 13.sp) } }
                         notice?.let { (text, bad) -> Text(text, color = if (bad) c.accentWarm else c.secondary, fontSize = 13.sp, lineHeight = 19.sp) }
@@ -354,6 +375,26 @@ fun TVBoxConfigScreen(onBack: () -> Unit) {
         "doh" -> TvSheet("安全 DNS", { choosing = null }) {
             TvRow("系统默认", selected = store.state.doh.isEmpty(), onClick = { store.setDoh(""); choosing = null })
             store.dohOptions().forEach { d -> TvRow(d.name, d.url, selected = store.state.doh == d.name, onClick = { store.setDoh(d.name); choosing = null }) }
+        }
+        "python" -> TvSheet("Python 文件/文件夹", { choosing = null }) {
+            TvText("导入文件夹时只读取当前层的 .py 文件，跳过隐藏文件和 __init__.py。导入时不会运行脚本。请只信任来源可靠的配置。", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            TvRow("选择单个 .py 文件", onClick = { launchPythonPicker { pythonFilePicker.launch(arrayOf("*/*")) } })
+            TvRow("选择文件夹", onClick = { launchPythonPicker { pythonTreePicker.launch(null) } })
+            TvRow("输入文件夹路径", onClick = { choosing = "pythonPath" })
+        }
+        "pythonPath" -> {
+            var path by remember { mutableStateOf("") }
+            val submit = {
+                val typedPath = path.trim()
+                if (busy == null && typedPath.isNotEmpty()) {
+                    choosing = null
+                    run("正在导入 Python 文件夹…", { store.importPython(path = typedPath) })
+                }
+            }
+            TvDialog("导入 Python 文件夹", "导入", submit, { choosing = null }, enabled = busy == null && path.isNotBlank()) {
+                TvField(path, { path = it }, "本机文件夹绝对路径", keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri), onAction = submit)
+                TvText("应用需要有该路径的读取权限。如果访问被拒绝，请改用「选择文件夹」通过系统选择器授权。", Modifier.padding(top = 8.dp))
+            }
         }
     }
 }
