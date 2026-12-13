@@ -803,7 +803,6 @@ fun RootScreen(initialRoute: String? = null) {
                     com.iduanju.jiebudiao.audiobook.AudiobookPlayerOverlay(onDismissDragProgress = { audiobookDragDismissFraction = it })
                     com.iduanju.jiebudiao.update.UpdateDialog(updater)
                     com.iduanju.jiebudiao.ui.components.SiteVerifyHostOverlay()
-                    com.iduanju.jiebudiao.ui.components.DomainAuthHostOverlay()
                 }
             }
         }

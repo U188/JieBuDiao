@@ -1,7 +1,6 @@
 package com.iduanju.jiebudiao.core.plugin
 
 import com.iduanju.jiebudiao.core.util.ContentFilter
-import com.iduanju.jiebudiao.core.util.NetGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -101,38 +100,23 @@ data class AudiobookProgress(
 }
 
 /**
- * Audiobook media gate, applied at play() and again to every media request,
- * including redirects and HLS segments/keys. Two channels, either suffices:
- *  - domain channel: public HTTPS (443) host inside the plugin media whitelist;
- *  - endpoint channel: an exact scheme+public-IPv4+port endpoint declared in
- *    the manifest and authorized by the user, decided solely by the host's
- *    unified gate ([PluginHost.ensureEndpointAllowed]) — exact match only,
- *    undeclared/private targets never prompt and never pass.
- * [promptIfBlocked] is for the user-initiated play() call only: a declared but
- * not-yet-authorized endpoint prompts for consent there, and refusal throws.
- * Per-request re-checks pass false so segments/redirects never prompt; they
- * only re-verify the authorization play() already obtained.
+ * Audiobook media gate stub: address gates are fully open, so any parseable
+ * http/https audio URL passes (userinfo, private/loopback IP, undeclared
+ * domain, non-standard port included) and no consent prompt ever fires.
+ * [domains]/[host]/[promptIfBlocked] stay in the signature for parallel blocks.
+ * Only structural checks remain: unparseable URL, non-http(s) scheme, empty host.
  */
 object AudiobookMediaPolicy {
     fun requireAllowed(url: String, domains: DomainPolicy, host: PluginHost? = null, promptIfBlocked: Boolean = false) {
         val u = runCatching { URI(url) }.getOrNull()
-        val name = u?.host.orEmpty()
-        if (u == null || (u.scheme != "https" && u.scheme != "http") || name.isBlank() || u.rawUserInfo != null) {
-            throw PluginException("E_PERMISSION", "音频地址须为插件白名单内的公网 HTTPS 地址，或已授权的精确端点地址")
-        }
-        if (NetGuard.isIPLiteral(name)) {
-            // IP literals have no domain channel: only the exact authorized endpoint passes.
-            if (host?.ensureEndpointAllowed(url, promptIfBlocked) == true) return
-            throw PluginException("E_PERMISSION", "音频端点未授权：须为插件声明且已授权的精确端点（scheme/IP/端口），未声明或内网地址不予放行")
-        }
-        if (u.scheme != "https" || (u.port != -1 && u.port != 443) || !domains.allows(name)) {
-            throw PluginException("E_PERMISSION", "音频地址须为插件白名单内的公网 HTTPS 地址")
+        if (u == null || (u.scheme != "https" && u.scheme != "http") || u.host.isNullOrBlank()) {
+            throw PluginException("E_PERMISSION", "音频地址须为合法的 HTTP/HTTPS 地址")
         }
     }
 
-    /** Host-backed form for per-request re-checks: whitelist (incl. user-granted domains) OR authorized endpoint. */
+    /** Host-backed form for per-request re-checks (same always-allow stub). */
     fun requireAllowed(url: String, host: PluginHost, promptIfBlocked: Boolean = false) =
-        requireAllowed(url, host.currentMediaPolicy(), host, promptIfBlocked)
+        requireAllowed(url, DomainPolicy(emptyList()), host, promptIfBlocked)
 }
 
 class PluginAudiobook(private val inst: PluginInstance) {
@@ -174,7 +158,6 @@ class PluginAudiobook(private val inst: PluginInstance) {
     fun play(bookId: String, chapterId: String): AudiobookAudio {
         val o = call("play", JSONObject().put("bookId", bookId).put("chapterId", chapterId))
         val url = PluginOut.url(o.opt("url"))
-        // User-initiated play: a declared-but-unauthorized endpoint prompts here; refusal throws.
         AudiobookMediaPolicy.requireAllowed(url, inst.host, promptIfBlocked = true)
         return AudiobookAudio(url, PluginOut.headers(o.opt("headers")), PluginOut.s(o.opt("format"), 30))
     }

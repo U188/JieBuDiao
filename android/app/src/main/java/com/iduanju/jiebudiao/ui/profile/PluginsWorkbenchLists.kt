@@ -104,7 +104,8 @@ internal fun LazyListScope.channelWorkbenchItems(
     onOpenDialog: (String) -> Unit,
     onOpenLogin: (String) -> Unit,
     onOpenLogs: (String, String) -> Unit,
-    onOpenDomains: (String, String) -> Unit,
+    // Kept with a default only so the out-of-slice caller keeps compiling; no domain-permission UI remains.
+    @Suppress("UNUSED_PARAMETER") onOpenDomains: (String, String) -> Unit = { _, _ -> },
     onOpenSettings: (String, String) -> Unit,
     onRemove: (String, String) -> Unit,
     report: (String?, String?) -> Unit,
@@ -226,7 +227,6 @@ internal fun LazyListScope.channelWorkbenchItems(
                             tags = listOfNotNull(
                                 if (updatePair != null) "可更新" else null,
                                 if (prof != null) "已登录" else null,
-                                if (p.extraDomains.isNotEmpty()) "授权域 +${p.extraDomains.size}" else null,
                                 if (p.adult) "18+" else null,
                             ),
                             sub = subText,
@@ -263,8 +263,6 @@ internal fun LazyListScope.channelWorkbenchItems(
                                 if (!manifest?.settings.isNullOrEmpty()) {
                                     add("插件设置" to { onOpenSettings(p.id, p.name) })
                                 }
-                                val domLabel = if (p.extraDomains.isNotEmpty()) "域名权限（+${p.extraDomains.size}）" else "域名权限"
-                                add(domLabel to { onOpenDomains(p.id, p.name) })
                                 add("查看运行日志" to { onOpenLogs(p.id, p.name) })
                                 add("清除 Cookie 与存储" to {
                                     store.clearData(p.id)
@@ -331,7 +329,7 @@ internal fun LazyListScope.channelWorkbenchItems(
 
     item("sandbox_footer") {
         Text(
-            "插件运行在 QuickJS 沙箱中，仅能访问 manifest 声明的域名；未成年相关内容一律过滤。",
+            "插件运行在 QuickJS 沙箱中；未成年相关内容一律过滤。",
             color = c.tertiary,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
@@ -528,8 +526,9 @@ internal fun PluginsTopBarTrailing(
     enableCMS: Boolean,
     addMenuOpen: Boolean,
     onToggleAddMenu: (Boolean) -> Unit,
-    allowInsecure: Boolean,
-    onToggleInsecure: (Boolean) -> Unit,
+    // Kept with defaults only so the out-of-slice caller keeps compiling; the insecure-URL toggle UI is gone.
+    @Suppress("UNUSED_PARAMETER") allowInsecure: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") onToggleInsecure: (Boolean) -> Unit = {},
     onRefreshSub: (PluginSubscription) -> Unit,
     onDeleteSub: (PluginSubscription) -> Unit,
     onRefreshAll: () -> Unit,
@@ -563,12 +562,6 @@ internal fun PluginsTopBarTrailing(
                     if (enableCMS) {
                         GlassMenuItem("添加采集站（苹果 CMS）", icon = ProfileIcons.server) { onToggleAddMenu(false); onOpenDialog("cms") }
                     }
-                    GlassMenuDivider()
-                    GlassMenuItem(
-                        "允许不安全的订阅/插件地址",
-                        selected = allowInsecure,
-                        detail = if (allowInsecure) "已开启" else "已关闭",
-                    ) { onToggleInsecure(!allowInsecure) }
                 }
             }
         }
@@ -620,7 +613,7 @@ internal fun PluginsMainList(
     onOpenDialog: (String) -> Unit,
     onOpenLogin: (String) -> Unit,
     onOpenLogs: (String, String) -> Unit,
-    onOpenDomains: (String, String) -> Unit,
+    onOpenDomains: (String, String) -> Unit = { _, _ -> },
     onOpenSettings: (String, String) -> Unit,
     onRemove: (String, String) -> Unit,
     report: (String?, String?) -> Unit,
@@ -776,9 +769,10 @@ internal fun PluginsScreenDialogs(
     viewingLogPlugin: Pair<String, String>?,
     onViewingLogDismiss: () -> Unit,
     onLogToast: (String) -> Unit,
-    managingDomainsPlugin: Pair<String, String>?,
-    onManagingDismiss: () -> Unit,
-    onDomainsToast: (String?, String?) -> Unit,
+    // Kept with defaults only so the out-of-slice caller keeps compiling; no domain-permission dialog remains.
+    @Suppress("UNUSED_PARAMETER") managingDomainsPlugin: Pair<String, String>? = null,
+    @Suppress("UNUSED_PARAMETER") onManagingDismiss: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onDomainsToast: (String?, String?) -> Unit = { _, _ -> },
     settingsPlugin: Pair<String, String>?,
     onSettingsDismiss: () -> Unit,
     onSettingsToast: (String?, String?) -> Unit,
@@ -813,15 +807,6 @@ internal fun PluginsScreenDialogs(
             store = store,
             onDismiss = onViewingLogDismiss,
             onToast = { msg -> onLogToast(msg) },
-        )
-    }
-    managingDomainsPlugin?.let { (pid, pname) ->
-        PluginDomainsDialog(
-            pluginId = pid,
-            pluginName = pname,
-            store = store,
-            onDismiss = onManagingDismiss,
-            onToast = { ok, err -> onDomainsToast(ok, err) },
         )
     }
     settingsPlugin?.let { (pid, pname) ->

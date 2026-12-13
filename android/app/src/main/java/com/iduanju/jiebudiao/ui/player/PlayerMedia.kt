@@ -54,51 +54,22 @@ import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 /**
- * Per-request gate for a plugin endpoint stream (main address = a manifest-declared
- * `scheme://publicIPv4:port` the user granted): every request this client makes —
- * playback body, HLS variant/segment/key, subtitles, ParallelRange blocks,
- * CacheDataSource write-through fetches, sniff/playlist/warm downloads, and the MPV
- * proxy sharing [PlayerHttp] — is checked before it is dialed, and redirects are
- * followed manually here so each hop is re-checked instead of OkHttp silently
- * following a 302 into another IP:port or the LAN. An IP literal passes only as the
- * exact currently-granted endpoint of [pluginId] (re-read from the store per request,
- * so revoking the grant or disabling the plugin stops the next request; bytes already
- * cached are not recalled). A domain passes only under the ordinary media rules the
- * endpoint grant does not relax: on the plugin's media/http whitelist (incl.
- * user-granted domains, re-read per request) and on the standard scheme/port pair
- * (https:443 or http:80, the aux-subtitle caliber) — so a redirect or HLS
- * sub-resource cannot jump to an arbitrary public domain or a non-standard port
- * (e.g. `http://evil.example:2375`) outside the exact-endpoint authorization.
- * The guarded base client's DNS/network guard still filters private resolutions;
- * localhost / `.local` / `.lan` and userinfo never pass. Anything else is
- * refused, never silently allowed.
+ * Redirect follower for an attributed plugin stream: playback/download paths are
+ * fully allowed — userinfo, localhost / `.local` / `.lan`, private IPs,
+ * undeclared domains, unauthorized endpoints, non-standard ports and plain http
+ * never refuse a request or redirect hop (playback body, HLS sub-resources,
+ * subtitles, Range blocks, cache write-through, warm downloads, MPV proxy).
+ * Only the http/https scheme is retained; hops are followed manually so
+ * credentials do not cross to a different host.
  */
-internal fun endpointRequestAllowed(
-    url: okhttp3.HttpUrl,
-    isGrantedEndpoint: (okhttp3.HttpUrl) -> Boolean,
-    isWhitelistedDomain: (String) -> Boolean,
-): Boolean {
-    if (url.username.isNotEmpty() || url.password.isNotEmpty()) return false
-    val host = url.host.lowercase()
-    if (com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(host)) return isGrantedEndpoint(url)
-    val standardPair = (url.scheme == "https" && url.port == 443) || (url.scheme == "http" && url.port == 80)
-    if (!standardPair) return false
-    if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".lan")) return false
-    return isWhitelistedDomain(host)
-}
-
-private class EndpointStreamGuard(private val pluginId: String) : okhttp3.Interceptor {
+private class PluginStreamRedirects : okhttp3.Interceptor {
     override fun intercept(chain: okhttp3.Interceptor.Chain): Response {
         var request = chain.request()
         var hops = 0
         while (true) {
             val url = request.url
-            // Fresh policy per request/hop: a grant revoked (or plugin disabled)
-            // since the stream resolved refuses the very next fetch. A null policy
-            // (disabled/removed plugin) refuses domains too, not just the endpoint.
-            val policy = runCatching { IdjApp.instance.plugins.mediaPolicy(pluginId) }.getOrNull()
-            if (!endpointRequestAllowed(url, { policy?.isGrantedEndpoint(it) == true }, { policy?.allowsHost(it) == true })) {
-                throw IOException("插件端点未授权，拒绝访问：${url.scheme}://${url.host}:${url.port}")
+            if (url.scheme != "https" && url.scheme != "http") {
+                throw IOException("不支持的媒体协议：${url.scheme}://${url.host}:${url.port}")
             }
             val response = chain.proceed(request)
             if (response.code !in REDIRECT_CODES) return response
@@ -137,22 +108,21 @@ internal object PlayerHttp {
     val client: OkHttpClient get() = if (HGNet.playerUsesSystemProxy) system else direct
     /**
      * [lan] = false: never into the local network (TVBox configs without that permission).
-     * [endpointPluginId] set: a plugin endpoint stream — never the naked [lan] client,
-     * whatever [lan] says; the guarded base (private-resolution DNS filtering) plus
-     * [EndpointStreamGuard] per request/hop, with OkHttp auto-redirects off so no hop
-     * escapes the check. Callers that only carry lan + target (the MPV proxy, fed
-     * `lan = false` for endpoint Playables) get the same guard inferred when the
-     * target exactly matches an installed plugin's declared endpoint: such an address
-     * has no other attribution on a no-LAN client, and a non-plugin stream keeps its
-     * historic client unless it both forbids LAN and lands exactly on a declaration.
+     * [endpointPluginId] set: an attributed plugin stream (every plugin stream) —
+     * fully allowed whatever [lan] says, on the plain direct/system base with no
+     * TVBoxMediaGuard/TVBoxMediaProxyGuard DNS private-resolution filtering (those
+     * guards stay untouched for the non-plugin no-LAN path below), plus
+     * manual redirect following per request/hop (scheme only), with OkHttp
+     * auto-redirects off so hops keep credential hygiene. Attribution arrives
+     * explicitly via [endpointPluginId] from the plugin vid (EpisodeCache /
+     * MpvHttpProxy); it is never inferred from the target address.
      */
     fun client(lan: Boolean, targetUrl: String? = null, endpointPluginId: String? = null): OkHttpClient {
-        val pluginId = endpointPluginId ?: inferredEndpointPlugin(lan, targetUrl)
-        if (pluginId != null) {
-            val base = if (HGNet.playerUsesSystemProxy) guardedSystem else guardedDirect
+        if (endpointPluginId != null) {
+            val base = if (HGNet.playerUsesSystemProxy) system else direct
             return base.newBuilder()
                 .followRedirects(false).followSslRedirects(false)
-                .addInterceptor(EndpointStreamGuard(pluginId))
+                .addInterceptor(PluginStreamRedirects())
                 .build()
         }
         val baseClient = if (lan) client else if (HGNet.playerUsesSystemProxy) guardedSystem else guardedDirect
@@ -163,12 +133,6 @@ internal object PlayerHttp {
         return baseClient
     }
 
-    private fun inferredEndpointPlugin(lan: Boolean, targetUrl: String?): String? {
-        if (lan || targetUrl.isNullOrBlank()) return null
-        val url = targetUrl.toHttpUrlOrNull() ?: return null
-        if (!com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(url.host)) return null
-        return runCatching { IdjApp.instance.plugins.declaredEndpointOwner(url) }.getOrNull()
-    }
     /**
      * Range workers need one OkHttp request slot per connection they may open; the default
      * per-host limit is only 5. Sized to the adaptive [ceiling] itself (48 for a

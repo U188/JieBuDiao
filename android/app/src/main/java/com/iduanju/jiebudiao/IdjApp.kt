@@ -52,28 +52,15 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
 
     /**
      * Covers: 黄果 CDNs obfuscate images (AES / XOR) — decoded in an OkHttp interceptor; TVBox covers carry request headers.
-     * Bare-cover guard (network interceptor, so redirect hops are re-checked too): a bare
-     * http(s) cover URL that exactly matches an installed plugin's declared IP endpoint has
-     * no plugin attribution and must not bypass endpoint authorization — plugin covers are
-     * forced through `idjimg://` refs, whose fetcher checks grant/revocation per hop on its
-     * own client (never this one). Non-plugin bare covers (CMS/TVBox domains, TVBox LAN
-     * pictures under their own guard) are unaffected.
+     * Plugin images arrive as `idjimg://` refs and are fetched by PluginImageFetcher on its
+     * own client, outside this global client entirely: no TVBoxPictureGuard DNS/interceptor
+     * private-address filtering and no endpoint/domain authorization on that path (any
+     * http/https address loads directly). Bare covers on this client (CMS/TVBox) keep the
+     * original TVBoxPictureGuard unchanged — the guard itself is not loosened.
      */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
         .okHttpClient {
             okhttp3.OkHttpClient.Builder()
-                .addNetworkInterceptor { chain ->
-                    val url = chain.request().url
-                    val owner = if (com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(url.host)) {
-                        runCatching { plugins.declaredEndpointOwner(url) }.getOrNull()
-                    } else null
-                    if (owner != null) {
-                        throw java.io.IOException(
-                            "插件封面须经 idjimg 引用加载（端点授权校验）：${url.scheme}://${url.host}:${url.port}"
-                        )
-                    }
-                    chain.proceed(chain.request())
-                }
                 .addInterceptor(com.iduanju.jiebudiao.huangguo.CoverDecryptInterceptor)
                 .dns(com.iduanju.jiebudiao.tvbox.TVBoxPictureGuard).addNetworkInterceptor(com.iduanju.jiebudiao.tvbox.TVBoxPictureGuard).build()
         }

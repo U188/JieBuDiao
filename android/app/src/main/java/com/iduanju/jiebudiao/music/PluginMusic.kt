@@ -3,7 +3,6 @@ package com.iduanju.jiebudiao.music
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.PluginMedia
 import com.iduanju.jiebudiao.core.plugin.PluginOut
-import com.iduanju.jiebudiao.core.util.NetGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -23,8 +22,7 @@ class PluginMusic(private val pluginId: String) {
 
     /**
      * Plugin covers never reach Coil as bare URLs: wrap them in an idjimg ref
-     * so PluginImageFetcher re-checks every hop against this plugin's media
-     * authorization (whitelist / granted endpoint) with only allowed headers.
+     * so PluginImageFetcher loads them with only allowed headers.
      */
     private fun coverRef(raw: Any?, headersRaw: Any? = null): String {
         val u = PluginOut.url(raw)
@@ -34,28 +32,16 @@ class PluginMusic(private val pluginId: String) {
 
     /**
      * Stream-URL gate shared by play() candidates and search-result direct
-     * URLs. Authorization itself is the host's unified media decision
-     * ([com.iduanju.jiebudiao.core.plugin.PluginHost.allowsMedia]: media-domain
-     * whitelist OR exact user-authorized endpoint, exact scheme/IP/port,
-     * undeclared/private targets never prompt); this only adds the structural
-     * rules allowsMedia does not carry — domain channel stays on 80/443 and
-     * must not resolve to a blocked address. Already-authorized URLs pass
-     * silently; with [promptIfBlocked] (the user-initiated play() call) only
-     * a declared-but-unauthorized endpoint prompts for consent — domains
-     * outside the whitelist simply fail, and listing/search never prompts.
+     * URLs: fully allowed — no allowsMedia whitelist/endpoint check, no
+     * endpoint consent prompt, no private-resolution refusal; userinfo,
+     * private IPs, undeclared domains, non-standard ports and plain http all
+     * pass. Only a parseable http/https URL with a host is required.
+     * [promptIfBlocked] is kept in the signature but no longer consulted.
      */
     private fun streamAllowed(url: String, promptIfBlocked: Boolean): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
-        val host = uri.host ?: return false
-        if ((uri.scheme != "https" && uri.scheme != "http") || uri.rawUserInfo != null) return false
-        val ipLiteral = NetGuard.isIPLiteral(host)
-        if (!ipLiteral) {
-            if (uri.port != -1 && uri.port != 443 && uri.port != 80) return false
-            if (NetGuard.resolvesBlockedDetail(host) != null) return false
-        }
-        val gate = runCatching { inst().host }.getOrNull() ?: return false
-        if (gate.allowsMedia(url, promptIfBlocked = false)) return true
-        return ipLiteral && promptIfBlocked && gate.ensureEndpointAllowed(url, promptIfBlocked = true)
+        if (uri.host.isNullOrBlank()) return false
+        return uri.scheme == "https" || uri.scheme == "http"
     }
 
     private fun parseTrack(o: JSONObject): MusicTrack? {
@@ -74,9 +60,8 @@ class PluginMusic(private val pluginId: String) {
             "unavailable" -> MusicEntitlement.UNKNOWN
             else -> MusicEntitlement.FULL
         }
-        // A search-result direct URL bypasses play() in the resolver, so keep
-        // it only when already authorized (whitelist / granted endpoint, no
-        // prompt while listing); otherwise drop it and let play() prompt.
+        // A search-result direct URL bypasses play() in the resolver; stream
+        // URLs are fully allowed, so keep any http/https one.
         val directUrl = PluginOut.url(o.opt("url")).takeIf { it.isNotEmpty() && streamAllowed(it, promptIfBlocked = false) }
         val extra = LinkedHashMap<String, String>()
         extra["pluginId"] = pluginId
@@ -369,12 +354,9 @@ class PluginMusic(private val pluginId: String) {
         }
 
         for (c in cands) {
-            // User-initiated play: whitelist domain OR exact authorized endpoint;
-            // a declared-but-unauthorized endpoint prompts here, refusal drops
-            // the candidate (and play fails if none remain) instead of playing.
             if (!streamAllowed(c.url, promptIfBlocked = true)) {
                 val host = runCatching { URI(c.url).host }.getOrNull().orEmpty()
-                plugins.log(pluginId, "✕ 丢弃未授权音乐流地址 $host（须为白名单域名或已授权的精确端点）")
+                plugins.log(pluginId, "✕ 丢弃非 HTTP/HTTPS 音乐流地址 $host")
                 continue
             }
             val qLabel = if (c.q.isEmpty()) "${quality.label} · $pluginName" else "${c.q} · $pluginName"

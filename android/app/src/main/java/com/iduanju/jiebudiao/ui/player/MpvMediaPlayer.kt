@@ -133,7 +133,7 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         }
     }
 
-    fun load(url: String, headers: Map<String, String>, startMs: Long, lan: Boolean = true, hls: Boolean = false, live: Boolean = false, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, resumeBufferKind: ResumeBufferKind = ResumeBufferKind.LongVideo) {
+    fun load(url: String, headers: Map<String, String>, startMs: Long, lan: Boolean = true, hls: Boolean = false, live: Boolean = false, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, resumeBufferKind: ResumeBufferKind = ResumeBufferKind.LongVideo, endpointPluginId: String? = null) {
         this.resumeBufferKind = resumeBufferKind
         loaded = true; eof = false; width = 0; height = 0; posMs = startMs.coerceAtLeast(0L); firstFrameSent = false
         loadStartedAtMs = android.os.SystemClock.elapsedRealtime()
@@ -147,9 +147,22 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         h.post {
             val p = mpv ?: create().also { mpv = it }
             proxy?.close(); proxy = null
-            val px = if (MpvHttpProxy.eligible(url, hls, live) && parallelConnections > 1) runCatching { MpvHttpProxy(url, headers, lan, parallelConnections, parallelBlockBytes, cacheKey, startupConnections, bitrateBps, parallelCeiling) }
-                .onFailure { Log.w(TAG, "proxy start failed, direct", it) }.getOrNull() else null
+            // Attributed plugin streams always ride the proxy (even single-
+            // connection) with their plugin id, so every upstream fetch and
+            // redirect hop passes EndpointStreamGuard; mpv must never dial a
+            // plugin address itself. If the proxy cannot serve it (HLS/live
+            // playlist, or proxy start failed) the load is refused rather than
+            // falling back to an unchecked direct loadfile — PlayerSession
+            // routes attributed HLS to ExoPlayer before reaching here.
+            val px = if (MpvHttpProxy.useProxy(url, hls, live, parallelConnections, endpointPluginId)) runCatching { MpvHttpProxy(url, headers, if (endpointPluginId != null) false else lan, parallelConnections, parallelBlockBytes, cacheKey, startupConnections, bitrateBps, parallelCeiling, endpointPluginId) }
+                .onFailure { Log.w(TAG, "proxy start failed", it) }.getOrNull() else null
             proxy = px
+            if (px == null && !MpvHttpProxy.directAllowed(url, hls, live, endpointPluginId)) {
+                Log.w(TAG, "refusing unchecked direct load for attributed plugin stream hls=$hls live=$live")
+                loaded = false
+                main.post { invalidateState() }
+                return@post
+            }
             @Suppress("NAME_SHADOWING") val url = px?.url ?: url
             @Suppress("NAME_SHADOWING") val headers = if (px != null) emptyMap() else headers
             surface?.let { presize(p); p.attachSurfaces(it, null, ++generation, 0L); p.setProperty("vid", "auto") }

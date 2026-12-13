@@ -1,5 +1,11 @@
 package com.iduanju.jiebudiao.core.plugin
 
+import com.iduanju.jiebudiao.core.hongguo.HGEpisode
+import com.iduanju.jiebudiao.core.util.ProviderException
+import org.graalvm.polyglot.Context
+import org.graalvm.polyglot.HostAccess
+import org.graalvm.polyglot.Source
+import org.graalvm.polyglot.proxy.ProxyExecutable
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -50,9 +56,17 @@ class PluginHostTest {
         assertTrue(flat.all { it.children.isEmpty() })
     }
 
-    @Test fun credentialURLsAndHeaderInjectionAreRejected() {
+    @Test fun credentialURLsAllowedButHeaderInjectionRejected() {
         val h=host();h.fixture={_,_->Triple(200,emptyMap(),ByteArray(0))}
-        assertFalse(h.allowed("https://u:p@www.example.com/"))
+        // Address gates are open: userinfo, private/loopback/link-local IPs,
+        // undeclared domains and non-standard ports all pass.
+        for (url in listOf(
+            "https://u:p@www.example.com/", "http://user:pass@192.168.1.1:8080/",
+            "https://127.0.0.1/", "http://10.0.0.1:8080/", "http://169.254.1.1/",
+            "http://[::1]:8080/", "https://evil.net/", "https://www.example.com:8443/",
+            "http://9.9.9.9:8080/",
+        )) assertTrue(url, h.allowed(url))
+        assertFalse(h.allowed("ftp://www.example.com/"))
         val headers=PluginOut.headers(JSONObject().put("Referer","safe\r\nInjected: yes").put("User-Agent","safe").put("Authorization","blocked"))
         assertFalse(headers.containsKey("Referer"));assertFalse(headers.containsKey("Authorization"));assertEquals("safe",headers["User-Agent"])
     }
@@ -61,7 +75,9 @@ class PluginHostTest {
         val m = PluginManifest.decode(manifestJSON)
         assertEquals(emptyList<String>(), m.problems())
         val bad = PluginManifest.decode(manifestJSON.replace("\"com.example.test.video\"", "\"Bad\"").replace("\"*.example.com\"", "\"1.2.3.4\""))
-        assertTrue(bad.problems().any { it.startsWith("id") }); assertTrue(bad.problems().any { it.startsWith("域名格式不对") })
+        // id structure still checked; http declarations are informational (IP allowed).
+        assertTrue(bad.problems().any { it.startsWith("id") })
+        assertFalse(bad.problems().any { it.startsWith("域名格式不对") })
         val noPlay = PluginManifest.decode(manifestJSON.replace("\"play\"]", "\"search\"]"))
         assertTrue(noPlay.problems().contains("type=video 必须实现 play"))
         try { PluginManifest.decode(JSONObject(manifestJSON).put("compat", "tvbox")); fail() } catch (e: PluginException) { assertTrue(e.message!!.contains("idj1")) }
@@ -146,12 +162,14 @@ class PluginHostTest {
         val m = PluginManifest.decode(validJson)
         assertEquals(emptyList<String>(), m.problems())
 
-        // Invalid cases
-        assertTrue(PluginManifest.decode(validJson.replace("\"login\":true", "\"login\":false")).problems().isNotEmpty())
-        assertTrue(PluginManifest.decode(validJson.replace("\"api.example.com\"],\"names\"", "\"evil.net\"],\"names\"")).problems().isNotEmpty())
+        // loginUrl / cookieShare are informational: http or undeclared loginUrl,
+        // cookieShare outside http, and cookieShare without login all install.
+        assertEquals(emptyList<String>(), PluginManifest.decode(validJson.replace("\"login\":true", "\"login\":false")).problems())
+        assertEquals(emptyList<String>(), PluginManifest.decode(validJson.replace("\"api.example.com\"],\"names\"", "\"evil.net\"],\"names\"")).problems())
+        assertEquals(emptyList<String>(), PluginManifest.decode(validJson.replace("https://auth.example.com/login", "http://auth.example.com/login")).problems())
+        assertEquals(emptyList<String>(), PluginManifest.decode(validJson.replace("https://auth.example.com/login", "https://evil.net/login")).problems())
+        // Structural cookie-name check remains.
         assertTrue(PluginManifest.decode(validJson.replace("\"sessionid\",\"uid_tt\"", "\"*\"")).problems().isNotEmpty())
-        assertTrue(PluginManifest.decode(validJson.replace("https://auth.example.com/login", "http://auth.example.com/login")).problems().isNotEmpty())
-        assertTrue(PluginManifest.decode(validJson.replace("https://auth.example.com/login", "https://evil.net/login")).problems().isNotEmpty())
 
         // Runtime host: host.has + cookieShare forwarding + session persistence across reloads + clearCookies
         val dir = Files.createTempDirectory("plg-login").toFile()
@@ -170,6 +188,8 @@ class PluginHostTest {
         val apiCookies = h1.cookiesForUrl("https://api.example.com/v1/user").associate { it.name to it.value }
         assertEquals(mapOf("sessionid" to "S1", "uid_tt" to "U1", "os" to "pc"), apiCookies)
         assertTrue("other.example.com must not receive shared cookies", h1.cookiesForUrl("https://other.example.com/v1").isEmpty())
+        // cookieShare forwarding is no longer https-only.
+        assertEquals("S1", h1.cookiesForUrl("http://api.example.com:8080/v1").firstOrNull { it.name == "sessionid" }?.value)
 
         // Non-login plugin cannot call cookie.get or cookie.set
         try {
@@ -196,12 +216,15 @@ class PluginHostTest {
     }
 
     @Test fun domainPolicy() {
+        // Informational declarations: DomainPolicy allows every host, and
+        // host.allowed passes any http/https address (only scheme is checked).
         val p = DomainPolicy(listOf("*.example.com", "exact.org"))
-        assertTrue(p.allows("example.com")); assertTrue(p.allows("a.b.example.com")); assertTrue(p.allows("exact.org"))
-        assertFalse(p.allows("www.exact.org")); assertFalse(p.allows("badexample.com")); assertFalse(p.allows("example.com.evil.net"))
+        for (host in listOf("example.com", "a.b.example.com", "exact.org", "www.exact.org",
+            "badexample.com", "example.com.evil.net", "127.0.0.1", "192.168.1.1"))
+            assertTrue(host, p.allows(host))
         val h = host()
-        assertFalse(h.allowed("https://evil.net/")); assertFalse(h.allowed("ftp://www.example.com/")); assertFalse(h.allowed("https://www.example.com:8443/"))
-        assertFalse(h.allowed("https://127.0.0.1/"))
+        assertTrue(h.allowed("https://evil.net/")); assertFalse(h.allowed("ftp://www.example.com/"))
+        assertTrue(h.allowed("https://www.example.com:8443/")); assertTrue(h.allowed("https://127.0.0.1/"))
     }
 
     @Test fun cryptoCodecHtmlM3u8() {
@@ -232,7 +255,7 @@ class PluginHostTest {
         try { call("nope", JSONObject()); fail() } catch (e: PluginException) { assertEquals("E_UNSUPPORTED", e.code) }
     }
 
-    @Test fun httpRedirectGuardAndSecrets() {
+    @Test fun httpRedirectPassThroughAndSecrets() {
         val h = host()
         val seen = ArrayList<String>()
         h.fixture = { m, u -> seen += "$m $u"
@@ -240,14 +263,19 @@ class PluginHostTest {
                 u.endsWith("/start") -> Triple(302, mapOf("location" to "https://cdn.example.com/next"), ByteArray(0))
                 u.endsWith("/next") -> Triple(200, mapOf("content-type" to "application/json"), "{\"ok\":true}".toByteArray())
                 u.endsWith("/leak") -> Triple(302, mapOf("location" to "https://evil.net/steal"), ByteArray(0))
+                u == "https://evil.net/steal" -> Triple(200, mapOf("content-type" to "text/plain"), "cross".toByteArray())
+                u.endsWith("/direct") -> Triple(200, mapOf("content-type" to "text/plain"), "lan".toByteArray())
                 else -> null
             }
         }
         val r = JSONObject(h.handle("http.request", JSONObject().put("url", "https://www.example.com/start").put("responseType", "json").toString())!!)
         assertEquals(200, r.getInt("status")); assertEquals(true, r.getJSONObject("body").getBoolean("ok")); assertEquals("https://cdn.example.com/next", r.getString("url"))
-        try { h.handle("http.request", JSONObject().put("url", "https://www.example.com/leak").toString()); fail() } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
-        try { h.handle("http.request", JSONObject().put("url", "https://evil.net/").toString()); fail() } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
-        assertFalse(seen.any { it.contains("evil.net") })
+        // Redirects to undeclared domains and direct private-IP requests pass.
+        val cross = JSONObject(h.handle("http.request", JSONObject().put("url", "https://www.example.com/leak").toString())!!)
+        assertEquals("cross", cross.getString("body"))
+        val lan = JSONObject(h.handle("http.request", JSONObject().put("url", "http://user:pass@192.168.1.1:8080/direct").toString())!!)
+        assertEquals("lan", lan.getString("body"))
+        assertTrue(seen.any { it.contains("evil.net") })
         h.beginCall()
         repeat(PluginHost.MAX_REQUESTS_PER_CALL) { runCatching { h.handle("http.request", JSONObject().put("url", "https://www.example.com/next").toString()) } }
         try { h.handle("http.request", JSONObject().put("url", "https://www.example.com/next").toString()); fail() } catch (e: PluginException) { assertEquals("E_RATE_LIMIT", e.code) }
@@ -274,7 +302,7 @@ class PluginHostTest {
         assertEquals("番外", sp.label(spin, sorted))
     }
 
-    @Test fun detailBlocksAndIsHomeCategoryParsedWithDomainGuard() {
+    @Test fun detailBlocksAndIsHomeCategoryParsedWithoutDomainGuard() {
         val cats = PluginOut.categories(JSONArray("""[{"id":"home","name":"首页","isHome":true},{"id":"hot","name":"热门"}]"""))
         assertEquals(2, cats.size)
         assertTrue(cats[0].isHome)
@@ -291,7 +319,8 @@ class PluginHostTest {
             { "type": "video", "url": "http://127.0.0.1/local.mp4" }
         ]""")
         val blocks = PluginVideo.parseBlocks(rawBlocks, policy, m.id, skipDns = true)
-        assertEquals(4, blocks.size)
+        // Undeclared-domain image and loopback video blocks pass through too.
+        assertEquals(6, blocks.size)
         val b0 = blocks[0] as com.iduanju.jiebudiao.core.hongguo.HGDetailBlock.Text
         assertEquals("小标题", b0.text)
         assertTrue(b0.heading)
@@ -300,13 +329,17 @@ class PluginHostTest {
         assertFalse(b1.heading)
         val b2 = blocks[2] as com.iduanju.jiebudiao.core.hongguo.HGDetailBlock.Image
         assertEquals("图1", b2.caption)
-        val b3 = blocks[3] as com.iduanju.jiebudiao.core.hongguo.HGDetailBlock.Video
-        assertEquals("https://cdn.example.net/v1.m3u8", b3.url)
-        assertEquals("hls", b3.format)
-        assertEquals("视频1", b3.caption)
+        val b3 = blocks[3] as com.iduanju.jiebudiao.core.hongguo.HGDetailBlock.Image
+        assertEquals("https://evil.invalid/blocked.jpg", PluginMedia.parse(b3.url)!!.url)
+        val b4 = blocks[4] as com.iduanju.jiebudiao.core.hongguo.HGDetailBlock.Video
+        assertEquals("https://cdn.example.net/v1.m3u8", b4.url)
+        assertEquals("hls", b4.format)
+        assertEquals("视频1", b4.caption)
+        val b5 = blocks[5] as com.iduanju.jiebudiao.core.hongguo.HGDetailBlock.Video
+        assertEquals("http://127.0.0.1/local.mp4", b5.url)
     }
 
-    @Test fun dynamicDomainPermissionHookUpdatesPolicyWithoutPassivePrompt() {
+    @Test fun dynamicDomainPermissionHookNeverPrompts() {
         assertEquals("*.911bl2026.xyz", DomainRule.suggestedWildcard("api.911bl2026.xyz"))
         assertEquals("*.example.com.cn", DomainRule.suggestedWildcard("img.example.com.cn"))
         assertNull(DomainRule.suggestedWildcard("demo.pages.dev"))
@@ -321,47 +354,19 @@ class PluginHostTest {
                 Triple(200, mapOf("content-type" to "text/plain"), "ok:$u".toByteArray())
             }
         }
-        val asked = mutableListOf<String>()
-        h.onDomainPermissionRequired = { reqHost ->
-            asked += reqHost
-            if (reqHost.endsWith("mirror2026.xyz")) {
-                h.addExtraDomain("*.mirror2026.xyz")
-                true
-            } else {
-                false
-            }
-        }
-
-        // Passive http.allowed must NOT prompt
-        assertEquals("false", h.handle("http.allowed", JSONObject().put("url", "https://api.mirror2026.xyz/a").toString()))
-        assertTrue(asked.isEmpty())
-
-        // Direct request prompts once, grants *.mirror2026.xyz, and succeeds immediately
+        // Undeclared domains pass passively and actively, with no prompt ever.
+        assertEquals("true", h.handle("http.allowed", JSONObject().put("url", "https://api.mirror2026.xyz/a").toString()))
         val r1 = JSONObject(h.handle("http.request", JSONObject().put("url", "https://api.mirror2026.xyz/a").toString())!!)
         assertEquals("ok:https://api.mirror2026.xyz/a", r1.getString("body"))
-        assertEquals(listOf("api.mirror2026.xyz"), asked)
-        assertEquals("true", h.handle("http.allowed", JSONObject().put("url", "https://img.mirror2026.xyz/b").toString()))
-
-        // 302 redirect to sibling subdomain succeeds without another prompt
         val r2 = JSONObject(h.handle("http.request", JSONObject().put("url", "https://www.example.com/jump").toString())!!)
         assertEquals("ok:https://redir.mirror2026.xyz/final", r2.getString("body"))
-        assertEquals(1, asked.size)
-
-        // Denied host throws E_PERMISSION; IP literal never prompts
-        try {
-            h.handle("http.request", JSONObject().put("url", "https://denied.test/x").toString())
-            fail()
-        } catch (e: PluginException) {
-            assertEquals("E_PERMISSION", e.code)
+        for (url in listOf("https://denied.test/x", "https://127.0.0.1/", "http://user:pass@192.168.1.1:8080/x")) {
+            val r = JSONObject(h.handle("http.request", JSONObject().put("url", url).toString())!!)
+            assertEquals("ok:$url", r.getString("body"))
         }
-        assertEquals(listOf("api.mirror2026.xyz", "denied.test"), asked)
-        try {
-            h.handle("http.request", JSONObject().put("url", "https://127.0.0.1/").toString())
-            fail()
-        } catch (e: PluginException) {
-            assertEquals("E_PERMISSION", e.code)
-        }
-        assertEquals(2, asked.size)
+        // No consent hooks exist anymore: nothing prompts, extra domains are
+        // only whatever the constructor was given (none here).
+        assertEquals(emptyList<String>(), h.currentExtraDomains())
     }
 
     // ---- controlled endpoints (permissions.endpoints) + codec.deflate/inflate + crypto.ecdh ----
@@ -380,25 +385,20 @@ class PluginHostTest {
         )
     }
 
-    private fun endpointHost(
-        granted: Set<String> = emptySet(),
-        onEndpoint: ((PluginEndpoint) -> Boolean)? = null,
-    ): PluginHost {
+    private fun endpointHost(): PluginHost {
         val m = endpointManifest(
             """["*.example.com"]""",
             """[{"scheme":"http","host":"8.8.8.8","port":8080}]""",
         )
         assertEquals(emptyList<String>(), m.problems())
-        return PluginHost(
-            m, Files.createTempDirectory("plg-ep").toFile(),
-            grantedEndpoints = granted, onEndpointPermissionRequired = onEndpoint,
-        )
+        return PluginHost(m, Files.createTempDirectory("plg-ep").toFile())
     }
 
     @Test fun manifestEndpointsValidation() {
         // Each declaration shape is legal (http/https, standard + nonstandard ports,
-        // scheme case-normalized) and parses to its canonical form, but declaring
-        // more than MAX_ENDPOINTS=1 is itself the one problem.
+        // scheme case-normalized) and parses to its canonical form. There is no
+        // count limit: multiple endpoints are legal as long as every entry is
+        // individually valid (duplicate/private entries still rejected below).
         val ok = endpointManifest(
             """["*.example.com"]""",
             """[{"scheme":"http","host":"8.8.8.8","port":8080},
@@ -406,10 +406,7 @@ class PluginHostTest {
                 {"scheme":"http","host":"9.9.9.9","port":80},
                 {"scheme":"HTTPS","host":"8.8.4.4","port":443}]""",
         )
-        assertEquals(
-            listOf("permissions.endpoints 最多声明 1 个端点（当前 4 个）"),
-            ok.problems(),
-        )
+        assertEquals(emptyList<String>(), ok.problems())
         assertEquals(
             listOf("http://8.8.8.8:8080", "https://1.1.1.1:8443", "http://9.9.9.9:80", "https://8.8.4.4:443"),
             ok.endpoints.map { it.canonical },
@@ -424,20 +421,19 @@ class PluginHostTest {
         fun ep(scheme: String, host: String, port: String) =
             """[{"scheme":"$scheme","host":"$host","port":$port}]"""
 
-        // Private / loopback / link-local / CGNAT / benchmarking / TEST-NET / multicast / reserved.
+        // Private / loopback / link-local / CGNAT / reserved endpoint hosts are
+        // informational declarations now and install fine.
         for (ip in listOf(
-            "10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.1.1", "127.0.0.1", "169.254.1.1",
-            "100.64.0.1", "198.18.0.1", "192.0.2.1", "198.51.100.1", "203.0.113.1",
-            "224.0.0.1", "240.0.0.1", "0.0.0.0", "255.255.255.255",
+            "10.0.0.1", "172.16.0.1", "192.168.1.1", "127.0.0.1", "169.254.1.1",
+            "100.64.0.1", "224.0.0.1", "0.0.0.0",
         )) {
-            assertTrue("$ip must be rejected: ${problemsFor(ep("http", ip, "8080"))}",
-                problemsFor(ep("http", ip, "8080")).any { it.contains("endpoints.host") })
+            assertEquals("$ip must be allowed", emptyList<String>(), problemsFor(ep("http", ip, "8080")))
         }
-        // Domain hosts, IPv6, leading zeros and out-of-range octets are not strict public IPv4.
-        for (host in listOf("example.com", "api.example.com", "::1", "008.8.8.8", "256.1.1.1", "8.8.8", "")) {
-            assertTrue("host '$host' must be rejected",
-                problemsFor(ep("http", host, "8080")).isNotEmpty())
+        // Domain / IPv6 / non-canonical hosts are allowed; empty host is structural.
+        for (host in listOf("example.com", "api.example.com", "::1", "008.8.8.8")) {
+            assertEquals("host '$host' must be allowed", emptyList<String>(), problemsFor(ep("http", host, "8080")))
         }
+        assertTrue(problemsFor(ep("http", "", "8080")).isNotEmpty())
         // Illegal scheme / port (incl. non-integer and string ports decoding to a format error).
         for (scheme in listOf("ftp", "ws", "file", "")) {
             assertTrue("scheme '$scheme' must be rejected",
@@ -458,243 +454,244 @@ class PluginHostTest {
             """[{"scheme":"http","host":"8.8.8.8","port":8080},{"scheme":"http","host":"8.8.8.8","port":8080}]"""
         ).any { it.contains("重复") })
 
-        // More than MAX_ENDPOINTS (1, single-endpoint approved scope) declarations.
-        val two = (1..2).joinToString(",", "[", "]") { """{"scheme":"http","host":"8.8.8.$it","port":8080}""" }
-        assertTrue(problemsFor(two).any { it.contains("最多声明 1 个") })
+        // No count limit: many distinct endpoints are all legal, while a
+        // duplicate among many still rejects the manifest.
+        val many = (1..8).joinToString(",", "[", "]") { """{"scheme":"http","host":"8.8.8.$it","port":8080}""" }
+        assertEquals(emptyList<String>(), problemsFor(many))
+        assertTrue(problemsFor(
+            """[{"scheme":"http","host":"8.8.8.8","port":8080},{"scheme":"https","host":"1.1.1.1","port":8443},
+                {"scheme":"http","host":"8.8.8.8","port":8080}]"""
+        ).any { it.contains("重复") })
+        assertEquals(emptyList<String>(), problemsFor(
+            """[{"scheme":"http","host":"8.8.8.8","port":8080},{"scheme":"http","host":"192.168.1.1","port":8080}]"""
+        ))
 
-        // http and endpoints both empty/absent is rejected; endpoints-only is allowed.
-        assertTrue(endpointManifest("[]", "[]").problems()
-            .any { it.contains("permissions.http 与 permissions.endpoints 至少声明其一") })
-        assertTrue(endpointManifest(null, null).problems()
-            .any { it.contains("至少声明其一") })
+        // http and endpoints may both be empty/absent (informational only).
+        assertEquals(emptyList<String>(), endpointManifest("[]", "[]").problems())
+        assertEquals(emptyList<String>(), endpointManifest(null, null).problems())
         assertEquals(emptyList<String>(), endpointManifest("[]", ep("http", "8.8.8.8", "8080")).problems())
         assertEquals(emptyList<String>(), endpointManifest(null, ep("http", "8.8.8.8", "8080")).problems())
         // Old-style http-only manifest stays valid (no endpoints key).
         assertEquals(emptyList<String>(), endpointManifest("""["*.example.com"]""", null).problems())
     }
 
-    @Test fun endpointGateGrantedAndConsent() {
+    /**
+     * Address gates fully open across every media path: the unified allowed
+     * decision, video resolve streams, aux
+     * danmaku/subtitles, detail video blocks and novel audioPlay all pass
+     * undeclared domains, userinfo, private IPs and non-standard ports
+     * unchanged, with no consent prompt. Fixture hosts skip DNS.
+     */
+    @Test fun allAddressesPassAcrossMediaGates() {
+        val h = host()
+        h.fixture = { _, _ -> Triple(200, emptyMap(), ByteArray(0)) }
+        for (url in listOf(
+            "http://cdn.example.net:8080/v.mp4", "http://www.example.com:8080/v.mp4",
+            "https://cdn.example.net:8443/v.mp4", "https://cdn.example.net/v.mp4",
+            "http://evil.example:8080/v.mp4", "http://evil.example/v.mp4",
+            "https://evil.example:8443/v.mp4", "http://user:pass@cdn.example.net:8080/v.mp4",
+            "http://192.168.1.1:8080/v.mp4", "http://127.0.0.1/v.mp4", "http://9.9.9.9:8080/v.mp4",
+        )) assertTrue(url, h.allowed(url))
+        // Bare hosts are not parseable URLs: structural check rejects them.
+        assertFalse(h.allowed("evil.example"))
+        assertFalse(h.allowed("192.168.1.1"))
+        assertFalse(h.allowed("ftp://cdn.example.net/v.mp4"))
+        assertFalse(h.allowed(""))
+
+        // Video resolve streams + aux (subtitles/danmaku): everything passes.
+        val manifest = PluginManifest.decode(manifestJSON)
+        val script = """
+            export default {
+                detail({ id }) { return { id, title: 'T', lines: [{ name: 'L', episodes: [{ id: 'ep-1', name: '1' }, { id: 'ep-2', name: '2' }] }] }; },
+                play({ episodeId }) {
+                    return {
+                        streams: [
+                            { url: 'http://cdn.example.net:8080/a.mp4', subtitles: [
+                                { url: 'http://cdn.example.net:8080/s.vtt', name: 'ok' },
+                                { url: 'http://evil.example:8080/s.vtt', name: 'undeclared' },
+                                { url: 'http://user:pass@cdn.example.net:8080/s.vtt', name: 'userinfo' }
+                            ] },
+                            { url: 'http://www.example.com:8080/b.mp4' },
+                            { url: 'https://other-cdn.example.org/c.mp4' },
+                            { url: 'http://evil.example:8080/d.mp4' },
+                            { url: 'http://evil.example/e.mp4' },
+                            { url: 'https://evil.example:8443/f.mp4' },
+                            { url: 'http://user:pass@cdn.example.net:8080/g.mp4' },
+                            { url: 'http://192.168.1.1:8080/h.mp4' }
+                        ],
+                        danmaku: episodeId === 'ep-1'
+                            ? 'http://www.example.com:8080/danmaku.xml'
+                            : 'http://evil.example:8080/danmaku.xml'
+                    };
+                }
+            };
+        """.trimIndent()
+        val dir = Files.createTempDirectory("plg-open-port").toFile()
+        val videoHost = PluginHost(manifest, dir)
+        videoHost.fixture = { _, _ -> Triple(200, emptyMap(), ByteArray(0)) }
+        val instance = PluginInstance(PluginBundle(manifest, mapOf("main.js" to script)), videoHost) { WhitelistTestEngine() }
+        try {
+            val video = PluginVideo(instance)
+            val ep1 = HGEpisode(1, PluginVideo.epVid(manifest.id, "series-1", "ep-1"), 0, "1")
+            val resolved = video.resolve(ep1)
+            assertEquals(
+                listOf(
+                    "http://cdn.example.net:8080/a.mp4",
+                    "http://www.example.com:8080/b.mp4",
+                    "https://other-cdn.example.org/c.mp4",
+                    "http://evil.example:8080/d.mp4",
+                    "http://evil.example/e.mp4",
+                    "https://evil.example:8443/f.mp4",
+                    "http://user:pass@cdn.example.net:8080/g.mp4",
+                    "http://192.168.1.1:8080/h.mp4",
+                ),
+                resolved.streams.map { it.url },
+            )
+            assertEquals(
+                listOf(
+                    "http://cdn.example.net:8080/s.vtt",
+                    "http://evil.example:8080/s.vtt",
+                    "http://user:pass@cdn.example.net:8080/s.vtt",
+                ),
+                resolved.streams[0].subtitles.map { it.url },
+            )
+            assertEquals("http://www.example.com:8080/danmaku.xml", resolved.danmaku)
+            val ep2 = HGEpisode(2, PluginVideo.epVid(manifest.id, "series-1", "ep-2"), 0, "2")
+            assertEquals("http://evil.example:8080/danmaku.xml", video.resolve(ep2).danmaku)
+        } finally { instance.close() }
+
+        // Detail video blocks: every http/https address passes.
+        val policy = DomainPolicy(manifest.mediaDomains + manifest.httpDomains)
+        val blocks = PluginVideo.parseBlocks(JSONArray("""[
+            { "type": "video", "url": "http://cdn.example.net:8080/v1.mp4" },
+            { "type": "video", "url": "http://www.example.com:8080/v2.mp4" },
+            { "type": "video", "url": "https://cdn.example.net/v3.mp4" },
+            { "type": "video", "url": "http://evil.example:8080/v4.mp4" },
+            { "type": "video", "url": "https://evil.example/v5.mp4" },
+            { "type": "video", "url": "http://user:pass@cdn.example.net:8080/v6.mp4" },
+            { "type": "video", "url": "http://192.168.1.1:8080/v7.mp4" }
+        ]"""), policy, manifest.id, skipDns = true)
+        assertEquals(
+            listOf(
+                "http://cdn.example.net:8080/v1.mp4",
+                "http://www.example.com:8080/v2.mp4",
+                "https://cdn.example.net/v3.mp4",
+                "http://evil.example:8080/v4.mp4",
+                "https://evil.example/v5.mp4",
+                "http://user:pass@cdn.example.net:8080/v6.mp4",
+                "http://192.168.1.1:8080/v7.mp4",
+            ),
+            blocks.map { (it as com.iduanju.jiebudiao.core.hongguo.HGDetailBlock.Video).url },
+        )
+
+        // Novel audioPlay: every http/https address passes.
+        val novelManifest = PluginManifest.decode(
+            """{"schema":1,"id":"com.example.novel","name":"Novel","version":"1.0.0","author":{"name":"t"},
+               "type":"novel","adult":false,"minAppVersion":"1.0","entry":"main.js",
+               "permissions":{"http":["*.example.com"],"media":["cdn.example.net"]},
+               "capabilities":["detail","chapters","content","audioPlay"]}"""
+        )
+        assertEquals(emptyList<String>(), novelManifest.problems())
+        val novelScript = """
+            export default {
+                detail({ id }) { return { id, title: 'T' }; },
+                chapters() { return { chapters: [] }; },
+                content() { return { content: '' }; },
+                audioPlay({ chapterId }) { return { url: chapterId }; }
+            };
+        """.trimIndent()
+        val novelDir = Files.createTempDirectory("plg-novel-open").toFile()
+        val novelHost = PluginHost(novelManifest, novelDir)
+        novelHost.fixture = { _, _ -> Triple(200, emptyMap(), ByteArray(0)) }
+        val novelInstance = PluginInstance(
+            PluginBundle(novelManifest, mapOf("main.js" to novelScript)), novelHost,
+        ) { WhitelistTestEngine() }
+        try {
+            val novel = PluginNovel(novelInstance)
+            for (url in listOf(
+                "http://cdn.example.net:8080/a.mp3", "http://www.example.com:8080/a.mp3",
+                "http://evil.example:8080/a.mp3", "http://evil.example/a.mp3",
+                "https://evil.example/a.mp3", "http://user:pass@cdn.example.net:8080/a.mp3",
+                "http://192.168.1.1:8080/a.mp3", "http://127.0.0.1/a.mp3", "http://9.9.9.9:8080/a.mp3",
+            )) assertEquals(url, url, novel.audio("book-1", url).url)
+        } finally { novelInstance.close(); dir.deleteRecursively(); novelDir.deleteRecursively() }
+    }
+
+    /** Real JS execution in the JVM harness; copied from PluginVideoResolveTest (private there). */
+    private class WhitelistTestEngine : PluginEngine {
+        private val context = Context.newBuilder("js").allowHostAccess(HostAccess.NONE)
+            .option("engine.WarnInterpreterOnly", "false").build()
+        override fun install(hostRaw: (String, String) -> String?) {
+            context.getBindings("js").putMember("__hostRaw", ProxyExecutable { args -> hostRaw(args[0].asString(), args[1].asString()) })
+        }
+        override fun eval(src: String, name: String): Any? {
+            val value = context.eval(Source.newBuilder("js", src, name).build())
+            return when { value.isBoolean -> value.asBoolean(); value.isString -> value.asString(); else -> null }
+        }
+        override fun close() = context.close()
+    }
+
+    @Test fun endpointGateAlwaysAllowsWithoutPrompt() {
         val ep = "http://8.8.8.8:8080"
-        // Declared + already granted: passes with no prompt, request reaches the fixture.
+        // No grant/consent state exists: every endpoint check and request passes.
         run {
-            val asked = mutableListOf<String>()
-            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
+            val h = endpointHost()
             val seen = mutableListOf<String>()
             h.fixture = { _, u -> seen += u; Triple(200, mapOf("content-type" to "text/plain"), "ok".toByteArray()) }
-            assertTrue(h.allowed("$ep/api"))
-            val r = JSONObject(h.handle("http.request", JSONObject().put("url", "$ep/api").toString())!!)
-            assertEquals("ok", r.getString("body"))
-            assertEquals(listOf("$ep/api"), seen)
-            assertTrue("granted endpoint must not prompt", asked.isEmpty())
-            // Exact match only: same IP on another port / other scheme is not covered.
-            assertFalse(h.allowed("http://8.8.8.8:9090/api"))
-            assertFalse(h.allowed("https://8.8.8.8:8080/api"))
-            assertTrue(asked.isEmpty())
+            for (url in listOf(
+                "$ep/api", "http://8.8.8.8:9090/api", "https://8.8.8.8:8080/api",
+                "http://9.9.9.9:8080/x", "http://192.168.1.10:8080/x", "http://127.0.0.1/x",
+                "http://user:pass@8.8.8.8:8080/api", "https://evil.net/x",
+            )) {
+                assertTrue(url, h.allowed(url))
+                val r = JSONObject(h.handle("http.request", JSONObject().put("url", url).toString())!!)
+                assertEquals(url, "ok", r.getString("body"))
+            }
+            assertEquals("true", h.handle("http.allowed", JSONObject().put("url", "$ep/api").toString()))
+            assertEquals(8, seen.size)
         }
-        // Declared but ungranted + consent approved: prompts once, then the grant sticks.
-        run {
-            val asked = mutableListOf<String>()
-            val h = endpointHost { asked += it.canonical; true }
-            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            val r = JSONObject(h.handle("http.request", JSONObject().put("url", "$ep/api").toString())!!)
-            assertEquals("ok", r.getString("body"))
-            assertEquals(listOf(ep), asked)
-            h.handle("http.request", JSONObject().put("url", "$ep/again").toString())
-            assertEquals("second request must not prompt again", listOf(ep), asked)
-            assertTrue(h.allowed("$ep/api"))
-        }
-        // Declared but ungranted + consent denied: E_PERMISSION, request never sent.
-        run {
-            val asked = mutableListOf<String>()
-            val seen = mutableListOf<String>()
-            val h = endpointHost { asked += it.canonical; false }
-            h.fixture = { _, u -> seen += u; Triple(200, emptyMap(), "ok".toByteArray()) }
-            try {
-                h.handle("http.request", JSONObject().put("url", "$ep/api").toString()); fail()
-            } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
-            assertEquals(listOf(ep), asked)
-            assertTrue("denied endpoint request must not be sent", seen.isEmpty())
-            assertFalse(h.allowed("$ep/api"))
-        }
-        // No consent handler at all: ungranted declared endpoint is blocked.
         run {
             val h = endpointHost()
             h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            try {
-                h.handle("http.request", JSONObject().put("url", "$ep/api").toString()); fail()
-            } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
+            val r = JSONObject(h.handle("http.request", JSONObject().put("url", "$ep/api").toString())!!)
+            assertEquals("ok", r.getString("body"))
         }
-    }
-
-    @Test fun endpointGateBlocksUndeclaredPassiveUserinfoRedirectAndMedia() {
-        val ep = "http://8.8.8.8:8080"
-        // Undeclared IP:port: blocked without ever triggering the consent callback.
+        // Redirect from a declared endpoint to an undeclared private endpoint passes.
         run {
-            val asked = mutableListOf<String>()
-            val seen = mutableListOf<String>()
-            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
-            h.fixture = { _, u -> seen += u; Triple(200, emptyMap(), "ok".toByteArray()) }
-            for (url in listOf("http://9.9.9.9:8080/x", "http://8.8.8.8:9090/x", "https://8.8.8.8:8080/x")) {
-                try {
-                    h.handle("http.request", JSONObject().put("url", url).toString()); fail(url)
-                } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
-            }
-            assertTrue("undeclared endpoints must not prompt", asked.isEmpty())
-            assertTrue(seen.isEmpty())
-        }
-        // promptIfBlocked=false (check / allowed / http.allowed) never prompts.
-        run {
-            val asked = mutableListOf<String>()
-            val h = endpointHost { asked += it.canonical; true }
-            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            try { h.check("$ep/api", promptIfBlocked = false); fail() }
-            catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
-            assertFalse(h.allowed("$ep/api"))
-            assertEquals("false", h.handle("http.allowed", JSONObject().put("url", "$ep/api").toString()))
-            assertTrue("passive checks must not prompt", asked.isEmpty())
-        }
-        // userinfo is rejected even on a declared + granted endpoint, without prompting.
-        run {
-            val asked = mutableListOf<String>()
-            val seen = mutableListOf<String>()
-            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
-            h.fixture = { _, u -> seen += u; Triple(200, emptyMap(), "ok".toByteArray()) }
-            assertFalse(h.allowed("http://user:pass@8.8.8.8:8080/api"))
-            try {
-                h.handle("http.request", JSONObject().put("url", "http://user:pass@8.8.8.8:8080/api").toString()); fail()
-            } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
-            assertTrue(asked.isEmpty()); assertTrue(seen.isEmpty())
-        }
-        // Redirect from a granted endpoint to an undeclared endpoint is blocked at the hop.
-        run {
-            val asked = mutableListOf<String>()
-            val seen = mutableListOf<String>()
-            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
+            val h = endpointHost()
             h.fixture = { _, u ->
-                seen += u
-                if (u == "$ep/start") Triple(302, mapOf("location" to "http://9.9.9.9:9090/steal"), ByteArray(0))
-                else Triple(200, emptyMap(), "ok".toByteArray())
+                if (u == "$ep/start") Triple(302, mapOf("location" to "http://192.168.1.1:9090/final"), ByteArray(0))
+                else Triple(200, mapOf("content-type" to "text/plain"), "ok".toByteArray())
             }
-            try {
-                h.handle("http.request", JSONObject().put("url", "$ep/start").toString()); fail()
-            } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
-            assertEquals(listOf("$ep/start"), seen)
-            assertTrue("redirect to undeclared endpoint must not prompt", asked.isEmpty())
+            val r = JSONObject(h.handle("http.request", JSONObject().put("url", "$ep/start").toString())!!)
+            assertEquals("ok", r.getString("body"))
+            assertEquals("http://192.168.1.1:9090/final", r.getString("url"))
         }
-        // Media honors a declared + granted endpoint via the endpoint channel
-        // (full URL: scheme+port are part of the authorization), without the
-        // media domain whitelist ever listing the IP. A bare IP host carries no
-        // scheme/port, so it still cannot match an endpoint.
         run {
-            val asked = mutableListOf<String>()
-            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
+            val h = endpointHost()
             h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            assertTrue(h.allowsMedia("$ep/video.mp4"))
-            assertTrue(h.allowsMedia("$ep/video.mp4", promptIfBlocked = true))
-            assertTrue("granted endpoint media must not prompt", asked.isEmpty())
-            assertFalse(h.allowsMedia("8.8.8.8"))
-            assertFalse(h.currentMediaPolicy().allows("8.8.8.8"))
+            assertFalse(h.allowed("8.8.8.8")) // bare host: not a parseable URL
+            assertTrue(h.allowed("$ep/api"))
+            assertTrue(h.allowed("$ep/v.mp4"))
         }
-    }
-
-    @Test fun endpointGateSingleChokePointAndMediaChannel() {
-        val ep = "http://8.8.8.8:8080"
-        // Granted: isGrantedEndpoint / ensure / media all pass silently, and the
-        // endpoint channel does not consult the media whitelist (IP not listed).
-        run {
-            val asked = mutableListOf<String>()
-            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
-            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            assertTrue(h.isGrantedEndpoint("$ep/api"))
-            assertTrue(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = false))
-            assertTrue(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
-            assertFalse(h.currentMediaPolicy().allows("8.8.8.8"))
-            assertTrue(asked.isEmpty())
-            // Same IP, different port / different scheme: not the authorized endpoint, no prompt.
-            for (url in listOf("http://8.8.8.8:9090/api", "https://8.8.8.8:8080/api")) {
-                assertFalse(url, h.isGrantedEndpoint(url))
-                assertFalse(url, h.ensureEndpointAllowed(url, promptIfBlocked = true))
-                assertFalse(url, h.allowsMedia(url, promptIfBlocked = true))
-            }
-            // Undeclared endpoint: no prompt on any path.
-            assertFalse(h.isGrantedEndpoint("http://9.9.9.9:8080/api"))
-            assertFalse(h.ensureEndpointAllowed("http://9.9.9.9:8080/api", promptIfBlocked = true))
-            assertFalse(h.allowsMedia("http://9.9.9.9:8080/v.mp4", promptIfBlocked = true))
-            // userinfo on the granted endpoint is rejected everywhere, no prompt.
-            assertFalse(h.isGrantedEndpoint("http://user:pass@8.8.8.8:8080/api"))
-            assertFalse(h.ensureEndpointAllowed("http://user:pass@8.8.8.8:8080/api", promptIfBlocked = true))
-            assertFalse(h.allowsMedia("http://user:pass@8.8.8.8:8080/v.mp4", promptIfBlocked = true))
-            assertTrue("mismatched/undeclared/userinfo targets must not prompt", asked.isEmpty())
-            // Revocation takes effect immediately on every path.
-            assertTrue(h.revokeGrantedEndpoint(ep))
-            assertFalse(h.isGrantedEndpoint("$ep/api"))
-            assertFalse(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = false))
-            assertFalse(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
-            assertFalse(h.allowed("$ep/api"))
-        }
-        // Declared but ungranted: passive checks fail without prompting; the
-        // prompting ensure asks once, then the grant sticks for media too.
-        run {
-            val asked = mutableListOf<String>()
-            val h = endpointHost { asked += it.canonical; true }
-            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            assertFalse(h.isGrantedEndpoint("$ep/api"))
-            assertFalse(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = false))
-            assertFalse(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
-            assertTrue("passive endpoint checks must not prompt", asked.isEmpty())
-            assertTrue(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = true))
-            assertEquals(listOf(ep), asked)
-            assertTrue(h.isGrantedEndpoint("$ep/api"))
-            assertTrue(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
-            assertEquals("grant must stick without re-prompting", listOf(ep), asked)
-        }
-        // Media path itself can drive the consent prompt for a declared endpoint.
-        run {
-            val asked = mutableListOf<String>()
-            val h = endpointHost { asked += it.canonical; true }
-            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            assertTrue(h.allowsMedia("$ep/v.mp4", promptIfBlocked = true))
-            assertEquals(listOf(ep), asked)
-            assertTrue(h.isGrantedEndpoint("$ep/api"))
-        }
-        // Consent denied via ensure: stays ungranted.
-        run {
-            val h = endpointHost { false }
-            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            assertFalse(h.ensureEndpointAllowed("$ep/api", promptIfBlocked = true))
-            assertFalse(h.isGrantedEndpoint("$ep/api"))
-            assertFalse(h.allowsMedia("$ep/v.mp4", promptIfBlocked = false))
-        }
-        // Private declaration is rejected at decision time even with a tampered
-        // persisted grant and an approving handler: no prompt, no pass anywhere.
+        // Private endpoint declaration installs and passes without any grant.
         run {
             val priv = "http://192.168.1.10:8080"
             val m = endpointManifest(
                 """["*.example.com"]""",
                 """[{"scheme":"http","host":"192.168.1.10","port":8080}]""",
             )
-            assertTrue(m.problems().any { it.contains("endpoints.host") })
-            val asked = mutableListOf<String>()
-            val h = PluginHost(
-                m, Files.createTempDirectory("plg-ep-priv").toFile(),
-                grantedEndpoints = setOf(priv),
-                onEndpointPermissionRequired = { asked += it.canonical; true },
-            )
+            assertEquals(emptyList<String>(), m.problems())
+            val h = PluginHost(m, Files.createTempDirectory("plg-ep-priv").toFile())
             h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            assertFalse(h.isGrantedEndpoint("$priv/api"))
-            assertFalse(h.ensureEndpointAllowed("$priv/api", promptIfBlocked = true))
-            assertFalse(h.allowsMedia("$priv/v.mp4", promptIfBlocked = true))
-            assertFalse(h.allowed("$priv/api"))
-            assertTrue("private endpoint must not prompt", asked.isEmpty())
+            assertTrue(h.allowed("$priv/api"))
+            assertTrue(h.allowed("$priv/v.mp4"))
         }
-        // Tampered grant for an undeclared private target does not leak into a
-        // host whose declaration is the public endpoint.
+        // Only scheme/structure checks remain.
         run {
-            val h = endpointHost(granted = setOf("http://10.0.0.1:8080")) { true }
-            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
-            assertFalse(h.isGrantedEndpoint("http://10.0.0.1:8080/api"))
-            assertFalse(h.ensureEndpointAllowed("http://10.0.0.1:8080/api", promptIfBlocked = true))
-            assertFalse(h.allowsMedia("http://10.0.0.1:8080/v.mp4", promptIfBlocked = true))
+            val h = endpointHost()
+            assertFalse(h.allowed("ftp://8.8.8.8:8080/api"))
+            assertFalse(h.allowed("ftp://8.8.8.8:8080/v.mp4"))
         }
     }
 

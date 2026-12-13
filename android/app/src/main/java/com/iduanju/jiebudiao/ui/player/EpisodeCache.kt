@@ -78,13 +78,10 @@ data class Playable(
      */
     val cacheKey: String? = null,
     /**
-     * Plugin id when this is a plugin endpoint stream (main address is an IP literal,
-     * i.e. the manifest-declared `scheme://publicIPv4:port` channel): every fetch for
-     * it — body, HLS segments/keys, subtitles, parallel range, cache write-through,
-     * warm/preload downloads — goes through the per-request endpoint guard
-     * (PlayerMedia.EndpointStreamGuard) instead of the naked [lan] client, and [lan]
-     * is false so lan-only consumers (MPV proxy) also stay guarded. Null for every
-     * other stream, whose lan semantics are unchanged.
+     * Plugin id when this stream came from a plugin vid. Playback/download
+     * paths are fully allowed, so attribution no longer gates any fetch; it is
+     * carried for callers that still key behaviour off it, and [lan] keeps the
+     * stream's own semantics.
      */
     val endpointPluginId: String? = null,
 )
@@ -315,11 +312,6 @@ object EpisodeCache {
         return if (parts.size == 4 && parts[0] == "plugin" && parts[1].isNotEmpty()) parts[1] else null
     }
 
-    private fun isIpLiteralUrl(url: String): Boolean {
-        val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return false
-        return com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(host)
-    }
-
     // ── lookup ──────────────────────────────────────────────────────────────────────────────────────────
 
     /** Off the main thread, once: what earlier sessions left on disk. */
@@ -417,15 +409,11 @@ object EpisodeCache {
     suspend fun open(vid: String, s: HGStream, live: Boolean = false, forceSniff: Boolean = false, durationSec: Int = 0, onStatus: (String) -> Unit = {}): Playable = withContext(Dispatchers.IO) {
         // D2 pass-through: the stream's bitrate rides on every Playable this open returns.
         val bitrateBps = StartupBitratePolicy.estimateBitrateBps(s.sizeBytes, durationSec, s.bitrate)
-        // Plugin endpoint stream: plugin vid (`plugin:<id>:…`) whose main address is
-        // an IP literal — the only way resolve() lets an IP through is the exact
-        // declared+granted endpoint channel. Such a stream must never ride the
-        // naked lan=true client (redirects / HLS sub-resources could jump to any
-        // IP:port or the LAN): it carries its plugin id for the per-request guard
-        // and lan=false. Domain-main plugin streams and all non-plugin streams
-        // keep their existing lan semantics untouched.
-        val endpointPluginId = pluginIdOf(vid)?.takeIf { isIpLiteralUrl(s.url) }
-        val effLan = if (endpointPluginId != null) false else s.lan
+        // Attributed plugin stream: every plugin vid (`plugin:<id>:…`).
+        // Playback/download fully allowed, so lan is not forced off and no
+        // per-hop check applies; attribution is carried through as before.
+        val endpointPluginId = pluginIdOf(vid)
+        val effLan = s.lan
         // CENC plays from a local/decrypting file: bitrate passes through, no parallel-Range startup limit applies.
         if (s.key.isNotEmpty() && s.kind == HGStreamKind.mp4Cenc) return@withContext openCenc(vid, s, endpointPluginId, effLan).copy(sniffMs = 0L, bitrateBps = bitrateBps, lan = effLan, endpointPluginId = endpointPluginId).also { StartupLog.recordSniff(vid, 0L, false, MediaKind.Progressive.name) }
         val sniffStart = StartupLog.now()
@@ -492,7 +480,7 @@ object EpisodeCache {
                 if (hasInline && u == s.url) {
                     s.hlsManifest!!
                 } else {
-                    PlayerHttp.quick(if (endpointPluginId != null) false else s.lan, 5_000, u, endpointPluginId).newCall(Request.Builder().url(u).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use { resp ->
+                    PlayerHttp.quick(s.lan, 5_000, u, endpointPluginId).newCall(Request.Builder().url(u).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use { resp ->
                         if (!resp.isSuccessful) throw java.io.IOException("播放列表 HTTP ${resp.code}")
                         PlayerHttp.playlist(resp).also { if (Regex("#EXT-X-MEDIA:[^\\n]*TYPE=AUDIO[^\\n]*URI=").containsMatchIn(it)) renditions = true }
                     }
@@ -518,7 +506,7 @@ object EpisodeCache {
         val note = if (prep.removed > 0) "已去广告 ${prep.removed} 段 · ${prep.removedSeconds.toInt()}s" else null
         // Local HLS playlist: no episode key — its segments keep default URI keys and the
         // playlist file itself is read locally, never written through the disk cache.
-        return Playable(f.absolutePath, s.quality, s.codec, false, hls = true, headers = s.headers, note = note, kind = MediaKind.Hls, subtitles = s.subtitles, lan = if (endpointPluginId != null) false else s.lan, endpointPluginId = endpointPluginId, preview = s.preview, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, MediaKind.Hls))
+        return Playable(f.absolutePath, s.quality, s.codec, false, hls = true, headers = s.headers, note = note, kind = MediaKind.Hls, subtitles = s.subtitles, lan = s.lan, endpointPluginId = endpointPluginId, preview = s.preview, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, MediaKind.Hls))
     }
 
     private fun openCenc(vid: String, s: HGStream, endpointPluginId: String? = null, lan: Boolean = s.lan): Playable {
@@ -526,9 +514,7 @@ object EpisodeCache {
         if (f.length() > 0) return Playable(f.absolutePath, s.quality, s.codec, true, subtitles = s.subtitles, preview = s.preview)
         val id = md5(f.name)
         val urls = listOfNotNull(s.url, s.backupURL?.takeIf { it.isNotBlank() && it != s.url })
-        // The decrypting download carries the same endpoint attribution as
-        // playback: an endpoint CENC stream must not download through the
-        // naked client (revocation /异 IP:port redirects would escape the guard).
+        // The decrypting download carries the same endpoint attribution as playback.
         CencStore.open(id, urls, endpointPluginId, lan) {
             CencFile(id, urls, mapOf("User-Agent" to "com.phoenix.read/73932"), s.key, f, endpointPluginId, lan) { file ->
                 disk[safeName(vid)] = file

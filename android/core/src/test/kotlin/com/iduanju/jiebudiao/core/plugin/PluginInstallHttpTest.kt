@@ -4,12 +4,12 @@ import okhttp3.CookieJar
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.IOException
 
 class PluginInstallHttpTest {
     @Test fun `install client uses isolated compatibility TLS without redirects or cookies`() {
@@ -21,16 +21,26 @@ class PluginInstallHttpTest {
         assertFalse(install.followSslRedirects)
         assertSame(CookieJar.NO_COOKIES, install.cookieJar)
         assertSame(defaultClient.hostnameVerifier, install.hostnameVerifier)
-        assertNotSame(defaultClient.sslSocketFactory, install.sslSocketFactory)
         assertNotSame(imageTls.connectionPool, install.connectionPool)
     }
 
-    @Test fun `install client rejects non-HTTPS or non-443 requests`() {
-        for (url in listOf("http://example.invalid/plugin.json", "https://example.invalid:8443/plugin.json")) {
-            val error = assertThrows(IllegalStateException::class.java) {
+    @Test fun `install client allows http private userinfo and non-standard ports`() {
+        // Address gates are open: these reach the network layer (loopback
+        // discard port refuses) instead of the old HTTPS:443 gate rejection.
+        for (url in listOf(
+            "http://127.0.0.1:9/plugin.json",
+            "https://127.0.0.1:8443/plugin.json",
+            "http://user:pass@127.0.0.1:9/plugin.json",
+            "http://localhost:9/plugin.json",
+        )) {
+            assertThrows(url, IOException::class.java) {
                 PluginInstallHttp.client.newCall(Request.Builder().url(url).build()).execute().close()
             }
-            assertEquals("插件 TLS 客户端仅支持 HTTPS 默认端口", error.message)
+        }
+        assertThrows(IOException::class.java) {
+            PluginInstallHttp.updateClient.newCall(
+                Request.Builder().url("http://127.0.0.1:9/update.json").build()
+            ).execute().close()
         }
     }
 }

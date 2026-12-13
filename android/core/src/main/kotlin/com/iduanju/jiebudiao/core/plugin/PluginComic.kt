@@ -7,18 +7,16 @@ import com.iduanju.jiebudiao.core.util.Base64Codec
 import org.json.JSONObject
 
 /**
- * iOS PluginMedia refs: plugin images are `idjimg://<plugin>/<b64url({"u","h","t"})>` so each fetch is checked against that
- * plugin's media allow-list, carries only allowed headers, and applies declared transforms (stripes / aes) natively.
+ * iOS PluginMedia refs: plugin images are `idjimg://<plugin>/<b64url({"u","h","t"})>` so each fetch carries only
+ * allowed headers and applies declared transforms (stripes / aes) natively. Address gates are open:
+ * the wrapped URL (userinfo / private IP / undeclared domain / non-standard port) passes through unchanged.
  */
 object PluginMedia {
     const val scheme = "idjimg://"
     /**
      * [userAction] marks an image the user explicitly opened (comic chapter pages,
-     * novel chapter illustrations): only such a ref may prompt for endpoint consent
-     * at load time. List/detail covers and every other ref carry no mark, so an
-     * ungranted declared endpoint there is refused silently (SPEC §2.1: the prompt
-     * belongs to user-action paths only, never to list parsing / cover loading).
-     * The mark is host-set at ref creation; plugin output cannot forge it.
+     * novel chapter illustrations). Kept for signature/compat; address gates are
+     * open, so no ref ever prompts for endpoint consent at load time.
      */
     data class Ref(val plugin: String, val url: String, val headers: Map<String, String>, val transform: JSONObject?, val userAction: Boolean = false)
     fun ref(plugin: String, url: String, headers: Map<String, String> = emptyMap(), transform: JSONObject? = null, userAction: Boolean = false): String {
@@ -66,9 +64,8 @@ object PluginMedia {
 
 /** iOS JSComicProvider — idj1 comic plugin → MangaProvider (source id `p.<plugin id>`). */
 /**
- * Covers and page images (incl. endpoint-IP URLs) always become idjimg refs — parse time never
- * prompts and never passes a bare URL to Coil; the downstream fetcher applies the group1 endpoint
- * gate (exact declared endpoint + user grant; undeclared/private stays blocked there).
+ * Covers and page images always become idjimg refs (headers/transform carrier)
+ * with the address passed through unchanged — no whitelist/endpoint filtering.
  */
 class PluginComic(private val inst: PluginInstance, override val label: String, override val note: String) : MangaProvider {
     private val pid get() = inst.bundle.manifest.id
@@ -127,9 +124,8 @@ class PluginComic(private val inst: PluginInstance, override val label: String, 
                 val limit = minOf(rawArr.length(), 2000)
                 for (idx in 0 until limit) {
                     val raw = rawArr.opt(idx)
-                    // Opening a chapter is a user action: page refs carry the mark
-                    // that lets the fetcher prompt for a declared endpoint (covers
-                    // above deliberately do not).
+                    // Page refs carry the user-action mark (compat); address
+                    // gates are open, so nothing prompts at load time.
                     if (raw is String) {
                         val u = PluginOut.url(raw)
                         if (u.isNotEmpty()) add(PluginMedia.ref(pid, u, common, null, userAction = true))

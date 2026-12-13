@@ -137,7 +137,6 @@ fun PluginsScreen(onBack: () -> Unit) {
     var busy by vm::busy
     var dialog by remember { mutableStateOf<String?>(null) }
     var addMenuOpen by remember { mutableStateOf(false) }
-    var allowInsecure by remember { mutableStateOf(store.allowInsecureImports) }
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
     var loginPluginId by remember { mutableStateOf<String?>(null) }
@@ -298,12 +297,6 @@ fun PluginsScreen(onBack: () -> Unit) {
                     enableCMS = ia.settings.enableCMS,
                     addMenuOpen = addMenuOpen,
                     onToggleAddMenu = { addMenuOpen = it },
-                    allowInsecure = allowInsecure,
-                    onToggleInsecure = { on ->
-                        store.setAllowInsecureImports(on)
-                        allowInsecure = on
-                        report(if (on) "已允许 http、任意端口、凭证、IP 与内网地址" else "已恢复只允许 HTTPS 公网域名 443 端口", null)
-                    },
                     onRefreshSub = { sub ->
                         if (!busy) run {
                             val updated = store.refreshSubscription(sub.url)

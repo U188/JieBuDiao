@@ -50,7 +50,6 @@ import androidx.media3.common.Player
 import com.iduanju.jiebudiao.core.hongguo.HGEpisode
 import com.iduanju.jiebudiao.core.hongguo.HGSeriesDetail
 import com.iduanju.jiebudiao.core.novel.LegadoMedia
-import com.iduanju.jiebudiao.core.util.NetGuard
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.player.PlayerScreen
 import com.iduanju.jiebudiao.ui.player.VideoQueueSession
@@ -67,27 +66,18 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Defense before TCP connect (network interceptors run after connect, and IP literals may skip Dns).
- * Standard ports on non-private addresses pass as before. A non-standard port passes only on an
- * exact IP:port pair from [allowedEndpoints] — the caller supplies just the user-authorized,
- * manifest-declared endpoints, and the provider is re-read on every connect so a revocation
- * blocks the next connection. Private/blocked addresses are rejected even if listed (a granted
- * endpoint is a strict public IPv4, so it never needs that exemption); the fake-IP exemption
- * likewise never opens a non-standard port. Novel (Legado) audio uses the default empty set:
- * same parameterized guard, no endpoint allowance. Audiobook passes its granted set.
+ * Socket factory for novel/audiobook media: fully allowed — private/blocked
+ * addresses and non-standard ports are no longer refused at connect time.
+ * The constructor parameters are kept for callers/other blocks but no longer
+ * consulted.
  */
 internal class GuardedMediaSocketFactory(
  private val allowedEndpoints: () -> Set<Pair<String, Int>> = { emptySet() },
+ private val allowPublicNonStandardPorts: Boolean = false,
 ):SocketFactory(){
  override fun createSocket():Socket=object:Socket(){
   override fun connect(endpoint:SocketAddress?,timeout:Int){
-   val target=endpoint as? InetSocketAddress
-   val address=target?.address
-   val rawBlocked=address==null || NetGuard.isBlockedIP(address.hostAddress.orEmpty())
-   val blocked=rawBlocked && !(address!=null && NetGuard.isFakeExempt(address))
-   val exactEndpoint=target!=null && address!=null && !rawBlocked &&
-    (address.hostAddress.orEmpty().lowercase() to target.port) in allowedEndpoints()
-   if(target==null || blocked || (target.port !in listOf(80,443) && !exactEndpoint))throw IOException("媒体连接拒绝内网地址或非标准端口 host=${target?.hostString} addr=${address?.hostAddress} port=${target?.port}")
+   if(endpoint==null)throw IOException("媒体连接缺少目标地址")
    super.connect(endpoint,timeout)
   }
  }
@@ -97,9 +87,8 @@ internal class GuardedMediaSocketFactory(
  override fun createSocket(host:InetAddress,port:Int,local:InetAddress,localPort:Int):Socket=createSocket().apply{bind(InetSocketAddress(local,localPort));connect(InetSocketAddress(host,port))}
 }
 
-/** Validate each request, not just DNS lookup: OkHttp may bypass Dns for IP-literal redirects. */
+/** Playback requests are fully allowed; only credential hygiene remains: Authorization/Cookie do not cross origins. */
 internal fun guardedMediaRequest(req:okhttp3.Request,origin:String):okhttp3.Request {
- LegadoMedia.checkedURL(req.url.toString())
  return if(LegadoMedia.sameOrigin(req.url.toString(),origin))req else req.newBuilder().removeHeader("Authorization").removeHeader("Cookie").build()
 }
 

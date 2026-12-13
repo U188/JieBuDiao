@@ -354,7 +354,7 @@ class PlayerSession internal constructor(
     var quality by mutableStateOf<String?>(null)
         private set
     private var playable: Playable? = null
-    /** Plugin id when the playing stream is a granted-endpoint stream (aux fetches share its guard). */
+    /** Plugin id when the playing stream is a plugin stream (aux fetches share its guard). */
     val endpointPluginId: String? get() = playable?.endpointPluginId
 
     // ── state shown by the chrome ───────────────────────────────────────────────────────────────────────
@@ -1062,6 +1062,10 @@ class PlayerSession internal constructor(
             channelList -> "channel-list"
             fixture -> "fixture"
             p.uri.startsWith("$CENC_SCHEME://") -> "cenc-drm"
+            // Attributed plugin HLS: the MPV proxy cannot serve playlists and
+            // mpv fetching sub-playlists/segments/keys itself would skip the
+            // per-hop endpoint guard, so plugin HLS stays on guarded ExoPlayer.
+            p.endpointPluginId != null && (p.hls || p.kind == MediaKind.Hls) -> "plugin-hls-guarded-exo"
             playbackEngine == PlaybackEngine.EXO -> "session-pinned-exo"
             else -> null
         }
@@ -1094,7 +1098,7 @@ class PlayerSession internal constructor(
         m.load(p.uri, p.headers, startAt, lan = p.lan, hls = p.hls || p.kind == MediaKind.Hls, live = p.live,
             parallelConnections = p.parallelConnections, parallelBlockBytes = p.parallelBlockBytes, cacheKey = p.cacheKey,
             startupConnections = p.startupConnections, bitrateBps = p.bitrateBps,
-            parallelCeiling = p.parallelCeiling, resumeBufferKind = resumeBufferKind)
+            parallelCeiling = p.parallelCeiling, resumeBufferKind = resumeBufferKind, endpointPluginId = p.endpointPluginId)
         mediaReady = true
         watchFirstFrame()
         // MPV never enqueues into the Exo preload manager; prefetch keeps the EpisodeCache road for it.

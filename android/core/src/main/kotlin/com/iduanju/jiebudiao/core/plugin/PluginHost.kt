@@ -1,10 +1,8 @@
 package com.iduanju.jiebudiao.core.plugin
 
 import com.iduanju.jiebudiao.core.util.Base64Codec
-import com.iduanju.jiebudiao.core.util.NetGuard
 import okhttp3.Cookie
 import okhttp3.CookieJar
-import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -50,9 +48,10 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Host side of idj1 (iOS PluginHostContext + PluginNet + PluginHTML + PluginCrypto), engine-agnostic:
  * the JS engine calls `__host(name, argsJSON)` → [handle] → JSON string (or throws [PluginException]).
- * Network: allow-listed domains only, http/https on 80/443, no IP literals / private ranges (except a manifest-declared
- * endpoint the user authorized individually), every redirect hop checked,
- * cookies from the plugin's own jar, ≤60 requests per call, ≤120 per minute, ≤20 MB bodies.
+ * Network: any http/https address passes (userinfo, private/loopback/link-local IPs,
+ * undeclared domains and non-standard ports included; manifest http/endpoints
+ * declarations are informational only and no consent prompt ever fires),
+ * cookies from the plugin's own jar, ≤60 requests per call, ≤20 MB bodies.
  */
 class PluginHost(
     val manifest: PluginManifest,
@@ -61,16 +60,9 @@ class PluginHost(
     extraDomains: List<String> = emptyList(),
     private val secrets: (String) -> String? = { null },
     val log: (String) -> Unit = {},
-    grantedEndpoints: Set<String> = emptySet(),
-    @Volatile var onEndpointPermissionRequired: ((PluginEndpoint) -> Boolean)? = null,
 ) {
     val id get() = manifest.id
-    // Canonical `scheme://ip:port` strings the user has authorized for this instance;
-    // seeded from persisted grants, extended when the consent prompt approves one.
-    private val grantedEndpointSet = HashSet(grantedEndpoints)
     private val extraDomainsSet = LinkedHashSet(extraDomains.mapNotNull { DomainRule.parse(it)?.text })
-    @Volatile private var policy = DomainPolicy(manifest.httpDomains + extraDomainsSet)
-    @Volatile private var mediaPolicy = DomainPolicy(manifest.mediaDomains + manifest.httpDomains + extraDomainsSet)
     private val cookiesFile = File(dir, "cookies.json")
     private val cookies = HashMap<String, MutableList<Cookie>>()
     private val pendingExtraCookies = ThreadLocal<Map<String, String>?>()
@@ -79,7 +71,7 @@ class PluginHost(
             val now = System.currentTimeMillis()
             val matched = cookies.values.flatten().filter { it.matches(url) && it.expiresAt > now }.toMutableList()
             val seen = matched.mapTo(HashSet()) { it.name }
-            if (manifest.cookieShare.isNotEmpty() && url.isHttps) {
+            if (manifest.cookieShare.isNotEmpty()) {
                 val targetHost = url.host.lowercase()
                 for (rule in manifest.cookieShare) {
                     val toHit = rule.to.any { DomainRule.parse(it)?.matches(targetHost) == true }
@@ -125,74 +117,13 @@ class PluginHost(
             }
         }
     }
-    // Connection-layer DNS guard, the actual interception point behind check()'s
-    // pre-check: OkHttp resolves again when dialing, so a rebinding answer that
-    // slipped past the pre-check (or turned private between check and connect)
-    // must never be dialable. Only the system resolution result is filtered —
-    // no extra resolution — through NetGuard's shared batch helper: whenever
-    // a usable public or fake-exempt address exists the blocked companions
-    // are dropped and only the usable addresses are dialed; only a batch
-    // with no usable address at all (all blocked) throws
-    // UnknownHostException carrying the host and every resolved address.
-    // Literal hosts are not relaxed: the helper blocks blocked literals itself,
-    // and a user-granted endpoint is a strict public IPv4, so it stays usable.
-    private val guardedDns = object : Dns {
-        override fun lookup(hostname: String): List<java.net.InetAddress> {
-            val all = Dns.SYSTEM.lookup(hostname)
-            val filtered = NetGuard.filterUsableAddresses(hostname, all)
-            val detail = filtered.blockedDetail
-            if (detail != null || filtered.usable.isEmpty()) {
-                val text = detail?.let { blockedDetailText(it) }
-                    ?: "$hostname -> [${all.joinToString(", ") { it.hostAddress ?: "" }}]"
-                throw java.net.UnknownHostException("$hostname 解析到本机/内网地址，已拦截：$text")
-            }
-            return filtered.usable
-        }
-    }
-    // The non-direct clients may dial through the system HTTP proxy, and
-    // Dns.lookup cannot tell the proxy host from the target host: with a
-    // loopback/LAN proxy (e.g. 127.0.0.1:7890) the strict guard above would
-    // block the proxy itself and fail every plugin request as an internal
-    // address. So these clients exempt only proxy resolution and keep the
-    // strict guard for everything else (no-proxy and proxy-bypassed targets
-    // stay rebinding-checked at connect time). A blocked IP-literal lookup
-    // here can only be the proxy: check() already rejects target IP literals
-    // except a user-granted public endpoint, which passes the guard anyway.
-    // A named proxy host is exempt only when it matches the configured proxy
-    // (system properties or the default ProxySelector); the direct clients
-    // below keep the strict guard with no exemption.
-    private fun normalizedHost(host: String): String =
-        host.trim().lowercase().removeSurrounding("[", "]").removeSuffix(".")
-
-    private fun isProxyHostLookup(hostname: String): Boolean {
-        val host = normalizedHost(hostname)
-        if (host.isEmpty()) return false
-        if (NetGuard.isIPLiteral(host)) return true
-        val propertyKeys = listOf("http.proxyHost", "https.proxyHost", "ftp.proxyHost", "socksProxyHost")
-        if (propertyKeys.any { key -> System.getProperty(key)?.let { normalizedHost(it) } == host }) return true
-        val selector = runCatching { java.net.ProxySelector.getDefault() }.getOrNull() ?: return false
-        val probes = listOf(
-            "http://proxy-probe.invalid/", "https://proxy-probe.invalid/",
-            "http://example.com/", "https://example.com/",
-        )
-        return probes.any { probe ->
-            runCatching {
-                selector.select(java.net.URI(probe)).any { proxy ->
-                    val address = proxy.address() as? java.net.InetSocketAddress
-                    address != null && normalizedHost(address.hostString.orEmpty()) == host
-                }
-            }.getOrDefault(false)
-        }
-    }
-
-    private val proxyAwareDns = object : Dns {
-        override fun lookup(hostname: String): List<java.net.InetAddress> =
-            if (isProxyHostLookup(hostname)) Dns.SYSTEM.lookup(hostname) else guardedDns.lookup(hostname)
-    }
-    private val baseHttp = OkHttpClient.Builder().cookieJar(jar).dns(proxyAwareDns).followRedirects(false).followSslRedirects(false).build()
-    private val directHttp = baseHttp.newBuilder().dns(guardedDns).proxy(java.net.Proxy.NO_PROXY).build()
-    private val tlsHttp by lazy { PluginTls.clientFrom(baseHttp).newBuilder().dns(proxyAwareDns).build() }
-    private val tlsDirectHttp by lazy { tlsHttp.newBuilder().dns(guardedDns).proxy(java.net.Proxy.NO_PROXY).build() }
+    // Address gates are fully open: DNS resolution is the system resolver
+    // untouched (private/loopback/link-local answers and proxy/fake-IP dialing
+    // behave exactly as the system resolver + proxy selection decide).
+    private val baseHttp = OkHttpClient.Builder().cookieJar(jar).followRedirects(false).followSslRedirects(false).build()
+    private val directHttp = baseHttp.newBuilder().proxy(java.net.Proxy.NO_PROXY).build()
+    private val tlsHttp by lazy { PluginTls.clientFrom(baseHttp) }
+    private val tlsDirectHttp by lazy { tlsHttp.newBuilder().proxy(java.net.Proxy.NO_PROXY).build() }
 
     private fun httpClientFor(url: HttpUrl, direct: Boolean): OkHttpClient = when {
         PluginTls.appliesTo(url) -> if (direct) tlsDirectHttp else tlsHttp
@@ -210,156 +141,10 @@ class PluginHost(
     @Volatile var learnedUA: String? = null
     /** Optional interactive user-verification hook (opens visible WebView so the user can complete verification). */
     @Volatile var onVerifyRequired: ((String) -> Boolean)? = null
-    /** Optional interactive domain-consent hook when a plugin accesses an undeclared public domain (#79). */
-    @Volatile var onDomainPermissionRequired: ((String) -> Boolean)? = null
     /** Test hook: request → (status, headers, body). */
     @Volatile var fixture: ((String, String) -> Triple<Int, Map<String, String>, ByteArray>?)? = null
 
     fun currentExtraDomains(): List<String> = synchronized(extraDomainsSet) { extraDomainsSet.toList() }
-    fun currentMediaPolicy(): DomainPolicy = mediaPolicy
-
-    fun addExtraDomain(rule: String): Boolean {
-        val parsed = DomainRule.parse(rule) ?: return false
-        synchronized(extraDomainsSet) {
-            if (extraDomainsSet.add(parsed.text)) {
-                policy = DomainPolicy(manifest.httpDomains + extraDomainsSet)
-                mediaPolicy = DomainPolicy(manifest.mediaDomains + manifest.httpDomains + extraDomainsSet)
-            }
-        }
-        return true
-    }
-
-    // Outcome of the pre-prompt domain gate, so check() can tell a resolution
-    // block (with its diagnostic detail) apart from a plain unauthorized domain
-    // instead of collapsing both into 域名未授权.
-    private sealed interface HttpDomainGate {
-        data class Allowed(val dnsChecked: Boolean) : HttpDomainGate
-        object Unauthorized : HttpDomainGate
-        data class Blocked(val detail: String) : HttpDomainGate
-    }
-
-    // NetGuard detail is "host=<host> addrs=[<addr>, ...]"; render it in the
-    // "<host> -> [<addr>, ...]" shape used in logs and permission errors.
-    private fun blockedDetailText(detail: String): String =
-        detail.removePrefix("host=").replaceFirst(" addrs=", " -> ")
-
-    private fun resolveBlockedPerm(host: String, detail: String) =
-        perm("$host 解析到本机/内网地址，已拦截：${blockedDetailText(detail)}")
-
-    private fun ensureHttpDomainGate(rawHost: String, skipDns: Boolean): HttpDomainGate {
-        val host = rawHost.lowercase().trim()
-        if (host.isEmpty() || NetGuard.isIPLiteral(host)) return HttpDomainGate.Unauthorized
-        if (policy.allows(host)) return HttpDomainGate.Allowed(dnsChecked = false)
-        if (DomainRule.parse(host)?.wildcard != false) return HttpDomainGate.Unauthorized
-        if (!skipDns) {
-            // Silent pre-prompt rejection must still leave its reason in the log:
-            // host + resolved addresses, not a bare unauthorized-domain failure.
-            NetGuard.resolvesBlockedDetail(host)?.let { detail ->
-                log("✕ 域名授权前解析拦截：${blockedDetailText(detail)}")
-                return HttpDomainGate.Blocked(detail)
-            }
-        }
-        val handler = onDomainPermissionRequired ?: return HttpDomainGate.Unauthorized
-        return if (handler(host) && policy.allows(host)) HttpDomainGate.Allowed(dnsChecked = !skipDns) else HttpDomainGate.Unauthorized
-    }
-
-    fun ensureHttpDomainAllowed(rawHost: String, skipDns: Boolean = fixture != null): Boolean =
-        ensureHttpDomainGate(rawHost, skipDns) is HttpDomainGate.Allowed
-
-    // ---- controlled endpoints: the single gate every path shares ----
-    // A URL is an endpoint candidate only on an exact canonical
-    // scheme://publicIPv4:port match against a manifest declaration
-    // (permissions.endpoints). Declaration alone is not authorization: the
-    // canonical string must also be in the user-granted set (seeded from
-    // persisted grants, extended by the consent prompt). The strict public
-    // IPv4 check runs again at decision time, so a tampered grant record or a
-    // private/reserved declaration can never pass even if it was persisted as
-    // granted. Undeclared targets never prompt.
-    private fun declaredEndpoint(url: HttpUrl): PluginEndpoint? {
-        if (url.scheme != "https" && url.scheme != "http") return null
-        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
-        val host = url.host.lowercase()
-        if (!PluginEndpoint.isStrictPublicIPv4(host)) return null
-        val endpoint = manifest.endpoints.firstOrNull { it.canonical == "${url.scheme}://$host:${url.port}" }
-            ?: return null
-        // Re-validate the declaration itself, not just the URL spelling.
-        if (endpoint.scheme.lowercase() != url.scheme || endpoint.host != host || endpoint.port != url.port) return null
-        if (!PluginEndpoint.isStrictPublicIPv4(endpoint.host)) return null
-        return endpoint
-    }
-
-    private fun isGrantedEndpoint(url: HttpUrl): Boolean {
-        val endpoint = declaredEndpoint(url) ?: return false
-        return synchronized(grantedEndpointSet) { endpoint.canonical in grantedEndpointSet }
-    }
-
-    /** True only for a declared endpoint the user has already authorized (exact scheme+IPv4+port, no userinfo). Never prompts. */
-    fun isGrantedEndpoint(rawUrl: String): Boolean {
-        val url = rawUrl.trim().toHttpUrlOrNull() ?: return false
-        return isGrantedEndpoint(url)
-    }
-
-    private fun ensureEndpointAllowed(url: HttpUrl, promptIfBlocked: Boolean): Boolean {
-        val endpoint = declaredEndpoint(url) ?: return false
-        if (isGrantedEndpoint(url)) return true
-        if (!promptIfBlocked) return false
-        val handler = onEndpointPermissionRequired ?: return false
-        if (!handler(endpoint)) return false
-        synchronized(grantedEndpointSet) { grantedEndpointSet.add(endpoint.canonical) }
-        return isGrantedEndpoint(url)
-    }
-
-    /**
-     * Endpoint gate with consent: already-granted endpoints pass silently; a
-     * declared-but-ungranted endpoint prompts once when [promptIfBlocked] and
-     * passes only on approval; undeclared / private / userinfo targets fail
-     * without ever prompting.
-     */
-    fun ensureEndpointAllowed(rawUrl: String, promptIfBlocked: Boolean = true): Boolean {
-        val url = rawUrl.trim().toHttpUrlOrNull() ?: return false
-        return ensureEndpointAllowed(url, promptIfBlocked)
-    }
-
-    /** Drop a grant (full URL or canonical `scheme://ip:port`) so later checks fail until re-authorized. */
-    fun revokeGrantedEndpoint(rawUrlOrCanonical: String): Boolean {
-        val raw = rawUrlOrCanonical.trim()
-        val canonical = if (raw.contains("://")) {
-            val url = raw.toHttpUrlOrNull() ?: return false
-            "${url.scheme}://${url.host.lowercase()}:${url.port}"
-        } else raw.lowercase()
-        return synchronized(grantedEndpointSet) { grantedEndpointSet.remove(canonical) }
-    }
-
-    /**
-     * Media gate: domain-whitelist channel OR granted-endpoint channel.
-     * Pass a full URL to use the endpoint channel (scheme+port are part of the
-     * authorization, so a bare IP host can never match an endpoint); the
-     * endpoint channel does not consult the media domain whitelist. A bare
-     * domain host keeps the legacy domain-only behavior for existing callers.
-     */
-    fun allowsMedia(rawUrlOrHost: String, promptIfBlocked: Boolean = true, skipDns: Boolean = fixture != null): Boolean {
-        val raw = rawUrlOrHost.trim()
-        if (raw.isEmpty()) return false
-        if (raw.contains("://")) {
-            val url = raw.toHttpUrlOrNull() ?: return false
-            if (url.scheme != "https" && url.scheme != "http") return false
-            if (url.username.isNotEmpty() || url.password.isNotEmpty()) return false
-            if (NetGuard.isIPLiteral(url.host)) return ensureEndpointAllowed(url, promptIfBlocked)
-            return allowsMediaDomain(url.host, promptIfBlocked, skipDns)
-        }
-        return allowsMediaDomain(raw, promptIfBlocked, skipDns)
-    }
-
-    private fun allowsMediaDomain(rawHost: String, promptIfBlocked: Boolean, skipDns: Boolean): Boolean {
-        val host = rawHost.lowercase().trim()
-        if (host.isEmpty() || NetGuard.isIPLiteral(host)) return false
-        if (mediaPolicy.allows(host)) return true
-        if (!promptIfBlocked) return false
-        if (DomainRule.parse(host)?.wildcard != false) return false
-        if (!skipDns && NetGuard.resolvesToBlocked(host)) return false
-        val handler = onDomainPermissionRequired ?: return false
-        return handler(host) && mediaPolicy.allows(host)
-    }
 
     init {
         loadPersistedCookies()
@@ -478,7 +263,7 @@ class PluginHost(
             val name = trimmed.substring(0, eq).trim()
             val value = trimmed.substring(eq + 1).trim()
             if (name.isEmpty()) return@mapNotNull null
-            // 只通过 cookieShare 白名单跨域，私有 Cookie 不得随父域名扩散
+            // hostOnly 导入：跨域共享只按插件声明的 cookieShare 规则发生
             runCatching {
                 Cookie.Builder()
                     .name(name)
@@ -497,64 +282,19 @@ class PluginHost(
 
     private fun perm(m: String) = PluginException("E_PERMISSION", m)
 
-    fun check(u: String, promptIfBlocked: Boolean = true): HttpUrl {
-        // Non-resolution rejections (invalid address, scheme, credentials,
-        // ungranted endpoint, IP literal, non-standard port, unauthorized
-        // domain) log and read as themselves on a real request attempt —
-        // never mislabeled as an internal-address block. The allowed()
-        // probe (promptIfBlocked = false) stays silent so candidate-URL
-        // probing does not flood the log; its message is still distinct.
+    fun check(u: String): HttpUrl {
+        // Only structural validation remains: a parseable http/https URL.
+        // Userinfo, private/loopback/link-local IPs, undeclared domains/IPs
+        // and non-standard ports all pass; no consent prompt ever fires.
         fun reject(message: String): Nothing {
-            if (promptIfBlocked) log("✕ $message")
+            log("✕ $message")
             throw perm(message)
         }
         val url = u.toHttpUrlOrNull() ?: reject("地址无效")
         if (url.scheme != "https" && url.scheme != "http") reject("只允许 http/https：${u.take(80)}")
-        if (url.username.isNotEmpty() || url.password.isNotEmpty()) reject("网址不可携带凭证")
-        val host = url.host.lowercase()
-        // Controlled endpoints go through the shared endpoint gate
-        // (declaredEndpoint/ensureEndpointAllowed, also used by allowsMedia):
-        // only an exact scheme+host+port match against a manifest declaration
-        // may bypass the IP/port rejection below (url.port is already the
-        // scheme default 80/443 when the URL carries no explicit port).
-        // Authorization is per exact endpoint — no wildcard, no other port or
-        // scheme on the same IP. Undeclared IP/port targets fall through to
-        // the existing rejection, never prompt.
-        val endpoint = declaredEndpoint(url)
-        if (endpoint != null) {
-            if (ensureEndpointAllowed(url, promptIfBlocked)) return url
-            reject("端点未授权：${endpoint.canonical}")
-        }
-        if (NetGuard.isIPLiteral(host)) reject("不允许直接访问 IP：$host")
-        if (url.port != 443 && url.port != 80) reject("不允许非标准端口：$host:${url.port}")
-        // The three E_PERMISSION sources stay distinguishable: IP literal above,
-        // unauthorized domain here, and resolution to a blocked address (with
-        // host + resolved addresses) from the gate / the final check below.
-        // The gate resolves once before prompting; when it allowed the domain,
-        // that resolution already passed, so the final check must not resolve
-        // the same host again (fake-exempt allows are deliberately uncached).
-        var dnsChecked = false
-        if (!policy.allows(host)) {
-            if (!promptIfBlocked) reject("域名未授权：$host")
-            when (val gate = ensureHttpDomainGate(host, skipDns = fixture != null)) {
-                is HttpDomainGate.Blocked -> throw resolveBlockedPerm(host, gate.detail)
-                HttpDomainGate.Unauthorized -> reject("域名未授权：$host")
-                is HttpDomainGate.Allowed -> dnsChecked = gate.dnsChecked
-            }
-        }
-        if (fixture == null && !dnsChecked) {
-            // Same log shape as the pre-prompt gate path (✕ …解析拦截：
-            // host -> [addrs]) so the final check on an already-authorized
-            // domain leaves the same diagnostic instead of failing silently;
-            // the E_PERMISSION message keeps host -> addrs too.
-            NetGuard.resolvesBlockedDetail(host)?.let { detail ->
-                log("✕ 域名解析拦截：${blockedDetailText(detail)}")
-                throw resolveBlockedPerm(host, detail)
-            }
-        }
         return url
     }
-    fun allowed(u: String) = try { check(u, promptIfBlocked = false); true } catch (_: Exception) { false }
+    fun allowed(u: String) = try { check(u); true } catch (_: Exception) { false }
 
     private fun rateLimit() {
         val deadline = System.currentTimeMillis() + if (fixture == null) 15_000L else 0L
@@ -840,7 +580,7 @@ class PluginHost(
             val loc = hdrs["location"]
             if (follow && status in 300..399 && loc != null && hops < 10) {
                 val next = url.resolve(loc) ?: throw PluginException("E_NETWORK", "跳转地址无效")
-                try { check(next.toString()) } catch (e: PluginException) { log("✕ 跳转被拦截 ${url.host} → ${next.host}：${e.message}"); throw PluginException("E_PERMISSION", "跳转到未授权地址：${next.host}（${e.message}）") }
+                try { check(next.toString()) } catch (e: PluginException) { log("✕ 跳转被拦截 ${url.host} → ${next.host}：${e.message}"); throw PluginException("E_PERMISSION", "跳转地址不合法：${next.host}（${e.message}）") }
                 url = next; hops++
                 if (status == 303 || ((status == 301 || status == 302) && m == "POST")) { m = "GET"; bd = null }
                 continue

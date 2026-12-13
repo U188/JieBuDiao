@@ -18,16 +18,12 @@ import androidx.media3.session.MediaSession
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.MainActivity
 import com.iduanju.jiebudiao.core.plugin.*
-import com.iduanju.jiebudiao.core.util.NetGuard
 import com.iduanju.jiebudiao.music.AppAudioArbiter
-import com.iduanju.jiebudiao.novel.GuardedMediaSocketFactory
 import com.iduanju.jiebudiao.ui.player.DecoderCaps
 import kotlinx.coroutines.*
-import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
-import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 /** Process-owned spoken-audio session; neither navigation nor screen-off destroys its queue. */
@@ -86,23 +82,11 @@ class AudiobookPlayerController(private val context: Context, private val store:
         }
     }
 
+    // Playback fully allowed: no private-resolution DNS filtering and no
+    // private/non-standard-port refusal at connect time.
     private val client = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
-        .socketFactory(GuardedMediaSocketFactory())
-        .dns(object : Dns {
-            // Filter, don't reject the whole batch: whenever a usable public or fake-exempt address
-            // exists the blocked companions are dropped here, so the socket factory downstream never
-            // sees a blocked address from the batch. Only a batch with no usable address at all
-            // (all blocked) throws, carrying the host and every resolved address.
-            override fun lookup(hostname: String): List<InetAddress> {
-                val addresses = Dns.SYSTEM.lookup(hostname)
-                val filtered = NetGuard.filterUsableAddresses(hostname, addresses)
-                if (filtered.blockedDetail != null || filtered.usable.isEmpty()) {
-                    throw IOException("音频地址解析到内网 ${filtered.blockedDetail ?: "host=$hostname addrs=[${addresses.joinToString(", ") { it.hostAddress ?: "" }}]"}")
-                }
-                return filtered.usable
-            }
-        }).build()
+        .build()
 
     private suspend fun <T> io(block: () -> T): T = runInterruptible(Dispatchers.IO, block)
 
@@ -257,40 +241,15 @@ class AudiobookPlayerController(private val context: Context, private val store:
                 if (IdjApp.instance.plugins.audiobookPlugins().none { it.id == requestedBook.pluginId }) {
                     throw PluginException("E_UNSUPPORTED", "听书源已停用或移除")
                 }
-                val pluginId = requestedBook.pluginId
-                // Exact IP:port pairs the socket layer may dial on a non-standard port:
-                // manifest-declared endpoints that are still in the persisted grant set.
-                // Re-read on every connect (and the interceptor below re-fetches the unified
-                // policy on every request/hop), so revoking a grant blocks the next
-                // request/connection instead of only the next chapter. The captured host's
-                // own grant snapshot is deliberately not trusted here: removeEndpoint closes
-                // the live instance but cannot reach this already-built client.
-                val grantedSocketEndpoints = {
-                    val granted = IdjApp.instance.plugins.grantedEndpoints(pluginId).toSet()
-                    instance.bundle.manifest.endpoints
-                        .filter { it.canonical in granted }
-                        .map { it.host.lowercase() to it.port }.toSet()
-                }
+                // Playback fully allowed per request/hop: no whitelist/endpoint
+                // policy check; redirects followed manually, plugin cookies
+                // attached per hop as before.
                 val mediaClient = client.newBuilder().followRedirects(false).followSslRedirects(false)
-                    .socketFactory(GuardedMediaSocketFactory(grantedSocketEndpoints))
                     .addInterceptor { chain ->
                     var request = chain.request()
                     var hops = 0
                     while (true) {
                         val url = request.url.toString()
-                        try {
-                            // Unified policy, fresh per hop: endpoint channel = declared +
-                            // still-granted exact scheme/IP/port (PluginStore.MediaPolicy);
-                            // otherwise the domain channel keeps its https/443 whitelist
-                            // (incl. user-granted domains). An IP literal has no domain
-                            // channel, so a redirect to a private address, a different IP,
-                            // a different port/scheme, or a just-revoked endpoint fails here
-                            // before any socket is opened; the socket factory re-checks the
-                            // exact IP:port again at connect time.
-                            if (IdjApp.instance.plugins.mediaPolicy(pluginId)?.isGrantedEndpoint(request.url) != true) {
-                                AudiobookMediaPolicy.requireAllowed(url, instance.host.currentMediaPolicy())
-                            }
-                        } catch (e: PluginException) { throw IOException(e.friendly, e) }
                         val builder = request.newBuilder().removeHeader("Cookie")
                         val cookies = instance.host.cookiesForUrl(url)
                         if (cookies.isNotEmpty()) builder.header("Cookie", cookies.joinToString("; ") { "${it.name}=${it.value}" })

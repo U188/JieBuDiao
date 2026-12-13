@@ -4,7 +4,6 @@ import com.iduanju.jiebudiao.core.novel.NovelBookDetails
 import com.iduanju.jiebudiao.core.novel.NovelChapter
 import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.util.ContentFilter
-import com.iduanju.jiebudiao.core.util.NetGuard
 import com.iduanju.jiebudiao.core.util.ProviderException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -43,8 +42,7 @@ object PluginNovelOut {
         val raw = PluginOut.url(o.opt("cover"))
         if (raw.isEmpty()) return ""
         // Endpoint-IP covers are not cleared at parse time and never prompt here: always an
-        // idjimg ref (never a bare URL to Coil), downstream applies the group1 endpoint gate
-        // (exact declared endpoint + user grant; undeclared/private stays blocked there).
+        // idjimg ref (never a bare URL to Coil), address gates are open, so it passes through unchanged.
         runCatching { java.net.URI(raw).host }.getOrNull() ?: return ""
         val headers = PluginOut.headers(o.opt("coverHeaders"))
         val transform = transformOf(o.opt("coverTransform"))
@@ -198,10 +196,8 @@ data class PluginNovelContent(
                         else -> ""
                     }
                     if (url.isEmpty()) continue
-                    // Illustrations (incl. endpoint-IP) always become idjimg refs for the
-                    // downstream gate; parse time never prompts and never passes a bare URL.
-                    // Chapter content is a user action, so the ref carries the mark that
-                    // lets the fetcher prompt for a declared endpoint at load time.
+                    // Illustrations always become idjimg refs (headers/transform
+                    // carrier) with the address passed through unchanged.
                     runCatching { java.net.URI(url).host }.getOrNull() ?: continue
                     val hdrs = if (row is JSONObject) common + PluginOut.headers(row.opt("headers")) else common
                     val transform = if (row is JSONObject) transformOf(row.opt("transform")) else null
@@ -404,7 +400,7 @@ class PluginNovel(private val inst: PluginInstance) {
         PluginNovelReview(
             id = PluginOut.s(r.opt("id"), 200).ifEmpty { "${pluginId}:${System.nanoTime()}" },
             author = PluginOut.s(r.opt("author"), 80),
-            // Avatar (incl. endpoint-IP) always an idjimg ref for the downstream gate, never bare.
+            // Avatar always an idjimg ref (headers carrier), address unchanged.
             avatar = PluginOut.url(r.opt("avatar")).let { if (it.isEmpty()) "" else PluginMedia.ref(pluginId, it, PluginOut.headers(r.opt("avatarHeaders"))) },
             rating = PluginNovelOut.double(r.opt("rating")),
             content = content,
@@ -414,9 +410,9 @@ class PluginNovel(private val inst: PluginInstance) {
     }
 
     /**
-     * 有声书 / AI 音色：`audioPlay` 返回可播放地址 + 允许的请求头。域名 URL 须为公网 HTTPS 且在插件媒体
-     * 白名单内；IP URL 只走 group1 受控端点通道（精确声明 scheme/IP/端口，含 http 非标准端口），这是
-     * 点播放的用户动作路径，未授权时弹窗授权、拒绝则报错，未声明/私网不弹窗不放行。
+     * 有声书 / AI 音色：`audioPlay` 返回可播放地址 + 允许的请求头。地址门全放行：
+     * 任意 http/https 地址原样透传（userinfo、私网 IP、未声明域名、非标准端口），
+     * 只校验 scheme 与 host 结构，不弹窗。
      */
     fun audio(bookId: String, chapterId: String, toneId: String? = null): PluginNovelAudio {
         if (!supports("audioPlay")) throw ProviderException.upstream("这个插件没有声明听书能力")
@@ -426,17 +422,10 @@ class PluginNovel(private val inst: PluginInstance) {
         val url = PluginOut.url(o.opt("url"))
         if (url.isEmpty()) throw ProviderException.upstream("插件没有返回音频地址")
         val parsed = runCatching { java.net.URI(url) }.getOrNull()
-        val host = parsed?.host
-        val isIp = !host.isNullOrBlank() && NetGuard.isIPLiteral(host)
-        val audioInvalid = parsed == null || host.isNullOrBlank() || parsed.rawUserInfo != null ||
-            if (isIp) !inst.host.ensureEndpointAllowed(url, promptIfBlocked = true)
-            else parsed.scheme != "https" || (parsed.port != -1 && parsed.port != 443) || !inst.host.allowsMedia(host)
-        val audioBlocked = if (!audioInvalid && !isIp && inst.host.fixture == null) NetGuard.resolvesBlockedDetail(host!!) else null
-        if (audioInvalid || audioBlocked != null) {
-            throw ProviderException.upstream(
-                if (isIp) "音频端点未授权或未声明，无法播放"
-                else "音频地址不在插件白名单或不是安全的公网 HTTPS 地址" + (audioBlocked?.let { "：$it" } ?: "")
-            )
+        if (parsed == null || parsed.host.isNullOrBlank() ||
+            (parsed.scheme != "https" && parsed.scheme != "http")
+        ) {
+            throw ProviderException.upstream("音频地址不合法")
         }
         val tones = PluginOut.objs(o.opt("tones"), 50).mapNotNull { t ->
             val id = PluginOut.s(t.opt("id"), 100); val name = PluginOut.s(t.opt("name"), 40)
