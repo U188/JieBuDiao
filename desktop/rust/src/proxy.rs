@@ -1629,14 +1629,15 @@ async fn parallel_range_response(
     let cached_total = {
         srv.head_cache
             .read()
-            .get(token)
+            .peek(token)
             .cloned()
             .and_then(|h| h.total_len.map(|t| (t, h.content_type)))
     };
     let (total, content_type) = match cached_total {
         Some(v) => v,
         None => {
-            let req = apply_headers(srv.client.get(&ticket.url), &ticket.headers, &HeaderMap::new())
+            let probe_client = srv.client.read().clone();
+            let req = apply_headers(probe_client.get(&ticket.url), &ticket.headers, &HeaderMap::new())
                 .header(header::RANGE, "bytes=0-0");
             let resp = req.send().await.ok()?;
             if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
@@ -1698,7 +1699,7 @@ async fn parallel_range_response(
     // HEAD 请求由 hyper 丢弃 body，生产者填满有界 channel 后发送失败自行退出。
     let connections = ticket.parallel_connections as usize;
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(connections * 2);
-    let client = srv.client.clone();
+    let client = srv.client.read().clone();
     let url = ticket.url.clone();
     let headers = ticket.headers.clone();
     tokio::spawn(async move {

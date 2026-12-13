@@ -97,6 +97,7 @@ impl Default for PersistedState {
             music_favorites: Vec::new(),
             account_profiles: HashMap::new(),
             novel_shelf: Vec::new(),
+            audiobook_state: Value::Null,
             tg_channels: Vec::new(),
             tg_rules: Vec::new(),
             tg_filter_mode: default_tg_filter_mode(),

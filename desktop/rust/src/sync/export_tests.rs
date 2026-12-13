@@ -327,6 +327,7 @@ fn cms_sites_dedup_legacy_uuid_against_mobile_md5_and_heal_doubled_remote() {
         source_keys: vec![legacy_keys[0].clone()],
         last_active_key: Some(legacy_keys[0].clone()),
         locked: false,
+        group_key: None,
     }];
     t.store.state.history.push(WatchProgress {
         sid: format!("{}:9001", legacy_keys[0]),
