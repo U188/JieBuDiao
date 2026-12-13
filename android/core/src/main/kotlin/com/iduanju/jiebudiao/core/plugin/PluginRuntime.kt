@@ -99,6 +99,10 @@ globalThis.__host = (function (hr) { return function (n, a) {
       hmac: (alg, key, data, o) => call('crypto.hmac', opt(o, { alg: String(alg), key: String(key), data: String(data) })),
       aes: (o) => call('crypto.aes', o || {}),
       rsa: (o) => call('crypto.rsa', o || {}),
+      ecdh: {
+        keygen: (o) => call('crypto.ecdh.keygen', o || {}),
+        derive: (o) => call('crypto.ecdh.derive', o || {})
+      },
       randomHex: (n) => call('crypto.random', { n: n | 0 })
     },
     codec: {
@@ -106,6 +110,8 @@ globalThis.__host = (function (hr) { return function (n, a) {
       base64Decode: (s, o) => call('codec.convert', opt(o, { data: String(s), from: 'base64', to: (o && o.to) || 'utf8' })),
       hexEncode: (s, o) => call('codec.convert', opt(o, { data: String(s), from: (o && o.from) || 'utf8', to: 'hex' })),
       convert: (s, from, to) => call('codec.convert', { data: String(s), from: String(from), to: String(to) }),
+      deflate: (o) => call('codec.deflate', o || {}),
+      inflate: (o) => call('codec.inflate', o || {}),
       gunzip: (b64) => call('codec.gunzip', { data: String(b64) }),
       unpackPacker: (js) => call('codec.unpack', { js: String(js) })
     },

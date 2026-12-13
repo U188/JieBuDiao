@@ -260,6 +260,9 @@ class ParallelRangeDataSourceTest {
     @Test
     fun policyLeavesOtherKindsAndLiveUnchanged() {
         assertEquals(0 to 0, ParallelRangePolicy.effective(MediaKind.Hls, false, 0, 0, 0))
+        // Declared HLS parallel Range (e.g. 咕噜 8 / 262144) passes through unchanged;
+        // EpisodeCache.open must carry it onto the local-playlist Playable too.
+        assertEquals(8 to 262144, ParallelRangePolicy.effective(MediaKind.Hls, false, 8, 262144, 0))
         assertEquals(6 to 128 * 1024, ParallelRangePolicy.effective(MediaKind.Dash, false, 6, 128 * 1024, 0))
         assertEquals(0 to 0, ParallelRangePolicy.effective(MediaKind.Progressive, true, 0, 0, 0))
         assertEquals(0 to 0, ParallelRangePolicy.effective(MediaKind.Rtsp, false, 0, 0, 0))

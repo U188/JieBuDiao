@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.core.plugin
 
 import com.iduanju.jiebudiao.core.util.Base64Codec
+import com.iduanju.jiebudiao.core.util.NetGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -39,6 +40,27 @@ class PluginException(val code: String, message: String) : Exception(message) {
     }
 }
 
+/**
+ * Controlled endpoint declaration (`permissions.endpoints[]`): a single exact
+ * scheme + public IPv4 literal + port the user authorizes individually.
+ * Host is an IP literal only (never a domain), so no DNS rebinding is possible.
+ */
+data class PluginEndpoint(val scheme: String, val host: String, val port: Int) {
+    /** Canonical form `scheme://host:port` (scheme lowercased); also the authorization identity. */
+    val canonical: String get() = "${scheme.lowercase()}://$host:$port"
+    val text: String get() = canonical
+    override fun toString(): String = canonical
+
+    companion object {
+        // Approved scope is a single controlled endpoint per plugin.
+        const val MAX_ENDPOINTS = 1
+        // Strict dotted-decimal: no leading zeros, so each address has exactly one spelling.
+        private val ipv4Re = Regex("^(0|[1-9]\\d{0,2})(\\.(0|[1-9]\\d{0,2})){3}$")
+        fun isStrictPublicIPv4(host: String): Boolean =
+            ipv4Re.matches(host) && host.split('.').all { it.toInt() <= 255 } && !NetGuard.isBlockedIP(host)
+    }
+}
+
 data class PluginSetting(val key: String, val name: String, val type: String, val default: String?, val options: List<String>)
 data class CookieShareRule(val from: String, val to: List<String>, val names: List<String>)
 
@@ -53,6 +75,8 @@ data class PluginManifest(
     /** Normalized `homeGroup` declaration (null when absent/invalid). */
     val homeGroupKey: String? = null,
     val homeGroupLabel: String? = null,
+    /** Controlled endpoints (`permissions.endpoints`); empty when absent (old manifests unchanged). */
+    val endpoints: List<PluginEndpoint> = emptyList(),
     val raw: JSONObject,
 ) {
     val httpDomains get() = http
@@ -68,8 +92,22 @@ data class PluginManifest(
         if (semver(minAppVersion, loose = true) == null) p += "minAppVersion 格式不对"
         else if (compare(minAppVersion, appVersion) > 0) p += "需要 App $minAppVersion 或更高版本（当前 $appVersion）"
         if (!Regex("^[A-Za-z0-9_-]+\\.js$").matches(entry)) p += "entry 必须是同目录下的 .js 文件名"
-        if (http.isEmpty()) p += "permissions.http 至少声明一个域名"
+        // Endpoints-only manifests are allowed here; on old hosts the http-required
+        // check rejects them cleanly, which acts as a natural version gate.
+        if (http.isEmpty() && endpoints.isEmpty()) p += "permissions.http 与 permissions.endpoints 至少声明其一"
         for (d in http + (media ?: emptyList())) if (DomainRule.parse(d) == null) p += "域名格式不对：$d（只允许 example.com 或 *.example.com）"
+        if (endpoints.size > PluginEndpoint.MAX_ENDPOINTS) p += "permissions.endpoints 最多声明 ${PluginEndpoint.MAX_ENDPOINTS} 个端点（当前 ${endpoints.size} 个）"
+        val seenEndpoints = HashSet<String>()
+        for (ep in endpoints) {
+            if (ep.scheme.isBlank() || ep.host.isBlank() || ep.port == -1) {
+                p += "permissions.endpoints 元素格式不对（须为 {scheme, host, port}）：${ep.canonical}"
+            } else {
+                if (ep.scheme.lowercase() !in listOf("http", "https")) p += "permissions.endpoints.scheme 只能是 http/https：${ep.scheme}"
+                if (!PluginEndpoint.isStrictPublicIPv4(ep.host)) p += "permissions.endpoints.host 必须是公网 IPv4 地址（不接受域名/内网/保留地址）：${ep.host}"
+                if (ep.port !in 1..65535) p += "permissions.endpoints.port 必须是 1-65535 的整数：${ep.port}"
+            }
+            if (!seenEndpoints.add(ep.canonical)) p += "permissions.endpoints 重复声明端点：${ep.canonical}"
+        }
         val httpPolicy = DomainPolicy(http)
         loginUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { lu ->
             val u = runCatching { java.net.URI(lu) }.getOrNull()
@@ -137,6 +175,26 @@ data class PluginManifest(
                     names = strs(obj.optJSONArray("names")),
                 )
             }
+            // Malformed endpoint entries decode to a sentinel ("", "", -1) so problems()
+            // reports them instead of decode() throwing or silently dropping them.
+            val endpoints: List<PluginEndpoint> = when {
+                !perms.has("endpoints") || perms.isNull("endpoints") -> emptyList()
+                else -> {
+                    val arr = perms.optJSONArray("endpoints")
+                    if (arr == null) listOf(PluginEndpoint("", "", -1))
+                    else (0 until arr.length()).map { idx ->
+                        val obj = arr.optJSONObject(idx) ?: return@map PluginEndpoint("", "", -1)
+                        PluginEndpoint(
+                            scheme = (obj.opt("scheme") as? String)?.trim()?.lowercase() ?: "",
+                            host = (obj.opt("host") as? String)?.trim() ?: "",
+                            port = (obj.opt("port") as? Number)?.let { n ->
+                                val d = n.toDouble()
+                                if (d % 1.0 == 0.0 && d >= Int.MIN_VALUE.toDouble() && d <= Int.MAX_VALUE.toDouble()) d.toInt() else -1
+                            } ?: -1,
+                        )
+                    }
+                }
+            }
             val homeGroup = parseHomeGroup(o.opt("homeGroup"))
             return PluginManifest(
                 schema = (req("schema") as? Number)?.toInt() ?: throw PluginException.invalidManifest(listOf("manifest 字段类型不对：schema")),
@@ -158,6 +216,7 @@ data class PluginManifest(
                 cookieShare = cookieShare,
                 homeGroupKey = homeGroup?.first,
                 homeGroupLabel = homeGroup?.second,
+                endpoints = endpoints,
                 raw = o,
             )
         }

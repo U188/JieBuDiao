@@ -417,12 +417,12 @@ class PluginNovel(private val inst: PluginInstance) {
         if (url.isEmpty()) throw ProviderException.upstream("插件没有返回音频地址")
         val parsed = runCatching { java.net.URI(url) }.getOrNull()
         val host = parsed?.host
-        if (parsed == null || host.isNullOrBlank() || parsed.scheme != "https" ||
+        val audioInvalid = parsed == null || host.isNullOrBlank() || parsed.scheme != "https" ||
             parsed.rawUserInfo != null || (parsed.port != -1 && parsed.port != 443) ||
-            NetGuard.isIPLiteral(host) || !inst.host.allowsMedia(host) ||
-            (inst.host.fixture == null && NetGuard.resolvesToBlocked(host))
-        ) {
-            throw ProviderException.upstream("音频地址不在插件白名单或不是安全的公网 HTTPS 地址")
+            NetGuard.isIPLiteral(host) || !inst.host.allowsMedia(host)
+        val audioBlocked = if (!audioInvalid && inst.host.fixture == null) NetGuard.resolvesBlockedDetail(host!!) else null
+        if (audioInvalid || audioBlocked != null) {
+            throw ProviderException.upstream("音频地址不在插件白名单或不是安全的公网 HTTPS 地址" + (audioBlocked?.let { "：$it" } ?: ""))
         }
         val tones = PluginOut.objs(o.opt("tones"), 50).mapNotNull { t ->
             val id = PluginOut.s(t.opt("id"), 100); val name = PluginOut.s(t.opt("name"), 40)

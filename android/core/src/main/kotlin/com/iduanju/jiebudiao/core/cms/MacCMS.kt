@@ -108,8 +108,12 @@ object MacCMS {
                 if (cur.scheme != "https" && cur.scheme != "http") {
                     throw ProviderException.invalid("采集接口跳转到不支持的协议")
                 }
-                if (NetGuard.isIPLiteral(cur.host) || NetGuard.resolvesToBlocked(cur.host)) {
-                    throw ProviderException.invalid("采集接口解析或跳转到内网地址")
+                // Any IP literal is refused here; a name is refused when it resolves blocked.
+                // Either way the error carries the host and the (resolved) addresses.
+                val blockedDetail = if (NetGuard.isIPLiteral(cur.host)) "host=${cur.host} addrs=[${cur.host}]"
+                else NetGuard.resolvesBlockedDetail(cur.host)
+                if (blockedDetail != null) {
+                    throw ProviderException.invalid("采集接口解析或跳转到内网地址：$blockedDetail")
                 }
                 http.newCall(Request.Builder().url(cur).header("User-Agent", UA).build()).execute().use { r ->
                     val loc = r.header("Location")

@@ -124,7 +124,7 @@ internal object StartupLog {
          */
         @Volatile var rebufferBufSec: Double? = null
         /**
-         * Resume-buffer setting in seconds (PlaybackSettings.resumeBufferMs / 1000) in force
+         * Resume-buffer setting in seconds (PlaybackSettings.resumeBufferMs(kind) / 1000) in force
          * when the latest spell ended, beside [rebufferBufSec] so a line can tell whether
          * playback resumed at the configured cushion; same overwrite/retain rules.
          */

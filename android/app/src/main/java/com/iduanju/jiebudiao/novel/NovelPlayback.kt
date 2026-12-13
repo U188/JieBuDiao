@@ -38,6 +38,7 @@ import kotlinx.coroutines.runInterruptible
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import java.net.InetAddress
 import java.net.UnknownHostException
 
 /**
@@ -90,9 +91,23 @@ object NovelPlayback {
     // A paused progressive download leaves its HTTP/2 stream open, and the unread data can use up the connection's
     // flow-control window: a seek's range request multiplexed onto that connection then waits until it times out.
     private val guarded by lazy {
-        OkHttpClient.Builder().protocols(listOf(Protocol.HTTP_1_1)).socketFactory(GuardedMediaSocketFactory()).dns(object : Dns {
-            override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).also { addresses ->
-                if (addresses.any { NetGuard.isBlockedIP(it.hostAddress.orEmpty()) }) throw UnknownHostException("媒体请求拒绝内网地址")
+        // NO_PROXY like the audiobook player: GuardedMediaSocketFactory only
+        // ever dials 80/443 on non-private addresses, so a system proxy
+        // (127.0.0.1:7890) could never be used anyway — it only got the Dns
+        // guard and the socket factory to reject the proxy itself and fail
+        // every Legado media request. Direct is the intended route.
+        OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).protocols(listOf(Protocol.HTTP_1_1)).socketFactory(GuardedMediaSocketFactory()).dns(object : Dns {
+            // Filter, don't reject the whole batch: beside a fake-exempt address the private companions
+            // are dropped here, so the socket factory downstream never sees a private address from the batch.
+            // Only a truly blocked batch (no usable address, no-fake public+private mix, private-only)
+            // throws, carrying the host and every resolved address.
+            override fun lookup(hostname: String): List<InetAddress> {
+                val addresses = Dns.SYSTEM.lookup(hostname)
+                val filtered = NetGuard.filterUsableAddresses(hostname, addresses)
+                if (filtered.blockedDetail != null || filtered.usable.isEmpty()) {
+                    throw UnknownHostException("媒体请求拒绝内网地址 ${filtered.blockedDetail ?: "host=$hostname addrs=[${addresses.joinToString(", ") { it.hostAddress ?: "" }}]"}")
+                }
+                return filtered.usable
             }
         }).build()
     }

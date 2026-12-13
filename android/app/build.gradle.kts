@@ -27,7 +27,7 @@ android {
         minSdk = MIN_SDK_VERSION
         targetSdk = 35
         // The parallel audiobook QA app needs a visibly higher version so an install cannot be mistaken for the previous build.
-        versionCode = if (isolatedAudiobook) 140 else 139
+        versionCode = if (isolatedAudiobook) 141 else 140
         versionName = "1.0.26-android"
         manifestPlaceholders["appLabel"] = "戒不掉"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

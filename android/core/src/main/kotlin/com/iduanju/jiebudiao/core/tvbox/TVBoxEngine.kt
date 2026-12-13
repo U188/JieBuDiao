@@ -361,8 +361,13 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         if (TVBoxNet.isLoopback(host) || host == "0.0.0.0") return if (TVBoxUrl.isHttp(url) && (jar || url.substringAfter("://").substringBefore('/').substringAfterLast(':') == runningPort.toString())) null else ProviderException.unsupported("不允许访问本机地址")
         if (repo.allowPrivate) return null
         // RTSP, RTMP and UDP do not go through a guarded client
-        val blocked = if (NetGuard.isIPLiteral(host)) NetGuard.isBlockedIP(host) else host.endsWith(".local") || !TVBoxUrl.isHttp(url) && NetGuard.resolvesToBlocked(host)
-        return if (blocked) ProviderException.unsupported(LAN_REFUSED) else null
+        val blockedDetail = when {
+            NetGuard.isIPLiteral(host) -> if (NetGuard.isBlockedIP(host)) "host=$host addrs=[$host]" else null
+            host.endsWith(".local") -> "host=$host addrs=[]"
+            !TVBoxUrl.isHttp(url) -> NetGuard.resolvesBlockedDetail(host)
+            else -> null
+        }
+        return if (blockedDetail != null) ProviderException.unsupported("$LAN_REFUSED（$blockedDetail）") else null
     }
 
     private fun stream(repo: RepoRuntime, id: String, name: String, s: TVBoxUrl.Stream, headers: Map<String, String>, subs: List<HGSubtitle>, format: String, jar: Boolean = false): HGStream? {

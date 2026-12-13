@@ -26,8 +26,9 @@ manga18fx/
 | `adult` | ✓ | 必须显式写 `true/false`。`true` 的插件只在「片源管理」打开成人内容并通过 Face ID 后才出现 |
 | `minAppVersion` | ✓ | 低于这个版本的 App 拒绝安装 |
 | `entry` | ✓ | 入口脚本文件名 |
-| `permissions.http` | ✓ | 脚本能请求的域名。只能写 `a.com` 或 `*.a.com`；不能写 `*`、IP、端口 |
-| `permissions.media` | | 播放器/图片加载器能去的域名（CDN 常和网页不同）。不写 = 同 `http` |
+| `permissions.http` | ✓* | 脚本能请求的域名。只能写 `a.com` 或 `*.a.com`；不能写 `*`、IP、端口。*与 `permissions.endpoints` 至少声明其一（见 §2.1） |
+| `permissions.endpoints` | ✓* | 受控端点：精确的公网 IPv4 + 端口直连声明，如 `[{ "scheme": "http", "host": "1.2.3.4", "port": 8080 }]`。最多 1 个，须用户授权后才能访问（见 §2.1） |
+| `permissions.media` | | 播放器/图片加载器能去的域名（CDN 常和网页不同）。不写 = 同 `http`。端点不进入媒体白名单，播放/图片地址仍只能走域名白名单 |
 | `permissions.cloudflare` | | `true` = 允许 App 在后台浏览器里替它过 CF 验证（只对 `http` 里的域名） |
 | `permissions.storage` | | `true` = 可用 `host.storage`（每插件 1MB，互相看不到） |
 | `permissions.login` | | `true` = 支持通用账号登录与云同步（独立 Cookie Jar 持久化、可选二维码登录或独立浏览器 `loginUrl` 登录） |
@@ -40,6 +41,36 @@ manga18fx/
 | `integrity` | ✓(打包时) | 每个文件的 `sha256-…`，由 `idj pack` 填写；`signature` 可选（作者 Ed25519 签名） |
 
 **权限越少越好。** 安装时用户会看到完整列表；升级时如果权限变多（多了域名、开了 CF/登录），App 会单独弹窗让用户再确认一次，不同意就停在旧版。
+
+### 2.1 受控端点 `permissions.endpoints`
+
+源站只能用「公网 IP + 非标准端口」（无域名、或明文 HTTP）访问时，用端点声明代替域名白名单。声明格式是对象数组，每个元素恰好描述一个端点：
+
+```json
+"permissions": {
+  "http": ["*.example.com"],
+  "endpoints": [
+    { "scheme": "http",  "host": "1.2.3.4", "port": 8080 },
+    { "scheme": "https", "host": "5.6.7.8", "port": 8443 }
+  ]
+}
+```
+
+校验规则（任一不满足，manifest 校验失败、拒绝安装）：
+
+- 最多声明 **1 个**端点（单端点受控放松）；同一端点（`scheme://host:port` 完全相同）不得重复声明；元素不是 `{scheme, host, port}` 对象、或缺字段/字段类型不对（如 `port` 写成字符串或小数）都按格式错误拒绝，不会被静默忽略。
+- `scheme` 只能是 `http` 或 `https`（大小写不敏感，宿主归一化为小写）。
+- `host` 必须是**公网 IPv4 字面量**：严格点分十进制、无前导零、每段 ≤ 255。不接受域名（域名走 `permissions.http`）、IPv6，也不接受内网/保留地址——回环、私网（`10/8`、`172.16/12`、`192.168/16`）、链路本地、CGNAT（`100.64/10`）、基准测试段（`198.18/15`）、TEST-NET 文档段、组播与 `240/4` 保留段等一律拒绝。host 是 IP 字面量，所以不存在 DNS 解析、也就没有 DNS rebinding 问题。
+- `port` 必须是 1–65535 的整数（标准端口 80/443 也可以声明）。
+- `permissions.http` 与 `permissions.endpoints` **至少声明其一**，两者都为空/缺失时拒绝安装。只声明 `endpoints`、不写 `http` 是合法的（旧版宿主不认识端点、会因缺少 `http` 拒绝安装，天然构成版本门槛，插件应据此抬高 `minAppVersion`）。
+
+授权与撤销语义（**声明 ≠ 授权**）：
+
+- 安装插件不会自动授权任何端点。插件首次用 `host.http` 访问某个已声明但未授权的端点时，宿主弹窗请用户确认该精确地址（`scheme://IP:port`）；用户同意后授权按插件持久化在本机（不写回 manifest），之后访问同一端点不再弹窗；用户拒绝则该请求以 `E_PERMISSION` 拦截、不会发出，下次访问仍会再问。插件管理页里未授权端点只展示、不能预授权，授权只经首次使用弹窗。
+- 授权是**精确匹配**：只覆盖声明的那个 scheme + IP + 端口。同 IP 的其他端口、换 scheme、其他 IP 都不在授权范围内；访问未声明的 IP:port 直接以 `E_PERMISSION` 拦截，**不会弹窗**（弹窗只针对 manifest 已声明的端点）。
+- 每次请求与每一跳重定向都重新校验：重定向到未声明端点会被拦截，重定向到已声明但未授权的端点会走同样的弹窗确认。网址携带 userinfo（`http://user:pass@IP:port/`）一律拒绝，已授权端点也不例外。被动查询 `host.http.allowed(url)` 不弹窗，未授权端点返回 `false`。
+- 端点只放行 `host.http` 请求。播放、图片等媒体地址不认端点：`permissions.media`/`http` 域名白名单与公网 HTTPS 等媒体规则不变，把端点 IP 写进播放地址仍会被拦截。
+- 用户可在插件管理页逐个**撤销**已授权端点：撤销立即生效（宿主关闭该插件的活实例），下次访问该端点重新弹窗确认。插件升级时只保留新 manifest 仍声明的端点授权，被移除或改动（scheme/IP/端口任一变化）的端点授权自动失效、须重新授权。
 
 ## 3. 要写哪些函数
 
@@ -186,10 +217,13 @@ return {
 
 | 能力 | 说明 |
 |---|---|
-| `host.http.request(o)` | 唯一的联网方式。只能访问 `permissions.http` 里的域名（跳转后的落点也查），禁止本机/内网地址。自动带本插件自己的 cookie（及声明的 `cookieShare` 规则）。支持 `direct: true` 绕过系统代理直连上游。`cloudflare:'auto'` 时遇到 CF 会由 App 在本插件专用的后台浏览器里过验证再重试 |
+| `host.http.request(o)` | 唯一的联网方式。只能访问 `permissions.http` 里的域名（跳转后的落点也查），禁止本机/内网地址；唯一例外是 `permissions.endpoints` 里声明且经用户授权的精确公网 IP:port 端点（见 §2.1，未声明的 IP:port 与非标准端口仍拦截）。自动带本插件自己的 cookie（及声明的 `cookieShare` 规则）。支持 `direct: true` 绕过系统代理直连上游。`cloudflare:'auto'` 时遇到 CF 会由 App 在本插件专用的后台浏览器里过验证再重试 |
 | `host.html.parse(text)` | 原生 HTML 解析，`select(css)` / `selectFirst(css)` / `text()` / `attr()` / `html()`。比在 JS 里用正则快得多 |
-| `host.crypto.*` | md5 / sha1 / sha256 / hmac / aes(cbc/ecb/ctr/gcm) / rsa 公钥加密与验签 / 随机数 |
-| `host.codec.*` | base64、hex、gunzip、`unpackPacker`（解 `eval(function(p,a,c,k,e,d)…)`，纯字符串替换，不执行） |
+| `host.crypto.*` | md5 / sha1 / sha256 / hmac / aes(cbc/ecb/ctr/gcm) / rsa 公钥加密与验签 / 随机数 / `ecdh`（见下） |
+| `host.crypto.ecdh.keygen(o?)` / `host.crypto.ecdh.derive(o)` | 两阶段 P-256 ECDH，时序与「先把本端公钥发给服务端、收到服务端公钥后再算共享密钥」的握手一致。第一阶段 `keygen({ curve? })`：宿主生成临时密钥对并**保留私钥**，返回 `{ handle, publicKey }`（`publicKey` 为未压缩 65B 公钥的 base64，`handle` 为不透明句柄）；插件先把 `publicKey` 发给对端。第二阶段 `derive({ handle, peerPublicKey, curve? })`：`peerPublicKey` 为之后收到的对端 SEC1 公钥 base64，未压缩 65B（`0x04‖X‖Y`）或压缩 33B（`0x02/0x03‖X`）均可；返回 `{ sharedSecret }`（32B 共享密钥的 base64，共享点的 X 坐标左补零），与对端用首个 `publicKey` 算出的共享密钥一致。`curve` 可省略，写了只能是 `P-256`/`secp256r1`/`prime256v1`。私钥不出宿主、不落盘；`derive` 成功后句柄即销毁、不可复用（对端公钥不合法被拒时句柄保留，可修正后重试）；句柄 5 分钟过期、同时最多保留 8 个（超限淘汰最旧），过期/未知句柄抛错、须重新 `keygen` 重新握手。用 `host.has('crypto.ecdh')` 探测；旧的一次性 `host.crypto.ecdh({ peerPublicKey })` 形态已移除（它返回的公钥对应私钥已被丢弃，无法完成上述时序） |
+| `host.codec.*` | base64、hex、gunzip、`deflate`/`inflate`（见下）、`unpackPacker`（解 `eval(function(p,a,c,k,e,d)…)`，纯字符串替换，不执行） |
+| `host.codec.deflate(o)` | 压缩。入参 `{ data, format?, level?, strategy?, in?, out? }`：`data` 为待压缩字节的编码字符串；`format` 为 `zlib`（带头，缺省）/`raw`（无头）/`gzip`；`level` 为 0–9 整数（缺省 6）；`strategy` 为 `default`（缺省）/`rle`/`filtered`/`huffman_only`（`rle` 宿主按默认策略产出合法 deflate 流，不保证与 zlib 的 RLE 输出逐字节一致）；`in`/`out` 为 `data`/返回值的编码，只接受 `base64`（缺省）或 `hex`。返回压缩后字节按 `out` 编码的字符串。用 `host.has('codec.deflate')` 探测 |
+| `host.codec.inflate(o)` | 解压。入参 `{ data, format?, in?, out? }`：`format`/`in`/`out` 同 `deflate`（`format` 缺省 `zlib`，须与压缩时一致）。返回解压后字节按 `out` 编码的字符串。解压输出上限 16MiB，超限、数据损坏/截断或需要预置字典时抛错（防 zip bomb）。用 `host.has('codec.inflate')` 探测 |
 | `host.m3u8.parse` | 解析 master/media playlist，地址自动补全 |
 | `host.storage` | 本插件私有 KV（需 `permissions.storage`） |
 | `host.settings` | 用户在插件设置里填的值 |
@@ -209,7 +243,7 @@ return {
 | `E_PARSE` | 页面结构变了 | 提示「源可能失效，去更新」 |
 | `E_NOT_FOUND` / `E_GEO` / `E_RATE_LIMIT` | 不存在 / 地区限制 / 被限流 | 原样提示 |
 | `E_UNSUPPORTED` | 这个操作本插件不支持 | 隐藏入口 |
-| `E_PERMISSION` | 访问了未声明的域名 | 宿主抛出，记日志 |
+| `E_PERMISSION` | 访问了未声明的域名，或未声明/未授权的 IP 端点（见 §2.1） | 宿主抛出，记日志 |
 | `E_INTERNAL` | 其他 | 显示消息 |
 
 ### 6.5 音乐插件（`type: "music"`）标准导出接口

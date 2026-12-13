@@ -37,12 +37,23 @@ class AndroidBackstageWebView(context: Context) : LegadoBackstage {
     private fun allowedCheap(url: String): Boolean = runCatching {
         val u = URI(url); val host = u.host ?: return false
         val h = host.lowercase()
-        u.scheme in listOf("http", "https") && u.userInfo == null && h != "localhost" && !h.endsWith(".localhost") && !h.endsWith(".local") &&
-            !(NetGuard.isIPLiteral(host) && NetGuard.isBlockedIP(host.trim('[', ']')))
+        val blockedDetail = when {
+            h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") -> "host=$h addrs=[]"
+            NetGuard.isIPLiteral(host) && NetGuard.isBlockedIP(host.trim('[', ']')) -> "host=$host addrs=[${host.trim('[', ']')}]"
+            else -> null
+        }
+        val wellFormed = u.scheme in listOf("http", "https") && u.userInfo == null
+        if (wellFormed && blockedDetail != null) android.util.Log.w("BackstageWebView", "拦截内网请求：$blockedDetail")
+        wellFormed && blockedDetail == null
     }.getOrDefault(false)
 
     private fun allowed(url: String): Boolean = allowedCheap(url) && runCatching {
-        val h = URI(url).host; NetGuard.isIPLiteral(h) || !NetGuard.resolvesToBlocked(h)
+        val h = URI(url).host
+        if (NetGuard.isIPLiteral(h)) true else {
+            val blockedDetail = NetGuard.resolvesBlockedDetail(h)
+            if (blockedDetail != null) android.util.Log.w("BackstageWebView", "拦截内网请求：$blockedDetail")
+            blockedDetail == null
+        }
     }.getOrDefault(false)
 
     companion object {

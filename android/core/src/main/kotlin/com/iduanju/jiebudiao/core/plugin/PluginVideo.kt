@@ -338,8 +338,10 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             val url = runCatching { java.net.URI(u) }.getOrNull(); val host = url?.host
             // Session-authorized playback URLs: allow any public HTTPS-443 CDN host returned by play()
             // while enforcing strict scheme/port/credential/non-IP/public-DNS SSRF guards.
-            if (url == null || host == null || url.scheme != "https" || url.rawUserInfo != null || (url.port!=-1 && url.port!=443) || NetGuard.isIPLiteral(host) || (inst.host.fixture==null && NetGuard.resolvesToBlocked(host))) {
-                inst.host.log("✕ 丢弃非公网 HTTPS 的流地址 ${host ?: u.take(40)}"); return@mapIndexedNotNull null
+            val streamInvalid = url == null || host == null || url.scheme != "https" || url.rawUserInfo != null || (url.port!=-1 && url.port!=443) || NetGuard.isIPLiteral(host)
+            val streamBlocked = if (!streamInvalid && inst.host.fixture==null) NetGuard.resolvesBlockedDetail(host!!) else null
+            if (streamInvalid || streamBlocked != null) {
+                inst.host.log("✕ 丢弃非公网 HTTPS 的流地址 ${streamBlocked ?: host ?: u.take(40)}"); return@mapIndexedNotNull null
             }
             val rawFormat = st.optString("format")
             var key = PluginOut.s(st.opt("key"), 64)
@@ -370,7 +372,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             if (h.keys.none { it.equals("user-agent", true) }) h["User-Agent"] = inst.host.learnedUA ?: PluginHost.DEFAULT_UA
             val pr = st.optJSONObject("proxy")?.optJSONObject("parallelRange")
             HGStream(
-                "p$i", PluginOut.s(st.opt("name"), 40).ifEmpty { host }, u, key = key, kind = kind, headers = h, hlsManifest = inlineManifest,
+                "p$i", PluginOut.s(st.opt("name"), 40).ifEmpty { host.orEmpty() }, u, key = key, kind = kind, headers = h, hlsManifest = inlineManifest,
                 format = StreamFormat.map(rawFormat, kind, u, inlineManifest != null),
                 sizeBytes = StreamFormat.mapSizeBytes(st.optLong("size")),
                 preview = st.optBoolean("preview", false),
@@ -545,11 +547,11 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                         val u = PluginOut.url(item.opt("url"))
                         val uri = runCatching { java.net.URI(u) }.getOrNull()
                         val host = uri?.host
-                        if (uri == null || host == null || uri.scheme != "https" || uri.rawUserInfo != null ||
-                            (uri.port != -1 && uri.port != 443) || !hostAllowed(host) ||
-                            (!skipDns && NetGuard.resolvesToBlocked(host))
-                        ) {
-                            log("✕ 丢弃非公网或未授权的详情视频块 ${host ?: u.take(40)}")
+                        val blockInvalid = uri == null || host == null || uri.scheme != "https" || uri.rawUserInfo != null ||
+                            (uri.port != -1 && uri.port != 443) || !hostAllowed(host)
+                        val blockBlocked = if (!blockInvalid && !skipDns) NetGuard.resolvesBlockedDetail(host!!) else null
+                        if (blockInvalid || blockBlocked != null) {
+                            log("✕ 丢弃非公网或未授权的详情视频块 ${blockBlocked ?: host ?: u.take(40)}")
                             continue
                         }
                         val fmt = PluginOut.s(item.opt("format"), 16).lowercase().ifEmpty {

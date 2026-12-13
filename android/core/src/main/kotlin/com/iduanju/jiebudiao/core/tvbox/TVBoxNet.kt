@@ -143,9 +143,61 @@ class TVBoxNet(
                 val name = rules.hosts[hostname.lowercase()] ?: hostname
                 val all = if (NetGuard.isIPLiteral(name)) listOf(InetAddress.getByName(name)) else if (name == "localhost") listOf(InetAddress.getByName("127.0.0.1")) else resolver.lookup(name)
                 if (hostname == "localhost") return all
-                val ok = all.filter { allowed(it) }
-                if (ok.isEmpty()) throw UnknownHostException(if (all.isEmpty()) "无法解析 $hostname" else "$hostname 指向本机或内网地址，已拦截")
-                return ok
+                // The message always carries the host and every resolved address (the
+                // helper's own detail lists none/fewer for local/literal hosts).
+                fun blocked() = UnknownHostException(
+                    if (all.isEmpty()) "无法解析 host=$hostname addrs=[]"
+                    else "$hostname 指向本机或内网地址，已拦截（host=$hostname addrs=[${all.joinToString(", ") { it.hostAddress.orEmpty() }}]）"
+                )
+                // allowPrivate keeps its existing meaning: private (and fake-range)
+                // addresses stay reachable, loopback/any-local/multicast are filtered
+                // out, and only a batch with nothing usable left is rejected.
+                if (rules.allowPrivate) {
+                    val ok = all.filter { allowed(it) }
+                    if (ok.isEmpty()) return proxyRescue(hostname, all) ?: throw blocked()
+                    return ok
+                }
+                // A literal on either side (the URL host itself, or a hosts mapping
+                // onto an IP literal) gets no fake-IP exemption: the strict
+                // per-address allowed()口径 applies to the whole batch, so a
+                // fake/private literal target — or a blocked companion beside a
+                // public address — rejects instead of being silently filtered.
+                if (NetGuard.isIPLiteral(hostname) || NetGuard.isIPLiteral(name)) {
+                    val ok = all.filter { allowed(it) }
+                    if (ok.isEmpty() || ok.size != all.size) return proxyRescue(hostname, all) ?: throw blocked()
+                    return ok
+                }
+                // Ordinary hostname: the shared NetGuard batch rule. A fake-exempt
+                // address (198.18/15 or the fc00::/18 companion) proves a proxy
+                // synthesized part of the batch, so real blocked companions
+                // (private/loopback/CGNAT/real ULA) are filtered out and the
+                // fake + public addresses are dialed; without any fake-exempt
+                // address a public + private mix, and a private-only batch,
+                // stay blocked whole. Only an empty usable list throws.
+                val filtered = NetGuard.filterUsableAddresses(hostname, all)
+                if (filtered.usable.isEmpty()) return proxyRescue(hostname, all) ?: throw blocked()
+                return filtered.usable
+            }
+
+            /**
+             * The Scope client dials WAN targets through the system proxy, and
+             * [lookup] cannot tell the proxy host from the target host: with a
+             * loopback/LAN proxy (e.g. 127.0.0.1:7890) the strict guard above
+             * would block the proxy itself and fail every TVBox request as an
+             * internal address. So a batch the guard would reject is rescued
+             * only when it can only be proxy resolution (same口径 as
+             * PluginHost's proxyAwareDns): a blocked IP-literal lookup here is
+             * the proxy, because [check] already rejects target IP literals on
+             * every hop (the app's own loopback port excepted, which this also
+             * unblocks), and a named host only when it matches the configured
+             * system proxy. A hosts-mapped name is always a target lookup and
+             * is never rescued; .local/.lan targets are rejected in [check]
+             * without the LAN permission, so a named LAN proxy cannot be
+             * borrowed as a direct target either.
+             */
+            private fun proxyRescue(hostname: String, all: List<InetAddress>): List<InetAddress>? {
+                if (all.isEmpty() || rules.hosts.containsKey(hostname.lowercase())) return null
+                return if (NetGuard.isIPLiteral(hostname) || isSystemProxyHost(hostname)) all else null
             }
         }
         private val proxySelector = object : java.net.ProxySelector() {
@@ -169,6 +221,15 @@ class TVBoxNet(
             client.newBuilder().sslSocketFactory(ssl.socketFactory, trustAll).hostnameVerifier { _, _ -> true }.build()
         }
 
+        /**
+         * Strict per-address口径, only for literal hosts ([check] and hosts mappings
+         * onto a literal) and the allowPrivate path in [dns]. A resolved hostname
+         * batch must never be filtered through this: the bare isBlockedIP test would
+         * drop fake-exempt addresses and silently drop private companions in a
+         * no-fake mix — those batches go through NetGuard.filterUsableAddresses.
+         * Loopback/any-local/multicast are never allowed, allowPrivate or not;
+         * allowPrivate otherwise keeps private/fake-range literals reachable.
+         */
         private fun allowed(a: InetAddress): Boolean = when {
             a.isLoopbackAddress || a.isAnyLocalAddress || a.isMulticastAddress -> false
             rules.allowPrivate -> true
@@ -179,6 +240,10 @@ class TVBoxNet(
         fun check(u: HttpUrl) {
             val h = u.host
             if (isLoopback(h)) { if (u.port != ownPort()) throw IOException("不允许访问本机端口 ${u.port}") else return }
+            // LAN names are targets here, never proxy resolution: reject them
+            // before the hop so the dns proxy rescue cannot be borrowed by a
+            // target that happens to share the proxy's .local/.lan name.
+            if (!rules.allowPrivate && (h.endsWith(".local") || h.endsWith(".lan"))) throw IOException("$h 是本机或内网地址，已拦截")
             if (NetGuard.isIPLiteral(h) && !allowed(InetAddress.getByName(h))) throw IOException("$h 是本机或内网地址，已拦截")
         }
 
@@ -319,6 +384,41 @@ class TVBoxNet(
                 isLoopback(h) || h.endsWith(".local") || h.endsWith(".lan") -> true
                 NetGuard.isIPLiteral(h) -> NetGuard.isBlockedIP(h)
                 else -> false
+            }
+        }
+
+        private fun normalizedProxyHost(host: String): String {
+            val h = host.trim().lowercase().removeSurrounding("[", "]").removeSuffix(".")
+            // Canonical form for literals, so ::1 matches a selector's 0:0:…:1.
+            return if (NetGuard.isIPLiteral(h)) runCatching { InetAddress.getByName(h).hostAddress.orEmpty().lowercase() }.getOrDefault(h) else h
+        }
+
+        /**
+         * True when [hostname] is the configured system proxy host (system
+         * properties or the default ProxySelector). Address guards on clients
+         * that dial through the system proxy use this to exempt only proxy
+         * resolution — a loopback/LAN proxy such as 127.0.0.1:7890 — while
+         * target hosts keep the strict guard. Callers must still reject
+         * target hosts themselves (literal / .local / .lan checks), because
+         * Dns.lookup cannot tell a target lookup from a proxy lookup.
+         */
+        fun isSystemProxyHost(hostname: String): Boolean {
+            val host = normalizedProxyHost(hostname)
+            if (host.isEmpty()) return false
+            val propertyKeys = listOf("http.proxyHost", "https.proxyHost", "ftp.proxyHost", "socksProxyHost")
+            if (propertyKeys.any { key -> System.getProperty(key)?.let { normalizedProxyHost(it) } == host }) return true
+            val selector = runCatching { java.net.ProxySelector.getDefault() }.getOrNull() ?: return false
+            val probes = listOf(
+                "http://proxy-probe.invalid/", "https://proxy-probe.invalid/",
+                "http://example.com/", "https://example.com/",
+            )
+            return probes.any { probe ->
+                runCatching {
+                    selector.select(java.net.URI(probe)).any { proxy ->
+                        val address = proxy.address() as? java.net.InetSocketAddress
+                        address != null && normalizedProxyHost(address.hostString.orEmpty()) == host
+                    }
+                }.getOrDefault(false)
             }
         }
 

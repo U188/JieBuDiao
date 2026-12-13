@@ -203,7 +203,15 @@ object NovelSources {
     )
     data class ByteResponse(val bytes: ByteArray, val status: Int, val headers: Map<String, String>)
 
-    private fun blockedHost(host: String) = if (NetGuard.isIPLiteral(host)) NetGuard.isBlockedIP(host.trim('[', ']')) else NetGuard.resolvesToBlocked(host)
+    /** Null when [host] may be fetched; otherwise host + (resolved) addresses for the error message. Resolves at most once. */
+    private fun blockedDetail(host: String): String? = when {
+        NetGuard.isIPLiteral(host) -> if (NetGuard.isBlockedIP(host.trim('[', ']'))) "host=$host addrs=[${host.trim('[', ']')}]" else null
+        else -> NetGuard.resolvesBlockedDetail(host)
+    }
+
+    /** Blocked detail for a request address, resolving only when scheme/host are otherwise well-formed. */
+    private fun addressBlockedDetail(uri: URI): String? =
+        if (uri.scheme in listOf("https", "http") && !uri.host.isNullOrEmpty()) blockedDetail(uri.host) else null
 
     fun fetchBytes(url: String, method: String, headers: JSONObject?, body: ByteArray, source: NovelSource? = null): ByteResponse {
         var address = url; var verb = method.uppercase()
@@ -214,7 +222,8 @@ object NovelSources {
         val useCookies = source?.enabledCookieJar != false
         repeat(6) {
             val uri = URI(address)
-            require(uri.scheme in listOf("https", "http") && !uri.host.isNullOrEmpty() && !blockedHost(uri.host)) { "书源地址无效或指向内网" }
+            val blocked = addressBlockedDetail(uri)
+            require(uri.scheme in listOf("https", "http") && !uri.host.isNullOrEmpty() && blocked == null) { "书源地址无效或指向内网${blocked?.let { "：$it" } ?: ""}" }
             val req = Request.Builder().url(address).header("User-Agent", userAgent)
             var hasCookie = false
             if (uri.host == originalHost) headers?.let {
@@ -308,7 +317,8 @@ object NovelSources {
         if (opt.webView) {
             val loader = LegadoWebView.backstage ?: error("此平台未提供 WebView 解析运行时")
             val uri = URI(address)
-            require(uri.scheme in listOf("https", "http") && !uri.host.isNullOrEmpty() && !blockedHost(uri.host)) { "WebView 页面地址无效或指向内网" }
+            val blocked = addressBlockedDetail(uri)
+            require(uri.scheme in listOf("https", "http") && !uri.host.isNullOrEmpty() && blocked == null) { "WebView 页面地址无效或指向内网${blocked?.let { "：$it" } ?: ""}" }
             val reqHeaders = buildHeadersMap(source, opt)
             val effectiveBody = opt.body?.let { template(it, source, key, page, charset, encodeKey = !it.trimStart().startsWith("{")) }
             val webTimeout = (opt.timeoutMs ?: if (batch) 8_000L else 30_000L).coerceIn(2_000L, if (batch) 8_000L else 35_000L)
@@ -352,7 +362,8 @@ object NovelSources {
                 val t0 = System.currentTimeMillis()
                 repeat(6) { hop ->
                     val uri = URI(curAddress)
-                    require(uri.scheme in listOf("https", "http") && !uri.host.isNullOrEmpty() && !blockedHost(uri.host)) { "书源地址无效或指向内网" }
+                    val blocked = addressBlockedDetail(uri)
+                    require(uri.scheme in listOf("https", "http") && !uri.host.isNullOrEmpty() && blocked == null) { "书源地址无效或指向内网${blocked?.let { "：$it" } ?: ""}" }
                     val req = Request.Builder().url(curAddress).header("User-Agent", userAgent)
                     var hasCookie = false
                     if (uri.host == originalHost) {

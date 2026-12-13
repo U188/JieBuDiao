@@ -27,6 +27,7 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 /** Process-owned spoken-audio session; neither navigation nor screen-off destroys its queue. */
@@ -89,8 +90,17 @@ class AudiobookPlayerController(private val context: Context, private val store:
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
         .socketFactory(GuardedMediaSocketFactory())
         .dns(object : Dns {
-            override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).also { addresses ->
-                if (addresses.any { NetGuard.isBlockedIP(it.hostAddress.orEmpty()) }) throw IOException("音频地址解析到内网")
+            // Filter, don't reject the whole batch: beside a fake-exempt address the private companions
+            // are dropped here, so the socket factory downstream never sees a private address from the batch.
+            // Only a truly blocked batch (no usable address, no-fake public+private mix, private-only)
+            // throws, carrying the host and every resolved address.
+            override fun lookup(hostname: String): List<InetAddress> {
+                val addresses = Dns.SYSTEM.lookup(hostname)
+                val filtered = NetGuard.filterUsableAddresses(hostname, addresses)
+                if (filtered.blockedDetail != null || filtered.usable.isEmpty()) {
+                    throw IOException("音频地址解析到内网 ${filtered.blockedDetail ?: "host=$hostname addrs=[${addresses.joinToString(", ") { it.hostAddress ?: "" }}]"}")
+                }
+                return filtered.usable
             }
         }).build()
 

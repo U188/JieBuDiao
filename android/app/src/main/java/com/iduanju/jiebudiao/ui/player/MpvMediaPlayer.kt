@@ -91,6 +91,8 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
     @Volatile private var proxy: MpvHttpProxy? = null
     private var lastDiagAtMs = 0L
     private var loadStartedAtMs = 0L
+    /** Resume-buffer kind of the latest [load]; read by [create]/[applyBufferSettings] on the worker. */
+    @Volatile private var resumeBufferKind: ResumeBufferKind = ResumeBufferKind.LongVideo
 
     override fun getState(): State {
         val cmds = Player.Commands.Builder().addAll(
@@ -131,7 +133,8 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         }
     }
 
-    fun load(url: String, headers: Map<String, String>, startMs: Long, lan: Boolean = true, hls: Boolean = false, live: Boolean = false, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0) {
+    fun load(url: String, headers: Map<String, String>, startMs: Long, lan: Boolean = true, hls: Boolean = false, live: Boolean = false, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, resumeBufferKind: ResumeBufferKind = ResumeBufferKind.LongVideo) {
+        this.resumeBufferKind = resumeBufferKind
         loaded = true; eof = false; width = 0; height = 0; posMs = startMs.coerceAtLeast(0L); firstFrameSent = false
         loadStartedAtMs = android.os.SystemClock.elapsedRealtime()
         // StartupLog-clock twin of loadStartedAtMs, captured at the same instant: trace durations are measured
@@ -159,7 +162,7 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
                 // the mpv instance is prewarm-reused, so values read at create() may be stale
                 // by the time a load actually happens. See applyBufferSettings for the
                 // MPV-vs-ExoPlayer resume-cushion difference.
-                applyBufferSettings(p)
+                applyBufferSettings(p, resumeBufferKind)
                 p.setProperty("speed", speed.toDouble())
                 if (px == null) {
                     // Direct route: mpv's internal HTTP open is not observable from here, so openMs is the
@@ -182,9 +185,9 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         invalidateState()
     }
 
-    /** Resume cushion in seconds from settings; defaults if prefs are unreadable, never throws into load. */
-    private fun resumeBufferSec(): Double =
-        runCatching { PlaybackSettings.resumeBufferMs }.getOrDefault(PlaybackSettingsStore.DEFAULT_RESUME_BUFFER_MS) / 1000.0
+    /** Resume cushion in seconds for [kind] from settings; the kind's default if prefs are unreadable, never throws into load. */
+    private fun resumeBufferSec(kind: ResumeBufferKind): Double =
+        runCatching { PlaybackSettings.resumeBufferMs(kind) }.getOrDefault(kind.defaultMs) / 1000.0
 
     /** Prebuffer byte ceiling in MiB from settings; defaults if prefs are unreadable, never throws into load. */
     private fun maxPrebufferMb(): Int =
@@ -202,9 +205,9 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
      * properties are writable at runtime on this libmpv build, still need
      * on-device verification — a failed write is logged, never fatal.
      */
-    private fun applyBufferSettings(p: MpvPlayer) {
+    private fun applyBufferSettings(p: MpvPlayer, kind: ResumeBufferKind) {
         val settings = listOf(
-            "cache-pause-wait" to resumeBufferSec().toString(),
+            "cache-pause-wait" to resumeBufferSec(kind).toString(),
             "demuxer-max-bytes" to "${maxPrebufferMb()}MiB",
             "cache-pause-initial" to "no",
         )
@@ -249,7 +252,7 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
             setOption("cache-secs", "30")
             setOption("demuxer-readahead-secs", "20")
             setOption("demuxer-max-bytes", "${maxPrebufferMb()}MiB")
-            setOption("cache-pause-wait", resumeBufferSec().toString())
+            setOption("cache-pause-wait", resumeBufferSec(resumeBufferKind).toString())
             setOption("cache-pause-initial", "no")
             setOption("demuxer-max-back-bytes", "16MiB")
             setOption("framedrop", "decoder+vo")

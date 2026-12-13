@@ -771,6 +771,14 @@ internal fun PluginDomainsDialog(
     }
     val pluginEntry = store.plugins.firstOrNull { it.id == pluginId }
     val extraDomains = pluginEntry?.extraDomains.orEmpty()
+    // Declared controlled endpoints (manifest.endpoints); empty for old plugins, which
+    // keeps this dialog byte-for-byte the previous domain-only appearance.
+    val declaredEndpoints = remember(manifest) { manifest?.endpoints.orEmpty().distinctBy { it.canonical } }
+    // Local mirror so revoking refreshes the row immediately, without depending on
+    // how PluginStore publishes the change.
+    var grantedEndpoints by remember(pluginId) {
+        mutableStateOf(pluginEntry?.grantedEndpoints.orEmpty().toList())
+    }
     var input by remember { mutableStateOf("") }
 
     fun submitNewDomain() {
@@ -799,7 +807,10 @@ internal fun PluginDomainsDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.fillMaxWidth()) {
-                Text("$pluginName · 域名权限", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (declaredEndpoints.isEmpty()) "$pluginName · 域名权限" else "$pluginName · 域名与 IP 端点权限",
+                    color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
                 Text("当插件站点更换域名或使用新图床时，可手动添加或由拦截弹窗自动加入。", color = c.secondary, fontSize = 12.sp, lineHeight = 17.sp)
             }
 
@@ -833,7 +844,11 @@ internal fun PluginDomainsDialog(
             ) {
                 if (extraDomains.isNotEmpty()) {
                     item("hdr_extra") {
-                        Text("已手动/弹窗授权（${extraDomains.size}）", color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (declaredEndpoints.isEmpty()) "已手动/弹窗授权（${extraDomains.size}）"
+                            else "已授权域名 · 手动/弹窗（${extraDomains.size}）",
+                            color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        )
                     }
                     items(extraDomains, key = { "extra_$it" }) { dom ->
                         Row(
@@ -848,13 +863,57 @@ internal fun PluginDomainsDialog(
                         }
                     }
                 }
+                if (declaredEndpoints.isNotEmpty()) {
+                    item("hdr_endpoints") {
+                        Column(
+                            Modifier.padding(top = if (extraDomains.isNotEmpty()) 6.dp else 0.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("清单声明 IP 端点（${declaredEndpoints.size}）", color = c.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "直连 IP 服务器，授权后插件可访问该精确地址（协议 + IP + 端口）；未授权端点将在首次使用时弹窗询问。",
+                                color = c.tertiary, fontSize = 11.5.sp, lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                    items(declaredEndpoints, key = { "endpoint_${it.canonical}" }) { ep ->
+                        val granted = ep.canonical in grantedEndpoints
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                ep.canonical,
+                                color = if (granted) c.text else c.secondary,
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (granted) {
+                                MiniBadge("已授权", c.ok, c.okSoft)
+                                com.iduanju.jiebudiao.ui.components.GlassTextButton("撤销", color = c.danger, fontSize = 12.5.sp) {
+                                    store.removeEndpoint(pluginId, ep.canonical)
+                                    grantedEndpoints = grantedEndpoints.filterNot { it == ep.canonical }
+                                    onToast("已撤销端点授权：${ep.canonical}", null)
+                                }
+                            } else {
+                                // No pre-authorize button: granting only happens via the
+                                // first-use prompt, so an ungranted endpoint is display-only.
+                                MiniBadge("未授权", c.secondary, c.glass)
+                            }
+                        }
+                    }
+                }
                 item("hdr_builtin") {
                     Text(
                         "清单声明域名（${builtinDomains.size}）",
                         color = c.secondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = if (extraDomains.isNotEmpty()) 6.dp else 0.dp),
+                        modifier = Modifier.padding(top = if (extraDomains.isNotEmpty() || declaredEndpoints.isNotEmpty()) 6.dp else 0.dp),
                     )
                 }
                 if (builtinDomains.isEmpty()) {

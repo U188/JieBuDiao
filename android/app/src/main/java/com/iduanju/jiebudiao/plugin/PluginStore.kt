@@ -27,6 +27,8 @@ class PluginStore(private val ctx: Context,
         val enabled: Boolean,
         val origin: String,
         val extraDomains: List<String> = emptyList(),
+        /** Canonical `scheme://IP:port` endpoints the user authorized for this plugin (device-local, like [extraDomains]). */
+        val grantedEndpoints: List<String> = emptyList(),
         /** Manifest capabilities; null for records persisted before this field existed (unknown, not empty). */
         val capabilities: List<String>? = null,
         /** `sha256-<base64>` of the entry script at install time; null for records persisted before this field existed. */
@@ -45,17 +47,36 @@ class PluginStore(private val ctx: Context,
             .put("origin", origin)
             .apply {
                 if (extraDomains.isNotEmpty()) put("extraDomains", JSONArray(extraDomains))
+                if (grantedEndpoints.isNotEmpty()) put("grantedEndpoints", JSONArray(grantedEndpoints))
                 capabilities?.let { put("capabilities", JSONArray(it)) }
                 entryHash?.let { put("entryHash", it) }
                 homeGroupKey?.let { put("homeGroupKey", it) }
                 homeGroupLabel?.let { put("homeGroupLabel", it) }
             }
         companion object {
+            private val ENDPOINT_RE = Regex("""^(https?)://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$""")
+
+            /** Normalized canonical endpoint, or null when [raw] is not a well-formed `scheme://IPv4:port`. */
+            fun canonicalEndpoint(raw: String): String? {
+                val normalized = raw.trim().lowercase()
+                val m = ENDPOINT_RE.matchEntire(normalized) ?: return null
+                val host = m.groupValues[2]
+                if (host.split('.').any { it.toInt() > 255 || (it.length > 1 && it.startsWith("0")) }) return null
+                if (m.groupValues[3].toInt() !in 1..65535) return null
+                return normalized
+            }
+
             fun of(o: JSONObject): Installed {
                 val arr = o.optJSONArray("extraDomains")
                 val extra = if (arr != null) {
                     (0 until arr.length()).mapNotNull { idx ->
                         DomainRule.parse(arr.optString(idx))?.text
+                    }.distinct()
+                } else emptyList()
+                val epArr = o.optJSONArray("grantedEndpoints")
+                val granted = if (epArr != null) {
+                    (0 until epArr.length()).mapNotNull { idx ->
+                        canonicalEndpoint(epArr.optString(idx))
                     }.distinct()
                 } else emptyList()
                 val capsArr = o.optJSONArray("capabilities")
@@ -68,6 +89,7 @@ class PluginStore(private val ctx: Context,
                     enabled = o.optBoolean("enabled", true),
                     origin = o.optString("origin"),
                     extraDomains = extra,
+                    grantedEndpoints = granted,
                     capabilities = capsArr?.let { a ->
                         (0 until a.length()).mapNotNull { idx -> a.optString(idx).takeIf { it.isNotEmpty() } }
                     },
@@ -89,6 +111,7 @@ class PluginStore(private val ctx: Context,
     private val manifestCache = java.util.concurrent.ConcurrentHashMap<String, PluginManifest>()
     private val capsCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
     private val extraDomainsCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val grantedEndpointsCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
     private val entryHashCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val hashScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -128,6 +151,7 @@ class PluginStore(private val ctx: Context,
         try { val a = JSONArray(sp.getString(KEY, "[]")); for (i in 0 until a.length()) plugins.add(Installed.of(a.getJSONObject(i))) } catch (_: Exception) {}
         plugins.forEach {
             extraDomainsCache[it.id] = it.extraDomains
+            grantedEndpointsCache[it.id] = it.grantedEndpoints
             refreshDanmakuCap(it.id)
         }
         backfillEntryHashes()
@@ -211,11 +235,13 @@ class PluginStore(private val ctx: Context,
         manifestCache.clear()
         capsCache.clear()
         extraDomainsCache.clear()
+        grantedEndpointsCache.clear()
         onMainSync {
             plugins.clear()
             runCatching { val a = JSONArray(sp.getString(KEY, "[]")); for (i in 0 until a.length()) plugins.add(Installed.of(a.getJSONObject(i))) }
             plugins.forEach {
                 extraDomainsCache[it.id] = it.extraDomains
+                grantedEndpointsCache[it.id] = it.grantedEndpoints
                 refreshDanmakuCap(it.id)
             }
             subscriptions.clear()
@@ -248,7 +274,17 @@ class PluginStore(private val ctx: Context,
     fun install(text: String, origin: String = "manual"): Installed {
         val b = PluginBundle.parse(text)
         val dir = File(root, b.manifest.id)
-        val probe = PluginInstance(b, settingsStore.hostFor(b.manifest, dir) { log(b.manifest.id, it) }, ::QuickJSEngine)
+        // 端点授权：probe 先带上仍被新 manifest 声明的既有授权；probe 期间新同意的授权
+        // 先记入 probeGrants，安装落盘时与 prev 交集一并持久化（新装时尚无记录可写）。
+        val declaredEndpoints = b.manifest.endpoints.map { it.canonical }.toSet()
+        val probeGrants = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        val probeHost = settingsStore.hostFor(
+            b.manifest,
+            dir,
+            grantedEndpoints = grantedEndpoints(b.manifest.id).filter { it in declaredEndpoints },
+            onEndpointPermissionRequired = endpointPermissionHandler(b.manifest, probeGrants),
+        ) { log(b.manifest.id, it) }
+        val probe = PluginInstance(b, probeHost, ::QuickJSEngine)
         try {
             val missing = b.manifest.type?.required.orEmpty().filterNot { probe.has(it) }
             if (missing.isNotEmpty()) {
@@ -276,12 +312,16 @@ class PluginStore(private val ctx: Context,
                 enabled = prev?.enabled ?: true,
                 origin = origin,
                 extraDomains = prev?.extraDomains.orEmpty(),
+                // 升级只保留仍被新 manifest 声明的端点授权；变更/移除的端点自动失效，须重新授权。
+                grantedEndpoints = (prev?.grantedEndpoints.orEmpty() + synchronized(probeGrants) { probeGrants.toList() })
+                    .filter { it in declaredEndpoints }.distinct(),
                 capabilities = m.capabilities,
                 entryHash = PluginManifest.fileHash(b.source.toByteArray(Charsets.UTF_8)),
                 homeGroupKey = m.homeGroupKey,
                 homeGroupLabel = m.homeGroupLabel,
             )
             extraDomainsCache[m.id] = r.extraDomains
+            grantedEndpointsCache[m.id] = r.grantedEndpoints
             val i = plugins.indexOfFirst { it.id == m.id }
             if (i >= 0) plugins[i] = r else plugins.add(r)
             save()
@@ -313,6 +353,7 @@ class PluginStore(private val ctx: Context,
         manifestCache.remove(id)
         capsCache.remove(id)
         extraDomainsCache.remove(id)
+        grantedEndpointsCache.remove(id)
         entryHashCache.remove(id)
         com.iduanju.jiebudiao.ui.components.DomainAuthHost.clearDenials(id)
         File(root, id).deleteRecursively()
@@ -512,6 +553,7 @@ class PluginStore(private val ctx: Context,
             manifestCache.remove(id)
             capsCache.remove(id)
             extraDomainsCache.remove(id)
+            grantedEndpointsCache.remove(id)
             com.iduanju.jiebudiao.ui.components.DomainAuthHost.clearDenials(id)
             File(root, id).deleteRecursively()
         }
@@ -590,6 +632,96 @@ class PluginStore(private val ctx: Context,
         log(id, "已移除授权域名 $normalized")
     }
 
+    /** Canonical endpoints the user has authorized for [id] (persisted on the installed record). */
+    fun grantedEndpoints(id: String): List<String> = grantedEndpointsCache[id].orEmpty()
+
+    /**
+     * Persists consent for one manifest-declared endpoint ([canonical] = `scheme://IP:port`).
+     * Only endpoints the installed manifest declares can be granted; returns false otherwise
+     * (including when the plugin is not installed yet, e.g. during the install probe).
+     * The grant takes effect immediately: a live instance re-checks persisted grants before prompting.
+     */
+    fun grantEndpoint(pluginId: String, canonical: String): Boolean {
+        val normalized = Installed.canonicalEndpoint(canonical) ?: return false
+        val declared = manifest(pluginId)?.endpoints?.any { it.canonical == normalized } == true
+        if (!declared) return false
+        var granted = false
+        var changed = false
+        onMainSync {
+            val i = plugins.indexOfFirst { it.id == pluginId }
+            if (i >= 0) {
+                val cur = plugins[i]
+                if (normalized !in cur.grantedEndpoints) {
+                    val next = cur.grantedEndpoints + normalized
+                    plugins[i] = cur.copy(grantedEndpoints = next)
+                    grantedEndpointsCache[pluginId] = next
+                    save()
+                    com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(pluginId)
+                    com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(pluginId)
+                    com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(pluginId)
+                    changed = true
+                }
+                granted = true
+            }
+        }
+        if (granted) {
+            com.iduanju.jiebudiao.ui.components.DomainAuthHost.clearDenials(pluginId)
+            if (changed) log(pluginId, "✓ 已授权端点 $normalized")
+        }
+        return granted
+    }
+
+    /** Revokes one endpoint grant and closes the live instance so the revocation applies at once. */
+    fun removeEndpoint(pluginId: String, canonical: String) {
+        val normalized = Installed.canonicalEndpoint(canonical) ?: canonical.trim().lowercase()
+        synchronized(live) { live.remove(pluginId)?.inst?.close() }
+        onMainSync {
+            val i = plugins.indexOfFirst { it.id == pluginId }
+            if (i >= 0) {
+                val cur = plugins[i]
+                val next = cur.grantedEndpoints.filterNot { it == normalized }
+                plugins[i] = cur.copy(grantedEndpoints = next)
+                grantedEndpointsCache[pluginId] = next
+                save()
+                com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(pluginId)
+                com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(pluginId)
+                com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(pluginId)
+            }
+        }
+        com.iduanju.jiebudiao.ui.components.DomainAuthHost.clearDenials(pluginId)
+        log(pluginId, "已移除授权端点 $normalized")
+    }
+
+    /**
+     * Consent callback injected into every [PluginHost] for [manifest]: an already-persisted
+     * grant passes without a prompt (covers grants made from settings while an instance is live);
+     * otherwise the endpoint prompt asks the user, and consent is persisted via [grantEndpoint]
+     * before returning true. During the install probe there is no record to persist to yet, so
+     * consent is collected into [pendingGrants] and written by install() itself.
+     */
+    private fun endpointPermissionHandler(
+        manifest: PluginManifest,
+        pendingGrants: MutableSet<String>? = null,
+    ): (PluginEndpoint) -> Boolean = { endpoint ->
+        val canonical = endpoint.canonical
+        if (canonical in grantedEndpoints(manifest.id)) {
+            true
+        } else {
+            val approved = com.iduanju.jiebudiao.ui.components.DomainAuthHost.requestEndpointApprovalBlocking(
+                pluginId = manifest.id,
+                pluginName = manifest.name,
+                canonical = canonical,
+                isAlreadyAllowed = { canonical in grantedEndpoints(manifest.id) },
+            )
+            when {
+                !approved -> false
+                grantEndpoint(manifest.id, canonical) -> true
+                pendingGrants != null -> { synchronized(pendingGrants) { pendingGrants.add(canonical) }; true }
+                else -> false
+            }
+        }
+    }
+
     /** Loaded video/shortdrama provider (lazily creates the QuickJS instance on the caller's IO thread). */
     fun video(id: String): PluginVideo = synchronized(live) {
         live[id]?.takeIf { it.inst.broken == null }?.let { return it }
@@ -597,7 +729,14 @@ class PluginStore(private val ctx: Context,
         val b = PluginBundle.parse(text)
         refreshDanmakuCap(id, b)
         val initialExtra = extraDomains(id)
-        val host = settingsStore.hostFor(b.manifest, File(root, id), initialExtra) { log(id, it) }.apply {
+        val declaredEndpoints = b.manifest.endpoints.map { it.canonical }.toSet()
+        val host = settingsStore.hostFor(
+            b.manifest,
+            File(root, id),
+            initialExtra,
+            grantedEndpoints = grantedEndpoints(id).filter { it in declaredEndpoints },
+            onEndpointPermissionRequired = endpointPermissionHandler(b.manifest),
+        ) { log(id, it) }.apply {
             onVerifyRequired = { url ->
                 val probeUrls = authorizedCookieProbeUrls(id)
                 com.iduanju.jiebudiao.ui.components.SiteVerifyHost.requestUserVerificationBlocking(
@@ -815,7 +954,7 @@ class PluginStore(private val ctx: Context,
             var next=url
             for(hop in 0..5){
                 val u=checkedDownloadURL(next)
-                if(!allowInsecureURLs&&com.iduanju.jiebudiao.core.util.NetGuard.resolvesToBlocked(u.host))throw PluginException("E_INSTALL","插件/订阅地址解析到本机或内网，已拦截")
+                if(!allowInsecureURLs)com.iduanju.jiebudiao.core.util.NetGuard.resolvesBlockedDetail(u.host)?.let{throw PluginException("E_INSTALL","插件/订阅地址解析到本机或内网，已拦截：$it")}
                 http.newCall(downloadRequest(u)).execute().use{r->
                     val location=r.header("Location")
                     if(r.code in listOf(301,302,303,307,308)&&location!=null){

@@ -4,6 +4,7 @@ import com.iduanju.jiebudiao.core.util.Base64Codec
 import com.iduanju.jiebudiao.core.util.NetGuard
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -16,16 +17,31 @@ import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.math.BigInteger
 import java.net.URI
 import java.nio.charset.Charset
+import java.security.AlgorithmParameters
 import java.security.KeyFactory
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.TimeUnit
+import java.util.zip.CRC32
+import java.util.zip.DataFormatException
+import java.util.zip.Deflater
 import java.util.zip.GZIPInputStream
+import java.util.zip.Inflater
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
@@ -34,7 +50,8 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Host side of idj1 (iOS PluginHostContext + PluginNet + PluginHTML + PluginCrypto), engine-agnostic:
  * the JS engine calls `__host(name, argsJSON)` → [handle] → JSON string (or throws [PluginException]).
- * Network: allow-listed domains only, http/https on 80/443, no IP literals / private ranges, every redirect hop checked,
+ * Network: allow-listed domains only, http/https on 80/443, no IP literals / private ranges (except a manifest-declared
+ * endpoint the user authorized individually), every redirect hop checked,
  * cookies from the plugin's own jar, ≤60 requests per call, ≤120 per minute, ≤20 MB bodies.
  */
 class PluginHost(
@@ -44,8 +61,13 @@ class PluginHost(
     extraDomains: List<String> = emptyList(),
     private val secrets: (String) -> String? = { null },
     val log: (String) -> Unit = {},
+    grantedEndpoints: Set<String> = emptySet(),
+    @Volatile var onEndpointPermissionRequired: ((PluginEndpoint) -> Boolean)? = null,
 ) {
     val id get() = manifest.id
+    // Canonical `scheme://ip:port` strings the user has authorized for this instance;
+    // seeded from persisted grants, extended when the consent prompt approves one.
+    private val grantedEndpointSet = HashSet(grantedEndpoints)
     private val extraDomainsSet = LinkedHashSet(extraDomains.mapNotNull { DomainRule.parse(it)?.text })
     @Volatile private var policy = DomainPolicy(manifest.httpDomains + extraDomainsSet)
     @Volatile private var mediaPolicy = DomainPolicy(manifest.mediaDomains + manifest.httpDomains + extraDomainsSet)
@@ -103,10 +125,74 @@ class PluginHost(
             }
         }
     }
-    private val baseHttp = OkHttpClient.Builder().cookieJar(jar).followRedirects(false).followSslRedirects(false).build()
-    private val directHttp = baseHttp.newBuilder().proxy(java.net.Proxy.NO_PROXY).build()
-    private val tlsHttp by lazy { PluginTls.clientFrom(baseHttp) }
-    private val tlsDirectHttp by lazy { tlsHttp.newBuilder().proxy(java.net.Proxy.NO_PROXY).build() }
+    // Connection-layer DNS guard, the actual interception point behind check()'s
+    // pre-check: OkHttp resolves again when dialing, so a rebinding answer that
+    // slipped past the pre-check (or turned private between check and connect)
+    // must never be dialable. Only the system resolution result is filtered —
+    // no extra resolution — through NetGuard's shared batch helper: beside a
+    // fake-exempt address the blocked companions are dropped and the fake +
+    // public addresses stay usable; with no fake proof a public + private mix,
+    // a private-only batch, or no usable address at all throws
+    // UnknownHostException carrying the host and every resolved address.
+    // Literal hosts are not relaxed: the helper blocks blocked literals itself,
+    // and a user-granted endpoint is a strict public IPv4, so it stays usable.
+    private val guardedDns = object : Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> {
+            val all = Dns.SYSTEM.lookup(hostname)
+            val filtered = NetGuard.filterUsableAddresses(hostname, all)
+            val detail = filtered.blockedDetail
+            if (detail != null || filtered.usable.isEmpty()) {
+                val text = detail?.let { blockedDetailText(it) }
+                    ?: "$hostname -> [${all.joinToString(", ") { it.hostAddress ?: "" }}]"
+                throw java.net.UnknownHostException("$hostname 解析到本机/内网地址，已拦截：$text")
+            }
+            return filtered.usable
+        }
+    }
+    // The non-direct clients may dial through the system HTTP proxy, and
+    // Dns.lookup cannot tell the proxy host from the target host: with a
+    // loopback/LAN proxy (e.g. 127.0.0.1:7890) the strict guard above would
+    // block the proxy itself and fail every plugin request as an internal
+    // address. So these clients exempt only proxy resolution and keep the
+    // strict guard for everything else (no-proxy and proxy-bypassed targets
+    // stay rebinding-checked at connect time). A blocked IP-literal lookup
+    // here can only be the proxy: check() already rejects target IP literals
+    // except a user-granted public endpoint, which passes the guard anyway.
+    // A named proxy host is exempt only when it matches the configured proxy
+    // (system properties or the default ProxySelector); the direct clients
+    // below keep the strict guard with no exemption.
+    private fun normalizedHost(host: String): String =
+        host.trim().lowercase().removeSurrounding("[", "]").removeSuffix(".")
+
+    private fun isProxyHostLookup(hostname: String): Boolean {
+        val host = normalizedHost(hostname)
+        if (host.isEmpty()) return false
+        if (NetGuard.isIPLiteral(host)) return true
+        val propertyKeys = listOf("http.proxyHost", "https.proxyHost", "ftp.proxyHost", "socksProxyHost")
+        if (propertyKeys.any { key -> System.getProperty(key)?.let { normalizedHost(it) } == host }) return true
+        val selector = runCatching { java.net.ProxySelector.getDefault() }.getOrNull() ?: return false
+        val probes = listOf(
+            "http://proxy-probe.invalid/", "https://proxy-probe.invalid/",
+            "http://example.com/", "https://example.com/",
+        )
+        return probes.any { probe ->
+            runCatching {
+                selector.select(java.net.URI(probe)).any { proxy ->
+                    val address = proxy.address() as? java.net.InetSocketAddress
+                    address != null && normalizedHost(address.hostString.orEmpty()) == host
+                }
+            }.getOrDefault(false)
+        }
+    }
+
+    private val proxyAwareDns = object : Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> =
+            if (isProxyHostLookup(hostname)) Dns.SYSTEM.lookup(hostname) else guardedDns.lookup(hostname)
+    }
+    private val baseHttp = OkHttpClient.Builder().cookieJar(jar).dns(proxyAwareDns).followRedirects(false).followSslRedirects(false).build()
+    private val directHttp = baseHttp.newBuilder().dns(guardedDns).proxy(java.net.Proxy.NO_PROXY).build()
+    private val tlsHttp by lazy { PluginTls.clientFrom(baseHttp).newBuilder().dns(proxyAwareDns).build() }
+    private val tlsDirectHttp by lazy { tlsHttp.newBuilder().dns(guardedDns).proxy(java.net.Proxy.NO_PROXY).build() }
 
     private fun httpClientFor(url: HttpUrl, direct: Boolean): OkHttpClient = when {
         PluginTls.appliesTo(url) -> if (direct) tlsDirectHttp else tlsHttp
@@ -114,6 +200,9 @@ class PluginHost(
     }
 
     private var requestsThisCall = 0
+    // Two-phase ECDH: handle -> (ephemeral private key, expiry). The private key never
+    // leaves the host; a handle is consumed by a successful derive (see ecdhDerive).
+    private val ecdhHandles = LinkedHashMap<String, Pair<PrivateKey, Long>>()
     private val window = ArrayDeque<Long>()
     private val html = HashMap<Int, Element>()
     private var nextNode = 1
@@ -140,15 +229,42 @@ class PluginHost(
         return true
     }
 
-    fun ensureHttpDomainAllowed(rawHost: String, skipDns: Boolean = fixture != null): Boolean {
-        val host = rawHost.lowercase().trim()
-        if (host.isEmpty() || NetGuard.isIPLiteral(host)) return false
-        if (policy.allows(host)) return true
-        if (DomainRule.parse(host)?.wildcard != false) return false
-        if (!skipDns && NetGuard.resolvesToBlocked(host)) return false
-        val handler = onDomainPermissionRequired ?: return false
-        return handler(host) && policy.allows(host)
+    // Outcome of the pre-prompt domain gate, so check() can tell a resolution
+    // block (with its diagnostic detail) apart from a plain unauthorized domain
+    // instead of collapsing both into 域名未授权.
+    private sealed interface HttpDomainGate {
+        data class Allowed(val dnsChecked: Boolean) : HttpDomainGate
+        object Unauthorized : HttpDomainGate
+        data class Blocked(val detail: String) : HttpDomainGate
     }
+
+    // NetGuard detail is "host=<host> addrs=[<addr>, ...]"; render it in the
+    // "<host> -> [<addr>, ...]" shape used in logs and permission errors.
+    private fun blockedDetailText(detail: String): String =
+        detail.removePrefix("host=").replaceFirst(" addrs=", " -> ")
+
+    private fun resolveBlockedPerm(host: String, detail: String) =
+        perm("$host 解析到本机/内网地址，已拦截：${blockedDetailText(detail)}")
+
+    private fun ensureHttpDomainGate(rawHost: String, skipDns: Boolean): HttpDomainGate {
+        val host = rawHost.lowercase().trim()
+        if (host.isEmpty() || NetGuard.isIPLiteral(host)) return HttpDomainGate.Unauthorized
+        if (policy.allows(host)) return HttpDomainGate.Allowed(dnsChecked = false)
+        if (DomainRule.parse(host)?.wildcard != false) return HttpDomainGate.Unauthorized
+        if (!skipDns) {
+            // Silent pre-prompt rejection must still leave its reason in the log:
+            // host + resolved addresses, not a bare unauthorized-domain failure.
+            NetGuard.resolvesBlockedDetail(host)?.let { detail ->
+                log("✕ 域名授权前解析拦截：${blockedDetailText(detail)}")
+                return HttpDomainGate.Blocked(detail)
+            }
+        }
+        val handler = onDomainPermissionRequired ?: return HttpDomainGate.Unauthorized
+        return if (handler(host) && policy.allows(host)) HttpDomainGate.Allowed(dnsChecked = !skipDns) else HttpDomainGate.Unauthorized
+    }
+
+    fun ensureHttpDomainAllowed(rawHost: String, skipDns: Boolean = fixture != null): Boolean =
+        ensureHttpDomainGate(rawHost, skipDns) is HttpDomainGate.Allowed
 
     fun allowsMedia(rawHost: String, promptIfBlocked: Boolean = true, skipDns: Boolean = fixture != null): Boolean {
         val host = rawHost.lowercase().trim()
@@ -298,18 +414,62 @@ class PluginHost(
     private fun perm(m: String) = PluginException("E_PERMISSION", m)
 
     fun check(u: String, promptIfBlocked: Boolean = true): HttpUrl {
-        val url = u.toHttpUrlOrNull() ?: throw perm("地址无效")
-        if (url.scheme != "https" && url.scheme != "http") throw perm("只允许 http/https：${u.take(80)}")
-        if(url.username.isNotEmpty()||url.password.isNotEmpty())throw perm("网址不可携带凭证")
+        // Non-resolution rejections (invalid address, scheme, credentials,
+        // ungranted endpoint, IP literal, non-standard port, unauthorized
+        // domain) log and read as themselves on a real request attempt —
+        // never mislabeled as an internal-address block. The allowed()
+        // probe (promptIfBlocked = false) stays silent so candidate-URL
+        // probing does not flood the log; its message is still distinct.
+        fun reject(message: String): Nothing {
+            if (promptIfBlocked) log("✕ $message")
+            throw perm(message)
+        }
+        val url = u.toHttpUrlOrNull() ?: reject("地址无效")
+        if (url.scheme != "https" && url.scheme != "http") reject("只允许 http/https：${u.take(80)}")
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) reject("网址不可携带凭证")
         val host = url.host.lowercase()
-        if (NetGuard.isIPLiteral(host)) throw perm("不允许直接访问 IP：$host")
-        if (url.port != 443 && url.port != 80) throw perm("不允许非标准端口：$host:${url.port}")
+        // Controlled endpoints: only an exact scheme+host+port match against a manifest
+        // declaration may bypass the IP/port rejection below (url.port is already the
+        // scheme default 80/443 when the URL carries no explicit port). Authorization is
+        // per exact endpoint — no wildcard, no other port on the same IP — and applies
+        // only to this host.http gate, never to media (allowsMedia stays IP-rejecting).
+        // Undeclared IP/port targets fall through to the existing rejection, never prompt.
+        val endpoint = manifest.endpoints.firstOrNull { it.canonical == "${url.scheme}://$host:${url.port}" }
+        if (endpoint != null) {
+            synchronized(grantedEndpointSet) { if (endpoint.canonical in grantedEndpointSet) return url }
+            if (!promptIfBlocked) reject("端点未授权：${endpoint.canonical}")
+            val handler = onEndpointPermissionRequired ?: reject("端点未授权：${endpoint.canonical}")
+            if (!handler(endpoint)) reject("端点未授权：${endpoint.canonical}")
+            synchronized(grantedEndpointSet) { grantedEndpointSet.add(endpoint.canonical) }
+            return url
+        }
+        if (NetGuard.isIPLiteral(host)) reject("不允许直接访问 IP：$host")
+        if (url.port != 443 && url.port != 80) reject("不允许非标准端口：$host:${url.port}")
+        // The three E_PERMISSION sources stay distinguishable: IP literal above,
+        // unauthorized domain here, and resolution to a blocked address (with
+        // host + resolved addresses) from the gate / the final check below.
+        // The gate resolves once before prompting; when it allowed the domain,
+        // that resolution already passed, so the final check must not resolve
+        // the same host again (fake-exempt allows are deliberately uncached).
+        var dnsChecked = false
         if (!policy.allows(host)) {
-            if (!promptIfBlocked || !ensureHttpDomainAllowed(host)) {
-                throw perm("域名未授权：$host")
+            if (!promptIfBlocked) reject("域名未授权：$host")
+            when (val gate = ensureHttpDomainGate(host, skipDns = fixture != null)) {
+                is HttpDomainGate.Blocked -> throw resolveBlockedPerm(host, gate.detail)
+                HttpDomainGate.Unauthorized -> reject("域名未授权：$host")
+                is HttpDomainGate.Allowed -> dnsChecked = gate.dnsChecked
             }
         }
-        if (fixture == null && NetGuard.resolvesToBlocked(host)) throw perm("$host 解析到本机/内网地址，已拦截")
+        if (fixture == null && !dnsChecked) {
+            // Same log shape as the pre-prompt gate path (✕ …解析拦截：
+            // host -> [addrs]) so the final check on an already-authorized
+            // domain leaves the same diagnostic instead of failing silently;
+            // the E_PERMISSION message keeps host -> addrs too.
+            NetGuard.resolvesBlockedDetail(host)?.let { detail ->
+                log("✕ 域名解析拦截：${blockedDetailText(detail)}")
+                throw resolveBlockedPerm(host, detail)
+            }
+        }
         return url
     }
     fun allowed(u: String) = try { check(u, promptIfBlocked = false); true } catch (_: Exception) { false }
@@ -357,7 +517,7 @@ class PluginHost(
         }
         return when (name) {
             "host.version" -> out(JSONObject().put("app", PluginManifest.APP_VERSION).put("spec", "idj1"))
-            "host.has" -> out(str("cap") in setOf("http", "http.direct", "http.cookies", "cookie", "cookieShare", "html", "crypto.hash", "crypto.hmac", "crypto.aes", "crypto.rsa", "codec", "m3u8", "storage", "settings", "url", "category.selectable"))
+            "host.has" -> out(str("cap") in setOf("http", "http.direct", "http.cookies", "cookie", "cookieShare", "html", "crypto.hash", "crypto.hmac", "crypto.aes", "crypto.rsa", "crypto.ecdh", "codec", "codec.deflate", "codec.inflate", "m3u8", "storage", "settings", "url", "category.selectable"))
             "http.request" -> out(httpRequest(a))
             "http.allowed" -> out(allowed(str("url")))
             "cookie.get" -> out(cookieGet(a))
@@ -392,7 +552,19 @@ class PluginHost(
                 }
             }
             "crypto.random" -> out(ByteArray(a.optInt("n", 16).coerceIn(1, 1024)).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) })
+            "crypto.ecdh.keygen" -> {
+                checkEcdhCurve(str("curve"))
+                val (handle, publicKey) = ecdhKeygen()
+                out(JSONObject().put("handle", handle).put("publicKey", enc(publicKey, "base64")))
+            }
+            "crypto.ecdh.derive" -> {
+                checkEcdhCurve(str("curve"))
+                val sharedSecret = ecdhDerive(str("handle"), dec(str("peerPublicKey"), "base64"))
+                out(JSONObject().put("sharedSecret", enc(sharedSecret, "base64")))
+            }
             "codec.convert" -> out(enc(dec(str("data"), a.optString("from", "utf8")), a.optString("to", "hex")))
+            "codec.deflate" -> out(enc(deflate(codecData(a), a.optString("format", "zlib"), codecLevel(a), if (a.has("strategy") && !a.isNull("strategy")) str("strategy") else null), codecEncoding(a, "out")))
+            "codec.inflate" -> out(enc(inflate(codecData(a), a.optString("format", "zlib")), codecEncoding(a, "out")))
             "codec.gunzip" -> out(String(GZIPInputStream(ByteArrayInputStream(dec(str("data"), "base64"))).readBytes(), Charsets.UTF_8))
             "codec.unpack" -> out(JSUnpacker.unpack(str("js")) ?: "")
             "m3u8.parse" -> out(m3u8(str("text"), str("base")))
@@ -420,6 +592,50 @@ class PluginHost(
 
     private fun needStorage() { if (!manifest.storage) throw PluginException("E_PERMISSION", "manifest 没有声明 permissions.storage") }
     private fun needLogin() { if (!manifest.login) throw PluginException("E_PERMISSION", "manifest 没有声明 permissions.login") }
+
+    private fun checkEcdhCurve(raw: String) {
+        val curve = raw.trim()
+        if (curve.isNotEmpty() && !curve.equals("P-256", ignoreCase = true) &&
+            !curve.equals("secp256r1", ignoreCase = true) && !curve.equals("prime256v1", ignoreCase = true)
+        ) throw fail("crypto.ecdh 只支持 P-256，不支持 $curve")
+    }
+
+    /**
+     * Phase 1 of the ECDH handshake: generate an ephemeral P-256 key pair, keep the
+     * private key host-side under a random handle, and return (handle, publicKey) so the
+     * plugin can send its public key to the peer *before* the peer's public key exists.
+     * Handles expire after [ECDH_HANDLE_TTL_MS] and at most [MAX_ECDH_HANDLES] are kept
+     * (oldest evicted), so abandoned handshakes cannot accumulate private keys.
+     */
+    private fun ecdhKeygen(): Pair<String, ByteArray> {
+        val (privateKey, publicKey) = ecdhKeygenP256()
+        val handle = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            .joinToString("") { "%02x".format(it) }
+        synchronized(ecdhHandles) {
+            val now = System.currentTimeMillis()
+            ecdhHandles.entries.removeAll { it.value.second <= now }
+            while (ecdhHandles.size >= MAX_ECDH_HANDLES) ecdhHandles.remove(ecdhHandles.keys.first())
+            ecdhHandles[handle] = privateKey to now + ECDH_HANDLE_TTL_MS
+        }
+        return handle to publicKey
+    }
+
+    /**
+     * Phase 2: derive the shared secret from the private key retained by [ecdhKeygen]
+     * and the peer public key received afterwards. A successful derive consumes the
+     * handle (the ephemeral private key is dropped, never reusable); a rejected peer
+     * key leaves the handle intact so the plugin can retry with a corrected encoding.
+     */
+    private fun ecdhDerive(handle: String, peerPublicKey: ByteArray): ByteArray {
+        val privateKey = synchronized(ecdhHandles) {
+            val now = System.currentTimeMillis()
+            ecdhHandles.entries.removeAll { it.value.second <= now }
+            ecdhHandles[handle]?.first
+        } ?: throw fail("crypto.ecdh handle 不存在或已过期，请重新 keygen")
+        val sharedSecret = ecdhDeriveP256(privateKey, peerPublicKey)
+        synchronized(ecdhHandles) { ecdhHandles.remove(handle) }
+        return sharedSecret
+    }
 
     private fun sanitizeCookieMap(obj: JSONObject?): Map<String, String> {
         if (obj == null || obj.length() == 0) return emptyMap()
@@ -542,7 +758,7 @@ class PluginHost(
             val loc = hdrs["location"]
             if (follow && status in 300..399 && loc != null && hops < 10) {
                 val next = url.resolve(loc) ?: throw PluginException("E_NETWORK", "跳转地址无效")
-                try { check(next.toString()) } catch (e: PluginException) { log("✕ 跳转被拦截 ${url.host} → ${next.host}"); throw PluginException("E_PERMISSION", "跳转到未授权地址：${next.host}") }
+                try { check(next.toString()) } catch (e: PluginException) { log("✕ 跳转被拦截 ${url.host} → ${next.host}：${e.message}"); throw PluginException("E_PERMISSION", "跳转到未授权地址：${next.host}（${e.message}）") }
                 url = next; hops++
                 if (status == 303 || ((status == 301 || status == 302) && m == "POST")) { m = "GET"; bd = null }
                 continue
@@ -605,6 +821,8 @@ class PluginHost(
         const val MAX_BODY = 20 * 1024 * 1024
         const val STORAGE_LIMIT = 1 shl 20
         const val MAX_NODES = 300_000
+        const val MAX_ECDH_HANDLES = 8
+        const val ECDH_HANDLE_TTL_MS = 5 * 60_000L
         val FORBIDDEN_HEADERS = setOf("cookie", "cookie2", "host", "proxy-authorization", "connection",
             "content-length", "transfer-encoding", "te", "upgrade", "proxy-connection", "keep-alive")
 
@@ -660,6 +878,174 @@ class PluginHost(
             catch (e: Exception) { throw fail("AES 失败 ${e.message}") }
         }
         fun pemBytes(pem: String): ByteArray = Base64Codec.decode(pem.lines().filter { !it.startsWith("-----") }.joinToString("").trim())
+
+        const val MAX_INFLATE_OUTPUT = 16 * 1024 * 1024
+
+        /** codec.deflate/inflate 的 in/out 只接受 base64/hex（缺省 base64），与 codec.convert 的二进制编码约定一致。 */
+        fun codecEncoding(a: JSONObject, key: String): String {
+            val e = if (a.has(key) && !a.isNull(key)) a.get(key).toString().trim().lowercase() else "base64"
+            if (e != "base64" && e != "hex") throw fail("codec $key 编码只支持 base64/hex，不支持 $e")
+            return e
+        }
+        fun codecData(a: JSONObject): ByteArray =
+            dec(if (a.has("data") && !a.isNull("data")) a.get("data").toString() else "", codecEncoding(a, "in"))
+        fun codecLevel(a: JSONObject): Int {
+            if (!a.has("level") || a.isNull("level")) return 6
+            val v = a.get("level")
+            val level = when (v) {
+                is Number -> if (v.toDouble() == v.toInt().toDouble()) v.toInt() else throw fail("deflate level 必须是 0-9 的整数")
+                else -> v.toString().trim().toIntOrNull() ?: throw fail("deflate level 必须是 0-9 的整数")
+            }
+            if (level !in 0..9) throw fail("deflate level 必须是 0-9 的整数")
+            return level
+        }
+
+        /**
+         * codec.deflate：format=zlib（带头，缺省）/raw（无头）/gzip；level 0-9 缺省 6；
+         * strategy 缺省 default，另接受 rle（Deflater 无此策略，映射默认，见下）/filtered/huffman_only。
+         * gzip 手工拼头尾以便 level/strategy 生效。
+         */
+        fun deflate(data: ByteArray, format: String?, level: Int = 6, strategy: String? = null): ByteArray {
+            if (level !in 0..9) throw fail("deflate level 必须是 0-9 的整数")
+            val fmt = (format ?: "zlib").trim().lowercase().ifEmpty { "zlib" }
+            if (fmt !in setOf("zlib", "raw", "gzip")) throw fail("deflate format 只支持 zlib/raw/gzip，不支持 $fmt")
+            val strat = when ((strategy ?: "default").trim().lowercase().ifEmpty { "default" }) {
+                "default" -> Deflater.DEFAULT_STRATEGY
+                // JDK/Android 的 Deflater 没有 RLE 常量，setStrategy(3)（zlib Z_RLE）直接抛 IllegalArgumentException；
+                // strategy 只影响压缩选择、不影响流格式，rle 接受并映射默认策略，产出的仍是合法 deflate 流（输出不要求逐字节一致）
+                "rle" -> Deflater.DEFAULT_STRATEGY
+                "filtered" -> Deflater.FILTERED
+                "huffman_only", "huffmanonly", "huffman" -> Deflater.HUFFMAN_ONLY
+                else -> throw fail("deflate strategy 只支持 default/rle/filtered/huffman_only，不支持 $strategy")
+            }
+            val deflater = Deflater(level, fmt != "zlib")
+            val body = try {
+                deflater.setStrategy(strat)
+                deflater.setInput(data)
+                deflater.finish()
+                val out = ByteArrayOutputStream(maxOf(data.size / 2, 64))
+                val buf = ByteArray(8192)
+                while (!deflater.finished()) {
+                    val n = deflater.deflate(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            } catch (e: PluginException) { throw e } catch (e: Exception) { throw fail("deflate 失败：${e.message}") }
+            finally { deflater.end() }
+            if (fmt != "gzip") return body
+            val crc = CRC32().apply { update(data) }.value
+            val out = ByteArrayOutputStream(body.size + 18)
+            out.write(byteArrayOf(0x1f, 0x8b.toByte(), 8, 0, 0, 0, 0, 0, 0, 0xff.toByte()))
+            out.write(body)
+            for (v in longArrayOf(crc, data.size.toLong() and 0xffffffffL)) {
+                out.write((v and 0xff).toInt()); out.write(((v shr 8) and 0xff).toInt())
+                out.write(((v shr 16) and 0xff).toInt()); out.write(((v shr 24) and 0xff).toInt())
+            }
+            return out.toByteArray()
+        }
+
+        /** codec.inflate：format 同 deflate；输出上限 16MiB（防 zip bomb），损坏/截断输入报错不崩溃。 */
+        fun inflate(data: ByteArray, format: String?): ByteArray {
+            val fmt = (format ?: "zlib").trim().lowercase().ifEmpty { "zlib" }
+            if (fmt !in setOf("zlib", "raw", "gzip")) throw fail("inflate format 只支持 zlib/raw/gzip，不支持 $fmt")
+            // Android 的 Inflater 对合法空 raw 流 03 00 会误报 needsInput（见 SyncV2Deflate）
+            if (fmt == "raw" && data.contentEquals(byteArrayOf(0x03, 0x00))) return ByteArray(0)
+            val out = ByteArrayOutputStream(minOf(maxOf(data.size * 2, 64), MAX_INFLATE_OUTPUT))
+            val buf = ByteArray(8192)
+            fun append(n: Int) {
+                if (out.size() + n > MAX_INFLATE_OUTPUT) throw fail("inflate 输出超过 16MiB 上限")
+                out.write(buf, 0, n)
+            }
+            try {
+                if (fmt == "gzip") {
+                    GZIPInputStream(ByteArrayInputStream(data)).use { s ->
+                        while (true) { val n = s.read(buf); if (n < 0) break; if (n > 0) append(n) }
+                    }
+                } else {
+                    val inflater = Inflater(fmt == "raw")
+                    try {
+                        inflater.setInput(data)
+                        while (!inflater.finished()) {
+                            val n = inflater.inflate(buf)
+                            if (n > 0) append(n)
+                            else if (inflater.needsDictionary()) throw fail("inflate 需要预置字典，不支持")
+                            else if (inflater.needsInput()) throw fail("inflate 数据不完整或已损坏")
+                            else if (!inflater.finished()) throw fail("inflate 数据已损坏")
+                        }
+                    } finally { inflater.end() }
+                }
+            } catch (e: PluginException) { throw e }
+            catch (e: DataFormatException) { throw fail("inflate 数据已损坏：${e.message}") }
+            catch (e: Exception) { throw fail("inflate 数据已损坏：${e.message}") }
+            return out.toByteArray()
+        }
+
+        // secp256r1 (P-256) 曲线参数：y² = x³ + a·x + b (mod p)，a = p - 3
+        private val P256_P = BigInteger("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", 16)
+        private val P256_B = BigInteger("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
+
+        private fun p256Point(peer: ByteArray): ECPoint {
+            fun coord(from: Int) = BigInteger(1, peer.copyOfRange(from, from + 32))
+            val (x, y) = when {
+                peer.size == 65 && peer[0] == 0x04.toByte() -> coord(1) to coord(33)
+                peer.size == 33 && (peer[0] == 0x02.toByte() || peer[0] == 0x03.toByte()) -> {
+                    val x = coord(1)
+                    if (x >= P256_P) throw fail("crypto.ecdh 对端公钥不合法：x 超出曲线范围")
+                    val y2 = (x.modPow(BigInteger.valueOf(3), P256_P) - x.multiply(BigInteger.valueOf(3)) + P256_B).mod(P256_P)
+                    // p ≡ 3 (mod 4)，平方根为 y2^((p+1)/4)；无根说明点不在曲线上
+                    var y = y2.modPow(P256_P.add(BigInteger.ONE).shiftRight(2), P256_P)
+                    if (y.multiply(y).mod(P256_P) != y2) throw fail("crypto.ecdh 对端公钥不在 P-256 曲线上")
+                    val wantOdd = peer[0] == 0x03.toByte()
+                    if (y.testBit(0) != wantOdd) {
+                        if (y.signum() == 0) throw fail("crypto.ecdh 对端公钥不在 P-256 曲线上")
+                        y = P256_P - y
+                    }
+                    x to y
+                }
+                else -> throw fail("crypto.ecdh peerPublicKey 必须是 SEC1 未压缩（65B）或压缩（33B）公钥")
+            }
+            if (x >= P256_P || y >= P256_P) throw fail("crypto.ecdh 对端公钥不合法：坐标超出曲线范围")
+            val lhs = y.multiply(y).mod(P256_P)
+            val rhs = (x.modPow(BigInteger.valueOf(3), P256_P) - x.multiply(BigInteger.valueOf(3)) + P256_B).mod(P256_P)
+            if (lhs != rhs) throw fail("crypto.ecdh 对端公钥不在 P-256 曲线上")
+            return ECPoint(x, y)
+        }
+
+        private fun fixed32(v: BigInteger): ByteArray {
+            val raw = v.toByteArray()
+            val src = if (raw.size > 32) raw.copyOfRange(raw.size - 32, raw.size) else raw
+            return ByteArray(32).also { src.copyInto(it, 32 - src.size) }
+        }
+
+        /**
+         * crypto.ecdh 两阶段接口（仅 P-256），与「先发本端公钥、后收对端公钥」的握手时序对齐：
+         * keygen 在宿主内生成临时密钥对并保留私钥（见实例侧句柄表），只返回未压缩公钥 65B；
+         * 之后 derive 用保留的私钥与对端 SEC1 公钥算共享密钥（32B 左补零 X 坐标）。
+         * 私钥不出宿主、不落盘。一次性「入参对端公钥、同时返回本端公钥+共享密钥」的旧形态
+         * 无法完成上述时序（首个公钥对应的私钥已被丢弃），故不再提供。
+         */
+        fun ecdhKeygenP256(): Pair<PrivateKey, ByteArray> = try {
+            val pair = KeyPairGenerator.getInstance("EC")
+                .apply { initialize(ECGenParameterSpec("secp256r1"), SecureRandom()) }.generateKeyPair()
+            val w = (pair.public as ECPublicKey).w
+            pair.private to (byteArrayOf(0x04) + fixed32(w.affineX) + fixed32(w.affineY))
+        } catch (e: Exception) { throw fail("crypto.ecdh keygen 失败：${e.message}") }
+
+        fun ecdhDeriveP256(privateKey: PrivateKey, peerPublicKey: ByteArray): ByteArray {
+            val point = p256Point(peerPublicKey)
+            return try {
+                val params = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
+                    .getParameterSpec(ECParameterSpec::class.java)
+                val peerKey = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, params))
+                val agreement = KeyAgreement.getInstance("ECDH").apply { init(privateKey); doPhase(peerKey, true) }
+                val secret = agreement.generateSecret()
+                if (secret.isEmpty() || secret.all { it == 0.toByte() }) throw fail("crypto.ecdh 共享密钥不合法")
+                if (secret.size >= 32) secret.copyOfRange(secret.size - 32, secret.size)
+                else ByteArray(32).also { secret.copyInto(it, 32 - secret.size) }
+            } catch (e: PluginException) { throw e }
+            catch (e: Exception) { throw fail("crypto.ecdh derive 失败：${e.message}") }
+        }
 
         fun decodeText(d: ByteArray, contentType: String?): String {
             val ct = (contentType ?: "").lowercase()

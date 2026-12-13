@@ -432,7 +432,7 @@ object EpisodeCache {
             val local = localPlaylist(vid, s)
             // Recorded even when localPlaylist returns null at once (near 0): the attempt really cost that.
             plMs = StartupLog.now() - plStart
-            local?.let { return@withContext it.copy(sniffed = sniffed, sniffMs = sniffMs, plMs = plMs, bitrateBps = bitrateBps, startupConnections = startupConnections, parallelCeiling = parallelCeiling) }
+            local?.let { return@withContext it.copy(sniffed = sniffed, sniffMs = sniffMs, plMs = plMs, bitrateBps = bitrateBps, startupConnections = startupConnections, parallelCeiling = parallelCeiling, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes) }
         }
         // Episode key only for progressive streams: a remote HLS/DASH manifest must keep
         // its default (signed-URL) key, never the stable episode key (see episodeKeyForKind).

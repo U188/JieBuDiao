@@ -39,6 +39,7 @@ import com.iduanju.jiebudiao.core.tvbox.TVBoxNet
 import com.iduanju.jiebudiao.core.tvbox.TVBoxUrl
 import com.iduanju.jiebudiao.tvbox.LanNetworkBinding
 import com.iduanju.jiebudiao.tvbox.TVBoxMediaGuard
+import com.iduanju.jiebudiao.tvbox.TVBoxMediaProxyGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import okhttp3.ConnectionPool
@@ -58,9 +59,13 @@ internal object PlayerHttp {
         .retryOnConnectionFailure(true)
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
     private val system = direct.newBuilder().proxySelector(TVBoxNet.LAN_DIRECT_PROXY_SELECTOR).build()
-    private fun guarded(c: OkHttpClient) = c.newBuilder().dns(TVBoxMediaGuard).addNetworkInterceptor(TVBoxMediaGuard).build()
-    private val guardedDirect by lazy { guarded(direct) }
-    private val guardedSystem by lazy { guarded(system) }
+    private fun guarded(c: OkHttpClient, guard: com.iduanju.jiebudiao.tvbox.TVBoxAddressGuard) =
+        c.newBuilder().dns(guard).addNetworkInterceptor(guard).build()
+    private val guardedDirect by lazy { guarded(direct, TVBoxMediaGuard) }
+    // The system-proxy client gets the proxy-aware guard, so a loopback/LAN
+    // system proxy (127.0.0.1:7890) is not mistaken for a LAN target; the
+    // direct client above keeps the strict guard with no proxy exemption.
+    private val guardedSystem by lazy { guarded(system, TVBoxMediaProxyGuard) }
     val client: OkHttpClient get() = if (HGNet.playerUsesSystemProxy) system else direct
     /** [lan] = false: never into the local network (TVBox configs without that permission). */
     fun client(lan: Boolean, targetUrl: String? = null): OkHttpClient {
@@ -679,9 +684,9 @@ internal object PlayerFactory {
         }
     }
 
-    fun create(context: Context): ExoPlayer =
+    fun create(context: Context, kind: ResumeBufferKind = ResumeBufferKind.LongVideo): ExoPlayer =
         applySettings(ExoPlayer.Builder(context, DecoderCaps.renderers(context)))
-            .setLoadControl(loadControl(context))
+            .setLoadControl(loadControl(context, kind))
             .build()
 
     /**
@@ -690,7 +695,11 @@ internal object PlayerFactory {
      * (the playlist-model PreloadConfiguration does not apply to single-source playback).
      * Release the manager before the player.
      */
-    fun createWithPreload(context: Context): PlayerWithPreload {
+    fun createWithPreload(
+        context: Context,
+        kind: ResumeBufferKind = ResumeBufferKind.LongVideo,
+        kindProvider: (() -> ResumeBufferKind)? = null,
+    ): PlayerWithPreload {
         // The control receives the absolute index passed to add(item, index); PreloadPolicy
         // converts it to a distance from this live playing index (Media3 never does).
         val currentPlayingIndex = java.util.concurrent.atomic.AtomicInteger(-1)
@@ -699,7 +708,7 @@ internal object PlayerFactory {
             PreloadPolicy.statusControl { currentPlayingIndex.get() },
         )
             .setRenderersFactory(DecoderCaps.renderers(context))
-            .setLoadControl(loadControl(context))
+            .setLoadControl(loadControl(context, kind, kindProvider))
             .setMediaSourceFactory(PlayerSources.preloadFactory(context))
         val manager = builder.build()
         val player = builder.buildExoPlayer(applySettings(ExoPlayer.Builder(context)))
@@ -717,18 +726,26 @@ internal object PlayerFactory {
     /**
      * Cold start after 1.5 s of media ([BufferPolicy.BUFFER_FOR_PLAYBACK_MS], the only
      * cold threshold); post-start resumes (seek and rebuffer alike) wait for the user's
-     * [PlaybackSettings.resumeBufferMs], and the prebuffer byte ceiling is the user's
+     * resume setting for [kind] (PlaybackSettings.resumeBufferMs(kind)), and the prebuffer
+     * byte ceiling is the user's
      * [PlaybackSettings.maxPrebufferMb]. Settings are read here at build time — a new
      * playback session builds a fresh control, so changes apply without an app restart;
      * within a session the resume setting is also read dynamically by
      * [AdaptiveLoadControl]'s provider, while the byte ceiling and the delegate's
-     * after-rebuffer value below take effect from the next session. Main playback, the
-     * preload manager and novel video all build through here, so all eat the same
-     * settings. The byte ceiling is a per-player target over the shared allocator
+     * after-rebuffer value below take effect from the next session. [kindProvider],
+     * when given, re-reads the session's current kind per judgement (a live
+     * channel list switching to replay reclassifies Live → LongVideo without
+     * rebuilding the player); the delegate's snapshot stays [kind]. Main playback
+     * and the preload manager build through here with their session kind; novel
+     * video takes the LongVideo default. The byte ceiling is a per-player target over the shared allocator
      * pool (a shared-pool total calibre, not a precise per-stream ahead figure), and
      * the largest tier is applied as set with no silent low-memory capping.
      */
-    fun loadControl(context: Context): AdaptiveLoadControl {
+    fun loadControl(
+        context: Context,
+        kind: ResumeBufferKind = ResumeBufferKind.LongVideo,
+        kindProvider: (() -> ResumeBufferKind)? = null,
+    ): AdaptiveLoadControl {
         // 泛型 getSystemService(Class) 是 API 23 才有的，Android 5 上要用字符串版本
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val mb = if (am.isLowRamDevice) 128 else am.memoryClass
@@ -736,7 +753,7 @@ internal object PlayerFactory {
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
                 BufferPolicy.MIN_BUFFER_MS, BufferPolicy.MAX_BUFFER_MS,
-                BufferPolicy.BUFFER_FOR_PLAYBACK_MS, PlaybackSettings.resumeBufferMs,
+                BufferPolicy.BUFFER_FOR_PLAYBACK_MS, PlaybackSettings.resumeBufferMs(kind),
             )
             .setTargetBufferBytes(BufferPolicy.prebufferBytes(PlaybackSettings.maxPrebufferMb))
             // Byte ceiling vs duration cap: whichever binds first stops loading.
@@ -747,8 +764,12 @@ internal object PlayerFactory {
         // (see AdaptiveLoadControl); cold start is the delegate's 1.5 s alone. Player
         // and preload manager keep sharing this one instance, exactly as they shared
         // the bare DefaultLoadControl; the wrapper's latch state is keyed by PlayerId,
-        // so preload lifecycle events cannot reset the main player's gate. The default
-        // resume provider reads PlaybackSettings dynamically per judgement.
-        return AdaptiveLoadControl(delegate)
+        // so preload lifecycle events cannot reset the main player's gate. The resume
+        // provider reads the kind's setting dynamically per judgement (never a
+        // construction-time snapshot), so a settings change — or a kind change via
+        // kindProvider — applies at the next seek/stall in the same session.
+        return AdaptiveLoadControl(delegate, resumeMsProvider = {
+            PlaybackSettings.resumeBufferMs(kindProvider?.invoke() ?: kind).toLong()
+        })
     }
 }

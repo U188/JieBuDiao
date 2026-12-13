@@ -5,7 +5,9 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import java.math.BigInteger
 import java.nio.file.Files
+import java.util.Base64
 
 class PluginHostTest {
     private val manifestJSON = """{"schema":1,"id":"com.example.test.video","name":"Test","version":"1.0.0","author":{"name":"t"},
@@ -360,5 +362,368 @@ class PluginHostTest {
             assertEquals("E_PERMISSION", e.code)
         }
         assertEquals(2, asked.size)
+    }
+
+    // ---- controlled endpoints (permissions.endpoints) + codec.deflate/inflate + crypto.ecdh ----
+    // Endpoint IPs below are declaration fixtures only: every request goes through the
+    // fake fixture / check(), so no test ever touches the real network.
+
+    private fun endpointManifest(http: String?, endpoints: String?): PluginManifest {
+        val parts = listOfNotNull(
+            http?.let { "\"http\":$it" },
+            endpoints?.let { "\"endpoints\":$it" },
+        ).joinToString(",")
+        return PluginManifest.decode(
+            """{"schema":1,"id":"com.example.endpoint","name":"Endpoint","version":"1.0.0","author":{"name":"t"},
+               "type":"video","adult":false,"minAppVersion":"1.0","entry":"main.js",
+               "permissions":{$parts},"capabilities":["detail","play"]}"""
+        )
+    }
+
+    private fun endpointHost(
+        granted: Set<String> = emptySet(),
+        onEndpoint: ((PluginEndpoint) -> Boolean)? = null,
+    ): PluginHost {
+        val m = endpointManifest(
+            """["*.example.com"]""",
+            """[{"scheme":"http","host":"8.8.8.8","port":8080},{"scheme":"https","host":"1.1.1.1","port":8443}]""",
+        )
+        assertEquals(emptyList<String>(), m.problems())
+        return PluginHost(
+            m, Files.createTempDirectory("plg-ep").toFile(),
+            grantedEndpoints = granted, onEndpointPermissionRequired = onEndpoint,
+        )
+    }
+
+    @Test fun manifestEndpointsValidation() {
+        // Legal multi-endpoint declaration (http/https, standard + nonstandard ports).
+        val ok = endpointManifest(
+            """["*.example.com"]""",
+            """[{"scheme":"http","host":"8.8.8.8","port":8080},
+                {"scheme":"https","host":"1.1.1.1","port":8443},
+                {"scheme":"http","host":"9.9.9.9","port":80},
+                {"scheme":"HTTPS","host":"8.8.4.4","port":443}]""",
+        )
+        assertEquals(emptyList<String>(), ok.problems())
+        assertEquals(
+            listOf("http://8.8.8.8:8080", "https://1.1.1.1:8443", "http://9.9.9.9:80", "https://8.8.4.4:443"),
+            ok.endpoints.map { it.canonical },
+        )
+
+        fun problemsFor(endpoints: String) =
+            endpointManifest("""["*.example.com"]""", endpoints).problems()
+        fun ep(scheme: String, host: String, port: String) =
+            """[{"scheme":"$scheme","host":"$host","port":$port}]"""
+
+        // Private / loopback / link-local / CGNAT / benchmarking / TEST-NET / multicast / reserved.
+        for (ip in listOf(
+            "10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.1.1", "127.0.0.1", "169.254.1.1",
+            "100.64.0.1", "198.18.0.1", "192.0.2.1", "198.51.100.1", "203.0.113.1",
+            "224.0.0.1", "240.0.0.1", "0.0.0.0", "255.255.255.255",
+        )) {
+            assertTrue("$ip must be rejected: ${problemsFor(ep("http", ip, "8080"))}",
+                problemsFor(ep("http", ip, "8080")).any { it.contains("endpoints.host") })
+        }
+        // Domain hosts, IPv6, leading zeros and out-of-range octets are not strict public IPv4.
+        for (host in listOf("example.com", "api.example.com", "::1", "008.8.8.8", "256.1.1.1", "8.8.8", "")) {
+            assertTrue("host '$host' must be rejected",
+                problemsFor(ep("http", host, "8080")).isNotEmpty())
+        }
+        // Illegal scheme / port (incl. non-integer and string ports decoding to a format error).
+        for (scheme in listOf("ftp", "ws", "file", "")) {
+            assertTrue("scheme '$scheme' must be rejected",
+                problemsFor(ep(scheme, "8.8.8.8", "8080")).isNotEmpty())
+        }
+        for (port in listOf("0", "65536", "70000", "8080.5", "\"8080\"")) {
+            assertTrue("port $port must be rejected",
+                problemsFor(ep("http", "8.8.8.8", port)).isNotEmpty())
+        }
+        assertTrue(problemsFor(ep("http", "8.8.8.8", "0")).any { it.contains("endpoints.port") })
+        assertTrue(problemsFor(ep("ftp", "8.8.8.8", "8080")).any { it.contains("endpoints.scheme") })
+        // Malformed elements are reported, not silently dropped.
+        assertTrue(problemsFor("""["http://8.8.8.8:8080"]""").isNotEmpty())
+        assertTrue(problemsFor("""{"scheme":"http","host":"8.8.8.8","port":8080}""").isNotEmpty())
+        assertTrue(problemsFor("""[{"scheme":"http","host":"8.8.8.8"}]""").isNotEmpty())
+        // Duplicate declaration.
+        assertTrue(problemsFor(
+            """[{"scheme":"http","host":"8.8.8.8","port":8080},{"scheme":"http","host":"8.8.8.8","port":8080}]"""
+        ).any { it.contains("重复") })
+
+        // More than MAX_ENDPOINTS (1, single-endpoint approved scope) declarations.
+        val two = (1..2).joinToString(",", "[", "]") { """{"scheme":"http","host":"8.8.8.$it","port":8080}""" }
+        assertTrue(problemsFor(two).any { it.contains("最多声明 1 个") })
+
+        // http and endpoints both empty/absent is rejected; endpoints-only is allowed.
+        assertTrue(endpointManifest("[]", "[]").problems()
+            .any { it.contains("permissions.http 与 permissions.endpoints 至少声明其一") })
+        assertTrue(endpointManifest(null, null).problems()
+            .any { it.contains("至少声明其一") })
+        assertEquals(emptyList<String>(), endpointManifest("[]", ep("http", "8.8.8.8", "8080")).problems())
+        assertEquals(emptyList<String>(), endpointManifest(null, ep("http", "8.8.8.8", "8080")).problems())
+        // Old-style http-only manifest stays valid (no endpoints key).
+        assertEquals(emptyList<String>(), endpointManifest("""["*.example.com"]""", null).problems())
+    }
+
+    @Test fun endpointGateGrantedAndConsent() {
+        val ep = "http://8.8.8.8:8080"
+        // Declared + already granted: passes with no prompt, request reaches the fixture.
+        run {
+            val asked = mutableListOf<String>()
+            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
+            val seen = mutableListOf<String>()
+            h.fixture = { _, u -> seen += u; Triple(200, mapOf("content-type" to "text/plain"), "ok".toByteArray()) }
+            assertTrue(h.allowed("$ep/api"))
+            val r = JSONObject(h.handle("http.request", JSONObject().put("url", "$ep/api").toString())!!)
+            assertEquals("ok", r.getString("body"))
+            assertEquals(listOf("$ep/api"), seen)
+            assertTrue("granted endpoint must not prompt", asked.isEmpty())
+            // Exact match only: same IP on another port / other scheme is not covered.
+            assertFalse(h.allowed("http://8.8.8.8:9090/api"))
+            assertFalse(h.allowed("https://8.8.8.8:8080/api"))
+            assertTrue(asked.isEmpty())
+        }
+        // Declared but ungranted + consent approved: prompts once, then the grant sticks.
+        run {
+            val asked = mutableListOf<String>()
+            val h = endpointHost { asked += it.canonical; true }
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            val r = JSONObject(h.handle("http.request", JSONObject().put("url", "$ep/api").toString())!!)
+            assertEquals("ok", r.getString("body"))
+            assertEquals(listOf(ep), asked)
+            h.handle("http.request", JSONObject().put("url", "$ep/again").toString())
+            assertEquals("second request must not prompt again", listOf(ep), asked)
+            assertTrue(h.allowed("$ep/api"))
+        }
+        // Declared but ungranted + consent denied: E_PERMISSION, request never sent.
+        run {
+            val asked = mutableListOf<String>()
+            val seen = mutableListOf<String>()
+            val h = endpointHost { asked += it.canonical; false }
+            h.fixture = { _, u -> seen += u; Triple(200, emptyMap(), "ok".toByteArray()) }
+            try {
+                h.handle("http.request", JSONObject().put("url", "$ep/api").toString()); fail()
+            } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
+            assertEquals(listOf(ep), asked)
+            assertTrue("denied endpoint request must not be sent", seen.isEmpty())
+            assertFalse(h.allowed("$ep/api"))
+        }
+        // No consent handler at all: ungranted declared endpoint is blocked.
+        run {
+            val h = endpointHost()
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            try {
+                h.handle("http.request", JSONObject().put("url", "$ep/api").toString()); fail()
+            } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
+        }
+    }
+
+    @Test fun endpointGateBlocksUndeclaredPassiveUserinfoRedirectAndMedia() {
+        val ep = "http://8.8.8.8:8080"
+        // Undeclared IP:port: blocked without ever triggering the consent callback.
+        run {
+            val asked = mutableListOf<String>()
+            val seen = mutableListOf<String>()
+            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
+            h.fixture = { _, u -> seen += u; Triple(200, emptyMap(), "ok".toByteArray()) }
+            for (url in listOf("http://9.9.9.9:8080/x", "http://8.8.8.8:9090/x", "https://8.8.8.8:8080/x")) {
+                try {
+                    h.handle("http.request", JSONObject().put("url", url).toString()); fail(url)
+                } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
+            }
+            assertTrue("undeclared endpoints must not prompt", asked.isEmpty())
+            assertTrue(seen.isEmpty())
+        }
+        // promptIfBlocked=false (check / allowed / http.allowed) never prompts.
+        run {
+            val asked = mutableListOf<String>()
+            val h = endpointHost { asked += it.canonical; true }
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            try { h.check("$ep/api", promptIfBlocked = false); fail() }
+            catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
+            assertFalse(h.allowed("$ep/api"))
+            assertEquals("false", h.handle("http.allowed", JSONObject().put("url", "$ep/api").toString()))
+            assertTrue("passive checks must not prompt", asked.isEmpty())
+        }
+        // userinfo is rejected even on a declared + granted endpoint, without prompting.
+        run {
+            val asked = mutableListOf<String>()
+            val seen = mutableListOf<String>()
+            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
+            h.fixture = { _, u -> seen += u; Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertFalse(h.allowed("http://user:pass@8.8.8.8:8080/api"))
+            try {
+                h.handle("http.request", JSONObject().put("url", "http://user:pass@8.8.8.8:8080/api").toString()); fail()
+            } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
+            assertTrue(asked.isEmpty()); assertTrue(seen.isEmpty())
+        }
+        // Redirect from a granted endpoint to an undeclared endpoint is blocked at the hop.
+        run {
+            val asked = mutableListOf<String>()
+            val seen = mutableListOf<String>()
+            val h = endpointHost(granted = setOf(ep)) { asked += it.canonical; true }
+            h.fixture = { _, u ->
+                seen += u
+                if (u == "$ep/start") Triple(302, mapOf("location" to "http://9.9.9.9:9090/steal"), ByteArray(0))
+                else Triple(200, emptyMap(), "ok".toByteArray())
+            }
+            try {
+                h.handle("http.request", JSONObject().put("url", "$ep/start").toString()); fail()
+            } catch (e: PluginException) { assertEquals("E_PERMISSION", e.code) }
+            assertEquals(listOf("$ep/start"), seen)
+            assertTrue("redirect to undeclared endpoint must not prompt", asked.isEmpty())
+        }
+        // Media path never honors endpoints, even declared + granted ones.
+        run {
+            val h = endpointHost(granted = setOf(ep)) { true }
+            h.fixture = { _, _ -> Triple(200, emptyMap(), "ok".toByteArray()) }
+            assertFalse(h.allowsMedia("8.8.8.8"))
+            assertFalse(h.allowsMedia("8.8.8.8", promptIfBlocked = true))
+            assertFalse(h.currentMediaPolicy().allows("8.8.8.8"))
+        }
+    }
+
+    @Test fun codecDeflateInflateRoundTrips() {
+        val h = host()
+        fun call(n: String, a: JSONObject) = JSONArray("[" + h.handle(n, a.toString()) + "]").getString(0)
+        assertEquals("true", h.handle("host.has", JSONObject().put("cap", "codec.deflate").toString()))
+        assertEquals("true", h.handle("host.has", JSONObject().put("cap", "codec.inflate").toString()))
+        val plain = ("hello endpoint codec 世界 ".repeat(60)).toByteArray(Charsets.UTF_8)
+        val plainB64 = Base64.getEncoder().encodeToString(plain)
+        fun roundTrip(format: String, level: Int?, strategy: String? = null, hex: Boolean = false) {
+            val data = if (hex) plain.joinToString("") { "%02x".format(it) } else plainB64
+            val enc = if (hex) "hex" else "base64"
+            val defArgs = JSONObject().put("data", data).put("format", format).put("in", enc).put("out", enc)
+            if (level != null) defArgs.put("level", level)
+            if (strategy != null) defArgs.put("strategy", strategy)
+            val compressed = call("codec.deflate", defArgs)
+            assertTrue("$format compressed output must not be empty", compressed.isNotEmpty())
+            val restored = call("codec.inflate",
+                JSONObject().put("data", compressed).put("format", format).put("in", enc).put("out", enc))
+            val restoredBytes = if (hex) restored.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                else Base64.getDecoder().decode(restored)
+            assertArrayEquals("$format level=$level strategy=$strategy round-trip", plain, restoredBytes)
+        }
+        roundTrip("zlib", 4)
+        roundTrip("raw", 9, strategy = "rle")
+        roundTrip("gzip", 6, hex = true)
+        // Inflate output over the 16MiB cap errors instead of expanding unboundedly.
+        val bomb = PluginHost.deflate(ByteArray(PluginHost.MAX_INFLATE_OUTPUT + 1), "zlib", 9)
+        try {
+            h.handle("codec.inflate", JSONObject()
+                .put("data", Base64.getEncoder().encodeToString(bomb)).put("format", "zlib").toString())
+            fail("inflate over the cap must fail")
+        } catch (e: PluginException) {
+            assertTrue(e.message!!.contains("16MiB"))
+        }
+    }
+
+    @Test fun cryptoEcdhKnownVector() {
+        val h = host()
+        assertEquals("true", h.handle("host.has", JSONObject().put("cap", "crypto.ecdh").toString()))
+        // Independent P-256 math: fixed peer private scalar d, peer public = d·G;
+        // expected shared secret = X coordinate of d·(host public key), computed here.
+        val p = BigInteger("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", 16)
+        val b = BigInteger("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
+        val g = BigInteger("6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296", 16) to
+            BigInteger("4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5", 16)
+        fun add(p1: Pair<BigInteger, BigInteger>?, p2: Pair<BigInteger, BigInteger>?): Pair<BigInteger, BigInteger>? {
+            if (p1 == null) return p2
+            if (p2 == null) return p1
+            val (x1, y1) = p1; val (x2, y2) = p2
+            if (x1 == x2 && (y1 + y2).mod(p) == BigInteger.ZERO) return null
+            val slope = if (p1 == p2) {
+                (x1.multiply(x1).multiply(BigInteger.valueOf(3)) - BigInteger.valueOf(3))
+                    .multiply(y1.multiply(BigInteger.valueOf(2)).modInverse(p)).mod(p)
+            } else {
+                (y2 - y1).multiply((x2 - x1).mod(p).modInverse(p)).mod(p)
+            }
+            val x3 = (slope.multiply(slope) - x1 - x2).mod(p)
+            return x3 to (slope.multiply(x1 - x3) - y1).mod(p)
+        }
+        fun mul(k: BigInteger, point: Pair<BigInteger, BigInteger>): Pair<BigInteger, BigInteger> {
+            var result: Pair<BigInteger, BigInteger>? = null
+            var addend: Pair<BigInteger, BigInteger>? = point
+            var scalar = k
+            while (scalar.signum() > 0) {
+                if (scalar.testBit(0)) result = add(result, addend)
+                addend = add(addend, addend)
+                scalar = scalar.shiftRight(1)
+            }
+            return result!!
+        }
+        fun fixed32(v: BigInteger): ByteArray {
+            val raw = v.toByteArray()
+            val src = if (raw.size > 32) raw.copyOfRange(raw.size - 32, raw.size) else raw
+            return ByteArray(32).also { src.copyInto(it, 32 - src.size) }
+        }
+        val d = BigInteger("C9AFA9D845BA75166B5C2157E8F9E1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B", 16)
+        val peer = mul(d, g)
+        val peerUncompressed = byteArrayOf(0x04) + fixed32(peer.first) + fixed32(peer.second)
+        val peerCompressed = byteArrayOf(if (peer.second.testBit(0)) 0x03 else 0x02) + fixed32(peer.first)
+
+        fun keygen(): Pair<String, ByteArray> {
+            val r = JSONObject(h.handle("crypto.ecdh.keygen", JSONObject().toString())!!)
+            return r.getString("handle") to Base64.getDecoder().decode(r.getString("publicKey"))
+        }
+        fun derive(handle: String, peerKey: ByteArray): ByteArray {
+            val r = JSONObject(h.handle("crypto.ecdh.derive", JSONObject()
+                .put("handle", handle)
+                .put("peerPublicKey", Base64.getEncoder().encodeToString(peerKey)).toString())!!)
+            return Base64.getDecoder().decode(r.getString("sharedSecret"))
+        }
+        // Handshake order (the regression this API exists for): the client keygens FIRST
+        // and sends its public key to the server; only afterwards does it learn the
+        // server public key and derive. The server side here is the independent math:
+        // serverSecret = X(d · clientPub). Both sides must agree — with the old one-shot
+        // API the private key behind the first public key was discarded, so they never did.
+        // Both SEC1 encodings of the same fixed server key must work.
+        for (peerKey in listOf(peerUncompressed, peerCompressed)) {
+            val (handle, publicKey) = keygen()
+            assertTrue("handle must be opaque non-empty", handle.isNotEmpty())
+            assertEquals("publicKey must be 65B uncompressed", 65, publicKey.size)
+            assertEquals(0x04.toByte(), publicKey[0])
+            val hostPoint = BigInteger(1, publicKey.copyOfRange(1, 33)) to
+                BigInteger(1, publicKey.copyOfRange(33, 65))
+            // Returned public key is on-curve.
+            assertEquals(
+                (hostPoint.first.modPow(BigInteger.valueOf(3), p) -
+                    hostPoint.first.multiply(BigInteger.valueOf(3)) + b).mod(p),
+                hostPoint.second.multiply(hostPoint.second).mod(p),
+            )
+            // Server computes its secret from the client's first public key...
+            val serverSecret = fixed32(mul(d, hostPoint).first)
+            // ...then the client derives with the server public key it received later.
+            val sharedSecret = derive(handle, peerKey)
+            assertEquals("sharedSecret must be 32B", 32, sharedSecret.size)
+            assertArrayEquals("client and server session secrets must agree", serverSecret, sharedSecret)
+            // A successful derive consumes the handle: the ephemeral key is not reusable.
+            try { derive(handle, peerKey); fail("consumed handle must fail") }
+            catch (e: PluginException) { assertTrue(e.message!!.contains("crypto.ecdh")) }
+        }
+        // Interleaved handshakes keep separate private keys per handle.
+        run {
+            val (h1, pub1) = keygen()
+            val (h2, pub2) = keygen()
+            assertNotEquals(h1, h2)
+            assertFalse(pub1.contentEquals(pub2))
+            fun serverSecretFor(pub: ByteArray) = fixed32(mul(d,
+                BigInteger(1, pub.copyOfRange(1, 33)) to BigInteger(1, pub.copyOfRange(33, 65))).first)
+            // Derive in reverse order of keygen; each must match its own public key.
+            assertArrayEquals(serverSecretFor(pub2), derive(h2, peerUncompressed))
+            assertArrayEquals(serverSecretFor(pub1), derive(h1, peerUncompressed))
+        }
+        // Illegal points: off-curve uncompressed, x >= p compressed, truncated key.
+        // A rejected peer key must not consume the handle (retry with corrected key works).
+        val offCurve = byteArrayOf(0x04) + fixed32(BigInteger.ONE) + fixed32(BigInteger.ONE)
+        val xTooBig = byteArrayOf(0x02) + ByteArray(32) { 0xff.toByte() }
+        val (retryHandle, _) = keygen()
+        for (bad in listOf(offCurve, xTooBig, ByteArray(10) { 0x04 })) {
+            try { derive(retryHandle, bad); fail("illegal peer key must fail") }
+            catch (e: PluginException) { assertTrue(e.message!!.contains("crypto.ecdh")) }
+        }
+        assertEquals(32, derive(retryHandle, peerUncompressed).size)
+        // Unknown handle fails instead of silently generating a fresh key pair.
+        try { derive("deadbeef", peerUncompressed); fail("unknown handle must fail") }
+        catch (e: PluginException) { assertTrue(e.message!!.contains("crypto.ecdh")) }
     }
 }

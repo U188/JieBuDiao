@@ -71,7 +71,7 @@ internal class GuardedMediaSocketFactory:SocketFactory(){
  override fun createSocket():Socket=object:Socket(){
   override fun connect(endpoint:SocketAddress?,timeout:Int){
    val target=endpoint as? InetSocketAddress
-   if(target?.address==null || target.port !in listOf(80,443) || NetGuard.isBlockedIP(target.address.hostAddress.orEmpty()))throw IOException("媒体连接拒绝内网地址或非标准端口")
+   if(target?.address==null || target.port !in listOf(80,443) || (NetGuard.isBlockedIP(target.address.hostAddress.orEmpty()) && !NetGuard.isFakeExempt(target.address)))throw IOException("媒体连接拒绝内网地址或非标准端口 host=${target?.hostString} addr=${target?.address?.hostAddress} port=${target?.port}")
    super.connect(endpoint,timeout)
   }
  }

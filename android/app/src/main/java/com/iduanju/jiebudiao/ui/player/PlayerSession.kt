@@ -262,8 +262,35 @@ class PlayerSession internal constructor(
     /** Chapters of a video book: the owner loads them and keeps the player. */
     val queued = queue != null
     private var queue: VideoQueueSession? = queue
+    /**
+     * Resume-buffer kind classified at construction from [seriesId] alone (detail
+     * has not loaded, so channelList/replay cannot speak yet): a live channel
+     * list (TVBox live or a `type: "live"` plugin) is Live, plugin
+     * shortdrama/video and 红果 map per [resolveResumeBufferKind], queued novel
+     * video and everything else is LongVideo. [resumeBufferKind] reclassifies
+     * once session state exists.
+     */
+    private val initialResumeBufferKind: ResumeBufferKind = if (queued) ResumeBufferKind.LongVideo else
+        resolveResumeBufferKind(
+            isLive = com.iduanju.jiebudiao.data.Catalog.isLive(seriesId),
+            pluginType = com.iduanju.jiebudiao.data.Catalog.pluginType(seriesId),
+            isHongguo = com.iduanju.jiebudiao.data.Catalog.isHongguo(seriesId),
+            isHuangguo = com.iduanju.jiebudiao.data.Catalog.isHuangguo(seriesId),
+        )
+    /**
+     * The kind in force now: queued novel video and replay （回看， a finished
+     * programme played as VOD) are LongVideo, the live signal is Live, otherwise
+     * the construction-time classification. Read per judgement by the load
+     * control's provider and per load by MPV/logs, so entering/leaving replay
+     * switches the slider without rebuilding the player.
+     */
+    val resumeBufferKind: ResumeBufferKind get() = when {
+        queued || replay != null -> ResumeBufferKind.LongVideo
+        live -> ResumeBufferKind.Live
+        else -> initialResumeBufferKind
+    }
     private val playerWithPreload: PlayerFactory.PlayerWithPreload? =
-        if (queue == null) PlayerFactory.createWithPreload(ctx) else null
+        if (queue == null) PlayerFactory.createWithPreload(ctx, initialResumeBufferKind) { resumeBufferKind } else null
     val player: ExoPlayer = queue?.player ?: playerWithPreload!!.player.also { it.playWhenReady = true }
     /** Next-episode preload manager sharing [player]'s components; null when a queue owns the player. */
     val preloadManager: androidx.media3.exoplayer.source.preload.DefaultPreloadManager? get() = playerWithPreload?.preloadManager
@@ -463,7 +490,10 @@ class PlayerSession internal constructor(
                     val bufSec = runCatching {
                         RebufferInterruptGate.bufSec(active.bufferedPosition, active.currentPosition)
                     }.getOrNull()
-                    StartupLog.onRebufferEnd(startupGen, bufSec, PlaybackSettings.resumeBufferMs / 1000.0)
+                    val kind = resumeBufferKind
+                    val resumeMs = PlaybackSettings.resumeBufferMs(kind)
+                    android.util.Log.i("IDJ-REBUFFER", "end=normal kind=$kind resumeBufferMs=$resumeMs bufSec=$bufSec")
+                    StartupLog.onRebufferEnd(startupGen, bufSec, resumeMs / 1000.0)
                 }
                 RebufferInterruptGate.Edge.None -> Unit
             }
@@ -541,7 +571,10 @@ class PlayerSession internal constructor(
         val bufSec = runCatching {
             RebufferInterruptGate.bufSec(active.bufferedPosition, active.currentPosition)
         }.getOrNull()
-        StartupLog.flushRebuffer(startupGen, bufSec, PlaybackSettings.resumeBufferMs / 1000.0, endReason)
+        val kind = resumeBufferKind
+        val resumeMs = PlaybackSettings.resumeBufferMs(kind)
+        android.util.Log.i("IDJ-REBUFFER", "end=$endReason kind=$kind resumeBufferMs=$resumeMs bufSec=$bufSec")
+        StartupLog.flushRebuffer(startupGen, bufSec, resumeMs / 1000.0, endReason)
     }
 
     internal fun start() {
@@ -1059,7 +1092,7 @@ class PlayerSession internal constructor(
         m.load(p.uri, p.headers, startAt, lan = p.lan, hls = p.hls || p.kind == MediaKind.Hls, live = p.live,
             parallelConnections = p.parallelConnections, parallelBlockBytes = p.parallelBlockBytes, cacheKey = p.cacheKey,
             startupConnections = p.startupConnections, bitrateBps = p.bitrateBps,
-            parallelCeiling = p.parallelCeiling)
+            parallelCeiling = p.parallelCeiling, resumeBufferKind = resumeBufferKind)
         mediaReady = true
         watchFirstFrame()
         // MPV never enqueues into the Exo preload manager; prefetch keeps the EpisodeCache road for it.

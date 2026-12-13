@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.plugin
 
 import android.content.SharedPreferences
+import com.iduanju.jiebudiao.core.plugin.PluginEndpoint
 import com.iduanju.jiebudiao.core.plugin.PluginHost
 import com.iduanju.jiebudiao.core.plugin.PluginManifest
 import org.json.JSONObject
@@ -62,6 +63,8 @@ class PluginSettingsStore(private val sp: SharedPreferences) {
         manifest: PluginManifest,
         dir: File,
         extraDomains: List<String> = emptyList(),
+        grantedEndpoints: Collection<String> = emptyList(),
+        onEndpointPermissionRequired: ((PluginEndpoint) -> Boolean)? = null,
         log: (String) -> Unit = {},
     ): PluginHost {
         val stored = get(manifest.id)
@@ -73,6 +76,8 @@ class PluginSettingsStore(private val sp: SharedPreferences) {
             extraDomains = extraDomains,
             secrets = { stored[it] },
             log = log,
+            grantedEndpoints = grantedEndpoints.toSet(),
+            onEndpointPermissionRequired = onEndpointPermissionRequired,
         )
     }
 

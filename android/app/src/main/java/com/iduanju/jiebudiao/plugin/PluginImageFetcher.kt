@@ -45,8 +45,11 @@ class PluginImageFetcher(private val ref: String, private val options: Options) 
                     policy = store.mediaPolicy(r.plugin) ?: policy
                 }
             }
-            if (!policy.allows(u.host) || NetGuard.resolvesToBlocked(u.host)) {
+            if (!policy.allows(u.host)) {
                 error("图片域名未授权：${u.host}")
+            }
+            NetGuard.resolvesBlockedDetail(u.host)?.let { detail ->
+                error("图片域名未授权：${u.host}（$detail）")
             }
         }
         var url = r.url.toHttpUrlOrNull() ?: error("图片地址无效")

@@ -55,9 +55,21 @@ object DomainAuthHost {
         val finish: (Decision) -> Unit,
     )
 
+    /** A manifest-declared direct-IP endpoint (`scheme://IP:port`) awaiting user consent. */
+    data class EndpointPending(
+        val pluginId: String,
+        val pluginName: String,
+        val canonical: String,
+        val finish: (Boolean) -> Unit,
+    )
+
     private const val DENY_COOLDOWN_MS = 60_000L
+    private val ENDPOINT_RE = Regex("""^(https?)://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$""")
 
     var pending by mutableStateOf<Pending?>(null)
+        private set
+
+    var pendingEndpoint by mutableStateOf<EndpointPending?>(null)
         private set
 
     private val dialogLock = Any()
@@ -92,7 +104,14 @@ object DomainAuthHost {
         if (Looper.myLooper() == Looper.getMainLooper()) return false
         val exact = DomainRule.parse(rawHost)?.takeIf { !it.wildcard } ?: return false
         val host = exact.suffix
-        if (NetGuard.isIPLiteral(host) || NetGuard.resolvesToBlocked(host)) return false
+        // Never prompt for an IP literal, nor for a name resolving to a blocked address;
+        // log the host and its (resolved) addresses so a fake-IP misjudgement is diagnosable.
+        val blockedDetail = if (NetGuard.isIPLiteral(host)) "host=$host addrs=[$host]"
+        else NetGuard.resolvesBlockedDetail(host)
+        if (blockedDetail != null) {
+            android.util.Log.w("DomainAuthHost", "拒绝域名授权提示：$blockedDetail")
+            return false
+        }
         if (isAlreadyAllowed()) return true
 
         val key = "$pluginId#$host"
@@ -176,6 +195,96 @@ object DomainAuthHost {
         }
     }
 
+    /**
+     * Blocking consent prompt for one manifest-declared direct-IP endpoint, given in canonical
+     * `scheme://IP:port` form. This is the only prompt that may ever show an IP literal: the
+     * domain prompt above keeps refusing IPs, and this entry point in turn refuses anything that
+     * is not a canonical public-IP endpoint. Concurrent requests for the same endpoint coalesce,
+     * prompts serialize with domain prompts, and a denial cools down for 60s.
+     */
+    fun requestEndpointApprovalBlocking(
+        pluginId: String,
+        pluginName: String,
+        canonical: String,
+        isAlreadyAllowed: () -> Boolean = { false },
+    ): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        val normalized = canonical.trim().lowercase()
+        val m = ENDPOINT_RE.matchEntire(normalized) ?: return false
+        val host = m.groupValues[2]
+        val port = m.groupValues[3].toIntOrNull() ?: return false
+        if (port !in 1..65535) return false
+        if (!NetGuard.isIPLiteral(host) || NetGuard.isBlockedIP(host)) return false
+        if (isAlreadyAllowed()) return true
+
+        val key = "$pluginId#endpoint:$normalized"
+        val now = System.currentTimeMillis()
+        val until = deniedUntil[key]
+        if (until != null && until > now) return false
+
+        val call: InflightCall
+        val isLeader: Boolean
+        synchronized(inflightLock) {
+            val existing = inflight[key]
+            if (existing != null) {
+                call = existing
+                isLeader = false
+            } else {
+                call = InflightCall()
+                inflight[key] = call
+                isLeader = true
+            }
+        }
+
+        if (!isLeader) {
+            call.latch.await(65, TimeUnit.SECONDS)
+            return call.approved || isAlreadyAllowed()
+        }
+
+        try {
+            val ok = synchronized(dialogLock) {
+                if (isAlreadyAllowed()) return@synchronized true
+                val untilNow = deniedUntil[key]
+                if (untilNow != null && untilNow > System.currentTimeMillis()) return@synchronized false
+
+                val latch = CountDownLatch(1)
+                val completed = AtomicBoolean(false)
+                var approved = false
+                val finishFn: (Boolean) -> Unit = { decision ->
+                    if (completed.compareAndSet(false, true)) {
+                        approved = decision
+                        mainHandler.post { pendingEndpoint = null }
+                        latch.countDown()
+                    }
+                }
+                mainHandler.post {
+                    pendingEndpoint = EndpointPending(
+                        pluginId = pluginId,
+                        pluginName = pluginName,
+                        canonical = normalized,
+                        finish = finishFn,
+                    )
+                }
+                val signaled = latch.await(60, TimeUnit.SECONDS)
+                if (!signaled && completed.compareAndSet(false, true)) {
+                    mainHandler.post { pendingEndpoint = null }
+                    return@synchronized false
+                }
+                if (!approved) {
+                    deniedUntil[key] = System.currentTimeMillis() + DENY_COOLDOWN_MS
+                }
+                approved
+            }
+            call.approved = ok
+            return ok
+        } finally {
+            call.latch.countDown()
+            synchronized(inflightLock) {
+                inflight.remove(key)
+            }
+        }
+    }
+
     suspend fun requestApprovalSuspend(
         pluginId: String,
         pluginName: String,
@@ -195,7 +304,109 @@ object DomainAuthHost {
 
 @Composable
 fun DomainAuthHostOverlay() {
+    // Domain and endpoint prompts serialize on the same lock, so at most one is pending.
+    DomainAuthHost.pendingEndpoint?.let { EndpointAuthDialog(it); return }
     val req = DomainAuthHost.pending ?: return
+    DomainAuthDialog(req)
+}
+
+@Composable
+private fun EndpointAuthDialog(req: DomainAuthHost.EndpointPending) {
+    val c = IdjThemeColors
+    val shape = RoundedCornerShape(24.dp)
+
+    Dialog(
+        onDismissRequest = { req.finish(false) },
+        properties = DialogProperties(dismissOnClickOutside = false),
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .glassSurface(shape, shadowRadius = 24.dp, fallbackAlpha = 2.4f)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(c.accentSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.Language, contentDescription = null, tint = c.accent, modifier = Modifier.size(22.dp))
+            }
+
+            Text(
+                "允许插件直连 IP 服务器？",
+                color = c.text,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+
+            Text(
+                "插件「${req.pluginName}」请求直连其声明的端点：",
+                color = c.secondary,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
+
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.bg.copy(alpha = 0.65f))
+                    .border(0.8.dp, c.cardBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    req.canonical,
+                    color = c.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            Text(
+                "这是直连 IP 服务器，不经过域名解析，且可能使用非标准端口。仅在你信任该插件、并确认该地址属于其服务时才授权。授权只对这一个端点生效，会保存到该插件的「端点权限」中，可随时撤销。",
+                color = c.tertiary,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(2.dp))
+
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(
+                    title = "允许直连 ${req.canonical}",
+                    modifier = Modifier.fillMaxWidth(),
+                    tone = PillTone.Accent,
+                    height = 42.dp,
+                ) {
+                    req.finish(true)
+                }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    GlassTextButton(
+                        text = "拒绝",
+                        color = c.secondary,
+                        fontSize = 14.sp,
+                    ) {
+                        req.finish(false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DomainAuthDialog(req: DomainAuthHost.Pending) {
     val c = IdjThemeColors
     val shape = RoundedCornerShape(24.dp)
 

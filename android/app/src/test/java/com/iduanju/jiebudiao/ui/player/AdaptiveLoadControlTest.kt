@@ -238,32 +238,44 @@ class AdaptiveLoadControlTest {
     }
 
     @Test
-    fun liveResumeHearsDelegateNotResumeSetting() {
-        val control = control(resumeMsProvider = { 10_000L })
+    fun liveResumeWaitsForLiveResumeSettingNotDelegateHalving() {
+        // The Live kind's slider (provider) is the threshold even with a target
+        // live offset set: the delegate's halved live value (500 ms for a 1 s
+        // offset, delegate after-rebuffer 2.5 s) must neither release earlier
+        // than the slider nor cap a deeper slider.
+        var resumeMs = 1_000L
+        val control = control(resumeMsProvider = { resumeMs })
         latch(control)
-        // A 1 s target live offset caps the delegate's own threshold at half
-        // the offset (500 ms, media3 DefaultLoadControl); the 10 s setting
-        // must not deepen live resumes, in either mode.
         for (rebuffering in listOf(false, true)) {
-            assertTrue(
-                "live rebuffering=$rebuffering resumes on the delegate's judgement",
-                control.shouldStartPlayback(
-                    parameters(mainId, 2_000L, rebuffering = rebuffering, targetLiveOffsetUs = 1_000_000L),
-                ),
-            )
             assertFalse(
-                "live rebuffering=$rebuffering still waits below the delegate's threshold",
+                "live rebuffering=$rebuffering waits below the 1 s live setting",
                 control.shouldStartPlayback(
-                    parameters(mainId, 499L, rebuffering = rebuffering, targetLiveOffsetUs = 1_000_000L),
+                    parameters(mainId, 999L, rebuffering = rebuffering, targetLiveOffsetUs = 1_000_000L),
                 ),
             )
             assertTrue(
-                "live rebuffering=$rebuffering resumes at the capped 500 ms threshold",
+                "live rebuffering=$rebuffering resumes at the 1 s live setting",
                 control.shouldStartPlayback(
-                    parameters(mainId, 500L, rebuffering = rebuffering, targetLiveOffsetUs = 1_000_000L),
+                    parameters(mainId, 1_000L, rebuffering = rebuffering, targetLiveOffsetUs = 1_000_000L),
                 ),
             )
         }
+        // A deeper live slider holds past where the delegate would have resumed.
+        resumeMs = 10_000L
+        assertFalse(
+            "live waits for the deeper slider past the delegate's threshold",
+            control.shouldStartPlayback(
+                parameters(mainId, 2_000L, rebuffering = true, targetLiveOffsetUs = 1_000_000L),
+            ),
+        )
+        // Lowering the slider mid-session releases the next live judgement at once.
+        resumeMs = 1_000L
+        assertTrue(
+            "live slider change applies immediately",
+            control.shouldStartPlayback(
+                parameters(mainId, 2_000L, rebuffering = true, targetLiveOffsetUs = 1_000_000L),
+            ),
+        )
     }
 
     @Test
@@ -615,25 +627,34 @@ class AdaptiveLoadControlTest {
     }
 
     @Test
-    fun liveTailAndStoppedLoaderEscapesDoNotRegressWithStuckBaseline() {
-        // Live: delegate judgement releases, and clears any stuck baseline.
+    fun liveTailStoppedLoaderAndStuckEscapesStillRelease() {
+        // Live stuck-buffer escape: buffered pinned at 0 under a deep live
+        // setting, 16 MiB of fresh queueing at one position releases; the
+        // release clears the baseline so it must be re-earned.
         var queued = 0L
         val live = control(resumeMsProvider = { 10_000L }, queuedBytesProvider = { queued })
         latch(live)
-        assertFalse(live.shouldStartPlayback(parameters(mainId, 0L, playbackPositionMs = 60_000L)))
-        assertTrue(
-            "live resumes on the delegate's capped threshold",
+        assertFalse(
             live.shouldStartPlayback(
-                parameters(mainId, 500L, playbackPositionMs = 60_000L, targetLiveOffsetUs = 1_000_000L),
+                parameters(mainId, 0L, playbackPositionMs = 60_000L, targetLiveOffsetUs = 1_000_000L),
             ),
         )
         queued = ESCAPE_BYTES
+        assertTrue(
+            "live stuck-buffer escape releases",
+            live.shouldStartPlayback(
+                parameters(mainId, 0L, playbackPositionMs = 60_000L, targetLiveOffsetUs = 1_000_000L),
+            ),
+        )
+        queued = 2L * ESCAPE_BYTES
         assertFalse(
-            "live release cleared the baseline",
-            live.shouldStartPlayback(parameters(mainId, 0L, playbackPositionMs = 60_000L)),
+            "live escape cleared the baseline",
+            live.shouldStartPlayback(
+                parameters(mainId, 0L, playbackPositionMs = 60_000L, targetLiveOffsetUs = 1_000_000L),
+            ),
         )
 
-        // Tail: a fully buffered remainder releases, baseline cleared.
+        // Live tail: a fully buffered remainder releases below the setting.
         queued = 0L
         val tailControl = control(resumeMsProvider = { 10_000L }, queuedBytesProvider = { queued })
         latch(tailControl)
@@ -644,6 +665,7 @@ class AdaptiveLoadControlTest {
                 parameters(
                     mainId, 4_000L, rebuffering = true, timeline = FakeTimeline(listOf(100_000L)),
                     mediaPeriodId = MediaSource.MediaPeriodId("period0"), playbackPositionMs = 96_000L,
+                    targetLiveOffsetUs = 1_000_000L,
                 ),
             ),
         )
@@ -653,7 +675,7 @@ class AdaptiveLoadControlTest {
             tailControl.shouldStartPlayback(parameters(mainId, 0L, playbackPositionMs = 60_000L)),
         )
 
-        // Stopped loader: releases at once below the setting, stuck or not.
+        // Live stopped loader: releases at once below the setting, stuck or not.
         queued = 0L
         val stopped = AdaptiveLoadControl(
             ByteCappedLoadControl(),
@@ -663,8 +685,13 @@ class AdaptiveLoadControlTest {
         stopped.onPrepared(mainId)
         assertTrue(stopped.shouldStartPlayback(parameters(mainId, 2_500L)))
         assertTrue(
-            "stopped loader releases with buffered pinned at 0",
-            stopped.shouldStartPlayback(parameters(mainId, 0L, rebuffering = true, playbackPositionMs = 60_000L)),
+            "stopped loader releases live with buffered pinned at 0",
+            stopped.shouldStartPlayback(
+                parameters(
+                    mainId, 0L, rebuffering = true, playbackPositionMs = 60_000L,
+                    targetLiveOffsetUs = 1_000_000L,
+                ),
+            ),
         )
     }
 
