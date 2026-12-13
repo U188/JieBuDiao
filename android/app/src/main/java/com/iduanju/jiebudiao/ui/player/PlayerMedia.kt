@@ -39,10 +39,13 @@ import com.iduanju.jiebudiao.core.tvbox.TVBoxNet
 import com.iduanju.jiebudiao.core.tvbox.TVBoxUrl
 import com.iduanju.jiebudiao.tvbox.LanNetworkBinding
 import com.iduanju.jiebudiao.tvbox.TVBoxMediaGuard
+import com.iduanju.jiebudiao.tvbox.TVBoxMediaProxyGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -51,6 +54,59 @@ import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
+internal fun sameOriginForPluginRedirect(from: HttpUrl, to: HttpUrl): Boolean =
+    from.scheme == to.scheme && from.host == to.host && from.port == to.port
+
+internal fun isCredentialRedirectHeader(name: String): Boolean {
+    val lower = name.lowercase(java.util.Locale.ROOT)
+    if (lower in setOf("authorization", "proxy-authorization", "cookie", "cookie2", "referer")) return true
+    return Regex("(^|[-_])(token|key|secret|auth|session)([-_]|$)|api[-_]?key").containsMatchIn(lower)
+}
+
+internal fun redirectHeaders(headers: Map<String, String>, sameOrigin: Boolean): Map<String, String> =
+    if (sameOrigin) headers else headers.filterKeys { !isCredentialRedirectHeader(it) }
+
+/**
+ * Redirect follower for an attributed plugin stream: playback/download paths are
+ * fully allowed — userinfo, localhost / `.local` / `.lan`, private IPs,
+ * undeclared domains, unauthorized endpoints, non-standard ports and plain http
+ * never refuse a request or redirect hop (playback body, HLS sub-resources,
+ * subtitles, Range blocks, cache write-through, warm downloads, MPV proxy).
+ * MPV/libmpv native redirect header propagation is not verified here; keep it as a runtime-validation risk.
+ * Only the http/https scheme is retained; hops are followed manually so
+ * credentials do not cross to a different host.
+ */
+private class PluginStreamRedirects : okhttp3.Interceptor {
+    override fun intercept(chain: okhttp3.Interceptor.Chain): Response {
+        var request = chain.request()
+        var hops = 0
+        while (true) {
+            val url = request.url
+            if (url.scheme != "https" && url.scheme != "http") {
+                throw IOException("不支持的媒体协议：${url.scheme}://${url.host}:${url.port}")
+            }
+            val response = chain.proceed(request)
+            if (response.code !in REDIRECT_CODES) return response
+            val location = response.header("Location")
+            if (location.isNullOrBlank() || hops++ >= MAX_REDIRECTS) return response
+            val next = url.resolve(location) ?: return response
+            response.close()
+            // Credentials are scoped to an origin (scheme, host, and effective port).
+            val builder = request.newBuilder().url(next)
+            if (!sameOriginForPluginRedirect(url, next)) {
+                val safeHeaders = redirectHeaders(request.headers.names().associateWith { request.header(it).orEmpty() }, sameOrigin = false)
+                request.headers.names().filter { it !in safeHeaders }.forEach(builder::removeHeader)
+            }
+            request = builder.build()
+        }
+    }
+
+    private companion object {
+        val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        const val MAX_REDIRECTS = 20
+    }
+}
+
 /** One HTTP client for everything the player fetches (playlists, media, keys, subtitles), so connections are reused. */
 internal object PlayerHttp {
     private val direct = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
@@ -58,12 +114,33 @@ internal object PlayerHttp {
         .retryOnConnectionFailure(true)
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
     private val system = direct.newBuilder().proxySelector(TVBoxNet.LAN_DIRECT_PROXY_SELECTOR).build()
-    private fun guarded(c: OkHttpClient) = c.newBuilder().dns(TVBoxMediaGuard).addNetworkInterceptor(TVBoxMediaGuard).build()
-    private val guardedDirect by lazy { guarded(direct) }
-    private val guardedSystem by lazy { guarded(system) }
+    private fun guarded(c: OkHttpClient, guard: com.iduanju.jiebudiao.tvbox.TVBoxAddressGuard) =
+        c.newBuilder().dns(guard).addNetworkInterceptor(guard).build()
+    private val guardedDirect by lazy { guarded(direct, TVBoxMediaGuard) }
+    // The system-proxy client gets the proxy-aware guard, so a loopback/LAN
+    // system proxy (127.0.0.1:7890) is not mistaken for a LAN target; the
+    // direct client above keeps the strict guard with no proxy exemption.
+    private val guardedSystem by lazy { guarded(system, TVBoxMediaProxyGuard) }
     val client: OkHttpClient get() = if (HGNet.playerUsesSystemProxy) system else direct
-    /** [lan] = false: never into the local network (TVBox configs without that permission). */
-    fun client(lan: Boolean, targetUrl: String? = null): OkHttpClient {
+    /**
+     * [lan] = false: never into the local network (TVBox configs without that permission).
+     * [endpointPluginId] set: an attributed plugin stream (every plugin stream) —
+     * fully allowed whatever [lan] says, on the plain direct/system base with no
+     * TVBoxMediaGuard/TVBoxMediaProxyGuard DNS private-resolution filtering (those
+     * guards stay untouched for the non-plugin no-LAN path below), plus
+     * manual redirect following per request/hop (scheme only), with OkHttp
+     * auto-redirects off so hops keep credential hygiene. Attribution arrives
+     * explicitly via [endpointPluginId] from the plugin vid (EpisodeCache /
+     * MpvHttpProxy); it is never inferred from the target address.
+     */
+    fun client(lan: Boolean, targetUrl: String? = null, endpointPluginId: String? = null): OkHttpClient {
+        if (endpointPluginId != null) {
+            val base = if (HGNet.playerUsesSystemProxy) system else direct
+            return base.newBuilder()
+                .followRedirects(false).followSslRedirects(false)
+                .addInterceptor(PluginStreamRedirects())
+                .build()
+        }
         val baseClient = if (lan) client else if (HGNet.playerUsesSystemProxy) guardedSystem else guardedDirect
         if (lan && !targetUrl.isNullOrBlank() && TVBoxNet.isPrivateAddress(targetUrl) && !TVBoxNet.isLoopback(TVBoxUrl.host(targetUrl))) {
             val sf = runCatching { LanNetworkBinding.socketFactory(IdjApp.instance, preferPhysical = false) }.getOrNull()
@@ -71,6 +148,7 @@ internal object PlayerHttp {
         }
         return baseClient
     }
+
     /**
      * Range workers need one OkHttp request slot per connection they may open; the default
      * per-host limit is only 5. Sized to the adaptive [ceiling] itself (48 for a
@@ -80,21 +158,21 @@ internal object PlayerHttp {
      * a throttled CDN. [ceiling] <= 0 = unset, keeping the historic undeclared capacity of 8.
      * The MPV proxy shares this client and the same sizing.
      */
-    fun rangeClient(lan: Boolean, targetUrl: String?, ceiling: Int): OkHttpClient {
+    fun rangeClient(lan: Boolean, targetUrl: String?, ceiling: Int, endpointPluginId: String? = null): OkHttpClient {
         val count = if (ceiling > 0) ceiling.coerceIn(1, AdaptiveConnections.MAX_CONNECTIONS)
             else AdaptiveConnections.UNDECLARED_CEILING
         val dispatcher = Dispatcher().apply {
             maxRequests = maxOf(64, count)
             maxRequestsPerHost = count
         }
-        return client(lan, targetUrl).newBuilder()
+        return client(lan, targetUrl, endpointPluginId).newBuilder()
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(count, 3, TimeUnit.MINUTES))
             .build()
     }
     /** Same pool with a short overall limit (sniffing). */
-    fun quick(lan: Boolean, ms: Long, targetUrl: String? = null): OkHttpClient =
-        client(lan, targetUrl).newBuilder().callTimeout(ms, TimeUnit.MILLISECONDS).build()
+    fun quick(lan: Boolean, ms: Long, targetUrl: String? = null, endpointPluginId: String? = null): OkHttpClient =
+        client(lan, targetUrl, endpointPluginId).newBuilder().callTimeout(ms, TimeUnit.MILLISECONDS).build()
 
     /**
      * A playlist and nothing else: many addresses only mention `m3u8`, and what answers may be the whole film or a stream that
@@ -176,8 +254,8 @@ internal object MediaKinds {
     }
 
     /** One small request within [ms]: content type, final address after redirects, then the first bytes. [onHttp] receives the final answer's status code (including 4xx/5xx). */
-    fun sniff(url: String, headers: Map<String, String>, lan: Boolean, ms: Long, onHttp: (Int) -> Unit = {}): MediaKind {
-        val client = PlayerHttp.quick(lan, ms, url)
+    fun sniff(url: String, headers: Map<String, String>, lan: Boolean, ms: Long, onHttp: (Int) -> Unit = {}, endpointPluginId: String? = null): MediaKind {
+        val client = PlayerHttp.quick(lan, ms, url, endpointPluginId)
         val until = System.nanoTime() + ms * 1_000_000
         fun request(ranged: Boolean) = Request.Builder().url(url)
             .apply { if (ranged) header("Range", "bytes=0-1023") }
@@ -357,14 +435,14 @@ internal object MediaHeadCache {
      * factory playback reads with ([PlaybackCacheKeys.keyFactory]), so warm and play share
      * one key; segment warms pass null and keep default URI keys.
      */
-    suspend fun warm(context: Context, url: String, headers: Map<String, String>, bytes: Long, cacheKey: String? = null): Boolean {
+    suspend fun warm(context: Context, url: String, headers: Map<String, String>, bytes: Long, cacheKey: String? = null, lan: Boolean = true, endpointPluginId: String? = null): Boolean {
         if (!url.startsWith("http", true)) return false
         // Manifests are never written through: a cached playlist replays expired
         // segment signatures (see PlaybackCacheKeys.isManifestRequest).
         if (PlaybackCacheKeys.isManifestUri(url)) return false
         val c = get() ?: return false
         val spec = DataSpec.Builder().setUri(url).apply { if (bytes > 0) setPosition(0).setLength(bytes) }.build()
-        val source = CacheDataSource.Factory().setCache(c).setCacheKeyFactory(PlaybackCacheKeys.keyFactory(url, cacheKey)).setUpstreamDataSourceFactory(PlayerSources.http(headers)).createDataSource()
+        val source = CacheDataSource.Factory().setCache(c).setCacheKeyFactory(PlaybackCacheKeys.keyFactory(url, cacheKey)).setUpstreamDataSourceFactory(PlayerSources.http(headers, lan, url, endpointPluginId)).createDataSource()
         return try {
             runInterruptible(Dispatchers.IO) { CacheWriter(source, spec, null, null).cache() }
             true
@@ -374,16 +452,16 @@ internal object MediaHeadCache {
 }
 
 internal object PlayerSources {
-    fun http(headers: Map<String, String>, lan: Boolean = true, targetUrl: String? = null): DataSource.Factory {
+    fun http(headers: Map<String, String>, lan: Boolean = true, targetUrl: String? = null, endpointPluginId: String? = null): DataSource.Factory {
         val safe = PlayerHttp.safe(headers)
         // OkHttp (HTTP/2) like iOS URLSession: some CDNs behind Cloudflare 403 HttpURLConnection (HTTP/1.1 only).
-        return OkHttpDataSource.Factory(PlayerHttp.client(lan, targetUrl))
+        return OkHttpDataSource.Factory(PlayerHttp.client(lan, targetUrl, endpointPluginId))
             .setUserAgent(safe.entries.firstOrNull { it.key.equals("user-agent", true) }?.value ?: MacCMS.UA)
             .setDefaultRequestProperties(safe.filterKeys { !it.equals("user-agent", true) })
     }
 
-    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0): DataSource.Factory {
-        val http = http(headers, lan, targetUrl)
+    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, endpointPluginId: String? = null): DataSource.Factory {
+        val http = http(headers, lan, targetUrl, endpointPluginId)
         val local = DefaultDataSource.Factory(context, http)
         return DataSource.Factory {
             RoutingDataSource(
@@ -401,7 +479,7 @@ internal object PlayerSources {
                         else AdaptiveConnections.ceilingFor(parallelConnections)
                     val upstream: DataSource.Factory = if (parallelConnections > 1 && !live) {
                         ParallelRangeDataSource.Factory(
-                            PlayerHttp.rangeClient(lan, targetUrl, ceiling), PlayerHttp.safe(headers),
+                            PlayerHttp.rangeClient(lan, targetUrl, ceiling, endpointPluginId), PlayerHttp.safe(headers),
                             parallelConnections, parallelBlockBytes, http, cacheKey = cacheKey,
                             // D2/D3: the Playable's startup connection tier and stream
                             // bitrate ride into every range source this factory builds.
@@ -460,7 +538,7 @@ internal object PlayerSources {
         // Belt and braces with EpisodeCache: only a progressive main resource may carry
         // the episode key into the cache, and manifest requests bypass the cache
         // entirely (see isManifestRequest).
-        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling), extractors)
+        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling, p.endpointPluginId), extractors)
             .setLoadErrorHandlingPolicy(errorPolicy).createMediaSource(mediaItem(p))
     }
 
@@ -679,9 +757,9 @@ internal object PlayerFactory {
         }
     }
 
-    fun create(context: Context): ExoPlayer =
+    fun create(context: Context, kind: ResumeBufferKind = ResumeBufferKind.LongVideo): ExoPlayer =
         applySettings(ExoPlayer.Builder(context, DecoderCaps.renderers(context)))
-            .setLoadControl(loadControl(context))
+            .setLoadControl(loadControl(context, kind))
             .build()
 
     /**
@@ -690,7 +768,11 @@ internal object PlayerFactory {
      * (the playlist-model PreloadConfiguration does not apply to single-source playback).
      * Release the manager before the player.
      */
-    fun createWithPreload(context: Context): PlayerWithPreload {
+    fun createWithPreload(
+        context: Context,
+        kind: ResumeBufferKind = ResumeBufferKind.LongVideo,
+        kindProvider: (() -> ResumeBufferKind)? = null,
+    ): PlayerWithPreload {
         // The control receives the absolute index passed to add(item, index); PreloadPolicy
         // converts it to a distance from this live playing index (Media3 never does).
         val currentPlayingIndex = java.util.concurrent.atomic.AtomicInteger(-1)
@@ -699,7 +781,7 @@ internal object PlayerFactory {
             PreloadPolicy.statusControl { currentPlayingIndex.get() },
         )
             .setRenderersFactory(DecoderCaps.renderers(context))
-            .setLoadControl(loadControl(context))
+            .setLoadControl(loadControl(context, kind, kindProvider))
             .setMediaSourceFactory(PlayerSources.preloadFactory(context))
         val manager = builder.build()
         val player = builder.buildExoPlayer(applySettings(ExoPlayer.Builder(context)))
@@ -717,18 +799,26 @@ internal object PlayerFactory {
     /**
      * Cold start after 1.5 s of media ([BufferPolicy.BUFFER_FOR_PLAYBACK_MS], the only
      * cold threshold); post-start resumes (seek and rebuffer alike) wait for the user's
-     * [PlaybackSettings.resumeBufferMs], and the prebuffer byte ceiling is the user's
+     * resume setting for [kind] (PlaybackSettings.resumeBufferMs(kind)), and the prebuffer
+     * byte ceiling is the user's
      * [PlaybackSettings.maxPrebufferMb]. Settings are read here at build time — a new
      * playback session builds a fresh control, so changes apply without an app restart;
      * within a session the resume setting is also read dynamically by
      * [AdaptiveLoadControl]'s provider, while the byte ceiling and the delegate's
-     * after-rebuffer value below take effect from the next session. Main playback, the
-     * preload manager and novel video all build through here, so all eat the same
-     * settings. The byte ceiling is a per-player target over the shared allocator
+     * after-rebuffer value below take effect from the next session. [kindProvider],
+     * when given, re-reads the session's current kind per judgement (a live
+     * channel list switching to replay reclassifies Live → LongVideo without
+     * rebuilding the player); the delegate's snapshot stays [kind]. Main playback
+     * and the preload manager build through here with their session kind; novel
+     * video takes the LongVideo default. The byte ceiling is a per-player target over the shared allocator
      * pool (a shared-pool total calibre, not a precise per-stream ahead figure), and
      * the largest tier is applied as set with no silent low-memory capping.
      */
-    fun loadControl(context: Context): AdaptiveLoadControl {
+    fun loadControl(
+        context: Context,
+        kind: ResumeBufferKind = ResumeBufferKind.LongVideo,
+        kindProvider: (() -> ResumeBufferKind)? = null,
+    ): AdaptiveLoadControl {
         // 泛型 getSystemService(Class) 是 API 23 才有的，Android 5 上要用字符串版本
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val mb = if (am.isLowRamDevice) 128 else am.memoryClass
@@ -736,7 +826,7 @@ internal object PlayerFactory {
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
                 BufferPolicy.MIN_BUFFER_MS, BufferPolicy.MAX_BUFFER_MS,
-                BufferPolicy.BUFFER_FOR_PLAYBACK_MS, PlaybackSettings.resumeBufferMs,
+                BufferPolicy.BUFFER_FOR_PLAYBACK_MS, PlaybackSettings.resumeBufferMs(kind),
             )
             .setTargetBufferBytes(BufferPolicy.prebufferBytes(PlaybackSettings.maxPrebufferMb))
             // Byte ceiling vs duration cap: whichever binds first stops loading.
@@ -747,8 +837,12 @@ internal object PlayerFactory {
         // (see AdaptiveLoadControl); cold start is the delegate's 1.5 s alone. Player
         // and preload manager keep sharing this one instance, exactly as they shared
         // the bare DefaultLoadControl; the wrapper's latch state is keyed by PlayerId,
-        // so preload lifecycle events cannot reset the main player's gate. The default
-        // resume provider reads PlaybackSettings dynamically per judgement.
-        return AdaptiveLoadControl(delegate)
+        // so preload lifecycle events cannot reset the main player's gate. The resume
+        // provider reads the kind's setting dynamically per judgement (never a
+        // construction-time snapshot), so a settings change — or a kind change via
+        // kindProvider — applies at the next seek/stall in the same session.
+        return AdaptiveLoadControl(delegate, resumeMsProvider = {
+            PlaybackSettings.resumeBufferMs(kindProvider?.invoke() ?: kind).toLong()
+        })
     }
 }

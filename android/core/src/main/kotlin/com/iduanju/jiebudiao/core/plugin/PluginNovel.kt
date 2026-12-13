@@ -4,7 +4,6 @@ import com.iduanju.jiebudiao.core.novel.NovelBookDetails
 import com.iduanju.jiebudiao.core.novel.NovelChapter
 import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.util.ContentFilter
-import com.iduanju.jiebudiao.core.util.NetGuard
 import com.iduanju.jiebudiao.core.util.ProviderException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,8 +41,9 @@ object PluginNovelOut {
     fun cover(pluginId: String, o: JSONObject): String {
         val raw = PluginOut.url(o.opt("cover"))
         if (raw.isEmpty()) return ""
-        val host = runCatching { java.net.URI(raw).host }.getOrNull() ?: return ""
-        if (NetGuard.isIPLiteral(host)) return ""
+        // Endpoint-IP covers are not cleared at parse time and never prompt here: always an
+        // idjimg ref (never a bare URL to Coil), address gates are open, so it passes through unchanged.
+        runCatching { java.net.URI(raw).host }.getOrNull() ?: return ""
         val headers = PluginOut.headers(o.opt("coverHeaders"))
         val transform = transformOf(o.opt("coverTransform"))
         return PluginMedia.ref(pluginId, raw, headers, transform)
@@ -196,11 +196,12 @@ data class PluginNovelContent(
                         else -> ""
                     }
                     if (url.isEmpty()) continue
-                    val host = runCatching { java.net.URI(url).host }.getOrNull() ?: continue
-                    if (NetGuard.isIPLiteral(host)) continue
+                    // Illustrations always become idjimg refs (headers/transform
+                    // carrier) with the address passed through unchanged.
+                    runCatching { java.net.URI(url).host }.getOrNull() ?: continue
                     val hdrs = if (row is JSONObject) common + PluginOut.headers(row.opt("headers")) else common
                     val transform = if (row is JSONObject) transformOf(row.opt("transform")) else null
-                    images += PluginMedia.ref(pluginId, url, hdrs, transform)
+                    images += PluginMedia.ref(pluginId, url, hdrs, transform, userAction = true)
                 }
             }
             return PluginNovelContent(
@@ -399,7 +400,8 @@ class PluginNovel(private val inst: PluginInstance) {
         PluginNovelReview(
             id = PluginOut.s(r.opt("id"), 200).ifEmpty { "${pluginId}:${System.nanoTime()}" },
             author = PluginOut.s(r.opt("author"), 80),
-            avatar = PluginOut.url(r.opt("avatar")).let { if (it.isEmpty()) "" else PluginMedia.ref(pluginId, it) },
+            // Avatar always an idjimg ref (headers carrier), address unchanged.
+            avatar = PluginOut.url(r.opt("avatar")).let { if (it.isEmpty()) "" else PluginMedia.ref(pluginId, it, PluginOut.headers(r.opt("avatarHeaders"))) },
             rating = PluginNovelOut.double(r.opt("rating")),
             content = content,
             likes = PluginNovelOut.int(r.opt("likes")) ?: 0,
@@ -407,7 +409,11 @@ class PluginNovel(private val inst: PluginInstance) {
         )
     }
 
-    /** 有声书 / AI 音色：`audioPlay` 返回可播放地址 + 允许的请求头（URL 须为公网 HTTPS 且在插件媒体白名单内）。 */
+    /**
+     * 有声书 / AI 音色：`audioPlay` 返回可播放地址 + 允许的请求头。地址门全放行：
+     * 任意 http/https 地址原样透传（userinfo、私网 IP、未声明域名、非标准端口），
+     * 只校验 scheme 与 host 结构，不弹窗。
+     */
     fun audio(bookId: String, chapterId: String, toneId: String? = null): PluginNovelAudio {
         if (!supports("audioPlay")) throw ProviderException.upstream("这个插件没有声明听书能力")
         val arg = JSONObject().put("bookId", bookId).put("chapterId", chapterId)
@@ -416,13 +422,10 @@ class PluginNovel(private val inst: PluginInstance) {
         val url = PluginOut.url(o.opt("url"))
         if (url.isEmpty()) throw ProviderException.upstream("插件没有返回音频地址")
         val parsed = runCatching { java.net.URI(url) }.getOrNull()
-        val host = parsed?.host
-        if (parsed == null || host.isNullOrBlank() || parsed.scheme != "https" ||
-            parsed.rawUserInfo != null || (parsed.port != -1 && parsed.port != 443) ||
-            NetGuard.isIPLiteral(host) || !inst.host.allowsMedia(host) ||
-            (inst.host.fixture == null && NetGuard.resolvesToBlocked(host))
+        if (parsed == null || parsed.host.isNullOrBlank() ||
+            (parsed.scheme != "https" && parsed.scheme != "http")
         ) {
-            throw ProviderException.upstream("音频地址不在插件白名单或不是安全的公网 HTTPS 地址")
+            throw ProviderException.upstream("音频地址不合法")
         }
         val tones = PluginOut.objs(o.opt("tones"), 50).mapNotNull { t ->
             val id = PluginOut.s(t.opt("id"), 100); val name = PluginOut.s(t.opt("name"), 40)

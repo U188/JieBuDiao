@@ -455,6 +455,56 @@ final class TVBoxEngineTests: XCTestCase {
         XCTAssertEqual(merged.urls, ["http://a.example/1", "http://b.example/2|User-Agent=B%201$备"])
     }
 
+    func testLiveClearInvalidatesInFlightRefreshGeneration() async throws {
+        let entered = expectation(description: "old live request started")
+        let release = DispatchSemaphore(value: 0)
+        // Always release the stubbed request if the expectation/assertion fails,
+        // otherwise its callback can block the test process forever.
+        defer { release.signal() }
+        let requests = Counter()
+        TVBoxStub.routes["/race-live.txt"] = { _ in
+            if requests.add() == 1 {
+                entered.fulfill()
+                release.wait()
+                return .init(body: "旧分组,#genre#\n旧频道,http://old.example/live")
+            }
+            return .init(body: "新分组,#genre#\n新频道,http://new.example/live")
+        }
+        let url = at("/race-live.txt")
+        let c = try config("{\"lives\":[{\"name\":\"竞态\",\"url\":\"\(url)\"}]}")
+        let uid = try XCTUnwrap(c.lives.first.map { TVBoxConfig.liveUid("r", $0.identity) })
+        engine.setRepos([RepoRuntime("r", "仓", c, trusted: true, allowPrivate: false)], active: "r")
+
+        let pending = Task { try await collect(engine.liveChannels(uid, force: true)) }
+        await fulfillment(of: [entered], timeout: 2)
+        engine.clearCache("live-" + uid)
+        release.signal()
+        _ = try await pending.value
+
+        XCTAssertEqual(requests.value, 1)
+        let current = try await collect(engine.liveChannels(uid))
+        XCTAssertEqual(requests.value, 2, "the old response must not restore disk or memory cache")
+        XCTAssertEqual(current.last?.value.list.groups.first?.channels.first?.name, "新频道")
+    }
+
+    func testLiveRefreshInCurrentGenerationCommits() async throws {
+        let requests = Counter()
+        TVBoxStub.routes["/generation-live.txt"] = { _ in
+            requests.add()
+            return .init(body: "当前分组,#genre#\n当前频道,http://current.example/live")
+        }
+        let url = at("/generation-live.txt")
+        let c = try config("{\"lives\":[{\"name\":\"当前代\",\"url\":\"\(url)\"}]}")
+        let uid = try XCTUnwrap(c.lives.first.map { TVBoxConfig.liveUid("r", $0.identity) })
+        engine.setRepos([RepoRuntime("r", "仓", c, trusted: true, allowPrivate: false)], active: "r")
+
+        let fetched = try await collect(engine.liveChannels(uid, force: true))
+        XCTAssertEqual(fetched.last?.value.list.groups.first?.channels.first?.name, "当前频道")
+        let cached = try await collect(engine.liveChannels(uid))
+        XCTAssertEqual(cached.last?.value.list.groups.first?.channels.first?.name, "当前频道")
+        XCTAssertEqual(requests.value, 1, "a current-generation response should populate both caches")
+    }
+
     func testCatchupTemplates() throws {
         let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let start: Int64 = 1_767_225_600_000 // 2026-01-01T00:00:00Z

@@ -223,7 +223,7 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     // ------------------------------------------------------------------------------------------------------ vod
 
     /** [load] may hand over a first part before it is done. */
-    private suspend fun <T> swr(owner: String, key: String, force: Boolean, map: (String) -> T, load: suspend (early: suspend (T) -> Unit) -> String, emit: suspend (Snapshot<T>) -> Unit, usable: (T) -> Boolean) {
+    private suspend fun <T> swr(owner: String, key: String, force: Boolean, map: (String) -> T, load: suspend (early: suspend (T) -> Unit) -> String, emit: suspend (Snapshot<T>) -> Unit, usable: (T) -> Boolean, commit: ((String, T) -> Unit)? = null) {
         val hit = cache.get(owner, key)
         val old = hit?.let { runCatching { map(it.text) }.getOrNull() }?.takeIf(usable)
         if (old != null) {
@@ -234,7 +234,9 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         try {
             val text = load { if (old == null && usable(it)) emit(Snapshot(it, false)) }
             val value = map(text)
-            if (usable(value)) cache.put(owner, key, text)
+            if (usable(value)) {
+                if (commit != null) commit(text, value) else cache.put(owner, key, text)
+            }
             // many spiders answer their own failures with nothing: what is on screen stays
             emit(if (old != null && !usable(value)) Snapshot(old, true, "站点没有返回内容") else Snapshot(value, true))
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -361,8 +363,13 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         if (TVBoxNet.isLoopback(host) || host == "0.0.0.0") return if (TVBoxUrl.isHttp(url) && (jar || url.substringAfter("://").substringBefore('/').substringAfterLast(':') == runningPort.toString())) null else ProviderException.unsupported("不允许访问本机地址")
         if (repo.allowPrivate) return null
         // RTSP, RTMP and UDP do not go through a guarded client
-        val blocked = if (NetGuard.isIPLiteral(host)) NetGuard.isBlockedIP(host) else host.endsWith(".local") || !TVBoxUrl.isHttp(url) && NetGuard.resolvesToBlocked(host)
-        return if (blocked) ProviderException.unsupported(LAN_REFUSED) else null
+        val blockedDetail = when {
+            NetGuard.isIPLiteral(host) -> if (NetGuard.isBlockedIP(host)) "host=$host addrs=[$host]" else null
+            host.endsWith(".local") -> "host=$host addrs=[]"
+            !TVBoxUrl.isHttp(url) -> NetGuard.resolvesBlockedDetail(host)
+            else -> null
+        }
+        return if (blockedDetail != null) ProviderException.unsupported("$LAN_REFUSED（$blockedDetail）") else null
     }
 
     private fun stream(repo: RepoRuntime, id: String, name: String, s: TVBoxUrl.Stream, headers: Map<String, String>, subs: List<HGSubtitle>, format: String, jar: Boolean = false): HGStream? {
@@ -401,13 +408,20 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     /** Parsed lists are big: only the last few stay. */
     private val liveMemory = object : LinkedHashMap<String, LiveHit>(4, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, LiveHit>) = size > 3 }
     private val liveRefreshed = ConcurrentHashMap<String, Long>()
+    private val liveEpoch = ConcurrentHashMap<String, Long>()
+    private val liveEpochLocks = ConcurrentHashMap<String, Any>()
 
     private fun needLive(uid: String) = live(uid) ?: throw ProviderException.invalid("这个直播源所在的 TVBox 配置已删除")
 
-    private fun parseLive(ref: LiveRef, text: String): LiveData {
+    private fun parseLive(ref: LiveRef, text: String, epoch: Long? = null): LiveData {
         synchronized(liveMemory) { liveMemory[ref.uid] }?.let { if (it.text == text && it.data.ref.repo === ref.repo) { it.at = System.currentTimeMillis(); return it.data } }
         val list = LiveParser.parse(text, ref.live.pass).let { l -> l.copy(groups = l.groups.filterNot { ContentFilter.isBlocked(listOf(it.name)) }.map { g -> g.copy(channels = g.channels.filterNot { ContentFilter.isBlocked(listOf(it.name)) }) }.filter { it.channels.isNotEmpty() }) }
-        return LiveData(ref, list).also { synchronized(liveMemory) { liveMemory[ref.uid] = LiveHit(text, it) } }
+        val data = LiveData(ref, list)
+        if (epoch == null) synchronized(liveMemory) { liveMemory[ref.uid] = LiveHit(text, data) }
+        else synchronized(liveEpochLocks.getOrPut(ref.uid) { Any() }) {
+            if (liveEpoch[ref.uid] == epoch) synchronized(liveMemory) { liveMemory[ref.uid] = LiveHit(text, data) }
+        }
+        return data
     }
 
     private suspend fun fetchLive(ref: LiveRef): String {
@@ -427,7 +441,13 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     fun liveChannels(uid: String, force: Boolean = false): Flow<Snapshot<LiveData>> = flow {
         val ref = needLive(uid)
         inline(ref)?.let { emit(Snapshot(it, true)); return@flow }
-        swr("live-$uid", "list", force, { parseLive(ref, it) }, { fetchLive(ref) }, { emit(it) }, { it.list.groups.isNotEmpty() })
+        val owner = "live-$uid"
+        val epoch = liveEpoch[uid] ?: 0L
+        swr(owner, "list", force, { parseLive(ref, it, epoch) }, { fetchLive(ref) }, { emit(it) }, { it.list.groups.isNotEmpty() }) { text, _ ->
+            synchronized(liveEpochLocks.getOrPut(uid) { Any() }) {
+                if ((liveEpoch[uid] ?: 0L) == epoch) cache.put(owner, "list", text)
+            }
+        }
     }.flowOn(Dispatchers.Default)
 
     /** Channels written into the config itself. */
@@ -438,8 +458,9 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         val ref = needLive(uid)
         inline(ref)?.let { return@withContext it }
         synchronized(liveMemory) { liveMemory[ref.uid] }?.let { if (it.data.ref.repo === ref.repo && System.currentTimeMillis() - it.at < LIVE_MEMORY_MS) return@withContext it.data }
+        val generation = liveEpoch[uid] ?: 0L
         val hit = cache.get("live-$uid", "list")
-        val old = hit?.let { runCatching { parseLive(ref, it.text) }.getOrNull() }?.takeIf { it.list.groups.isNotEmpty() }
+        val old = hit?.let { runCatching { parseLive(ref, it.text, generation) }.getOrNull() }?.takeIf { it.list.groups.isNotEmpty() }
         if (old == null) return@withContext liveChannels(uid).firstOrNull { it.value.list.groups.isNotEmpty() }?.value ?: throw ProviderException.upstream("直播列表为空")
         if (hit.age >= FRESH_MS && due(ref.uid)) scope.launch { runCatching { liveChannels(uid, force = true).collect { } } }
         old
@@ -612,12 +633,17 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     // ------------------------------------------------------------------------------------------------------ lifecycle
 
     fun clearCache(uid: String) {
-        cache.clear(uid)
         if (uid.startsWith("live-")) {
             val liveUid = uid.removePrefix("live-")
-            synchronized(liveMemory) { liveMemory.remove(liveUid) }
-            liveRefreshed.remove(liveUid)
+            synchronized(liveEpochLocks.getOrPut(liveUid) { Any() }) {
+                liveEpoch[liveUid] = (liveEpoch[liveUid] ?: 0L) + 1L
+                cache.clear(uid)
+                synchronized(liveMemory) { liveMemory.remove(liveUid) }
+                liveRefreshed.remove(liveUid)
+            }
+            return
         }
+        cache.clear(uid)
     }
     fun trimCaches() = cache.trim()
 

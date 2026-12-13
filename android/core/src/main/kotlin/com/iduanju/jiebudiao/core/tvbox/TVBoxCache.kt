@@ -15,12 +15,13 @@ class TVBoxCache(private val dir: File, private val maxBytes: Long = 48L shl 20)
 
     fun get(owner: String, key: String): Hit? {
         val id = "$owner|$key"
-        synchronized(memory) { memory[id] }?.let { return it }
-        val f = file(owner, key)
-        val hit = synchronized(locks.getOrPut(owner) { Any() }) { if (f.isFile) runCatching { Hit(f.readText(), f.lastModified()) }.getOrNull() else null } ?: return null
-        // a put that came in between is newer than what was just read
-        if (small(hit.text)) synchronized(memory) { if (id !in memory) memory[id] = hit }
-        return hit
+        return synchronized(locks.getOrPut(owner) { Any() }) {
+            synchronized(memory) { memory[id] }?.let { return@synchronized it }
+            val f = file(owner, key)
+            val hit = if (f.isFile) runCatching { Hit(f.readText(), f.lastModified()) }.getOrNull() else null
+            if (hit != null && small(hit.text)) synchronized(memory) { memory[id] = hit }
+            hit
+        }
     }
 
     /** Larger texts (big live lists) are read from disk each time. */
@@ -28,9 +29,9 @@ class TVBoxCache(private val dir: File, private val maxBytes: Long = 48L shl 20)
 
     fun put(owner: String, key: String, text: String) {
         val hit = Hit(text, System.currentTimeMillis())
-        synchronized(memory) { if (small(text)) memory["$owner|$key"] = hit else memory.remove("$owner|$key") }
         val f = file(owner, key)
         synchronized(locks.getOrPut(owner) { Any() }) {
+            synchronized(memory) { if (small(text)) memory["$owner|$key"] = hit else memory.remove("$owner|$key") }
             runCatching {
                 f.parentFile?.mkdirs()
                 val tmp = File(f.path + ".tmp")
@@ -41,8 +42,10 @@ class TVBoxCache(private val dir: File, private val maxBytes: Long = 48L shl 20)
     }
 
     fun clear(owner: String) {
-        synchronized(memory) { memory.keys.removeAll { it.startsWith("$owner|") } }
-        file(owner, "").parentFile?.deleteRecursively()
+        synchronized(locks.getOrPut(owner) { Any() }) {
+            synchronized(memory) { memory.keys.removeAll { it.startsWith("$owner|") } }
+            file(owner, "").parentFile?.deleteRecursively()
+        }
     }
 
     /** Oldest files first once the folder grows past its budget (called off the main thread at start). */

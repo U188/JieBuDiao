@@ -473,11 +473,12 @@ fun DanmakuOverlay(
     /** Comments address delivered by the stream itself (TVBox); wins over the official 红果 comments. */
     externalUrl: String? = null,
     externalLan: Boolean = true,
+    externalEndpointPluginId: String? = null,
     playing: Boolean = true,
     onStatus: (String) -> Unit,
 ) {
     var raw by remember(vid) { mutableStateOf<List<HGDanmaku>>(emptyList()) }
-    LaunchedEffect(seriesId, vid, externalUrl) {
+    LaunchedEffect(seriesId, vid, externalUrl, externalEndpointPluginId) {
         if (vid.isEmpty() || (externalUrl == null && !seriesId.all { it.isDigit() } && !PluginVideo.isPlugin(seriesId))) {
             raw = emptyList()
             return@LaunchedEffect
@@ -485,7 +486,7 @@ fun DanmakuOverlay(
         onStatus("弹幕加载中…")
         val r = withContext(Dispatchers.IO) {
             when {
-                externalUrl != null -> ExternalDanmaku.fetch(externalUrl, externalLan)
+                externalUrl != null -> ExternalDanmaku.fetch(externalUrl, externalLan, externalEndpointPluginId)
                 PluginVideo.isPlugin(seriesId) -> PluginDanmaku.fetch(seriesId, vid)
                 else -> DanmakuPrefs.client.fetch(seriesId, vid)
             }

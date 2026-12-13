@@ -487,10 +487,15 @@ final class TVBoxStore: ObservableObject {
         let file = Self.repoFile(record.id)
         // Read on the same serial queue as writes so a changed local config can
         // have its trust downgrade committed before its code replaces the file.
-        let changedLocal = TVBoxUrl.isLocal(url) && (try await Self.onDisk {
-            guard let old = try? Data(contentsOf: file) else { return false }
-            return old != data
-        })
+        let changedLocal: Bool
+        if TVBoxUrl.isLocal(url) {
+            changedLocal = try await Self.onDisk {
+                guard let old = try? Data(contentsOf: file) else { return false }
+                return old != data
+            }
+        } else {
+            changedLocal = false
+        }
         let oldRepo = known
         if changedLocal {
             record.trust = .ask

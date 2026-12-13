@@ -148,6 +148,15 @@ class MediaKindsFormatMappingTest {
     }
 
     @Test
+    fun phpDataQueryM3u8WithHlsFormatIsHls() {
+        // 咕噜-style address: the playlist name lives in the query (php?data=...xfy.m3u8),
+        // not the path. With format=hls it must resolve to Hls, not be filtered out.
+        val url = "https://cdn.example.com/play.php?data=abc123xfy.m3u8"
+        assertEquals(MediaKind.Hls, MediaKinds.guess(url, "hls", null))
+        assertEquals(MediaKind.Hls, chainedGuess("hls", HGStreamKind.hls, url))
+    }
+
+    @Test
     fun mappedHintKeepsForceSniffFallbackArmed() {
         // PlayerSession's parse-failure fallback (PARSING_CONTAINER_UNSUPPORTED /
         // PARSING_MANIFEST_MALFORMED / PARSING_CONTAINER_MALFORMED -> load(forceSniff=true))

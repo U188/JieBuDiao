@@ -16,7 +16,10 @@ object PluginImageHttp {
         .build()
     private val tlsHttp by lazy { PluginTls.clientFrom(systemHttp) }
 
-    /** 调用方须先授权当前跳转目标，且每一跳均须重新选择客户端。 */
+    /**
+     * 地址门全放行：任意 http/https 地址均可请求。HTTPS 默认端口走 ISRG 兼容
+     * TLS，其余（http、私网 IP、非标准端口等）走系统客户端；每一跳重新选择。
+     */
     fun clientForAuthorizedUrl(url: HttpUrl): OkHttpClient =
         if (PluginTls.appliesTo(url)) tlsHttp else systemHttp
 }

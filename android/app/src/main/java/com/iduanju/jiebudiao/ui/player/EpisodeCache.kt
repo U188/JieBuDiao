@@ -77,6 +77,13 @@ data class Playable(
      * Null = legacy behaviour (cache key is the URL itself).
      */
     val cacheKey: String? = null,
+    /**
+     * Plugin id when this stream came from a plugin vid. Playback/download
+     * paths are fully allowed, so attribution no longer gates any fetch; it is
+     * carried for callers that still key behaviour off it, and [lan] keeps the
+     * stream's own semantics.
+     */
+    val endpointPluginId: String? = null,
 )
 
 /**
@@ -299,6 +306,12 @@ object EpisodeCache {
     internal fun md5(s: String): String = java.security.MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     private fun key(ep: HGEpisode) = ep.vid + "|" + (ep.media?.hashCode() ?: 0)
 
+    /** Plugin id of a plugin episode vid (`plugin:<id>:<b64>:<b64>`, PluginVideo.parseEp), or null. */
+    private fun pluginIdOf(vid: String): String? {
+        val parts = vid.split(":")
+        return if (parts.size == 4 && parts[0] == "plugin" && parts[1].isNotEmpty()) parts[1] else null
+    }
+
     // ── lookup ──────────────────────────────────────────────────────────────────────────────────────────
 
     /** Off the main thread, once: what earlier sessions left on disk. */
@@ -396,8 +409,13 @@ object EpisodeCache {
     suspend fun open(vid: String, s: HGStream, live: Boolean = false, forceSniff: Boolean = false, durationSec: Int = 0, onStatus: (String) -> Unit = {}): Playable = withContext(Dispatchers.IO) {
         // D2 pass-through: the stream's bitrate rides on every Playable this open returns.
         val bitrateBps = StartupBitratePolicy.estimateBitrateBps(s.sizeBytes, durationSec, s.bitrate)
+        // Attributed plugin stream: every plugin vid (`plugin:<id>:…`).
+        // Playback/download fully allowed, so lan is not forced off and no
+        // per-hop check applies; attribution is carried through as before.
+        val endpointPluginId = pluginIdOf(vid)
+        val effLan = s.lan
         // CENC plays from a local/decrypting file: bitrate passes through, no parallel-Range startup limit applies.
-        if (s.key.isNotEmpty() && s.kind == HGStreamKind.mp4Cenc) return@withContext openCenc(vid, s).copy(sniffMs = 0L, bitrateBps = bitrateBps).also { StartupLog.recordSniff(vid, 0L, false, MediaKind.Progressive.name) }
+        if (s.key.isNotEmpty() && s.kind == HGStreamKind.mp4Cenc) return@withContext openCenc(vid, s, endpointPluginId, effLan).copy(sniffMs = 0L, bitrateBps = bitrateBps, lan = effLan, endpointPluginId = endpointPluginId).also { StartupLog.recordSniff(vid, 0L, false, MediaKind.Progressive.name) }
         val sniffStart = StartupLog.now()
         var kind = if (forceSniff) null else MediaKinds.guess(s.url, s.format, s.kind)
         val sniffed = kind == null
@@ -405,7 +423,7 @@ object EpisodeCache {
         // the resource may be an extensionless manifest. kindUnknown keeps it out of
         // the disk cache (no episode key, manifest bypass) until a sniff succeeds.
         var kindUnknown = false
-        if (kind == null) kind = try { runInterruptible { MediaKinds.sniff(s.url, s.headers, s.lan, if (live) 3_000 else 4_000) { StartupLog.recordHttp(vid, it) } } } catch (e: CancellationException) { throw e } catch (e: Exception) {
+        if (kind == null) kind = try { runInterruptible { MediaKinds.sniff(s.url, s.headers, effLan, if (live) 3_000 else 4_000, { StartupLog.recordHttp(vid, it) }, endpointPluginId) } } catch (e: CancellationException) { throw e } catch (e: Exception) {
             android.util.Log.i("IDJ", "sniff failed: ${e.javaClass.simpleName}"); kindUnknown = true; MediaKind.Progressive
         }
         // A guess hit costs no request: sniffMs=0, sniffed=false.
@@ -429,14 +447,14 @@ object EpisodeCache {
         if (kind == MediaKind.Hls && !live) {
             onStatus("解析播放列表…")
             val plStart = StartupLog.now()
-            val local = localPlaylist(vid, s)
+            val local = localPlaylist(vid, s, endpointPluginId)
             // Recorded even when localPlaylist returns null at once (near 0): the attempt really cost that.
             plMs = StartupLog.now() - plStart
-            local?.let { return@withContext it.copy(sniffed = sniffed, sniffMs = sniffMs, plMs = plMs, bitrateBps = bitrateBps, startupConnections = startupConnections, parallelCeiling = parallelCeiling) }
+            local?.let { return@withContext it.copy(sniffed = sniffed, sniffMs = sniffMs, plMs = plMs, bitrateBps = bitrateBps, startupConnections = startupConnections, parallelCeiling = parallelCeiling, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes) }
         }
         // Episode key only for progressive streams: a remote HLS/DASH manifest must keep
         // its default (signed-URL) key, never the stable episode key (see episodeKeyForKind).
-        Playable(s.url, s.quality, s.codec, false, hls = kind == MediaKind.Hls, headers = s.headers, kind = kind, subtitles = s.subtitles, live = live, sniffed = sniffed, lan = s.lan, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes, parallelCeiling = parallelCeiling, bitrateBps = bitrateBps, startupConnections = startupConnections, sniffMs = sniffMs, plMs = plMs, preview = s.preview, kindUnknown = kindUnknown, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, kind, kindUnknown))
+        Playable(s.url, s.quality, s.codec, false, hls = kind == MediaKind.Hls, headers = s.headers, kind = kind, subtitles = s.subtitles, live = live, sniffed = sniffed, lan = effLan, endpointPluginId = endpointPluginId, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes, parallelCeiling = parallelCeiling, bitrateBps = bitrateBps, startupConnections = startupConnections, sniffMs = sniffMs, plMs = plMs, preview = s.preview, kindUnknown = kindUnknown, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, kind, kindUnknown))
     }
 
     private fun hexToBytes(hex: String): ByteArray? {
@@ -451,7 +469,7 @@ object EpisodeCache {
      * iOS serves the ad-stripped playlist from its loopback proxy; here it is written to a local file. Null when there
      * is nothing to strip or the playlist must stay as it is (live, separate audio renditions): play the address itself.
      */
-    private fun localPlaylist(vid: String, s: HGStream): Playable? {
+    private fun localPlaylist(vid: String, s: HGStream, endpointPluginId: String? = null): Playable? {
         val hasInline = !s.hlsManifest.isNullOrBlank()
         val hasHlsKey = s.key.isNotEmpty() && s.kind == HGStreamKind.hls
         if (!hasInline && !hasHlsKey && !com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled) return null
@@ -462,7 +480,7 @@ object EpisodeCache {
                 if (hasInline && u == s.url) {
                     s.hlsManifest!!
                 } else {
-                    PlayerHttp.quick(s.lan, 5_000).newCall(Request.Builder().url(u).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use { resp ->
+                    PlayerHttp.quick(s.lan, 5_000, u, endpointPluginId).newCall(Request.Builder().url(u).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use { resp ->
                         if (!resp.isSuccessful) throw java.io.IOException("播放列表 HTTP ${resp.code}")
                         PlayerHttp.playlist(resp).also { if (Regex("#EXT-X-MEDIA:[^\\n]*TYPE=AUDIO[^\\n]*URI=").containsMatchIn(it)) renditions = true }
                     }
@@ -488,16 +506,17 @@ object EpisodeCache {
         val note = if (prep.removed > 0) "已去广告 ${prep.removed} 段 · ${prep.removedSeconds.toInt()}s" else null
         // Local HLS playlist: no episode key — its segments keep default URI keys and the
         // playlist file itself is read locally, never written through the disk cache.
-        return Playable(f.absolutePath, s.quality, s.codec, false, hls = true, headers = s.headers, note = note, kind = MediaKind.Hls, subtitles = s.subtitles, lan = s.lan, preview = s.preview, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, MediaKind.Hls))
+        return Playable(f.absolutePath, s.quality, s.codec, false, hls = true, headers = s.headers, note = note, kind = MediaKind.Hls, subtitles = s.subtitles, lan = s.lan, endpointPluginId = endpointPluginId, preview = s.preview, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, MediaKind.Hls))
     }
 
-    private fun openCenc(vid: String, s: HGStream): Playable {
+    private fun openCenc(vid: String, s: HGStream, endpointPluginId: String? = null, lan: Boolean = s.lan): Playable {
         val f = File(dir(), "${safeName(vid)}.${safePart(s.quality)}.${safePart(s.codec)}.mp4")
         if (f.length() > 0) return Playable(f.absolutePath, s.quality, s.codec, true, subtitles = s.subtitles, preview = s.preview)
         val id = md5(f.name)
         val urls = listOfNotNull(s.url, s.backupURL?.takeIf { it.isNotBlank() && it != s.url })
-        CencStore.open(id, urls) {
-            CencFile(id, urls, mapOf("User-Agent" to "com.phoenix.read/73932"), s.key, f) { file ->
+        // The decrypting download carries the same endpoint attribution as playback.
+        CencStore.open(id, urls, endpointPluginId, lan) {
+            CencFile(id, urls, mapOf("User-Agent" to "com.phoenix.read/73932"), s.key, f, endpointPluginId, lan) { file ->
                 disk[safeName(vid)] = file
                 ready[vid] = Stamped(Playable(file.absolutePath, s.quality, s.codec, true, subtitles = s.subtitles, preview = s.preview))
                 trim(file)
@@ -595,12 +614,12 @@ object EpisodeCache {
                 val segments = firstSegments(p.uri)
                 // Segments keep their default (URI) keys, exactly as playback reads them:
                 // the episode key belongs to the main resource only (see cacheKeyFor).
-                segments.isNotEmpty() && segments.all { MediaHeadCache.warm(ctx, it, p.headers, 0L) }
+                segments.isNotEmpty() && segments.all { MediaHeadCache.warm(ctx, it, p.headers, 0L, lan = p.lan, endpointPluginId = p.endpointPluginId) }
             }
             // Pass the episode key so the warm write and the playback read share one key (C4).
             // A sniff-failure fallback is not warmed: it may be a manifest, and manifests
             // are never written through (see PlaybackCacheKeys.isManifestRequest).
-            p.kind == MediaKind.Progressive && !p.kindUnknown -> MediaHeadCache.warm(ctx, p.uri, p.headers, WARM_BYTES, p.cacheKey)
+            p.kind == MediaKind.Progressive && !p.kindUnknown -> MediaHeadCache.warm(ctx, p.uri, p.headers, WARM_BYTES, p.cacheKey, p.lan, p.endpointPluginId)
             // Remote HLS without a local playlist: opened, but no head bytes were prefetched.
             else -> false
         }

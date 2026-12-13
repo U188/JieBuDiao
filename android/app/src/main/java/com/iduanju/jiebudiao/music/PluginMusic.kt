@@ -1,9 +1,8 @@
 package com.iduanju.jiebudiao.music
 
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.core.plugin.DomainPolicy
+import com.iduanju.jiebudiao.core.plugin.PluginMedia
 import com.iduanju.jiebudiao.core.plugin.PluginOut
-import com.iduanju.jiebudiao.core.util.NetGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -21,9 +20,28 @@ class PluginMusic(private val pluginId: String) {
 
     private fun inst() = plugins.video(pluginId).inst
 
-    private fun mediaPolicy(): DomainPolicy? {
-        val m = plugins.manifest(pluginId) ?: return null
-        return DomainPolicy(m.mediaDomains + m.httpDomains + plugins.extraDomains(pluginId))
+    /**
+     * Plugin covers never reach Coil as bare URLs: wrap them in an idjimg ref
+     * so PluginImageFetcher loads them with only allowed headers.
+     */
+    private fun coverRef(raw: Any?, headersRaw: Any? = null): String {
+        val u = PluginOut.url(raw)
+        if (u.isEmpty()) return ""
+        return PluginMedia.ref(pluginId, u, PluginOut.headers(headersRaw))
+    }
+
+    /**
+     * Stream-URL gate shared by play() candidates and search-result direct
+     * URLs: fully allowed — no allowsMedia whitelist/endpoint check, no
+     * endpoint consent prompt, no private-resolution refusal; userinfo,
+     * private IPs, undeclared domains, non-standard ports and plain http all
+     * pass. Only a parseable http/https URL with a host is required.
+     * [promptIfBlocked] is kept in the signature but no longer consulted.
+     */
+    private fun streamAllowed(url: String, promptIfBlocked: Boolean): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        if (uri.host.isNullOrBlank()) return false
+        return uri.scheme == "https" || uri.scheme == "http"
     }
 
     private fun parseTrack(o: JSONObject): MusicTrack? {
@@ -32,7 +50,7 @@ class PluginMusic(private val pluginId: String) {
         if (songId.isEmpty() || title.isEmpty()) return null
         val artist = PluginOut.s(o.opt("artist"), 160).ifEmpty { "未知歌手" }
         val album = PluginOut.s(o.opt("album"), 160)
-        val cover = PluginOut.url(o.opt("cover"))
+        val cover = coverRef(o.opt("cover"), o.opt("coverHeaders"))
         val rawDur = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
         val dur = if (rawDur > 10_000.0) rawDur / 1000.0 else rawDur
         val quality = PluginOut.s(o.opt("quality"), 40).ifEmpty { "标准" }
@@ -42,7 +60,9 @@ class PluginMusic(private val pluginId: String) {
             "unavailable" -> MusicEntitlement.UNKNOWN
             else -> MusicEntitlement.FULL
         }
-        val directUrl = PluginOut.url(o.opt("url")).ifEmpty { null }
+        // A search-result direct URL bypasses play() in the resolver; stream
+        // URLs are fully allowed, so keep any http/https one.
+        val directUrl = PluginOut.url(o.opt("url")).takeIf { it.isNotEmpty() && streamAllowed(it, promptIfBlocked = false) }
         val extra = LinkedHashMap<String, String>()
         extra["pluginId"] = pluginId
         extra["sourceName"] = pluginName
@@ -103,7 +123,7 @@ class PluginMusic(private val pluginId: String) {
             if (cid.isEmpty() || name.isEmpty()) return@mapNotNull null
             val tracks = parseTracks(o.opt("tracks"), 100)
             val covers = ArrayList<String>()
-            val mainCover = PluginOut.url(o.opt("cover"))
+            val mainCover = coverRef(o.opt("cover"), o.opt("coverHeaders"))
             if (mainCover.isNotEmpty()) covers += mainCover
             for (t in tracks) {
                 if (t.coverURL.isNotEmpty() && t.coverURL !in covers) {
@@ -138,7 +158,7 @@ class PluginMusic(private val pluginId: String) {
                 id = "plugin:$pluginId:pl:$rid",
                 name = name,
                 subtitle = sub,
-                coverURL = PluginOut.url(item.opt("cover")),
+                coverURL = coverRef(item.opt("cover"), item.opt("coverHeaders")),
                 tracks = tracks,
                 sourceId = MusicSourceKind.PLUGIN.id,
                 remoteId = rid,
@@ -209,7 +229,7 @@ class PluginMusic(private val pluginId: String) {
                 name = name,
                 subtitle = PluginOut.s(item.opt("subtitle"), 120)
                     .ifEmpty { "$pluginName · 云端歌单" + if (cnt > 0) " · $cnt 首" else "" },
-                coverURL = PluginOut.url(item.opt("cover")),
+                coverURL = coverRef(item.opt("cover"), item.opt("coverHeaders")),
                 tracks = tracks,
                 sourceId = MusicSourceKind.PLUGIN.id,
                 remoteId = rid,
@@ -270,7 +290,7 @@ class PluginMusic(private val pluginId: String) {
                 artist = PluginOut.s(a.opt("artist"), 120).ifEmpty { name },
                 artistId = artistId,
                 sourceId = MusicSourceKind.PLUGIN.id,
-                coverURL = PluginOut.url(a.opt("cover")),
+                coverURL = coverRef(a.opt("cover"), a.opt("coverHeaders")),
                 yearText = PluginOut.s(a.opt("yearText"), 30).ifEmpty { null },
                 trackCount = a.optInt("trackCount", 0),
             )
@@ -281,7 +301,7 @@ class PluginMusic(private val pluginId: String) {
             id = PluginOut.s(o.opt("id"), 120).ifEmpty { artistId ?: name },
             name = PluginOut.s(o.opt("name"), 160).ifEmpty { name },
             sourceId = MusicSourceKind.PLUGIN.id,
-            coverURL = PluginOut.url(o.opt("cover")).ifEmpty { songs.firstOrNull()?.coverURL.orEmpty() },
+            coverURL = coverRef(o.opt("cover"), o.opt("coverHeaders")).ifEmpty { songs.firstOrNull()?.coverURL.orEmpty() },
             bio = bio,
             hotSongs = songs,
             albums = albums,
@@ -301,7 +321,7 @@ class PluginMusic(private val pluginId: String) {
             artist = PluginOut.s(o.opt("artist"), 160).ifEmpty { artist },
             artistId = PluginOut.s(o.opt("artistId"), 120).ifEmpty { null },
             sourceId = MusicSourceKind.PLUGIN.id,
-            coverURL = PluginOut.url(o.opt("cover")).ifEmpty { songs.firstOrNull()?.coverURL.orEmpty() },
+            coverURL = coverRef(o.opt("cover"), o.opt("coverHeaders")).ifEmpty { songs.firstOrNull()?.coverURL.orEmpty() },
             releaseDate = PluginOut.s(o.opt("releaseDate"), 40).ifEmpty { null },
             company = PluginOut.s(o.opt("company"), 120).ifEmpty { null },
             description = PluginOut.s(o.opt("description"), 3000),
@@ -334,11 +354,9 @@ class PluginMusic(private val pluginId: String) {
         }
 
         for (c in cands) {
-            val uri = runCatching { URI(c.url) }.getOrNull() ?: continue
-            val host = uri.host ?: continue
-            val port = uri.port
-            if ((uri.scheme != "https" && uri.scheme != "http") || uri.rawUserInfo != null || (port != -1 && port != 443 && port != 80) || NetGuard.isIPLiteral(host) || NetGuard.resolvesToBlocked(host)) {
-                plugins.log(pluginId, "✕ 丢弃非法音乐流地址 $host")
+            if (!streamAllowed(c.url, promptIfBlocked = true)) {
+                val host = runCatching { URI(c.url).host }.getOrNull().orEmpty()
+                plugins.log(pluginId, "✕ 丢弃非 HTTP/HTTPS 音乐流地址 $host")
                 continue
             }
             val qLabel = if (c.q.isEmpty()) "${quality.label} · $pluginName" else "${c.q} · $pluginName"

@@ -28,9 +28,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.PluginNovelBridge
 import com.iduanju.jiebudiao.core.plugin.PluginNovelReview
 import com.iduanju.jiebudiao.core.util.ProviderException
@@ -42,6 +43,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.HttpUrl
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+internal fun sameOriginForNovelRedirect(from: HttpUrl, to: HttpUrl): Boolean =
+    from.scheme == to.scheme && from.host == to.host && from.port == to.port
+
+private fun isNovelCredentialHeader(name: String): Boolean {
+    val lower = name.lowercase(java.util.Locale.ROOT)
+    if (lower in setOf("authorization", "proxy-authorization", "cookie", "cookie2", "referer")) return true
+    return Regex("(^|[-_])(token|key|secret|auth|session)([-_]|$)|api[-_]?key").containsMatchIn(lower)
+}
+
+internal fun stripCredentialRedirectHeaders(headers: okhttp3.Headers, sameOrigin: Boolean): okhttp3.Headers {
+    if (sameOrigin) return headers
+    val builder = headers.newBuilder()
+    headers.names().filter(::isNovelCredentialHeader).forEach(builder::removeAll)
+    return builder.build()
+}
 
 /**
  * idj1 小说插件的只读评论抽屉（SPEC_ZH §6.6）：段评与书评都是只读，不发评、不点赞。
@@ -217,6 +238,7 @@ private fun CommentRow(row: PluginNovelReview) {
  * 听书播放器状态容器：生命周期挂在阅读器顶层（不随底部菜单收起销毁），同时支持 Progressive 与 HLS 流。
  */
 @Stable
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class PluginNovelAudioState(private val appContext: Context) {
     var playing by mutableStateOf(false); private set
     var busy by mutableStateOf(false); private set
@@ -259,6 +281,35 @@ internal class PluginNovelAudioState(private val appContext: Context) {
         }
     }
 
+    /**
+     * Media client for plugin novel audio: playback fully allowed — no
+     * declared-scope/whitelist/endpoint per-hop check and no private-resolution
+     * DNS filtering; private IPs, undeclared domains, userinfo, non-standard
+     * ports and plain http all pass. Redirects are still followed manually so
+     * credentials do not cross hosts or downgrade https->http.
+     */
+    private fun mediaClient(): OkHttpClient {
+        return OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false).followSslRedirects(false)
+            .addInterceptor { chain ->
+                var request = chain.request()
+                var hops = 0
+                while (true) {
+                    val response = chain.proceed(request)
+                    if (response.code !in listOf(301, 302, 303, 307, 308)) return@addInterceptor response
+                    val location = response.header("Location")
+                    response.close()
+                    if (hops++ >= 5 || location == null) throw IOException("音频重定向异常")
+                    val next = request.url.resolve(location) ?: throw IOException("音频重定向地址无效")
+                    val safeHeaders = stripCredentialRedirectHeaders(request.headers, sameOriginForNovelRedirect(request.url, next))
+                    request = request.newBuilder().url(next).headers(safeHeaders).build()
+                }
+                @Suppress("UNREACHABLE_CODE")
+                throw IOException("音频重定向异常")
+            }.build()
+    }
+
     fun load(scope: CoroutineScope, pluginId: String, bookId: String, chapterId: String, toneId: String?, force: Boolean = false) {
         AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.NOVEL_AUDIO to { stop() }
         AppAudioArbiter.claim(AppAudioArbiter.Owner.NOVEL_AUDIO)
@@ -281,8 +332,7 @@ internal class PluginNovelAudioState(private val appContext: Context) {
                 if (gen != loadGen) return@onSuccess
                 tones = audio.tones.map { it.id to it.name }
                 duration = audio.durationMs.coerceAtLeast(0L)
-                val factory = DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(false)
+                val factory = OkHttpDataSource.Factory(mediaClient())
                     .setDefaultRequestProperties(audio.headers)
                 val source = DefaultMediaSourceFactory(appContext)
                     .setDataSourceFactory(factory)

@@ -135,6 +135,7 @@ class PlaybackClock {
 }
 
 internal object MpvRoutePolicy {
+    fun canEnterMpv(experimentalOptIn: Boolean): Boolean = experimentalOptIn
     fun canSwitchEngine(toMpv: Boolean, experimentalOptIn: Boolean): Boolean = !toMpv || experimentalOptIn
     fun canRoute(isMpvPinned: Boolean, experimentalOptIn: Boolean): Boolean = isMpvPinned && experimentalOptIn
 }
@@ -267,8 +268,35 @@ class PlayerSession internal constructor(
     /** Chapters of a video book: the owner loads them and keeps the player. */
     val queued = queue != null
     private var queue: VideoQueueSession? = queue
+    /**
+     * Resume-buffer kind classified at construction from [seriesId] alone (detail
+     * has not loaded, so channelList/replay cannot speak yet): a live channel
+     * list (TVBox live or a `type: "live"` plugin) is Live, plugin
+     * shortdrama/video and 红果 map per [resolveResumeBufferKind], queued novel
+     * video and everything else is LongVideo. [resumeBufferKind] reclassifies
+     * once session state exists.
+     */
+    private val initialResumeBufferKind: ResumeBufferKind = if (queued) ResumeBufferKind.LongVideo else
+        resolveResumeBufferKind(
+            isLive = com.iduanju.jiebudiao.data.Catalog.isLive(seriesId),
+            pluginType = com.iduanju.jiebudiao.data.Catalog.pluginType(seriesId),
+            isHongguo = com.iduanju.jiebudiao.data.Catalog.isHongguo(seriesId),
+            isHuangguo = com.iduanju.jiebudiao.data.Catalog.isHuangguo(seriesId),
+        )
+    /**
+     * The kind in force now: queued novel video and replay （回看， a finished
+     * programme played as VOD) are LongVideo, the live signal is Live, otherwise
+     * the construction-time classification. Read per judgement by the load
+     * control's provider and per load by MPV/logs, so entering/leaving replay
+     * switches the slider without rebuilding the player.
+     */
+    val resumeBufferKind: ResumeBufferKind get() = when {
+        queued || replay != null -> ResumeBufferKind.LongVideo
+        live -> ResumeBufferKind.Live
+        else -> initialResumeBufferKind
+    }
     private val playerWithPreload: PlayerFactory.PlayerWithPreload? =
-        if (queue == null) PlayerFactory.createWithPreload(ctx) else null
+        if (queue == null) PlayerFactory.createWithPreload(ctx, initialResumeBufferKind) { resumeBufferKind } else null
     val player: ExoPlayer = queue?.player ?: playerWithPreload!!.player.also { it.playWhenReady = true }
     /** Next-episode preload manager sharing [player]'s components; null when a queue owns the player. */
     val preloadManager: androidx.media3.exoplayer.source.preload.DefaultPreloadManager? get() = playerWithPreload?.preloadManager
@@ -332,6 +360,8 @@ class PlayerSession internal constructor(
     var quality by mutableStateOf<String?>(null)
         private set
     private var playable: Playable? = null
+    /** Plugin id when the playing stream is a plugin stream (aux fetches share its guard). */
+    val endpointPluginId: String? get() = playable?.endpointPluginId
 
     // ── state shown by the chrome ───────────────────────────────────────────────────────────────────────
 
@@ -468,7 +498,10 @@ class PlayerSession internal constructor(
                     val bufSec = runCatching {
                         RebufferInterruptGate.bufSec(active.bufferedPosition, active.currentPosition)
                     }.getOrNull()
-                    StartupLog.onRebufferEnd(startupGen, bufSec, PlaybackSettings.resumeBufferMs / 1000.0)
+                    val kind = resumeBufferKind
+                    val resumeMs = PlaybackSettings.resumeBufferMs(kind)
+                    android.util.Log.i("IDJ-REBUFFER", "end=normal kind=$kind resumeBufferMs=$resumeMs bufSec=$bufSec")
+                    StartupLog.onRebufferEnd(startupGen, bufSec, resumeMs / 1000.0)
                 }
                 RebufferInterruptGate.Edge.None -> Unit
             }
@@ -546,7 +579,10 @@ class PlayerSession internal constructor(
         val bufSec = runCatching {
             RebufferInterruptGate.bufSec(active.bufferedPosition, active.currentPosition)
         }.getOrNull()
-        StartupLog.flushRebuffer(startupGen, bufSec, PlaybackSettings.resumeBufferMs / 1000.0, endReason)
+        val kind = resumeBufferKind
+        val resumeMs = PlaybackSettings.resumeBufferMs(kind)
+        android.util.Log.i("IDJ-REBUFFER", "end=$endReason kind=$kind resumeBufferMs=$resumeMs bufSec=$bufSec")
+        StartupLog.flushRebuffer(startupGen, bufSec, resumeMs / 1000.0, endReason)
     }
 
     internal fun start() {
@@ -991,7 +1027,7 @@ class PlayerSession internal constructor(
         loadedAt = System.currentTimeMillis()
         // C4: the playing episode's cache key is eviction-protected while it plays (Exo branch).
         MediaHeadCache.setActiveKey(p.cacheKey)
-        if (!p.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(p.uri, p.headers, p.hls || channelList)
+        if (!p.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(p.uri, p.headers, p.hls || channelList, p.endpointPluginId)
         p.note?.let { android.util.Log.i("IDJ", "hls: $it") }
         CencStore.focus(p.uri.takeIf { it.startsWith("$CENC_SCHEME://") }?.removePrefix("$CENC_SCHEME://"))
         val (preloaded, preloadHit) = preloadedSource(ep, p)
@@ -1036,6 +1072,10 @@ class PlayerSession internal constructor(
             channelList -> "channel-list"
             fixture -> "fixture"
             p.uri.startsWith("$CENC_SCHEME://") -> "cenc-drm"
+            // Attributed plugin HLS: the MPV proxy cannot serve playlists and
+            // mpv fetching sub-playlists/segments/keys itself would skip the
+            // per-hop endpoint guard, so plugin HLS stays on guarded ExoPlayer.
+            p.endpointPluginId != null && (p.hls || p.kind == MediaKind.Hls) -> "plugin-hls-guarded-exo"
             playbackEngine == PlaybackEngine.EXO -> "session-pinned-exo"
             else -> null
         }
@@ -1070,7 +1110,7 @@ class PlayerSession internal constructor(
         m.load(p.uri, p.headers, startAt, lan = p.lan, hls = p.hls || p.kind == MediaKind.Hls, live = p.live,
             parallelConnections = p.parallelConnections, parallelBlockBytes = p.parallelBlockBytes, cacheKey = p.cacheKey,
             startupConnections = p.startupConnections, bitrateBps = p.bitrateBps,
-            parallelCeiling = p.parallelCeiling)
+            parallelCeiling = p.parallelCeiling, resumeBufferKind = resumeBufferKind, endpointPluginId = p.endpointPluginId)
         mediaReady = true
         watchFirstFrame()
         // MPV never enqueues into the Exo preload manager; prefetch keeps the EpisodeCache road for it.
@@ -1098,7 +1138,7 @@ class PlayerSession internal constructor(
             hint = "已切换到 EXO"
             return
         }
-        if (!MpvRoutePolicy.canSwitchEngine(toMpv = true, experimentalOptIn = IdjApp.instance.settings.experimentalMpv)) {
+        if (!MpvRoutePolicy.canEnterMpv(IdjApp.instance.settings.experimentalMpv)) {
             hint = "请先在播放设置中开启实验：MPV 播放器"
             return
         }

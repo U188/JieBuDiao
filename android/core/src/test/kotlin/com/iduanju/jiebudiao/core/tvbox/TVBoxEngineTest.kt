@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.CompletableDeferred
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -48,6 +49,7 @@ class TVBoxEngineTest {
     @Volatile private var running: Set<String>? = null
     private lateinit var net: TVBoxNet
     private lateinit var engine: TVBoxEngine
+    private lateinit var cache: TVBoxCache
 
     private val jar = object : JarHost {
         override fun spider(http: TVBoxHttp, ref: SpiderRef, site: TVBoxSite): Spider = if (site.api == "csp_Broken") throw NoSuchMethodError("Lokhttp3/X;.y") else object : Spider {
@@ -72,7 +74,8 @@ class TVBoxEngineTest {
         net = TVBoxNet(tmp.newFolder("local")) { server.port }
         val store = HashMap<String, String>()
         val storage = object : ScriptStorage { override fun get(ns: String, k: String) = store["$ns|$k"]; override fun set(ns: String, k: String, v: String) { store["$ns|$k"] = v }; override fun delete(ns: String, k: String) { store.remove("$ns|$k") } }
-        engine = TVBoxEngine(net, TVBoxPlatform({ GraalJsEngine() }, null, jar, { r -> sniffed += r; SniffResult("https://sniff.example/v.m3u8", mapOf("Referer" to r.url)) }, { javaClass.getResource("/tvbox/js/$it")?.readText() }, storage), TVBoxCache(tmp.newFolder("cache")), tmp.newFolder("scripts"), tmp.newFolder("epg"))
+        cache = TVBoxCache(tmp.newFolder("cache"))
+        engine = TVBoxEngine(net, TVBoxPlatform({ GraalJsEngine() }, null, jar, { r -> sniffed += r; SniffResult("https://sniff.example/v.m3u8", mapOf("Referer" to r.url)) }, { javaClass.getResource("/tvbox/js/$it")?.readText() }, storage), cache, tmp.newFolder("scripts"), tmp.newFolder("epg"))
     }
 
     @After fun stop() { engine.shutdown(); server.shutdown() }
@@ -309,6 +312,31 @@ class TVBoxEngineTest {
         body = "组,#genre#\n新频道,http://a.example/2"
         engine.clearCache("live-$uid")
         assertEquals("新频道", engine.liveList(uid).list.channels.single().second.name)
+    }
+
+    @Test fun clearLiveCacheInvalidatesInflightRefreshButAllowsNewGeneration() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val count = AtomicInteger()
+        use("""{"lives":[{"name":"直播","url":"${at("/live-race.txt")}"}]}""")
+        val liveUid = TVBoxConfig.liveUid("r", at("/live-race.txt"))
+        routes["/live-race.txt"] = {
+            if (count.incrementAndGet() == 1) {
+                entered.complete(Unit)
+                runBlocking { release.await() }
+                MockResponse().setBody("组,#genre#\n旧频道,http://a.example/old")
+            } else MockResponse().setBody("组,#genre#\n新频道,http://a.example/new")
+        }
+        val staleRefresh = launch { engine.liveChannels(liveUid, force = true).collect { } }
+        withTimeout(2_000) { entered.await() }
+        engine.clearCache("live-$liveUid")
+        release.complete(Unit)
+        withTimeout(3_000) { staleRefresh.join() }
+        assertNull(cache.get("live-$liveUid", "list"))
+        val fresh = engine.liveChannels(liveUid, force = true).toList().last().value
+        assertEquals("新频道", fresh.list.channels.single().second.name)
+        assertEquals(2, count.get())
+        assertNotNull(cache.get("live-$liveUid", "list"))
     }
 
     @Test fun jarParseExtensionsRunThroughTheChain() = runBlocking<Unit> {

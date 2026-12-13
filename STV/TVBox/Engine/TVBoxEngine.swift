@@ -123,6 +123,8 @@ final class TVBoxEngine {
     private var scopes: [String: (repo: RepoRuntime, http: TVBoxNet.Scope)] = [:]
     private var liveMemory: [String: (text: String, data: LiveData, used: Date)] = [:]
     private var liveRefreshes = Set<String>()
+    /// Per-list generation invalidates live refreshes that were already in flight when the owner was cleared.
+    private var liveGenerations: [String: UInt64] = [:]
     /// Channels in the order they were last listed for a page or the player.
     private var listed: [String: [ChannelKey]] = [:]
     private var homes: [String: VodHome] = [:]
@@ -346,18 +348,38 @@ final class TVBoxEngine {
         }
     }
 
-    private func swr<T>(_ owner: String, _ key: String, _ force: Bool, usable: (T) -> Bool, map: (String) throws -> T, emit: (Snapshot<T>) -> Void, load: () async throws -> String) async throws {
+    private func swr<T>(_ owner: String, _ key: String, _ force: Bool, usable: (T) -> Bool, map: (String) throws -> T, emit: (Snapshot<T>) -> Void, generation: ((() -> Void) -> Bool)? = nil, load: () async throws -> String) async throws {
         var old: T?
         if let hit = cache.get(owner, key), let v = try? map(hit.text), usable(v) {
             let fresh = !force && hit.ageMs < Self.freshMs
-            emit(Snapshot(value: v, fresh: fresh))
+            if let generation {
+                let current = generation { emit(Snapshot(value: v, fresh: fresh)) }
+                if !current { return }
+            } else { emit(Snapshot(value: v, fresh: fresh)) }
             if fresh { return }
             old = v
         }
         do {
             let text = try await load()
+            // A cleared live list must not parse, cache or publish a result from its previous generation.
+            if let generation, !generation({}) { return }
             let value = try map(text)
-            if usable(value) { cache.put(owner, key, text) } else if let old {
+            if let generation {
+                generation {
+                    if usable(value) {
+                        cache.put(owner, key, text)
+                        emit(Snapshot(value: value, fresh: true))
+                    } else if let old {
+                        emit(Snapshot(value: old, fresh: true, error: "站点没有返回内容"))
+                    } else {
+                        emit(Snapshot(value: value, fresh: true))
+                    }
+                }
+                return
+            }
+            if usable(value) {
+                cache.put(owner, key, text)
+            } else if let old {
                 // an empty answer does not replace what works
                 emit(Snapshot(value: old, fresh: true, error: "站点没有返回内容"))
                 return
@@ -604,7 +626,7 @@ final class TVBoxEngine {
 
     // MARK: Live
 
-    private func parseLive(_ ref: LiveRef, _ text: String) -> LiveData {
+    private func parseLive(_ ref: LiveRef, _ text: String, generation: UInt64? = nil) -> LiveData {
         if let m = locked({ () -> (text: String, data: LiveData, used: Date)? in
             liveMemory[ref.uid]?.used = Date()
             return liveMemory[ref.uid]
@@ -618,6 +640,7 @@ final class TVBoxEngine {
         }
         let d = LiveData(ref, list)
         locked {
+            if let generation, liveGenerations[ref.uid, default: 0] != generation { return }
             liveMemory[ref.uid] = (text, d, Date())
             while liveMemory.count > Self.maxLiveLists, let old = liveMemory.min(by: { $0.value.used < $1.value.used })?.key { liveMemory[old] = nil }
         }
@@ -643,7 +666,14 @@ final class TVBoxEngine {
                 emit(Snapshot(value: LiveData(ref, LiveList(groups: ref.live.groups)), fresh: true))
                 return
             }
-            try await swr("live-" + uid, "list", force, usable: { (d: LiveData) in !d.list.groups.isEmpty }, map: { parseLive(ref, $0) }, emit: emit, load: { try await fetchLive(ref) })
+            let generation = locked { liveGenerations[uid, default: 0] }
+            try await swr("live-" + uid, "list", force, usable: { (d: LiveData) in !d.list.groups.isEmpty }, map: { parseLive(ref, $0, generation: generation) }, emit: emit, generation: { [self] action in
+                locked {
+                    guard liveGenerations[uid, default: 0] == generation else { return false }
+                    action()
+                    return true
+                }
+            }, load: { try await fetchLive(ref) })
         }
     }
 
@@ -660,9 +690,12 @@ final class TVBoxEngine {
     /// One at a time per list: the player asks for its guide every minute.
     private func refreshLive(_ uid: String) {
         guard locked({ liveRefreshes.insert(uid).inserted }) else { return }
+        let generation = locked { liveGenerations[uid, default: 0] }
         Task.detached(priority: .utility) { [self] in
             do { for try await _ in liveChannels(uid, force: true) {} } catch {}
-            locked { _ = liveRefreshes.remove(uid) }
+            locked {
+                if liveGenerations[uid, default: 0] == generation { _ = liveRefreshes.remove(uid) }
+            }
         }
     }
 
@@ -821,12 +854,16 @@ final class TVBoxEngine {
     // MARK: Lifecycle
 
     func clearCache(_ uid: String) {
-        cache.clear(uid)
         locked {
-            guard uid.hasPrefix("live-") else { return }
-            let liveUID = String(uid.dropFirst("live-".count))
-            liveMemory[liveUID] = nil
-            _ = liveRefreshes.remove(liveUID)
+            if uid.hasPrefix("live-") {
+                let liveUID = String(uid.dropFirst("live-".count))
+                liveGenerations[liveUID, default: 0] &+= 1
+                cache.clear(uid)
+                liveMemory[liveUID] = nil
+                _ = liveRefreshes.remove(liveUID)
+                return
+            }
+            cache.clear(uid)
         }
     }
     func trimCaches() { cache.trim() }

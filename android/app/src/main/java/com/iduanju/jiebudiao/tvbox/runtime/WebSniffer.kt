@@ -146,12 +146,17 @@ class WebSniffer(private val ctx: Context, private val ownPort: () -> Int) : Sni
         }
 
         /** Same address policy as every other TVBox request; names are resolved on this (non-main) interception thread. */
-        private fun reachable(host: String, port: Int): Boolean = when {
-            host.isEmpty() -> true
-            host == "localhost" || host.startsWith("127.") -> port == ownPort()
-            r.allowPrivate -> true
-            NetGuard.isIPLiteral(host) -> !NetGuard.isBlockedIP(host)
-            else -> !NetGuard.resolvesToBlocked(host)
+        private fun reachable(host: String, port: Int): Boolean {
+            when {
+                host.isEmpty() -> return true
+                host == "localhost" || host.startsWith("127.") -> return port == ownPort()
+                r.allowPrivate -> return true
+            }
+            val blockedDetail = if (NetGuard.isIPLiteral(host)) {
+                if (NetGuard.isBlockedIP(host)) "host=$host addrs=[$host]" else null
+            } else NetGuard.resolvesBlockedDetail(host)
+            if (blockedDetail != null) android.util.Log.w("WebSniffer", "拦截内网请求：$blockedDetail")
+            return blockedDetail == null
         }
 
         private fun blocked() = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))

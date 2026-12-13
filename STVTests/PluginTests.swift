@@ -486,6 +486,20 @@ final class PluginTests: XCTestCase {
         }
     }
 
+    func testInstallerDownloadEnforcesLimitForFixtures() async throws {
+        PluginFixtures.responder = { _ in .init(body: Data(repeating: 0x61, count: 5)) }
+        defer { PluginFixtures.responder = nil }
+        do {
+            _ = try await PluginInstaller.download("https://example.org/plugin.js", limit: 4)
+            XCTFail("oversized fixture response must be rejected")
+        } catch {
+            XCTAssertTrue("\(error)".contains("文件太大"), "unexpected error: \(error)")
+        }
+        PluginFixtures.responder = { _ in .init(body: Data(repeating: 0x61, count: 4)) }
+        let data = try await PluginInstaller.download("https://example.org/plugin.js", limit: 4)
+        XCTAssertEqual(data.count, 4, "a body exactly at the limit is allowed")
+    }
+
     func testAIMirrorRequiresCatalogNotLandingPage() {
         XCTAssertFalse(HuangguoClient.isAICatalogResponse(status:200,data:Data("<title>最新地址入口</title><div class='hg-drama-card'>".utf8)))
         XCTAssertFalse(HuangguoClient.isAICatalogResponse(status:404,data:Data(#"{"data":{"items":[]}}"#.utf8)))

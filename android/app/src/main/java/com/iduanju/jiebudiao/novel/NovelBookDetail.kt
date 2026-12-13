@@ -38,6 +38,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,9 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.core.novel.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+
+/** Chapters composed per directory slice; "继续加载" adds two slices at a time. */
+private const val ChapterPageSize = 100
 
 /** Aligned with short-drama DetailScreen: blurred cover hero, single 3-column metrics strip, ink CTA + round actions, open hairline sections. */
 @Composable
@@ -89,6 +93,9 @@ internal fun NovelBookDetail(
     val readLabel = when (mediaType) { 1 -> "开始收听"; 4 -> "开始观看"; else -> "开始阅读" }
     var sourceMenu by remember { mutableStateOf(false) }
     var introExpanded by remember { mutableStateOf(false) }
+    // Full directory is revealed in slices: the page is a verticalScroll Column, so composing
+    // thousands of chapter rows at once would jank. Reset when the book/source changes.
+    var visibleChapterCount by remember(book.url, sourceName) { mutableIntStateOf(ChapterPageSize) }
     var introHasOverflow by remember { mutableStateOf(false) }
     val tags = remember(kind) { kind.split('·', '/', ',', '，', '|').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(5) }
     // Local backdrop of the page content: the back button and the floating bar are siblings drawn on top of it.
@@ -363,31 +370,95 @@ internal fun NovelBookDetail(
                 Hairline()
             }
 
-            // 6. Open hairline Preview Chapters (0 cards)
+            // 6. Open hairline full directory (0 cards), revealed in slices (see visibleChapterCount)
             if (!media && chapters.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 18.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Text("试读章节", color = c.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("点击直接阅读", color = c.tertiary, fontSize = 12.sp)
-                }
-                Column(Modifier.padding(horizontal = 16.dp)) {
-                    chapters.take(3).forEachIndexed { index, chapter ->
-                        if (index > 0) Hairline()
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 46.dp)
-                                .pressClick(0.985f, enabled = enabled) { onRead(index) }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(String.format("%02d", index + 1), color = c.tertiary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(20.dp))
-                            Text(chapter.title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            if (index == 0) DSStatus("试读", StatusTone.Accent)
-                            Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = c.tertiary)
+                val shownChapterCount = visibleChapterCount.coerceIn(0, chapterCount)
+                // Widen the number column with the total's digit count so 1000+ chapter
+                // numbers are never squeezed (12sp semibold digit ≈ 7.5dp).
+                val numberColumnWidth = (chapterCount.toString().length * 8 + 10).dp
+                Column(Modifier.testTag("novel.detail.chapters")) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 18.dp, bottom = 6.dp)) {
+                        Text("全部目录", color = c.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "共 $chapterCount 章 · 点击直接阅读",
+                            color = c.tertiary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        chapters.take(shownChapterCount).forEachIndexed { index, chapter ->
+                            if (index > 0) Hairline()
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 46.dp)
+                                    .testTag("novel.detail.chapter.$index")
+                                    .pressClick(0.985f, enabled = enabled) { onRead(index) }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    String.format("%02d", index + 1),
+                                    color = c.tertiary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(numberColumnWidth),
+                                )
+                                Text(chapter.title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = c.tertiary)
+                            }
+                        }
+                        if (chapterCount > ChapterPageSize) {
+                            Hairline()
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    if (shownChapterCount < chapterCount) {
+                                        "已显示 $shownChapterCount / $chapterCount 章"
+                                    } else {
+                                        "已显示全部 $chapterCount 章"
+                                    },
+                                    color = c.tertiary,
+                                    fontSize = 12.sp,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (shownChapterCount < chapterCount) {
+                                        GlassTextButton(
+                                            "继续加载",
+                                            Modifier.testTag("novel.detail.chapters.more"),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ) {
+                                            visibleChapterCount =
+                                                (shownChapterCount + ChapterPageSize * 2).coerceAtMost(chapterCount)
+                                        }
+                                        GlassTextButton(
+                                            "展开全部",
+                                            Modifier.testTag("novel.detail.chapters.expandAll"),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ) { visibleChapterCount = chapterCount }
+                                    }
+                                    if (shownChapterCount > ChapterPageSize) {
+                                        GlassTextButton(
+                                            "收起目录",
+                                            Modifier.testTag("novel.detail.chapters.collapse"),
+                                            color = c.secondary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ) { visibleChapterCount = ChapterPageSize }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

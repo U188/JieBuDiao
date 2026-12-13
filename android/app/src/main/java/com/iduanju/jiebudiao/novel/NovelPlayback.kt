@@ -27,7 +27,6 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import com.iduanju.jiebudiao.MainActivity
 import com.iduanju.jiebudiao.core.novel.NovelMedia
-import com.iduanju.jiebudiao.core.util.NetGuard
 import com.iduanju.jiebudiao.music.AppAudioArbiter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,10 +34,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
-import java.net.UnknownHostException
 
 /**
  * The process's single Legado audio/video playback, kept outside composition: a stopped activity pauses its recomposer,
@@ -90,11 +87,10 @@ object NovelPlayback {
     // A paused progressive download leaves its HTTP/2 stream open, and the unread data can use up the connection's
     // flow-control window: a seek's range request multiplexed onto that connection then waits until it times out.
     private val guarded by lazy {
-        OkHttpClient.Builder().protocols(listOf(Protocol.HTTP_1_1)).socketFactory(GuardedMediaSocketFactory()).dns(object : Dns {
-            override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).also { addresses ->
-                if (addresses.any { NetGuard.isBlockedIP(it.hostAddress.orEmpty()) }) throw UnknownHostException("媒体请求拒绝内网地址")
-            }
-        }).build()
+        // Playback fully allowed: no private-resolution DNS filtering and the
+        // socket factory no longer refuses private/non-standard-port targets.
+        // NO_PROXY kept as the direct route this player has always used.
+        OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).protocols(listOf(Protocol.HTTP_1_1)).socketFactory(GuardedMediaSocketFactory()).build()
     }
 
     /** A refused address (an expired signature, a removed file) does not come back by retrying: fail now and resolve it again. */

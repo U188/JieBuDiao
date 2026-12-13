@@ -6,6 +6,8 @@ import org.junit.Test
 
 class MpvRoutePolicyTest {
     @Test fun experimentalGateControlsEntryAndPinnedRouteButNotExit() {
+        assertFalse(MpvRoutePolicy.canEnterMpv(experimentalOptIn = false))
+        assertTrue(MpvRoutePolicy.canEnterMpv(experimentalOptIn = true))
         assertFalse(MpvRoutePolicy.canSwitchEngine(toMpv = true, experimentalOptIn = false))
         assertTrue(MpvRoutePolicy.canSwitchEngine(toMpv = true, experimentalOptIn = true))
         assertFalse(MpvRoutePolicy.canRoute(isMpvPinned = true, experimentalOptIn = false))

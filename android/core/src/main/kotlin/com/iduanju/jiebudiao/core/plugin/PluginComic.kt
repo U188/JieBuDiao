@@ -7,17 +7,24 @@ import com.iduanju.jiebudiao.core.util.Base64Codec
 import org.json.JSONObject
 
 /**
- * iOS PluginMedia refs: plugin images are `idjimg://<plugin>/<b64url({"u","h","t"})>` so each fetch is checked against that
- * plugin's media allow-list, carries only allowed headers, and applies declared transforms (stripes / aes) natively.
+ * iOS PluginMedia refs: plugin images are `idjimg://<plugin>/<b64url({"u","h","t"})>` so each fetch carries only
+ * allowed headers and applies declared transforms (stripes / aes) natively. Address gates are open:
+ * the wrapped URL (userinfo / private IP / undeclared domain / non-standard port) passes through unchanged.
  */
 object PluginMedia {
     const val scheme = "idjimg://"
-    data class Ref(val plugin: String, val url: String, val headers: Map<String, String>, val transform: JSONObject?)
-    fun ref(plugin: String, url: String, headers: Map<String, String> = emptyMap(), transform: JSONObject? = null): String {
+    /**
+     * [userAction] marks an image the user explicitly opened (comic chapter pages,
+     * novel chapter illustrations). Kept for signature/compat; address gates are
+     * open, so no ref ever prompts for endpoint consent at load time.
+     */
+    data class Ref(val plugin: String, val url: String, val headers: Map<String, String>, val transform: JSONObject?, val userAction: Boolean = false)
+    fun ref(plugin: String, url: String, headers: Map<String, String> = emptyMap(), transform: JSONObject? = null, userAction: Boolean = false): String {
         if (url.isEmpty()) return ""
         val o = JSONObject().put("u", url)
         headers.filterKeys { it.lowercase() in PluginOut.allowedHeaders }.takeIf { it.isNotEmpty() }?.let { o.put("h", JSONObject(it)) }
         if (transform != null && transform.length() > 0) o.put("t", transform)
+        if (userAction) o.put("a", 1)
         return scheme + plugin + "/" + Base64Codec.encodeUrlNoPadding(o.toString().toByteArray())
     }
     fun parse(ref: String): Ref? {
@@ -26,7 +33,7 @@ object PluginMedia {
         val o = runCatching { JSONObject(String(Base64Codec.decodeUrl(rest.substring(i + 1)))) }.getOrNull() ?: return null
         val u = o.optString("u").ifEmpty { return null }
         val h = o.optJSONObject("h")?.let { x -> x.keys().asSequence().associateWith { x.optString(it) } } ?: emptyMap()
-        return Ref(rest.substring(0, i), u, h, o.optJSONObject("t"))
+        return Ref(rest.substring(0, i), u, h, o.optJSONObject("t"), o.optInt("a") == 1)
     }
     /** AES transform (stripes needs a bitmap and is done by the app). */
     fun aes(t: JSONObject, data: ByteArray): ByteArray {
@@ -56,6 +63,10 @@ object PluginMedia {
 }
 
 /** iOS JSComicProvider — idj1 comic plugin → MangaProvider (source id `p.<plugin id>`). */
+/**
+ * Covers and page images always become idjimg refs (headers/transform carrier)
+ * with the address passed through unchanged — no whitelist/endpoint filtering.
+ */
 class PluginComic(private val inst: PluginInstance, override val label: String, override val note: String) : MangaProvider {
     private val pid get() = inst.bundle.manifest.id
     override val source get() = "p.$pid"
@@ -64,12 +75,16 @@ class PluginComic(private val inst: PluginInstance, override val label: String, 
     override val categories get() = listOf(MangaCategory(HOME, "推荐")) + cats
     companion object { const val HOME = "__home" }
 
+    private fun transformOf(v: Any?): JSONObject? {
+        val o = v as? JSONObject ?: return null
+        return if (o.optString("type") in setOf("stripes", "aes", "xor")) o else null
+    }
     private fun item(o: JSONObject): MangaItem? {
         val id = PluginOut.s(o.opt("id")); val title = PluginOut.s(o.opt("title"), 200)
         if (id.isEmpty() || title.isEmpty()) return null
         val tags = PluginOut.strings(o.opt("tags")) + PluginOut.strings(o.opt("badges"))
         if (ContentFilter.isBlocked(listOf(title) + tags)) return null
-        return MangaItem(source, id, title, PluginMedia.ref(pid, PluginOut.url(o.opt("cover")), PluginOut.headers(o.opt("coverHeaders"))),
+        return MangaItem(source, id, title, PluginMedia.ref(pid, PluginOut.url(o.opt("cover")), PluginOut.headers(o.opt("coverHeaders")), transformOf(o.opt("coverTransform"))),
             PluginOut.s(o.opt("author"), 80), tags, PluginOut.s(o.opt("remarks"), 40))
     }
     private fun page(v: Any?): MangaPage { val o = v as? JSONObject ?: JSONObject(); val items = PluginOut.objs(o.opt("items"), 500).mapNotNull(::item); return MangaPage(items, o.optBoolean("hasMore") && items.isNotEmpty()) }
@@ -91,7 +106,7 @@ class PluginComic(private val inst: PluginInstance, override val label: String, 
         val o = call("detail", JSONObject().put("id", m.mangaId)) as? JSONObject ?: JSONObject()
         val it = m.copy()
         PluginOut.s(o.opt("title"), 200).takeIf { s -> s.isNotEmpty() }?.let { s -> it.title = s }
-        PluginOut.url(o.opt("cover")).takeIf { s -> s.isNotEmpty() }?.let { s -> it.cover = PluginMedia.ref(pid, s, PluginOut.headers(o.opt("coverHeaders"))) }
+        PluginOut.url(o.opt("cover")).takeIf { s -> s.isNotEmpty() }?.let { s -> it.cover = PluginMedia.ref(pid, s, PluginOut.headers(o.opt("coverHeaders")), transformOf(o.opt("coverTransform"))) }
         PluginOut.strings(o.opt("tags")).takeIf { s -> s.isNotEmpty() }?.let { s -> it.tags = s }
         PluginOut.s(o.opt("author"), 80).takeIf { s -> s.isNotEmpty() }?.let { s -> it.author = s }
         if (ContentFilter.isBlocked(listOf(it.title) + it.tags)) throw ProviderException.invalid("该内容已被过滤")
@@ -109,14 +124,16 @@ class PluginComic(private val inst: PluginInstance, override val label: String, 
                 val limit = minOf(rawArr.length(), 2000)
                 for (idx in 0 until limit) {
                     val raw = rawArr.opt(idx)
+                    // Page refs carry the user-action mark (compat); address
+                    // gates are open, so nothing prompts at load time.
                     if (raw is String) {
                         val u = PluginOut.url(raw)
-                        if (u.isNotEmpty()) add(PluginMedia.ref(pid, u, common, null))
+                        if (u.isNotEmpty()) add(PluginMedia.ref(pid, u, common, null, userAction = true))
                     } else if (raw is JSONObject) {
                         val u = PluginOut.url(raw.opt("url"))
                         if (u.isNotEmpty()) {
-                            val t = raw.optJSONObject("transform")?.takeIf { it.optString("type") in setOf("stripes", "aes") }
-                            add(PluginMedia.ref(pid, u, common + PluginOut.headers(raw.opt("headers")), t))
+                            val t = transformOf(raw.opt("transform"))
+                            add(PluginMedia.ref(pid, u, common + PluginOut.headers(raw.opt("headers")), t, userAction = true))
                         }
                     }
                 }

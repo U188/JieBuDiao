@@ -17,42 +17,27 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.data.readCoverBytes
 import com.iduanju.jiebudiao.core.plugin.PluginImageHttp
 import com.iduanju.jiebudiao.core.plugin.PluginMedia
-import com.iduanju.jiebudiao.core.util.NetGuard
 import okio.Buffer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** Coil fetcher for `idjimg://` plugin image refs (iOS PluginMedia.load): allow-list per hop, allowed headers only, no cookies, ≤30 MB, transforms. */
+/**
+ * Coil fetcher for `idjimg://` plugin image refs (iOS PluginMedia.load).
+ * Address authorization is gone: covers/posters/comic pages load directly from
+ * any http/https address — private/LAN hosts, userinfo, undeclared domains and
+ * non-standard ports included, on every redirect hop — with no consent dialog
+ * and no private-resolution refusal. The only remaining gate is that the
+ * plugin itself is installed and enabled. Fetches run on PluginImageHttp's own
+ * client (no TVBoxPictureGuard DNS/interceptor filtering; that guard stays on
+ * Coil's global client for TVBox/bare covers). Allowed headers only, no
+ * cookies, ≤30 MB, transforms.
+ */
 class PluginImageFetcher(private val ref: String, private val options: Options) : Fetcher {
     override suspend fun fetch(): FetchResult {
         val r = PluginMedia.parse(ref) ?: error("图片地址无效")
-        val store = IdjApp.instance.plugins
-        var policy = store.mediaPolicy(r.plugin) ?: error("插件未启用")
-        suspend fun check(u: okhttp3.HttpUrl) {
-            if ((u.scheme != "https" && u.scheme != "http") ||
-                u.encodedUsername.isNotEmpty() || u.encodedPassword.isNotEmpty() || NetGuard.isIPLiteral(u.host)) {
-                error("图片域名未授权：${u.host}")
-            }
-            if (!policy.allows(u.host)) {
-                val pName = store.manifest(r.plugin)?.name ?: r.plugin
-                val granted = com.iduanju.jiebudiao.ui.components.DomainAuthHost.requestApprovalSuspend(
-                    pluginId = r.plugin,
-                    pluginName = pName,
-                    rawHost = u.host,
-                    isAlreadyAllowed = { store.mediaPolicy(r.plugin)?.allows(u.host) == true },
-                    onGrant = { ruleText -> store.addDomain(r.plugin, ruleText) },
-                )
-                if (granted) {
-                    policy = store.mediaPolicy(r.plugin) ?: policy
-                }
-            }
-            if (!policy.allows(u.host) || NetGuard.resolvesToBlocked(u.host)) {
-                error("图片域名未授权：${u.host}")
-            }
-        }
+        if (IdjApp.instance.plugins.plugins.none { it.id == r.plugin && it.enabled }) error("插件未启用")
         var url = r.url.toHttpUrlOrNull() ?: error("图片地址无效")
         var bytes: ByteArray? = null
         for (hop in 0..5) {
-            check(url)
             val http = PluginImageHttp.clientForAuthorizedUrl(url)
             var next: String? = null
             var lastError: Exception? = null

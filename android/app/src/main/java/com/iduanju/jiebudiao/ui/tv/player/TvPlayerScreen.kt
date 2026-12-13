@@ -271,6 +271,7 @@ private fun TvPlayerDanmaku(session: PlayerSession, previewActive: Boolean = fal
             previewActive = previewActive,
             externalUrl = externalUrl,
             externalLan = session.stream?.lan ?: true,
+            externalEndpointPluginId = session.endpointPluginId,
             playing = session.playing,
         ) { android.util.Log.i("IDJ", "TV danmaku: $it") }
     }

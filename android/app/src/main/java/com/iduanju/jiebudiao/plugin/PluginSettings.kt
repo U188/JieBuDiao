@@ -57,6 +57,7 @@ class PluginSettingsStore(private val sp: SharedPreferences) {
      * Builds the [PluginHost] for [manifest] wired to this store: the plain settings map holds
      * only stored values for keys the manifest declares as non-secret, while secret values are
      * reachable solely through the host's secret substitution.
+     *
      */
     fun hostFor(
         manifest: PluginManifest,

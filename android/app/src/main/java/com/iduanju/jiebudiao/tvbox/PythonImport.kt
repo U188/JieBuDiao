@@ -19,7 +19,7 @@ internal fun ContentResolver.readPython(path: String, tree: Uri?, file: Uri?): P
         return when {
             tree != null -> readTree(tree)
             file != null -> {
-                if (!isDocumentFile(getType(file))) throw ProviderException.invalid("请选择普通的 .py 文件")
+                if (!isPythonImportFileMime(getType(file))) throw ProviderException.invalid("请选择普通的 .py 文件")
                 PythonImport.single(file.toString(), script(file, displayName(file)))
             }
             else -> PythonImport.scan(path)
@@ -49,8 +49,16 @@ private fun ContentResolver.script(uri: Uri, name: String) = PythonImport.Entry(
 }
 
 // SAF exposes the provider's document type, not a filesystem path or lstat metadata.
-private fun isDocumentFile(mime: String?) = mime != Document.MIME_TYPE_DIR && mime != "application/x-symlink" &&
-    (mime == null || !mime.startsWith("inode/") || mime == "inode/regular")
+internal fun isPythonImportFileMime(mime: String?): Boolean {
+    if (mime == null) return true // SAF may omit MIME; document URI grant and display name are available evidence.
+    val normalized = mime.substringBefore(';').trim().lowercase()
+    if (normalized.isEmpty() || normalized == Document.MIME_TYPE_DIR) return false
+    if (normalized in setOf("application/x-symlink", "application/x-fifo", "application/x-socket",
+            "application/x-device", "application/x-block-device", "application/x-character-device",
+            "inode/directory", "inode/symlink", "inode/fifo", "inode/socket", "inode/blockdevice", "inode/chardevice",
+            "vnd.android.document/directory", "application/vnd.android.document/directory")) return false
+    return !normalized.startsWith("inode/") || normalized == "inode/regular"
+}
 
 private fun isVisibleScriptName(name: String) = name.endsWith(".py", true) && !name.startsWith('.') &&
     !name.equals("__init__.py", true) && name.dropLast(3).isNotBlank() && '/' !in name
@@ -81,7 +89,7 @@ private fun ContentResolver.readTree(tree: Uri): PythonImport {
         val entries = mutableListOf<PythonImport.Entry>()
         for (row in 0 until expected) {
             if (!cursor.moveToPosition(row)) throw IOException("未能完整读取 Python 文件夹，请稍后重试")
-            if (!isDocumentFile(cursor.getString(mime))) continue
+            if (!isPythonImportFileMime(cursor.getString(mime))) continue
             val label = cursor.getString(name) ?: throw IOException("无法读取文件名称")
             if (!isVisibleScriptName(label)) continue
             PythonImport.validateEnumerationCounts(expected, entries.size + 1)

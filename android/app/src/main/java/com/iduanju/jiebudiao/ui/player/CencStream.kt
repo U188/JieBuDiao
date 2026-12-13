@@ -65,6 +65,15 @@ internal class CencFile(
     private val headers: Map<String, String>,
     private val keyHex: String,
     val target: File,
+    /**
+     * Plugin id when the source is a plugin endpoint stream: every download
+     * request (main/backup address, each redirect hop) then goes through the
+     * per-request endpoint guard instead of the naked client, so revoking the
+     * grant blocks the next fetch and a redirect cannot jump to another
+     * IP:port or the LAN. Null keeps the stream's [lan] semantics.
+     */
+    @Volatile private var endpointPluginId: String? = null,
+    @Volatile private var lan: Boolean = true,
     private val onComplete: (File) -> Unit,
 ) {
     private class Http(val code: Int) : IOException("媒体 HTTP $code")
@@ -108,7 +117,12 @@ internal class CencFile(
     }
 
     /** A freshly resolved address of the same file: what is already here stays valid. */
-    fun renew(fresh: List<String>) {
+    fun renew(fresh: List<String>, endpointPluginId: String? = this.endpointPluginId, lan: Boolean = this.lan) {
+        // Attribution follows the freshest resolve even when the address is
+        // unchanged, so a re-opened endpoint stream can never keep a naked
+        // client from an earlier unattributed open.
+        this.endpointPluginId = endpointPluginId
+        this.lan = lan
         var cancelHung = false
         lock.withLock {
             if (complete || closed || fresh.isEmpty()) return
@@ -234,9 +248,13 @@ internal class CencFile(
     private fun get(from: Long, length: Long = -1L): Response {
         val range = if (length > 0) "bytes=$from-${from + length - 1}" else "bytes=$from-"
         val all = urls
-        val req = Request.Builder().url(all[urlIndex.coerceIn(0, all.lastIndex)]).header("Range", range).header("Accept-Encoding", "identity")
+        val target = all[urlIndex.coerceIn(0, all.lastIndex)]
+        val req = Request.Builder().url(target).header("Range", range).header("Accept-Encoding", "identity")
             .apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        val call = PlayerHttp.client.newCall(req)
+        // Never the naked client for an endpoint stream: the guarded client
+        // re-checks the exact grant (and the domain whitelist) on this request
+        // and on every redirect hop it follows manually.
+        val call = PlayerHttp.client(lan, target, endpointPluginId).newCall(req)
         activeCall = call
         val resp = try { call.execute() } finally { if (activeCall === call) activeCall = null }
         if (!resp.isSuccessful) { resp.close(); throw Http(resp.code) }
@@ -414,10 +432,10 @@ internal object CencStore {
         files.remove(id)?.shutdown()
     }
 
-    @Synchronized fun open(id: String, urls: List<String>, create: () -> CencFile): CencFile {
+    @Synchronized fun open(id: String, urls: List<String>, endpointPluginId: String? = null, lan: Boolean = true, create: () -> CencFile): CencFile {
         files[id]?.let { existing ->
             if (!existing.isClosed) {
-                existing.renew(urls)
+                existing.renew(urls, endpointPluginId, lan)
                 return existing
             }
             files.remove(id)

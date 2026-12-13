@@ -35,10 +35,9 @@ import java.util.concurrent.atomic.AtomicLong
  * player's gate. After the latch, seek recovery and rebuffer resumes are judged
  * identically against the user's resume setting (read through [resumeMsProvider]
  * on every call, so a settings change takes effect at the next seek/stall in the
- * same session), with three escapes: live playback (target live offset set) keeps
- * the delegate's own judgement, a fully buffered tail resumes at once, and a
+ * same session), with three escapes: a fully buffered tail resumes at once, a
  * stopped loader (byte ceiling or duration cap reached, so the buffer cannot
- * grow toward the setting) resumes instead of deadlocking. A fourth,
+ * grow toward the setting) resumes instead of deadlocking, and a
  * stuck-buffer escape covers a buffered duration that never reflects the
  * samples actually queued: media3's progressive buffered position is the
  * minimum over tracks of the largest queued timestamp, so one empty or
@@ -72,7 +71,13 @@ import java.util.concurrent.atomic.AtomicLong
  * Per-player gates keep each player's lifecycle confined to its own state, exactly
  * as the delegate does.
  *
- * [resumeMsProvider] defaults to reading [PlaybackSettings.resumeBufferMs]; the
+ * Live playback (target live offset set) is judged by the same setting — the
+ * provider supplies the Live kind's value — with the same escapes; the
+ * delegate's own live halving never substitutes for the user's live slider.
+ *
+ * [resumeMsProvider] defaults to the LongVideo kind's
+ * PlaybackSettings.resumeBufferMs(kind); production passes a provider for the
+ * session's kind. The
  * default lambda is not evaluated at construction time, so building this control
  * never touches IdjApp. Tests inject a fake provider. [queuedBytesProvider],
  * when non-null, replaces the claimed wrapper's gross counter as the escape's
@@ -81,7 +86,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class AdaptiveLoadControl(
     private val delegate: DefaultLoadControl,
-    private val resumeMsProvider: () -> Long = { PlaybackSettings.resumeBufferMs.toLong() },
+    private val resumeMsProvider: () -> Long = { PlaybackSettings.resumeBufferMs(ResumeBufferKind.LongVideo).toLong() },
     private val queuedBytesProvider: ((PlayerId) -> Long)? = null,
 ) : LoadControl by delegate {
 
@@ -253,15 +258,11 @@ internal class AdaptiveLoadControl(
                 return@synchronized delegateSays
             }
             // Latched: seek recovery and rebuffer resumes share one judgement —
-            // the user's resume setting — regardless of parameters.rebuffering.
-            // Live: the delegate already halves its resume threshold for a
-            // target live offset; applying the setting would only add latency.
-            // Every release path below clears the stuck baseline, so a later
-            // stall at the same position must re-earn the escape from scratch.
-            if (parameters.targetLiveOffsetUs != C.TIME_UNSET) {
-                if (delegateSays) gate.clearStuckBaseline()
-                return@synchronized delegateSays
-            }
+            // the user's resume setting for this session's kind — regardless of
+            // parameters.rebuffering, and live (target live offset set) alike:
+            // the Live kind's slider is the threshold, not the delegate's halved
+            // live value. Every release path below clears the stuck baseline, so
+            // a later stall at the same position must re-earn the escape.
             val bufferedMs = playoutBufferedMs(parameters)
             val remainingMs = remainingPlayoutMs(parameters)
             // Tail guard: a fully buffered remainder resumes at once, even

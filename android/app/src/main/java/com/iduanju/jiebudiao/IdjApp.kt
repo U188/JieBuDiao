@@ -50,10 +50,18 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
     lateinit var audiobookPlayer: com.iduanju.jiebudiao.audiobook.AudiobookPlayerController
         private set
 
-    /** Covers: 黄果 CDNs obfuscate images (AES / XOR) — decoded in an OkHttp interceptor; TVBox covers carry request headers. */
+    /**
+     * Covers: 黄果 CDNs obfuscate images (AES / XOR) — decoded in an OkHttp interceptor; TVBox covers carry request headers.
+     * Plugin images arrive as `idjimg://` refs and are fetched by PluginImageFetcher on its
+     * own client, outside this global client entirely: no TVBoxPictureGuard DNS/interceptor
+     * private-address filtering and no endpoint/domain authorization on that path (any
+     * http/https address loads directly). Bare covers on this client (CMS/TVBox) keep the
+     * original TVBoxPictureGuard unchanged — the guard itself is not loosened.
+     */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
         .okHttpClient {
-            okhttp3.OkHttpClient.Builder().addInterceptor(com.iduanju.jiebudiao.huangguo.CoverDecryptInterceptor)
+            okhttp3.OkHttpClient.Builder()
+                .addInterceptor(com.iduanju.jiebudiao.huangguo.CoverDecryptInterceptor)
                 .dns(com.iduanju.jiebudiao.tvbox.TVBoxPictureGuard).addNetworkInterceptor(com.iduanju.jiebudiao.tvbox.TVBoxPictureGuard).build()
         }
         .components {

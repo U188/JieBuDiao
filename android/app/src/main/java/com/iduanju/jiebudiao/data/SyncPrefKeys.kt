@@ -25,8 +25,12 @@ internal object SyncPrefKeys {
         PREFS_IDJ to setOf(
             "stv.onboarding.done", "update.lastCheck", "update.ignoredTag", "stv.danmaku.did", "stv.danmaku.iid",
             "hg.purePlayerDevice", "dev.playerSystemProxy", "playbackCacheMB", MusicStore.CLOUD_PLAYLISTS_KEY,
-            // 播放缓冲偏好与本机内存/网络状况相关，设备本地不同步。
-            PlaybackSettingsStore.KEY_RESUME_BUFFER_MS, PlaybackSettingsStore.KEY_MAX_PREBUFFER_MB,
+            // 播放缓冲偏好与本机内存/网络状况相关，设备本地不同步（三条 kind 新键 + 旧单值键）。
+            PlaybackSettingsStore.KEY_RESUME_BUFFER_MS,
+            PlaybackSettingsStore.KEY_RESUME_BUFFER_MS_SHORTDRAMA,
+            PlaybackSettingsStore.KEY_RESUME_BUFFER_MS_VIDEO,
+            PlaybackSettingsStore.KEY_RESUME_BUFFER_MS_LIVE,
+            PlaybackSettingsStore.KEY_MAX_PREBUFFER_MB,
         ),
         PREFS_NOVEL to setOf("rankSource"),
     )

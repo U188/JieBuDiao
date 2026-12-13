@@ -388,9 +388,9 @@ enum AppBackup {
         return paths
     }
 
-    nonisolated static func readBoundedPythonBundleFile(handle: FileHandle, expectedSize: Int, path: String) throws -> Data {
-        guard expectedSize >= 0, expectedSize <= (4 << 20) else {
-            throw BackupError.pythonBundle("所需文件超过 4 MiB 单文件上限：\(path)")
+    nonisolated static func readBoundedPythonBundleFile(handle: FileHandle, expectedSize: Int, path: String, maxSize: Int = 4 << 20) throws -> Data {
+        guard expectedSize >= 0, expectedSize <= maxSize else {
+            throw BackupError.pythonBundle("所需文件超过 \(maxSize >> 20) MiB 单文件上限：\(path)")
         }
         var data = Data()
         do {
@@ -413,7 +413,7 @@ enum AppBackup {
         return data
     }
 
-    nonisolated static func readBoundedPythonBundleFile(at url: URL, path: String) throws -> Data {
+    nonisolated static func readBoundedPythonBundleFile(at url: URL, path: String, maxSize: Int = 4 << 20) throws -> Data {
         let values: URLResourceValues
         do {
             values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
@@ -423,8 +423,8 @@ enum AppBackup {
         guard values.isRegularFile == true, let expectedSize = values.fileSize else {
             throw BackupError.pythonBundle("无法读取或文件在备份期间发生变化：\(path)")
         }
-        guard expectedSize <= (4 << 20) else {
-            throw BackupError.pythonBundle("所需文件超过 4 MiB 单文件上限：\(path)")
+        guard expectedSize >= 0, expectedSize <= maxSize else {
+            throw BackupError.pythonBundle("所需文件超过 \(maxSize >> 20) MiB 单文件上限：\(path)")
         }
         let handle: FileHandle
         do {
@@ -433,7 +433,7 @@ enum AppBackup {
             throw BackupError.pythonBundle("无法读取或文件在备份期间发生变化：\(path)")
         }
         defer { try? handle.close() }
-        return try readBoundedPythonBundleFile(handle: handle, expectedSize: expectedSize, path: path)
+        return try readBoundedPythonBundleFile(handle: handle, expectedSize: expectedSize, path: path, maxSize: maxSize)
     }
 
     nonisolated static func collectPythonFiles(root: URL, paths: Set<String>, currentBytes: Int) throws -> [String: Data] {
@@ -536,11 +536,10 @@ enum AppBackup {
             var tvboxBytes = 0
             let stateFile = tvboxRoot.appendingPathComponent("tvbox_store_v2.json")
             let stateExists = fm.fileExists(atPath: stateFile.path)
-            // This is an ordinary TVBox backup file unless it can be parsed and contains
-            // Python repo references. Keep legacy export behavior for corrupt/oversized
-            // state files; required Python bundles below still use strict bounded reads.
-            let stateData = stateExists ? try? readBoundedPythonBundleFile(at: stateFile, path: "tvbox_store_v2.json") : nil
-            if let d = stateData {
+            // Inspect up to 64 MiB for Python dependencies, but archive at most 4 MiB.
+            // Bound the actual read too, so a growing file cannot bypass the size limit.
+            let stateData = stateExists ? try? readBoundedPythonBundleFile(at: stateFile, path: "tvbox_store_v2.json", maxSize: 64 << 20) : nil
+            if let d = stateData, d.count <= (4 << 20) {
                 archive.tvboxFiles["tvbox_store_v2.json"] = d.base64EncodedString()
                 tvboxBytes += d.count
             }

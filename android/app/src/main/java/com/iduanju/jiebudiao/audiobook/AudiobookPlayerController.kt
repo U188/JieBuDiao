@@ -18,12 +18,9 @@ import androidx.media3.session.MediaSession
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.MainActivity
 import com.iduanju.jiebudiao.core.plugin.*
-import com.iduanju.jiebudiao.core.util.NetGuard
 import com.iduanju.jiebudiao.music.AppAudioArbiter
-import com.iduanju.jiebudiao.novel.GuardedMediaSocketFactory
 import com.iduanju.jiebudiao.ui.player.DecoderCaps
 import kotlinx.coroutines.*
-import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
@@ -85,14 +82,11 @@ class AudiobookPlayerController(private val context: Context, private val store:
         }
     }
 
+    // Playback fully allowed: no private-resolution DNS filtering and no
+    // private/non-standard-port refusal at connect time.
     private val client = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
-        .socketFactory(GuardedMediaSocketFactory())
-        .dns(object : Dns {
-            override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).also { addresses ->
-                if (addresses.any { NetGuard.isBlockedIP(it.hostAddress.orEmpty()) }) throw IOException("音频地址解析到内网")
-            }
-        }).build()
+        .build()
 
     private suspend fun <T> io(block: () -> T): T = runInterruptible(Dispatchers.IO, block)
 
@@ -247,14 +241,15 @@ class AudiobookPlayerController(private val context: Context, private val store:
                 if (IdjApp.instance.plugins.audiobookPlugins().none { it.id == requestedBook.pluginId }) {
                     throw PluginException("E_UNSUPPORTED", "听书源已停用或移除")
                 }
-                val policy = DomainPolicy(instance.bundle.manifest.mediaDomains + instance.bundle.manifest.httpDomains)
-                val mediaClient = client.newBuilder().followRedirects(false).followSslRedirects(false).addInterceptor { chain ->
+                // Playback fully allowed per request/hop: no whitelist/endpoint
+                // policy check; redirects followed manually, plugin cookies
+                // attached per hop as before.
+                val mediaClient = client.newBuilder().followRedirects(false).followSslRedirects(false)
+                    .addInterceptor { chain ->
                     var request = chain.request()
                     var hops = 0
                     while (true) {
                         val url = request.url.toString()
-                        try { AudiobookMediaPolicy.requireAllowed(url, policy) }
-                        catch (e: PluginException) { throw IOException(e.friendly, e) }
                         val builder = request.newBuilder().removeHeader("Cookie")
                         val cookies = instance.host.cookiesForUrl(url)
                         if (cookies.isNotEmpty()) builder.header("Cookie", cookies.joinToString("; ") { "${it.name}=${it.value}" })

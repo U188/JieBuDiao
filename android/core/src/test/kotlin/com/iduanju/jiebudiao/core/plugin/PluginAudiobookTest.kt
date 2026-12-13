@@ -100,13 +100,23 @@ class PluginAudiobookTest {
         assertTrue(result.items.isEmpty())
     }
 
-    @Test fun mediaPolicyRejectsExternalRedirectTargetsAndUnsafeAddresses() {
+    @Test fun mediaPolicyAllowsAnyHttpHttpsAddress() {
         val policy = DomainPolicy(listOf("cdn.example.com", "*.audio.example.com"))
-        AudiobookMediaPolicy.requireAllowed("https://cdn.example.com/track.m3u8?token=test", policy)
-        AudiobookMediaPolicy.requireAllowed("https://part.audio.example.com/segment.ts", policy)
-        listOf("http://cdn.example.com/a.mp3", "https://cdn.example.com:444/a", "https://u:p@cdn.example.com/a",
-            "https://cdn.example.com.attacker.test/a", "https://127.0.0.1/a", "file:///a", "https://localhost/a")
-            .forEach { url -> assertThrows(url, PluginException::class.java) { AudiobookMediaPolicy.requireAllowed(url, policy) } }
+        // Address gates are open: declared, undeclared, userinfo, private/
+        // loopback IPs, localhost and non-standard ports all pass unchanged.
+        for (url in listOf(
+            "https://cdn.example.com/track.m3u8?token=test",
+            "https://part.audio.example.com/segment.ts",
+            "http://cdn.example.com:8080/a.mp3",
+            "http://evil.example:8080/a.mp3", "http://evil.example/a.mp3", "https://evil.example/a.mp3",
+            "https://u:p@cdn.example.com/a", "http://u:p@cdn.example.com:8080/a",
+            "https://cdn.example.com.attacker.test/a", "https://127.0.0.1/a",
+            "http://192.168.1.1:8080/a", "http://10.0.0.1/a", "http://169.254.1.1/a",
+            "http://9.9.9.9:8080/a", "https://localhost/a", "http://[::1]:8080/a",
+        )) AudiobookMediaPolicy.requireAllowed(url, policy)
+        // Only scheme/structure checks remain.
+        for (url in listOf("file:///a", "ftp://cdn.example.com/a", "not a url", ""))
+            assertThrows(url, PluginException::class.java) { AudiobookMediaPolicy.requireAllowed(url, policy) }
     }
 
     @Test fun coverUsesPluginImagePolicyAndBookRoundTripPreservesMetadata() {

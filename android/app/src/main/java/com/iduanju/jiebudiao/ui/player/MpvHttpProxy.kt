@@ -20,7 +20,7 @@ import java.util.concurrent.TimeoutException
 
 /**
  * Loopback proxy for the MPV route: mpv talks plain HTTP/1.1 to 127.0.0.1, we fetch upstream with the same OkHttp
- * client / headers as ExoPlayer (HTTP/2, media guard, LAN binding). Serves exactly one target; Range is forwarded.
+ * client / headers as ExoPlayer (HTTP/2, LAN binding). Serves exactly one target; Range is forwarded.
  */
 internal class MpvHttpProxy(
     private val target: String,
@@ -42,11 +42,15 @@ internal class MpvHttpProxy(
     // historic 8 even though its effective [parallelConnections] is 4. 0 = unset (Playable built outside
     // EpisodeCache.open), deriving the historic ceiling from [parallelConnections].
     parallelCeiling: Int = 0,
+    // Plugin attribution of the Playable (Playable.endpointPluginId, via
+    // PlayerSession -> MpvMediaPlayer.load): carried through to PlayerHttp;
+    // playback is fully allowed, so it no longer gates any upstream fetch.
+    endpointPluginId: String? = null,
 ) : AutoCloseable {
     private val headers = PlayerHttp.safe(headers)
     private val ceiling = resolveCeiling(parallelConnections, parallelCeiling)
-    private val client = PlayerHttp.rangeClient(lan, target, ceiling)
-    private val httpFactory = PlayerSources.http(this.headers, lan, target)
+    private val client = PlayerHttp.rangeClient(lan, target, ceiling, endpointPluginId)
+    private val httpFactory = PlayerSources.http(this.headers, lan, target, endpointPluginId)
     private val token = UUID.randomUUID().toString().replace("-", "")
     private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "mpv-proxy").apply { isDaemon = true } }
@@ -364,6 +368,21 @@ internal class MpvHttpProxy(
         /** Progressive http(s) only: HLS playlists carry relative URIs the proxy would break. */
         fun eligible(url: String, hls: Boolean, live: Boolean): Boolean =
             !hls && !live && (url.startsWith("http://", true) || url.startsWith("https://", true))
+
+        /**
+         * Whether this load must ride the proxy: parallel Range fetching only.
+         * Attributed plugin streams are fully allowed, so a single-connection
+         * plugin stream may load directly in mpv like any other stream.
+         */
+        fun useProxy(url: String, hls: Boolean, live: Boolean, parallelConnections: Int, endpointPluginId: String?): Boolean =
+            eligible(url, hls, live) && parallelConnections > 1
+
+        /**
+         * Whether mpv may loadfile [url] directly (no proxy). Playback paths are
+         * fully allowed (private/undeclared/non-standard-port/http included), so
+         * an attributed plugin stream is never refused direct loading either.
+         */
+        fun directAllowed(url: String, hls: Boolean, live: Boolean, endpointPluginId: String?): Boolean = true
 
         /**
          * The proxy's adaptive ceiling (also the range-client capacity and the

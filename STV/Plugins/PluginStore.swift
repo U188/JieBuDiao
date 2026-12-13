@@ -575,6 +575,18 @@ enum PluginInstaller {
         return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
+    /// Collect a response incrementally so an untrusted Content-Length (or no length at all)
+    /// cannot make URLSession allocate an unbounded Data before we enforce the install limit.
+    private static func limitedData(from bytes: URLSession.AsyncBytes, limit: Int) async throws -> Data {
+        guard limit >= 0 else { throw PluginError.install("文件太大（>\(limit/1024)KB）") }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw PluginError.install("文件太大（>\(limit/1024)KB）") }
+            data.append(byte)
+        }
+        return data
+    }
+
     static func download(_ url: String, limit: Int) async throws -> Data {
         var next=url
         for hop in 0...5 {
@@ -582,29 +594,40 @@ enum PluginInstaller {
             var req=URLRequest(url:u)
             req.setValue("STV/\(AppInfo.version) plugin-installer",forHTTPHeaderField:"User-Agent")
             req.setValue("JieBuDiao-App/1",forHTTPHeaderField:"X-JieBuDiao-Client")
-            let data:Data;let response:HTTPURLResponse
+            let fixtureData: Data?
+            let bytes: URLSession.AsyncBytes?
+            let response: HTTPURLResponse
             #if DEBUG
             let fixture=PluginFixtures.responder?(req)
             #else
             let fixture:PluginFixtures.Reply?=nil
             #endif
             if let fixture {
-                data=fixture.body
+                fixtureData=fixture.body
+                bytes=nil
                 response=HTTPURLResponse(url:u,statusCode:fixture.status,httpVersion:nil,headerFields:fixture.headers)!
             } else {
                 if !allowInsecureURLs {
                     if await Task.detached(operation:{NetGuard.resolvesToBlocked(u.host!)}).value { throw PluginError.install("插件/订阅地址解析到本机或内网，已拒绝") }
                 }
-                let (body,resp)=try await session.data(for:req)
+                let (responseBytes,resp)=try await session.bytes(for:req)
                 guard let http=resp as? HTTPURLResponse else { throw PluginError.install("插件下载响应无效") }
-                data=body;response=http
+                fixtureData=nil
+                bytes=responseBytes
+                response=http
             }
             if [301,302,303,307,308].contains(response.statusCode),let location=response.value(forHTTPHeaderField:"Location") {
                 guard hop<5,let target=URL(string:location,relativeTo:u)?.absoluteURL else { throw PluginError.install("插件跳转过多或地址无效") }
                 next=target.absoluteString;continue
             }
             guard (200..<300).contains(response.statusCode) else { throw PluginError.install("下载失败 HTTP \(response.statusCode)：\(u.host ?? "")") }
-            guard data.count<=limit else { throw PluginError.install("文件太大（>\(limit/1024)KB）") }
+            let data: Data
+            if let fixtureData {
+                guard fixtureData.count <= limit else { throw PluginError.install("文件太大（>\(limit/1024)KB）") }
+                data = fixtureData
+            } else {
+                data = try await limitedData(from: bytes!, limit: limit)
+            }
             return data
         }
         throw PluginError.install("插件跳转过多")

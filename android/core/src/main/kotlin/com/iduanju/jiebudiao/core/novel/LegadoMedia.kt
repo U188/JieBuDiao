@@ -16,7 +16,12 @@ object LegadoMedia {
     }.getOrDefault(false)
     fun checkedURL(raw:String):String {
         val u=URI(raw);require(u.scheme in listOf("https","http")&&!u.host.isNullOrBlank()&&u.userInfo==null&&(u.port == -1 || u.port == (if(u.scheme=="https")443 else 80))){"媒体地址/端口或凭证不允许"}
-        require(!u.host.equals("localhost",true)&&!(if(NetGuard.isIPLiteral(u.host))NetGuard.isBlockedIP(u.host)else NetGuard.resolvesToBlocked(u.host))){"媒体地址指向内网"}
+        val blockedDetail=when{
+            u.host.equals("localhost",true)->"host=${u.host} addrs=[]"
+            NetGuard.isIPLiteral(u.host)->if(NetGuard.isBlockedIP(u.host))"host=${u.host} addrs=[${u.host.trim('[',']')}]"else null
+            else->NetGuard.resolvesBlockedDetail(u.host)
+        }
+        require(blockedDetail==null){"媒体地址指向内网：$blockedDetail"}
         return u.toASCIIString()
     }
     fun resolve(source:NovelSource,chapter:NovelChapter,bookURL:String?=null,nextChapterURL:String?=null):NovelMedia=NovelScript.withBook(bookURL){ NovelScript.withChapter(chapter,nextChapterURL){

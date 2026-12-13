@@ -16,7 +16,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /** Installed idj1 plugins (iOS PluginStore): files/plugins/<id>/{bundle.idjplugin,storage.json}; index in prefs. */
 class PluginStore(private val ctx: Context,
     // Injectable only as an app-code dependency for deterministic native storage tests.
-    // Production callers keep the HTTPS/NetGuard/capped downloader below.
+    // Production callers keep the capped downloader below (any http/https address).
     private val subscriptionLoader: (String) -> String = { download(it) }
 ) {
     data class Installed(
@@ -59,6 +59,8 @@ class PluginStore(private val ctx: Context,
                         DomainRule.parse(arr.optString(idx))?.text
                     }.distinct()
                 } else emptyList()
+                // Legacy records may carry a grantedEndpoints array from the removed
+                // endpoint-authorization pipeline; it is ignored on upgrade.
                 val capsArr = o.optJSONArray("capabilities")
                 return Installed(
                     id = o.optString("id"),
@@ -126,20 +128,12 @@ class PluginStore(private val ctx: Context,
     val logs = HashMap<String, ArrayDeque<String>>()
 
     init {
-        allowInsecureURLs = sp.getBoolean(ALLOW_INSECURE, false)
         try { val a = JSONArray(sp.getString(KEY, "[]")); for (i in 0 until a.length()) plugins.add(Installed.of(a.getJSONObject(i))) } catch (_: Exception) {}
         plugins.forEach {
             extraDomainsCache[it.id] = it.extraDomains
             refreshDanmakuCap(it.id)
         }
         backfillEntryHashes()
-    }
-
-    val allowInsecureImports: Boolean get() = sp.getBoolean(ALLOW_INSECURE, false)
-
-    fun setAllowInsecureImports(on: Boolean) {
-        sp.edit().putBoolean(ALLOW_INSECURE, on).apply()
-        allowInsecureURLs = on
     }
 
     private fun onMainSync(block: () -> Unit) {
@@ -218,7 +212,7 @@ class PluginStore(private val ctx: Context,
             runCatching { val a = JSONArray(sp.getString(KEY, "[]")); for (i in 0 until a.length()) plugins.add(Installed.of(a.getJSONObject(i))) }
             plugins.forEach {
                 extraDomainsCache[it.id] = it.extraDomains
-                refreshDanmakuCap(it.id)
+                    refreshDanmakuCap(it.id)
             }
             subscriptions.clear()
             runCatching { val a = JSONArray(sp.getString(SUBS, "[]")); for (i in 0 until a.length()) subscriptions.add(PluginSubscription.fromJSON(a.getJSONObject(i))) }
@@ -250,7 +244,10 @@ class PluginStore(private val ctx: Context,
     fun install(text: String, origin: String = "manual"): Installed {
         val b = PluginBundle.parse(text)
         val dir = File(root, b.manifest.id)
-        val probe = PluginInstance(b, settingsStore.hostFor(b.manifest, dir) { log(b.manifest.id, it) }, ::QuickJSEngine)
+        // 安装确认（用户主动添加/安装）是唯一授权环节；probe 只做探活校验，
+        // 不再收集或持久化任何域名/端点授权。
+        val probeHost = settingsStore.hostFor(b.manifest, dir) { log(b.manifest.id, it) }
+        val probe = PluginInstance(b, probeHost, ::QuickJSEngine)
         try {
             val missing = b.manifest.type?.required.orEmpty().filterNot { probe.has(it) }
             if (missing.isNotEmpty()) {
@@ -316,7 +313,6 @@ class PluginStore(private val ctx: Context,
         capsCache.remove(id)
         extraDomainsCache.remove(id)
         entryHashCache.remove(id)
-        com.iduanju.jiebudiao.ui.components.DomainAuthHost.clearDenials(id)
         File(root, id).deleteRecursively()
         onMainSync {
             plugins.removeAll { it.id == id }
@@ -357,23 +353,20 @@ class PluginStore(private val ctx: Context,
     fun authorizedCookieProbeUrls(id: String): List<String> {
         val m = manifest(id)
         val rules: List<String> = m?.httpDomains.orEmpty() + extraDomains(id)
-        val policy = DomainPolicy(rules)
         return buildList {
             for (d in rules) {
                 val trimmed = d.trim().lowercase()
                 val clean = trimmed.removePrefix("*.")
                 if (clean.isEmpty()) continue
-                if (policy.allows(clean)) add("https://$clean/")
+                add("https://$clean/")
                 if (trimmed.startsWith("*.")) {
                     for (sub in listOf("www", "api", "m")) {
-                        val subHost = "$sub.$clean"
-                        if (policy.allows(subHost)) add("https://$subHost/")
+                        add("https://$sub.$clean/")
                     }
                 }
                 val parts = clean.split('.')
                 if (parts.size >= 3) {
-                    val rootHost = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
-                    if (policy.allows(rootHost)) add("https://$rootHost/")
+                    add("https://${parts[parts.size - 2]}.${parts[parts.size - 1]}/")
                 }
             }
         }.distinct()
@@ -514,8 +507,7 @@ class PluginStore(private val ctx: Context,
             manifestCache.remove(id)
             capsCache.remove(id)
             extraDomainsCache.remove(id)
-            com.iduanju.jiebudiao.ui.components.DomainAuthHost.clearDenials(id)
-            File(root, id).deleteRecursively()
+                    File(root, id).deleteRecursively()
         }
         onMainSync {
             val before = plugins.size
@@ -547,51 +539,6 @@ class PluginStore(private val ctx: Context,
 
     fun extraDomains(id: String): List<String> = extraDomainsCache[id].orEmpty()
 
-    fun addDomain(id: String, domain: String): Boolean {
-        val rule = DomainRule.parse(domain) ?: return false
-        var added = false
-        onMainSync {
-            val i = plugins.indexOfFirst { it.id == id }
-            if (i >= 0) {
-                val cur = plugins[i]
-                val next = if (rule.text in cur.extraDomains) cur.extraDomains else (cur.extraDomains + rule.text)
-                plugins[i] = cur.copy(extraDomains = next)
-                extraDomainsCache[id] = next
-                save()
-                com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
-                com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(id)
-                com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(id)
-                added = true
-            }
-        }
-        if (added) {
-            synchronized(live) { live[id]?.inst?.host?.addExtraDomain(rule.text) }
-            com.iduanju.jiebudiao.ui.components.DomainAuthHost.clearDenials(id)
-            log(id, "✓ 已授权域名 ${rule.text}")
-        }
-        return added
-    }
-
-    fun removeDomain(id: String, domain: String) {
-        val normalized = DomainRule.parse(domain)?.text ?: domain.trim().lowercase()
-        synchronized(live) { live.remove(id)?.inst?.close() }
-        onMainSync {
-            val i = plugins.indexOfFirst { it.id == id }
-            if (i >= 0) {
-                val cur = plugins[i]
-                val next = cur.extraDomains.filterNot { it == normalized }
-                plugins[i] = cur.copy(extraDomains = next)
-                extraDomainsCache[id] = next
-                save()
-                com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
-                com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(id)
-                com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(id)
-            }
-        }
-        com.iduanju.jiebudiao.ui.components.DomainAuthHost.clearDenials(id)
-        log(id, "已移除授权域名 $normalized")
-    }
-
     /** Loaded video/shortdrama provider (lazily creates the QuickJS instance on the caller's IO thread). */
     fun video(id: String): PluginVideo = synchronized(live) {
         live[id]?.takeIf { it.inst.broken == null }?.let { return it }
@@ -615,18 +562,6 @@ class PluginStore(private val ctx: Context,
                     importCookies(url, rawCookies)
                     if (ua.isNotBlank()) learnedUA = ua
                 }
-            }
-            onDomainPermissionRequired = { reqHost ->
-                com.iduanju.jiebudiao.ui.components.DomainAuthHost.requestApprovalBlocking(
-                    pluginId = id,
-                    pluginName = b.manifest.name,
-                    rawHost = reqHost,
-                    isAlreadyAllowed = { currentMediaPolicy().allows(reqHost) && DomainPolicy(b.manifest.httpDomains + currentExtraDomains()).allows(reqHost) },
-                    onGrant = { ruleText ->
-                        addExtraDomain(ruleText)
-                        addDomain(id, ruleText)
-                    },
-                )
             }
         }
         val v = PluginVideo(PluginInstance(b, host, ::QuickJSEngine), extraDomains = initialExtra)
@@ -654,11 +589,6 @@ class PluginStore(private val ctx: Context,
     fun comic(id: String): com.iduanju.jiebudiao.core.plugin.PluginComic {
         val v = video(id); val m = v.inst.bundle.manifest
         return com.iduanju.jiebudiao.core.plugin.PluginComic(v.inst, m.name, m.description ?: "JS 插件")
-    }
-    /** Media allow-list for idjimg:// refs (manifest media + http + extra domains); null when the plugin is missing or disabled. */
-    fun mediaPolicy(id: String): com.iduanju.jiebudiao.core.plugin.DomainPolicy? {
-        if (plugins.none { it.id == id && it.enabled }) return null
-        return manifest(id)?.let { com.iduanju.jiebudiao.core.plugin.DomainPolicy(it.mediaDomains + it.httpDomains + extraDomains(id)) }
     }
 
     // MARK: subscriptions (iOS PluginStore.subscriptions, key stv.plugins.subscriptions)
@@ -828,7 +758,6 @@ class PluginStore(private val ctx: Context,
         const val SUBS = "stv.plugins.subscriptions"
         private const val AUTO_SUB_REFRESH_AT = "stv.plugins.subscriptions.autoRefreshAt"
         const val AUTO_SUB_REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1000
-        const val ALLOW_INSECURE = "stv.plugins.allowInsecureURLs"
         private val KNOWN_OPTIONAL_EXPORTS = listOf(
             "danmaku", "filterPanel", "peopleRank", "person", "suggestions",
             "charts", "playlists", "searchPlaylists", "playlistDetail", "daily", "fm", "lyrics", "artist", "album", "trackDetail", "accountPlaylists",
@@ -841,24 +770,37 @@ class PluginStore(private val ctx: Context,
         )
         private val http: okhttp3.OkHttpClient get() = com.iduanju.jiebudiao.core.plugin.PluginInstallHttp.client
 
-        /** Opt-in for self-hosted reverse proxies: http, custom ports, credentials, IP literals and LAN hosts. */
-        @Volatile var allowInsecureURLs = false
+        /**
+         * Any http/https install/subscription address passes — private/LAN hosts,
+         * userinfo, non-standard ports and plain http included — with no opt-in
+         * switch. Only an unparseable address is refused.
+         */
+        fun checkedDownloadURL(value:String):okhttp3.HttpUrl =
+            value.toHttpUrlOrNull()?:throw PluginException("E_INSTALL","插件地址无效")
 
-        fun checkedDownloadURL(value:String):okhttp3.HttpUrl {
-            val u=value.toHttpUrlOrNull()?:throw PluginException("E_INSTALL","插件地址无效")
-            if(!allowInsecureURLs&&(u.scheme!="https"||u.username.isNotEmpty()||u.password.isNotEmpty()||u.port!=443||com.iduanju.jiebudiao.core.util.NetGuard.isIPLiteral(u.host)))throw PluginException("E_INSTALL","插件/订阅地址只支持无凭证的 HTTPS 公网域名和443端口")
-            return u
+        // Plain client for non-HTTPS:443 downloads: PluginInstallHttp.client is a
+        // TLS-compat client that only accepts https on 443, so http / custom-port /
+        // private targets go through this unfiltered client instead.
+        private val plainHttp: okhttp3.OkHttpClient by lazy {
+            okhttp3.OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+                .callTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
         }
+
+        private fun downloadClient(u:okhttp3.HttpUrl):okhttp3.OkHttpClient =
+            if (u.isHttps && u.port == 443) http else plainHttp
         /** Every download hop is built here so the client header rides along on redirects too. */
         internal fun downloadRequest(u:okhttp3.HttpUrl):okhttp3.Request =
             okhttp3.Request.Builder().url(u).header("X-JieBuDiao-Client","JieBuDiao-App/1").build()
-        /** Validate every redirect BEFORE fetching it; no implicit HTTPS downgrade or private target. */
+        /** Every redirect hop is re-parsed; any http/https target (incl. downgrade/private) is fetched. */
         fun download(url:String):String {
             var next=url
             for(hop in 0..5){
                 val u=checkedDownloadURL(next)
-                if(!allowInsecureURLs&&com.iduanju.jiebudiao.core.util.NetGuard.resolvesToBlocked(u.host))throw PluginException("E_INSTALL","插件/订阅地址解析到本机或内网，已拦截")
-                http.newCall(downloadRequest(u)).execute().use{r->
+                downloadClient(u).newCall(downloadRequest(u)).execute().use{r->
                     val location=r.header("Location")
                     if(r.code in listOf(301,302,303,307,308)&&location!=null){
                         if(hop==5)throw PluginException("E_INSTALL","插件跳转过多")

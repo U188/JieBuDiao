@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.core.plugin
 
 import com.iduanju.jiebudiao.core.util.Base64Codec
+import com.iduanju.jiebudiao.core.util.NetGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -39,6 +40,26 @@ class PluginException(val code: String, message: String) : Exception(message) {
     }
 }
 
+/**
+ * Endpoint declaration (`permissions.endpoints[]`): informational only — address
+ * gates are fully open, so private IPs, domains and any port may be declared
+ * and no per-endpoint authorization is required before use. Only structural
+ * checks remain (http/https scheme, port range, no duplicates).
+ */
+data class PluginEndpoint(val scheme: String, val host: String, val port: Int) {
+    /** Canonical form `scheme://host:port` (scheme lowercased); also the authorization identity. */
+    val canonical: String get() = "${scheme.lowercase()}://$host:$port"
+    val text: String get() = canonical
+    override fun toString(): String = canonical
+
+    companion object {
+        // Strict dotted-decimal: no leading zeros, so each address has exactly one spelling.
+        private val ipv4Re = Regex("^(0|[1-9]\\d{0,2})(\\.(0|[1-9]\\d{0,2})){3}$")
+        fun isStrictPublicIPv4(host: String): Boolean =
+            ipv4Re.matches(host) && host.split('.').all { it.toInt() <= 255 } && !NetGuard.isBlockedIP(host)
+    }
+}
+
 data class PluginSetting(val key: String, val name: String, val type: String, val default: String?, val options: List<String>)
 data class CookieShareRule(val from: String, val to: List<String>, val names: List<String>)
 
@@ -53,6 +74,8 @@ data class PluginManifest(
     /** Normalized `homeGroup` declaration (null when absent/invalid). */
     val homeGroupKey: String? = null,
     val homeGroupLabel: String? = null,
+    /** Controlled endpoints (`permissions.endpoints`); empty when absent (old manifests unchanged). */
+    val endpoints: List<PluginEndpoint> = emptyList(),
     val raw: JSONObject,
 ) {
     val httpDomains get() = http
@@ -68,34 +91,27 @@ data class PluginManifest(
         if (semver(minAppVersion, loose = true) == null) p += "minAppVersion 格式不对"
         else if (compare(minAppVersion, appVersion) > 0) p += "需要 App $minAppVersion 或更高版本（当前 $appVersion）"
         if (!Regex("^[A-Za-z0-9_-]+\\.js$").matches(entry)) p += "entry 必须是同目录下的 .js 文件名"
-        if (http.isEmpty()) p += "permissions.http 至少声明一个域名"
-        for (d in http + (media ?: emptyList())) if (DomainRule.parse(d) == null) p += "域名格式不对：$d（只允许 example.com 或 *.example.com）"
-        val httpPolicy = DomainPolicy(http)
-        loginUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { lu ->
-            val u = runCatching { java.net.URI(lu) }.getOrNull()
-            val h = u?.host?.lowercase()
-            if (u == null || u.scheme != "https" || h.isNullOrEmpty()) p += "loginUrl 必须是合法的 https 地址"
-            else if (!httpPolicy.allows(h)) p += "loginUrl 域名未在 permissions.http 中声明：$h"
+        // permissions.http / endpoints / loginUrl / cookieShare are informational
+        // declarations: no address-class rejection (private endpoint IPs, empty
+        // http+endpoints, http or undeclared loginUrl, cookieShare targets
+        // outside http) — only structural checks below remain.
+        val seenEndpoints = HashSet<String>()
+        for (ep in endpoints) {
+            if (ep.scheme.isBlank() || ep.host.isBlank() || ep.port == -1) {
+                p += "permissions.endpoints 元素格式不对（须为 {scheme, host, port}）：${ep.canonical}"
+            } else {
+                if (ep.scheme.lowercase() !in listOf("http", "https")) p += "permissions.endpoints.scheme 只能是 http/https：${ep.scheme}"
+                if (ep.port !in 1..65535) p += "permissions.endpoints.port 必须是 1-65535 的整数：${ep.port}"
+            }
+            if (!seenEndpoints.add(ep.canonical)) p += "permissions.endpoints 重复声明端点：${ep.canonical}"
         }
-        if (cookieShare.isNotEmpty()) {
-            if (!login) p += "声明 cookieShare 时必须同时声明 permissions.login: true"
-            for (rule in cookieShare) {
-                val fromRule = DomainRule.parse(rule.from)
-                if (fromRule == null || !httpPolicy.allows(fromRule.suffix)) {
-                    p += "cookieShare.from 必须在 permissions.http 白名单内：${rule.from}"
-                }
-                if (rule.to.isEmpty()) p += "cookieShare.to 不能为空"
-                for (t in rule.to) {
-                    val toRule = DomainRule.parse(t)
-                    if (toRule == null || !httpPolicy.allows(toRule.suffix)) {
-                        p += "cookieShare.to 必须在 permissions.http 白名单内：$t"
-                    }
-                }
-                if (rule.names.isEmpty() || rule.names.size > 30) {
-                    p += "cookieShare.names 须包含 1–30 个明确的 Cookie 名称"
-                } else if (rule.names.any { it.isBlank() || '*' in it || ' ' in it }) {
-                    p += "cookieShare.names 不允许空值、空格或通配符 *"
-                }
+        for (rule in cookieShare) {
+            if (rule.from.isBlank()) p += "cookieShare.from 不能为空"
+            if (rule.to.isEmpty() || rule.to.any { it.isBlank() }) p += "cookieShare.to 不能为空"
+            if (rule.names.isEmpty() || rule.names.size > 30) {
+                p += "cookieShare.names 须包含 1–30 个明确的 Cookie 名称"
+            } else if (rule.names.any { it.isBlank() || '*' in it || ' ' in it }) {
+                p += "cookieShare.names 不允许空值、空格或通配符 *"
             }
         }
         if (type == null) p += "type 只能是 video/shortdrama/comic/live/music/novel/audiobook"
@@ -104,7 +120,7 @@ data class PluginManifest(
             if (!Regex("^[a-zA-Z][a-zA-Z0-9_]{0,31}$").matches(s.key)) p += "settings.key 不合法：${s.key}"
             if (s.type !in listOf("text", "select", "secret")) p += "settings.type 只能是 text/select/secret：${s.key}"
         }
-        updateUrl?.takeIf { it.isNotEmpty() }?.let { if (!it.startsWith("https://")) p += "update.url 必须是 https" }
+        updateUrl?.takeIf { it.isNotEmpty() }?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) p += "update.url 必须是 http/https" }
         if (signatureAlg != null && signatureAlg != "ed25519") p += "signature.alg 只支持 ed25519"
         return p
     }
@@ -137,6 +153,26 @@ data class PluginManifest(
                     names = strs(obj.optJSONArray("names")),
                 )
             }
+            // Malformed endpoint entries decode to a sentinel ("", "", -1) so problems()
+            // reports them instead of decode() throwing or silently dropping them.
+            val endpoints: List<PluginEndpoint> = when {
+                !perms.has("endpoints") || perms.isNull("endpoints") -> emptyList()
+                else -> {
+                    val arr = perms.optJSONArray("endpoints")
+                    if (arr == null) listOf(PluginEndpoint("", "", -1))
+                    else (0 until arr.length()).map { idx ->
+                        val obj = arr.optJSONObject(idx) ?: return@map PluginEndpoint("", "", -1)
+                        PluginEndpoint(
+                            scheme = (obj.opt("scheme") as? String)?.trim()?.lowercase() ?: "",
+                            host = (obj.opt("host") as? String)?.trim() ?: "",
+                            port = (obj.opt("port") as? Number)?.let { n ->
+                                val d = n.toDouble()
+                                if (d % 1.0 == 0.0 && d >= Int.MIN_VALUE.toDouble() && d <= Int.MAX_VALUE.toDouble()) d.toInt() else -1
+                            } ?: -1,
+                        )
+                    }
+                }
+            }
             val homeGroup = parseHomeGroup(o.opt("homeGroup"))
             return PluginManifest(
                 schema = (req("schema") as? Number)?.toInt() ?: throw PluginException.invalidManifest(listOf("manifest 字段类型不对：schema")),
@@ -158,6 +194,7 @@ data class PluginManifest(
                 cookieShare = cookieShare,
                 homeGroupKey = homeGroup?.first,
                 homeGroupLabel = homeGroup?.second,
+                endpoints = endpoints,
                 raw = o,
             )
         }
@@ -240,9 +277,13 @@ data class DomainRule(val suffix: String, val wildcard: Boolean) {
     }
 }
 
+/**
+ * Informational domain declaration list. Address gates are fully open, so
+ * [allows] passes every host; [rules] stays parsed for display/compat.
+ */
 class DomainPolicy(list: List<String>) {
     val rules = list.mapNotNull { DomainRule.parse(it) }
-    fun allows(host: String) = rules.any { it.matches(host) }
+    fun allows(host: String) = true
 }
 
 /** `.idjplugin` = JSON bundle `{ "manifest": {...}, "files": { "main.js": "..." } }`. */

@@ -1,7 +1,6 @@
 package com.iduanju.jiebudiao.core.plugin
 
 import com.iduanju.jiebudiao.core.util.ContentFilter
-import com.iduanju.jiebudiao.core.util.NetGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -100,16 +99,24 @@ data class AudiobookProgress(
     }
 }
 
-/** The same check is applied again to every media request, including redirects and HLS segments/keys. */
+/**
+ * Audiobook media gate stub: address gates are fully open, so any parseable
+ * http/https audio URL passes (userinfo, private/loopback IP, undeclared
+ * domain, non-standard port included) and no consent prompt ever fires.
+ * [domains]/[host]/[promptIfBlocked] stay in the signature for parallel blocks.
+ * Only structural checks remain: unparseable URL, non-http(s) scheme, empty host.
+ */
 object AudiobookMediaPolicy {
-    fun requireAllowed(url: String, domains: DomainPolicy) {
+    fun requireAllowed(url: String, domains: DomainPolicy, host: PluginHost? = null, promptIfBlocked: Boolean = false) {
         val u = runCatching { URI(url) }.getOrNull()
-        val host = u?.host.orEmpty()
-        if (u == null || u.scheme != "https" || host.isBlank() || u.rawUserInfo != null ||
-            (u.port != -1 && u.port != 443) || NetGuard.isIPLiteral(host) || !domains.allows(host)) {
-            throw PluginException("E_PERMISSION", "音频地址须为插件白名单内的公网 HTTPS 地址")
+        if (u == null || (u.scheme != "https" && u.scheme != "http") || u.host.isNullOrBlank()) {
+            throw PluginException("E_PERMISSION", "音频地址须为合法的 HTTP/HTTPS 地址")
         }
     }
+
+    /** Host-backed form for per-request re-checks (same always-allow stub). */
+    fun requireAllowed(url: String, host: PluginHost, promptIfBlocked: Boolean = false) =
+        requireAllowed(url, DomainPolicy(emptyList()), host, promptIfBlocked)
 }
 
 class PluginAudiobook(private val inst: PluginInstance) {
@@ -151,7 +158,7 @@ class PluginAudiobook(private val inst: PluginInstance) {
     fun play(bookId: String, chapterId: String): AudiobookAudio {
         val o = call("play", JSONObject().put("bookId", bookId).put("chapterId", chapterId))
         val url = PluginOut.url(o.opt("url"))
-        AudiobookMediaPolicy.requireAllowed(url, DomainPolicy(manifest.mediaDomains + manifest.httpDomains))
+        AudiobookMediaPolicy.requireAllowed(url, inst.host, promptIfBlocked = true)
         return AudiobookAudio(url, PluginOut.headers(o.opt("headers")), PluginOut.s(o.opt("format"), 30))
     }
 

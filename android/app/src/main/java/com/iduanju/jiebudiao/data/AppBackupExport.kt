@@ -96,6 +96,24 @@ internal fun fitsTvboxAttachmentBudget(currentBytes: Int, size: Long): Boolean =
     currentBytes >= 0 && size >= 0 && size <= (8L shl 20) &&
         currentBytes.toLong() <= (24L shl 20) - size
 
+private fun readOptionalTvboxState(file: File, maxBytes: Int): ByteArray? = runCatching {
+    val expectedSize = file.length()
+    if (!file.isFile || expectedSize !in 0L..maxBytes.toLong()) return@runCatching null
+    file.inputStream().use { input ->
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var remaining = expectedSize.toInt()
+        while (true) {
+            val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
+            if (count < 0) break
+            if (count > remaining) return@runCatching null
+            output.write(buffer, 0, count)
+            remaining -= count
+        }
+        if (remaining != 0) null else output.toByteArray()
+    }
+}.getOrNull()
+
 internal fun collectPythonBackupFiles(root: File, paths: Set<String>, currentBytes: Int): Map<String, ByteArray> {
     val sources = paths.sorted().map { path ->
         val file = File(root, path)
@@ -167,12 +185,9 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         val tvboxFiles = JSONObject()
         var tvboxBytes = 0
         val stateFile = File(ctx.filesDir, "tvbox_store_v2.json")
-        if (stateFile.isFile && stateFile.length() <= (4 shl 20)) {
-            runCatching {
-                val bytes = stateFile.readBytes()
-                tvboxFiles.put("tvbox_store_v2.json", b64(bytes))
-                tvboxBytes += bytes.size
-            }
+        readOptionalTvboxState(stateFile, 4 shl 20)?.let { bytes ->
+            tvboxFiles.put("tvbox_store_v2.json", b64(bytes))
+            tvboxBytes += bytes.size
         }
         val pythonConfigPattern = Regex("\\Apython-[0-9a-f]{12}\\.json\\z")
         val pythonScriptPattern = Regex("\\Atvbpy-[0-9a-f]{64}\\.py\\z")
@@ -194,13 +209,12 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         }
         val requiredPythonPaths = sortedSetOf<String>()
         if (!forDocOnly) {
-            // tvbox_store_v2.json is also an ordinary legacy backup file. Do not make
-            // unrelated backups fail just because it is unreadable, malformed, or over
-            // the Python bundle limit. Strict validation remains in force for every
-            // Python file discovered from a valid state/repos entry below.
-            val repos = if (stateFile.isFile && stateFile.length() <= (4 shl 20)) {
-                runCatching { JSONObject(stateFile.readText(Charsets.UTF_8)).optJSONArray("repos") }.getOrNull()
-            } else null
+            // Inspect up to 64 MiB for dependencies even though the archive limit is 4 MiB.
+            // Optional legacy state stays best-effort; discovered Python bundles are strict.
+            val parsedState = readOptionalTvboxState(stateFile, 64 shl 20)?.let { bytes ->
+                runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrNull()
+            }
+            val repos = parsedState?.optJSONArray("repos")
             val configPaths = sortedSetOf<String>()
             if (repos != null) for (i in 0 until repos.length()) {
                 val record = repos.optJSONObject(i) ?: continue

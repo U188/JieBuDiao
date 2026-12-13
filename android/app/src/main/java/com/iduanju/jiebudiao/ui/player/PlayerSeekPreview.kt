@@ -110,8 +110,13 @@ class SeekPreviewExtractor {
     var generation by mutableIntStateOf(0)
         private set
 
-    /** Point at the current playable stream. [hls] (or an `.m3u8` URL) disables extraction; null detaches. */
-    fun setSource(url: String?, headers: Map<String, String> = emptyMap(), hls: Boolean = false) {
+    /**
+     * Point at the current playable stream. [hls] (or an `.m3u8` URL) disables
+     * extraction; null detaches. Address gates are fully open, so plugin
+     * endpoint streams ([endpointPluginId] kept for callers) are extractable
+     * like any other remote stream; local files stay extractable too.
+     */
+    fun setSource(url: String?, headers: Map<String, String> = emptyMap(), hls: Boolean = false, @Suppress("UNUSED_PARAMETER") endpointPluginId: String? = null) {
         if (url == source?.url) return
         detach()
         if (url.isNullOrEmpty()) return

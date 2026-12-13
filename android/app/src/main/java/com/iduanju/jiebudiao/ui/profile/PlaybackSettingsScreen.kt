@@ -24,6 +24,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.GlassSlider
 import com.iduanju.jiebudiao.ui.player.PlaybackSettings
 import com.iduanju.jiebudiao.ui.player.PlayerPrefs
+import com.iduanju.jiebudiao.ui.player.ResumeBufferKind
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import java.util.Locale
 import kotlin.math.abs
@@ -38,7 +39,7 @@ internal fun formatMaxPrebuffer(mb: Int): String = "$mb MB"
 
 /**
  * 我的 → 播放设置：倍速 / 连播 / 去广告 / 预加载 / 实验 MPV / 播放缓存上限（原片源管理播放组），
- * 其下恢复缓冲与最大预缓冲两滑杆。滑杆拖动只更新本地吸附值，松手才落盘；
+ * 其下短剧 / 长视频 / 直播三条恢复缓冲与最大预缓冲四滑杆。滑杆拖动只更新本地吸附值，松手才落盘；
  * 存量离格初值（如预缓冲 100 / 150 MB）按精确位置显示，首次拖动才吸附到格点。
  */
 @Composable
@@ -57,7 +58,6 @@ fun PlaybackSettingsScreen(onBack: () -> Unit) {
     var autoNext by remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
     var autoContinueNextDrama by remember { mutableStateOf(PlayerPrefs.getAutoContinueNextDrama(ctx)) }
     var backgroundPlay by remember { mutableStateOf(PlayerPrefs.getBackgroundPlay(ctx)) }
-    var resumeBufferMs by remember { mutableIntStateOf(PlaybackSettings.resumeBufferMs) }
     var maxPrebufferMb by remember { mutableIntStateOf(PlaybackSettings.maxPrebufferMb) }
 
     SettingsPage("播放设置", onBack) {
@@ -122,22 +122,23 @@ fun PlaybackSettingsScreen(onBack: () -> Unit) {
             }
         }
         Group("播放缓冲") {
-            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("恢复缓冲", color = c.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text(formatResumeBuffer(resumeBufferMs), color = c.secondary, fontSize = 14.sp)
-                }
-                Text("卡顿后重新起播所需的缓冲时长", color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
-                GlassSlider(
-                    resumeBufferMs.toFloat(),
-                    { resumeBufferMs = (it / 500f).roundToInt() * 500 },
-                    valueRange = 500f..5000f,
-                    steps = 8,
-                    onValueChangeFinished = { PlaybackSettings.setResumeBufferMs(resumeBufferMs) },
-                    label = "恢复缓冲",
-                    valueText = { formatResumeBuffer(it.roundToInt()) },
-                )
-            }
+            ResumeBufferSliderRow(
+                title = "短剧恢复缓冲",
+                subtitle = "短剧卡顿后重新起播所需的缓冲时长，越小恢复越快",
+                kind = ResumeBufferKind.ShortDrama,
+            )
+            RowDivider()
+            ResumeBufferSliderRow(
+                title = "长视频恢复缓冲",
+                subtitle = "长视频卡顿后重新起播所需的缓冲时长，越大越不易反复卡顿",
+                kind = ResumeBufferKind.LongVideo,
+            )
+            RowDivider()
+            ResumeBufferSliderRow(
+                title = "直播恢复缓冲",
+                subtitle = "直播卡顿后重新起播所需的缓冲时长，越小延迟越低",
+                kind = ResumeBufferKind.Live,
+            )
             RowDivider()
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -156,5 +157,31 @@ fun PlaybackSettingsScreen(onBack: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+/**
+ * 单条恢复缓冲滑杆（500..5000ms，步进 500）：初值读 `PlaybackSettings.resumeBufferMs(kind)`，
+ * 拖动只更新本地吸附值，松手才经 `PlaybackSettings.setResumeBufferMs(kind, …)` 落盘。
+ */
+@Composable
+private fun ResumeBufferSliderRow(title: String, subtitle: String, kind: ResumeBufferKind) {
+    val c = IdjThemeColors
+    var resumeBufferMs by remember(kind) { mutableIntStateOf(PlaybackSettings.resumeBufferMs(kind)) }
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = c.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            Text(formatResumeBuffer(resumeBufferMs), color = c.secondary, fontSize = 14.sp)
+        }
+        Text(subtitle, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+        GlassSlider(
+            resumeBufferMs.toFloat(),
+            { resumeBufferMs = (it / 500f).roundToInt() * 500 },
+            valueRange = 500f..5000f,
+            steps = 8,
+            onValueChangeFinished = { PlaybackSettings.setResumeBufferMs(kind, resumeBufferMs) },
+            label = title,
+            valueText = { formatResumeBuffer(it.roundToInt()) },
+        )
     }
 }

@@ -36,14 +36,16 @@ final class TVBoxCache {
 
     func get(_ owner: String, _ key: String) -> Hit? {
         let id = "\(owner)|\(key)"
+        // Serialize the full read/remember transaction with put and clear. This prevents a
+        // disk read started before clear from repopulating memory after the owner is removed.
+        disk.lock()
+        defer { disk.unlock() }
         lock.lock()
         if let h = memory[id] { remember(id, h, 0); lock.unlock(); return h }
         lock.unlock()
         let f = file(owner, key)
-        disk.lock()
         let data = try? Data(contentsOf: f)
         let at = (try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date
-        disk.unlock()
         guard let data, let at else { return nil }
         let hit = Hit(text: String(decoding: data, as: UTF8.self), at: at)
         lock.lock()
@@ -55,21 +57,21 @@ final class TVBoxCache {
     func put(_ owner: String, _ key: String, _ text: String) {
         let data = Data(text.utf8)
         disk.lock()
+        defer { disk.unlock() }
         try? FileManager.default.createDirectory(at: folder(owner), withIntermediateDirectories: true)
         try? data.write(to: file(owner, key), options: .atomic)
-        disk.unlock()
         lock.lock()
         remember("\(owner)|\(key)", Hit(text: text, at: Date()), data.count)
         lock.unlock()
     }
 
     func clear(_ owner: String) {
+        disk.lock()
+        defer { disk.unlock() }
         lock.lock()
         for k in order where k.hasPrefix(owner + "|") { memory[k] = nil }
         order.removeAll { memory[$0] == nil }
         lock.unlock()
-        disk.lock()
-        defer { disk.unlock() }
         try? FileManager.default.removeItem(at: folder(owner))
     }
 
