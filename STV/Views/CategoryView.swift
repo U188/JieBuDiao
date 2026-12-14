@@ -342,17 +342,8 @@ struct CategoryView: View {
         .padding(.horizontal, 16)
     }
 
-    private struct Pick: Identifiable, Hashable { let type: String; let valueID: String; let name: String; var id: String { type + ":" + valueID } }
-
-    private func picks(_ p: HGPanel) -> [Pick] {
-        let order = p.rows.map(\.type)
-        return order.flatMap { t in
-            (selected[t] ?? []).compactMap { id in
-                guard !id.isEmpty else { return nil }
-                let name = p.rows.first { $0.type == t }?.items.first { $0.id == id }?.name ?? selectedNames[t]?[id] ?? ""
-                return name.isEmpty ? nil : Pick(type: t, valueID: id, name: name)
-            }
-        }
+    private func picks(_ p: HGPanel) -> [FilterPanelSelectionGuard.Pick] {
+        FilterPanelSelectionGuard.picks(selected, names: selectedNames, for: p)
     }
 
     private func summary(_ p: HGPanel) -> some View {
@@ -390,8 +381,8 @@ struct CategoryView: View {
                 .frame(height: 44).contentShape(Rectangle())
             }
             .buttonStyle(PressScale())
-            .opacity(list.isEmpty ? 0.4 : 1)
-            .disabled(list.isEmpty)
+            .opacity(FilterPanelSelectionGuard.hasSelection(selected) ? 1 : 0.4)
+            .disabled(!FilterPanelSelectionGuard.hasSelection(selected))
             .accessibilityIdentifier("filter.reset")
         }
         .padding(.trailing, 14)
@@ -563,13 +554,8 @@ struct CategoryView: View {
                                                     currentGeneration: panelGeneration, currentPluginID: activeFilterPlugin?.id ?? "",
                                                     requestedGenre: selectedGenre, currentGenre: selected["genre"]?.first ?? "") else { return }
             withAnimation(DS.panel) {
-                selected = FilterPanelSelectionGuard.pruned(selected, for: fresh)
-                selectedNames = [:]
-                for row in fresh.rows {
-                    for option in row.items where selected[row.type]?.contains(option.id) == true {
-                        selectedNames[row.type, default: [:]][option.id] = option.name
-                    }
-                }
+                selected = FilterPanelSelectionGuard.pruned(selected, for: fresh, preservingGenre: selectedGenre)
+                selectedNames = FilterPanelSelectionGuard.names(selected, for: fresh, cachedNames: selectedNames)
                 panel = fresh
             }
         } catch {
@@ -609,6 +595,48 @@ struct FilterPanelSelectionToken: Equatable {
 
 /// Pure validation for controls retaining a previous panel's binding and selections in a refreshed panel.
 enum FilterPanelSelectionGuard {
+    struct Pick: Identifiable, Hashable {
+        let type: String
+        let valueID: String
+        let name: String
+        var id: String { type + ":" + valueID }
+    }
+
+    static func picks(_ selection: [String: [String]], names: [String: [String: String]], for panel: HGPanel) -> [Pick] {
+        var order = panel.rows.map(\.type)
+        if !order.contains("genre"), selection["genre"]?.contains(where: { !$0.isEmpty }) == true {
+            order.insert("genre", at: 0)
+        }
+        return order.flatMap { type in
+            (selection[type] ?? []).compactMap { id in
+                guard !id.isEmpty else { return nil }
+                let panelName = panel.rows.first { $0.type == type }?.items.first { $0.id == id }?.name ?? ""
+                let cachedName = names[type]?[id] ?? ""
+                let name = !panelName.isEmpty ? panelName : (!cachedName.isEmpty ? cachedName : id)
+                return Pick(type: type, valueID: id, name: name)
+            }
+        }
+    }
+
+    static func hasSelection(_ selection: [String: [String]]) -> Bool {
+        selection.values.contains { values in values.contains { !$0.isEmpty } }
+    }
+
+    static func names(_ selection: [String: [String]], for panel: HGPanel,
+                      cachedNames: [String: [String: String]]) -> [String: [String: String]] {
+        var result: [String: [String: String]] = [:]
+        for id in selection["genre"] ?? [] where !id.isEmpty {
+            let cachedName = cachedNames["genre"]?[id] ?? ""
+            result["genre", default: [:]][id] = cachedName.isEmpty ? id : cachedName
+        }
+        for row in panel.rows {
+            for option in row.items where selection[row.type]?.contains(option.id) == true && !option.name.isEmpty {
+                result[row.type, default: [:]][option.id] = option.name
+            }
+        }
+        return result
+    }
+
     static func matches(token: FilterPanelSelectionToken, currentGeneration: Int, currentPluginID: String,
                         requestedGenre: String, currentGenre: String) -> Bool {
         token.generation == currentGeneration && token.pluginID == currentPluginID && requestedGenre == currentGenre
@@ -622,13 +650,16 @@ enum FilterPanelSelectionGuard {
         return optionIDs.allSatisfy { validIDs.contains($0) }
     }
 
-    static func pruned(_ selection: [String: [String]], for panel: HGPanel) -> [String: [String]] {
+    static func pruned(_ selection: [String: [String]], for panel: HGPanel, preservingGenre genre: String = "") -> [String: [String]] {
         var result: [String: [String]] = [:]
         for row in panel.rows {
             let validIDs = Set(row.items.map(\.id).filter { !$0.isEmpty })
             let values = (selection[row.type] ?? []).filter { validIDs.contains($0) }
             if !values.isEmpty { result[row.type] = row.selectType == 1 ? values : Array(values.prefix(1)) }
         }
+        // The requested genre scopes the panel response, even if the plugin omits the genre row
+        // or doesn't echo the selected value among that row's options.
+        if !genre.isEmpty { result["genre"] = [genre] }
         return result
     }
 }
