@@ -1,7 +1,28 @@
 import XCTest
+import UIKit
+import AVFoundation
 @testable import STV
 
 final class PlayerEngineTests: XCTestCase {
+    func testOrientationPolicyTreatsOnlyUnfoldedPhoneCanvasAsLarge() {
+        let phone = UIUserInterfaceIdiom.phone
+        XCTAssertFalse(OrientationPolicy.isLargeCanvas(idiom: phone, bounds: CGRect(x: 0, y: 0, width: 466, height: 678)))
+        XCTAssertTrue(OrientationPolicy.isLargeCanvas(idiom: phone, bounds: CGRect(x: 0, y: 0, width: 669, height: 951)))
+        XCTAssertTrue(OrientationPolicy.isLargeCanvas(idiom: phone, bounds: CGRect(x: 0, y: 0, width: 951, height: 669)))
+        XCTAssertFalse(OrientationPolicy.isLargeCanvas(idiom: phone, bounds: .zero))
+        XCTAssertTrue(OrientationPolicy.isLargeCanvas(idiom: .pad, bounds: nil))
+
+        let portraitOnly: UIInterfaceOrientationMask = .portrait
+        XCTAssertEqual(
+            OrientationPolicy.supportedMask(idiom: phone, bounds: CGRect(x: 0, y: 0, width: 466, height: 678), phoneMask: portraitOnly),
+            portraitOnly
+        )
+        XCTAssertEqual(
+            OrientationPolicy.supportedMask(idiom: phone, bounds: CGRect(x: 0, y: 0, width: 669, height: 951), phoneMask: portraitOnly),
+            .allButUpsideDown
+        )
+    }
+
     func testMPVInputRouting() throws {
         let file = URL(fileURLWithPath: "/tmp/a.mp4")
         guard case .url(let u, _, false)? = MPVPlayerEngine.input(for: .file(file)) else { return XCTFail() }
@@ -74,16 +95,53 @@ final class PlayerEngineTests: XCTestCase {
         if ProcessInfo.processInfo.environment["STV_ENGINE"] == nil { XCTAssertEqual(PlayerEngineSettings.preferred, .avplayer) }
     }
 
-    func testEngineOrderFollowsTheContainer() {
+    func testEngineOrderFollowsContainerCodecAndFallback() {
+        PlayerEngineSettings.resetDecoderMemory()
+        defer { PlayerEngineSettings.resetDecoderMemory() }
         for c in [MediaContainer.hls, .mp4, .audio, .unknown] {
             XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .auto), [.avplayer, .mpv], c.rawValue)
         }
         for c in [MediaContainer.ffmpeg, .dash] {
             XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .auto), [.mpv, .avplayer], c.rawValue)
-            // AVFoundation cannot open these at all, whatever the preference.
-            XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .avplayer), [.mpv, .avplayer], c.rawValue)
+            XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .avplayer), [.avplayer, .mpv], c.rawValue)
+            XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .mpv), [.mpv, .avplayer], c.rawValue)
         }
+        XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .avplayer), [.avplayer, .mpv])
         XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .mpv), [.mpv, .avplayer])
+
+        let vp9Stream = HGStream(quality: "4K", url: "https://cdn.example/v.mp4", key: "", width: 3840, height: 2160, codec: "vp9", kind: .mp4Clear)
+        XCTAssertEqual(PlayerEngineSettings.order(.mp4, preferred: .auto, stream: vp9Stream), [.mpv, .avplayer])
+        XCTAssertEqual(PlayerEngineSettings.order(.mp4, preferred: .avplayer, stream: vp9Stream), [.avplayer, .mpv])
+        XCTAssertEqual(PlayerEngineSettings.order(.mp4, preferred: .mpv, stream: vp9Stream), [.mpv, .avplayer])
+
+        let hevc4k = HGStream(quality: "4K", url: "https://cdn.example/4k.m3u8", key: "", width: 3840, height: 2160, codec: "hevc", kind: .hls)
+        XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .auto, stream: hevc4k), [.avplayer, .mpv])
+
+        let h1080 = HGStream(quality: "1080P", url: "https://cdn.example/1080.m3u8", key: "", width: 1920, height: 1080, codec: "h264", kind: .hls)
+        PlayerEngineSettings.rememberAVPlayerDecoderFailure(sourceKey: "tvbox", seriesID: "series-1", host: "cdn.example", stream: hevc4k)
+        XCTAssertTrue(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: "tvbox", seriesID: "series-1", host: "cdn.example", stream: hevc4k))
+        XCTAssertFalse(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: "tvbox", seriesID: "series-1", host: "cdn.example", stream: h1080))
+        XCTAssertFalse(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: "tvbox", seriesID: "series-2", host: "cdn.example", stream: hevc4k))
+        PlayerEngineSettings.rememberAVPlayerDecoderFailure(sourceKey: "tvbox", seriesID: "series-1", host: "", stream: hevc4k)
+        XCTAssertFalse(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: "tvbox", seriesID: "series-1", host: "", stream: hevc4k))
+        let preferMPV = PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: "tvbox", seriesID: "series-1", host: "cdn.example", stream: hevc4k)
+        XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .auto, stream: hevc4k, preferMPV: preferMPV), [.mpv, .avplayer])
+        XCTAssertEqual(PlayerEngineSettings.order(.dash, preferred: .auto, stream: hevc4k), [.mpv, .avplayer])
+    }
+
+    func testDecoderFailureClassificationSeparatesNetworkAndCodecErrors() {
+        XCTAssertTrue(PlaybackCoordinator.isDecoderFailure(AVError(.decoderNotFound)))
+        XCTAssertTrue(PlaybackCoordinator.isDecoderFailure(AVError(.formatUnsupported)))
+        XCTAssertTrue(PlaybackCoordinator.isDecoderFailure(AVError(.fileFormatNotRecognized)))
+        XCTAssertTrue(PlaybackCoordinator.isDecoderFailure(NSError(
+            domain: AVFoundationErrorDomain,
+            code: AVError.unknown.rawValue,
+            userInfo: [NSUnderlyingErrorKey: NSError(domain: "CoreMediaErrorDomain", code: -12911)]
+        )))
+        XCTAssertFalse(PlaybackCoordinator.isDecoderFailure(URLError(.timedOut)))
+        XCTAssertFalse(PlaybackCoordinator.isDecoderFailure(URLError(.cannotConnectToHost)))
+        XCTAssertFalse(PlaybackCoordinator.isDecoderFailure(NSError(domain: "CoreMediaErrorDomain", code: -12660)))
+        XCTAssertTrue(PlaybackCoordinator.sourceIsDead(NSError(domain: "CoreMediaErrorDomain", code: -12661)))
     }
 
     func testContainerDetection() throws {

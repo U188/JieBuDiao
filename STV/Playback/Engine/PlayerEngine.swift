@@ -1,10 +1,12 @@
 import AVFoundation
 import AVKit
 import UIKit
+import VideoToolbox
 
 /// Which playback core plays an episode. `auto` (default) picks per media: system AVPlayer for what AVFoundation opens
 /// (HLS, MP4: native Picture-in-Picture, lowest power), MPVKit (`libmpv` + `FFmpeg` + `libdovi`, iOS 16+) for FLV, MKV,
-/// MPEG-TS, RTMP/RTSP and other containers. Whichever core is tried first, the other one is the fallback.
+/// MPEG-TS, DASH, RTMP/RTSP, unsupported video/audio codecs, or sources that previously failed decoding on AVPlayer.
+/// Selecting `.avplayer` or `.mpv` chooses the preferred core while retaining fallback.
 enum PlayerEngineKind: String, CaseIterable, Sendable {
     case auto, avplayer, mpv
     var label: String {
@@ -40,10 +42,110 @@ enum PlayerEngineSettings {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
     }
 
-    /// Cores to try for this media, in order (never empty).
-    static func order(_ container: MediaContainer, preferred: PlayerEngineKind = PlayerEngineSettings.preferred) -> [PlayerEngineKind] {
-        let needsFFmpeg = container == .ffmpeg || container == .dash
-        if preferred == .mpv || needsFFmpeg { return [.mpv, .avplayer] }
+    private static let memoryLock = NSLock()
+    private struct DecoderFailureKey: Hashable {
+        let sourceKey: String
+        let seriesID: String
+        let host: String
+        let qualityTier: String
+    }
+    private static var avDecoderFailedKeys: Set<DecoderFailureKey> = []
+
+    /// True when the user selected an explicit first-choice core.
+    static func isLocked(_ preferred: PlayerEngineKind = PlayerEngineSettings.preferred) -> Bool {
+        preferred != .auto
+    }
+
+    static func isHighResolution4K(_ stream: HGStream?) -> Bool {
+        guard let stream else { return false }
+        if let w = stream.width, w >= 3200 { return true }
+        if let h = stream.height, h >= 2000 { return true }
+        let q = (stream.quality ?? "").lowercased()
+        return q.contains("4k") || q.contains("2160") || q.contains("uhd")
+    }
+
+    static func resolutionRank(_ stream: HGStream?) -> Int {
+        guard let stream else { return 0 }
+        if let w = stream.width, let h = stream.height, w > 0, h > 0 { return min(w, h) }
+        let q = (stream.quality ?? "").lowercased()
+        if q.contains("4k") || q.contains("2160") || q.contains("uhd") { return 2160 }
+        if q.contains("2k") || q.contains("1440") { return 1440 }
+        if q.contains("1080") || q.contains("蓝光") || q.contains("原画") { return 1080 }
+        if q.contains("720") || q.contains("超清") { return 720 }
+        if q.contains("480") || q.contains("高清") { return 480 }
+        if q.contains("360") || q.contains("标清") { return 360 }
+        return 0
+    }
+
+    static func qualityTier(of stream: HGStream?) -> String {
+        let rank = resolutionRank(stream)
+        switch rank {
+        case 2000...: return "4k"
+        case 1400..<2000: return "2k"
+        case 1000..<1400: return "1080p"
+        case 700..<1000: return "720p"
+        case 460..<700: return "480p"
+        case 1..<460: return "\(rank)p"
+        default:
+            let q = (stream?.quality ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return q.isEmpty ? "default" : q
+        }
+    }
+
+    static func streamRequiresMPV(_ stream: HGStream?, container: MediaContainer) -> Bool {
+        if container == .ffmpeg || container == .dash { return true }
+        guard let stream else { return false }
+        if let rawCodec = stream.codec?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawCodec.isEmpty {
+            let mpvOnlyVideo = ["vp8", "vp9", "vp09", "vc1", "vc-1", "wmv", "mpeg1", "mpeg2", "xvid", "divx", "theora", "h263", "rv40", "rmvb"]
+            if mpvOnlyVideo.contains(where: { rawCodec.contains($0) }) { return true }
+            if rawCodec.contains("dvhe.07") || rawCodec.contains("dvh1.07")
+                || (rawCodec.contains("dolby") && rawCodec.contains("7"))
+                || (rawCodec.contains("dv") && rawCodec.contains("p7")) { return true }
+            if rawCodec == "av1" || rawCodec.contains("av01") {
+                if container == .hls || !VTIsHardwareDecodeSupported(0x61763031) { return true }
+            }
+            if isHighResolution4K(stream), (rawCodec.contains("hdr10+") || rawCodec.contains("dovi") || rawCodec.contains("dolby")) { return true }
+        }
+        if let rawAudio = stream.audio?.codec?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawAudio.isEmpty {
+            let mpvOnlyAudio = ["dts", "dca", "truehd", "mlp", "vorbis", "wma", "ape"]
+            if mpvOnlyAudio.contains(where: { rawAudio.contains($0) }) { return true }
+        }
+        return false
+    }
+
+    private static func memoryKey(sourceKey: String, seriesID: String, host: String, stream: HGStream?) -> DecoderFailureKey? {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let id = seriesID.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Hostless URLs and sources without a stable series identity must not share decoder failures.
+        guard !h.isEmpty, !id.isEmpty else { return nil }
+        return DecoderFailureKey(sourceKey: sourceKey, seriesID: id, host: h, qualityTier: qualityTier(of: stream))
+    }
+
+    static func rememberAVPlayerDecoderFailure(sourceKey: String, seriesID: String, host: String, stream: HGStream?) {
+        guard let key = memoryKey(sourceKey: sourceKey, seriesID: seriesID, host: host, stream: stream) else { return }
+        memoryLock.lock(); avDecoderFailedKeys.insert(key); memoryLock.unlock()
+    }
+
+    static func shouldPreferMPVFromMemory(sourceKey: String, seriesID: String, host: String, stream: HGStream?) -> Bool {
+        guard let key = memoryKey(sourceKey: sourceKey, seriesID: seriesID, host: host, stream: stream) else { return false }
+        memoryLock.lock(); let hit = avDecoderFailedKeys.contains(key); memoryLock.unlock()
+        return hit
+    }
+
+    static func resetDecoderMemory() {
+        memoryLock.lock(); avDecoderFailedKeys.removeAll(); memoryLock.unlock()
+    }
+
+    /// Cores to try for this media, in order. Explicit settings choose the first core and retain fallback.
+    static func order(
+        _ container: MediaContainer,
+        preferred: PlayerEngineKind = PlayerEngineSettings.preferred,
+        stream: HGStream? = nil,
+        preferMPV: Bool = false
+    ) -> [PlayerEngineKind] {
+        let requiresMPV = container == .ffmpeg || container == .dash || streamRequiresMPV(stream, container: container)
+        if preferred == .avplayer { return [.avplayer, .mpv] }
+        if preferred == .mpv || (preferred == .auto && (requiresMPV || preferMPV)) { return [.mpv, .avplayer] }
         return [.avplayer, .mpv]
     }
 }

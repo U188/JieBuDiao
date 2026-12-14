@@ -12,6 +12,9 @@ class MpvRoutePolicyTest {
         assertTrue(MpvRoutePolicy.canSwitchEngine(toMpv = true, experimentalOptIn = true))
         assertFalse(MpvRoutePolicy.canRoute(isMpvPinned = true, experimentalOptIn = false))
         assertTrue(MpvRoutePolicy.canRoute(isMpvPinned = true, experimentalOptIn = true))
+        assertFalse(MpvRoutePolicy.canRoute(isMpvPinned = false, experimentalOptIn = false, isAuto = true))
+        assertTrue(MpvRoutePolicy.canRoute(isMpvPinned = false, experimentalOptIn = true, isAuto = true))
+        assertFalse(MpvRoutePolicy.canRoute(isMpvPinned = false, experimentalOptIn = true))
         assertTrue(MpvRoutePolicy.canSwitchEngine(toMpv = false, experimentalOptIn = false))
     }
 }

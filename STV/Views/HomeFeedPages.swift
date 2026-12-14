@@ -889,6 +889,7 @@ private struct FeedScrollTopOffsetKey: PreferenceKey {
 }
 
 /// CMS / flat JS plugin home: every returned category is a selectable module, with PosterHero & ContinueWatching on the default portrait tab.
+/// Plugins that declare `filterPanel` also get a native collapsible inline filter drawer right on their Home feed.
 private struct DynamicSiteFeed: View {
     let source: DramaSource
     var isPrimary: Bool = false
@@ -899,11 +900,26 @@ private struct DynamicSiteFeed: View {
     @StateObject private var pager = Pager()
     @State private var didLoad = false
     @State private var showBackToTop = false
+    @State private var filterExpanded = false
+    @State private var filterActive = false
+    @State private var filterPanelData: HGPanel?
+    @State private var filterPanelError: Error?
+    @State private var filterLoading = false
+    @State private var filterSelected: [String: String] = [:]
+    @State private var filterGeneration = 0
+    @State private var refreshGeneration = 0
     @Environment(\.layoutMetrics) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var supportsFilterPanel: Bool {
+        guard let pid = source.pluginID else { return false }
+        return PluginRuntime.supportsCapability(pid, "filterPanel")
+    }
+
+    private var activeFilterCount: Int { filterSelected.values.filter { !$0.isEmpty }.count }
+
     var body: some View {
-        let isDefaultTab = selected == (categories.first?.id ?? "")
+        let isDefaultTab = !filterActive && selected == (categories.first?.id ?? "")
         let showHero = isDefaultTab && !source.isLongVideo && pager.items.count >= HomeHeroSection.count
         let gridItems = showHero ? Array(pager.items.dropFirst(HomeHeroSection.count)) : pager.items
         ScrollViewReader { proxy in
@@ -914,13 +930,14 @@ private struct DynamicSiteFeed: View {
                             Color.clear.preference(key: FeedScrollTopOffsetKey.self, value: geo.frame(in: .named("dynamic.scroll")).minY)
                         })
                         .id("dynamic.top")
-                    if categories.count > 1 { chips }
+                    if categories.count > 1 || supportsFilterPanel { chips }
+                    if supportsFilterPanel && filterExpanded { inlineFilterCard }
                     if let e = pager.error, pager.items.isEmpty {
-                        ErrorStateView(error: e) { reload(selected) }
+                        ErrorStateView(error: e) { filterActive ? reloadFiltered() : reload(selected) }
                     } else if pager.items.isEmpty && pager.isLoading {
                         HomeCardsSkeleton(landscape: source.isLongVideo).padding(.horizontal, layout.pagePadding)
                     } else if pager.items.isEmpty {
-                        DSEmptyState("该分类暂无内容", systemImage: "rectangle.stack", message: "部分采集站的父分类不直接提供资源，请选择动作片、国产剧等具体分类。")
+                        DSEmptyState(filterActive ? "暂无符合条件的影片" : "该分类暂无内容", systemImage: filterActive ? "line.3.horizontal.decrease.circle" : "rectangle.stack", message: filterActive ? "试试放宽筛选条件，或点「重置」查看全部。" : "部分采集站的父分类不直接提供资源，请选择动作片、国产剧等具体分类。")
                     } else {
                         if showHero {
                             PosterHero(
@@ -1006,9 +1023,24 @@ private struct DynamicSiteFeed: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) {
+                    if supportsFilterPanel {
+                        Button {
+                            DS.tick()
+                            withAnimation(DS.motion(DS.select, reduceMotion)) { filterExpanded.toggle() }
+                            if filterExpanded { Task { await ensureInlineFilterPanel(preloadResults: !filterActive) } }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "line.3.horizontal.decrease").font(.system(size: 11.5, weight: .semibold))
+                                Text(activeFilterCount > 0 ? "筛选 · \(activeFilterCount)" : "筛选")
+                                Image(systemName: filterExpanded ? "chevron.up" : "chevron.down").font(.system(size: 9.5, weight: .bold))
+                            }
+                        }
+                        .buttonStyle(ToneChipStyle(on: filterExpanded || filterActive))
+                        .accessibilityIdentifier("home.module.筛选")
+                    }
                     ForEach(categories) { c in
-                        let on = c.id == selected
-                        Button { DS.tick(); withAnimation(DS.motion(DS.select, reduce: reduceMotion)) { selected = c.id }; reload(c.id) } label: { Text(c.title) }
+                        let on = !filterActive && c.id == selected
+                        Button { DS.tick(); refreshGeneration += 1; withAnimation(DS.motion(DS.select, reduce: reduceMotion)) { filterActive = false; filterSelected = [:]; filterExpanded = false; selected = c.id }; reload(c.id) } label: { Text(c.title) }
                             .buttonStyle(ToneChipStyle(on: on))
                             .id(c.id)
                             .accessibilityIdentifier("home.module.\(c.title)")
@@ -1022,9 +1054,151 @@ private struct DynamicSiteFeed: View {
         }
     }
 
+    @ViewBuilder
+    private var inlineFilterCard: some View {
+        if let panel = filterPanelData {
+            let genreRow = panel.rows.first { $0.type == "genre" }
+            VStack(alignment: .leading, spacing: 0) {
+                if let genreRow {
+                    let options = [HGFilterOption(id: "", name: "全部")] + genreRow.items
+                    SegmentedTabs(items: options, selection: inlineFilterBinding(genreRow, options), label: \.name, idPrefix: "home.filter.genre")
+                        .padding(.trailing, 14).padding(.bottom, 8)
+                }
+                ForEach(panel.rows.filter { $0.type != "genre" }) { row in
+                    let options = [HGFilterOption(id: "", name: "全部")] + row.items
+                    HStack(spacing: 6) {
+                        Text(row.name).font(.system(size: 13)).foregroundStyle(STVTheme.tertiary).lineLimit(1)
+                            .frame(minWidth: 36, alignment: .leading).fixedSize()
+                        if row.prefersDropdown {
+                            FilterDropdownPicker(rowName: row.name, options: options, selection: inlineFilterBinding(row, options), idPrefix: "home.filter.\(row.type)")
+                                .padding(.trailing, 14)
+                        } else {
+                            ChipRow(items: options, selection: inlineFilterBinding(row, options), label: \.name, neutral: { $0.id.isEmpty }, leading: 0,
+                                    idPrefix: "home.filter.\(row.type)")
+                        }
+                    }
+                    .frame(height: 40)
+                }
+                HStack(spacing: 12) {
+                    Text(activeFilterCount > 0 ? "已选 \(activeFilterCount) 项条件" : "全部筛选条件")
+                        .font(.system(size: 12.5)).foregroundStyle(STVTheme.tertiary)
+                    Spacer(minLength: 0)
+                    if activeFilterCount > 0 {
+                        Button {
+                            DS.tick()
+                            withAnimation(DS.motion(DS.select, reduceMotion)) {
+                                filterSelected = [:]
+                                filterActive = false
+                            }
+                            refreshGeneration += 1
+                            reload(selected)
+                            Task { await loadInlineFilterPanel() }
+                        } label: { Text("重置").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(STVTheme.accent) }
+                            .buttonStyle(PressScale())
+                    }
+                    Button {
+                        DS.tick()
+                        withAnimation(DS.motion(DS.select, reduceMotion)) { filterExpanded = false }
+                    } label: { Text("收起").font(.system(size: 12.5, weight: .medium)).foregroundStyle(STVTheme.secondary) }
+                        .buttonStyle(PressScale())
+                }
+                .padding(.trailing, 14).frame(height: 40)
+                .overlay(alignment: .top) { Hairline() }.padding(.top, 4)
+            }
+            .padding(.top, 12).padding(.leading, 14).dsCard(18)
+            .padding(.horizontal, layout.pagePadding)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        } else if let error = filterPanelError {
+            ErrorStateView(error: error) { Task { await loadInlineFilterPanel() } }
+                .padding(.horizontal, layout.pagePadding)
+        } else if filterLoading {
+            ShimmerBlock().frame(height: 140).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, layout.pagePadding)
+        }
+    }
+
+    private func inlineFilterBinding(_ row: HGFilterRow, _ options: [HGFilterOption]) -> Binding<HGFilterOption> {
+        Binding(
+            get: { options.first { $0.id == (filterSelected[row.type] ?? "") } ?? options[0] },
+            set: { option in
+                if row.type == "genre" {
+                    refreshGeneration += 1
+                    filterSelected = option.id.isEmpty ? [:] : ["genre": option.id]
+                    filterActive = !filterSelected.isEmpty
+                    if filterActive {
+                        let generation = refreshGeneration
+                        Task {
+                            await loadInlineFilterPanel()
+                            guard generation == refreshGeneration, filterActive else { return }
+                            reloadFiltered()
+                        }
+                    } else {
+                        Task { await loadInlineFilterPanel() }
+                        reload(selected)
+                    }
+                } else {
+                    refreshGeneration += 1
+                    filterSelected[row.type] = option.id.isEmpty ? nil : option.id
+                    filterActive = filterSelected.values.contains { !$0.isEmpty }
+                    if filterActive { reloadFiltered() } else { reload(selected) }
+                }
+            }
+        )
+    }
+
+    private func ensureInlineFilterPanel(preloadResults: Bool) async {
+        let generation = refreshGeneration
+        if filterPanelData == nil { await loadInlineFilterPanel() }
+        guard generation == refreshGeneration else { return }
+        if preloadResults && filterPanelData != nil {
+            if let genreRow = filterPanelData?.rows.first(where: { $0.type == "genre" }), genreRow.items.contains(where: { $0.id == selected }) {
+                refreshGeneration += 1
+                filterSelected = ["genre": selected]
+                await loadInlineFilterPanel()
+                guard filterSelected["genre"] == selected, refreshGeneration == generation + 1 else { return }
+                filterActive = true
+                reloadFiltered()
+            }
+        }
+    }
+
+    private func loadInlineFilterPanel() async {
+        guard source.pluginID != nil else { return }
+        filterGeneration += 1
+        let generation = filterGeneration, genre = filterSelected["genre"] ?? ""
+        filterPanelError = nil
+        filterLoading = true
+        do {
+            let fresh = try await JSVideoProvider(source: source).filterPanel(genre: genre)
+            guard generation == filterGeneration, genre == (filterSelected["genre"] ?? "") else { return }
+            withAnimation(DS.panel) { filterPanelData = fresh }
+        } catch {
+            if generation == filterGeneration { filterPanelError = error }
+        }
+        if generation == filterGeneration { filterLoading = false }
+    }
+
+    private func reloadFiltered() {
+        guard source.pluginID != nil else { return }
+        let ids = filterSelected.values.filter { !$0.isEmpty }.sorted()
+        let provider = JSVideoProvider(source: source)
+        pager.reset { prev, seen in
+            try await provider.filteredList(filterIds: ids, offset: prev.nextOffset ?? 0, sessionId: prev.sessionId, seenIds: seen.map(\.seriesId))
+        }
+    }
+
     private func refresh() async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
         let loaded = await Self.loadCategories(source)
+        guard generation == refreshGeneration else { return }
         categories = loaded
+        if filterActive && supportsFilterPanel {
+            if filterPanelData == nil { await loadInlineFilterPanel() }
+            guard generation == refreshGeneration else { return }
+            reloadFiltered()
+            return
+        }
         let id = loaded.contains { $0.id == selected } ? selected : (loaded.first?.id ?? "")
         selected = id
         reload(id)

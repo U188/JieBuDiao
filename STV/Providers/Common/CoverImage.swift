@@ -8,7 +8,7 @@ import SwiftUI
 /// How a remote cover must be decoded before UIImage can show it.
 enum CoverKind {
     case plain
-    /// Huangguo AI CDN (pic.drleao.cn / pic.gwvoos.com): whole body is AES-128-CBC ciphertext (no padding).
+    /// Huangguo AI CDN: whole body is AES-128-CBC ciphertext (no padding).
     case aiAES
     /// Huangguo legacy/cloudfront CDN: first 100 bytes XOR with repeating "2019ysapp7527".
     case legacyXOR
@@ -23,8 +23,11 @@ enum CoverCrypto {
 
     static func kind(for url: String) -> CoverKind {
         let l = url.lowercased()
-        let host = URL(string: url)?.host?.lowercased()
-        if l.contains("pic.drleao.cn") || l.contains("drleao.") || l.contains("qnlycc.") || host == "pic.gwvoos.com" { return .aiAES }
+        // URL(string:) may not expose a host for a scheme-relative CDN URL.
+        let parsed = URL(string: url.hasPrefix("//") ? "https:" + url : url)
+        let host = parsed?.host?.lowercased() ?? ""
+        if l.contains("pic.drleao.cn") || l.contains("drleao.") || l.contains("qnlycc.") || host == "pic.gwvoos.com" || host == "pic.hfdqcn.cn"
+            || (host.hasPrefix("pic.") && l.contains("/upload_01/")) { return .aiAES }
         if l.contains("lkkwip.cn") || l.contains("/cf") && l.contains("/image/") { return .legacyXOR }
         // Relative legacy paths are absolutized before fetch; treat bare cf* as XOR.
         if url.hasPrefix("cf") || url.hasPrefix("hc") { return .legacyXOR }
@@ -94,6 +97,8 @@ actor CoverStore {
     }()
     private var images: [String: CoverFlight<UIImage>] = [:]
     private var bodies: [String: CoverFlight<Data>] = [:]
+    private var diskLoads: Set<String> = []
+    private var diskLoadWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var trimmed = false
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -208,31 +213,70 @@ actor CoverStore {
             // Downloaded Telegram photos / offline manga pages / imported book covers.
             return try await Self.offMain { try Self.decode(file: u, px: px, maxWidth: maxWidth) }
         }
-        let disk = Self.diskFile(url)
-        if let img = try? await Self.offMain({ try Self.decode(file: disk, px: px, maxWidth: maxWidth) }) { return img }
-        try Task.checkCancellation()
-        // One raw file on disk per URL, so another size reuses it without downloading again.
-        let data = try await body(url: url, headers: headers, disk: disk)
-        return try await Self.offMain { try Self.decode(data: data, px: px, maxWidth: maxWidth) }
+        return try await self.loadDiskCached(url: url, headers: headers, px: px, maxWidth: maxWidth)
     }
 
-    /// Downloaded (and decrypted) bytes; also written to disk.
-    private func body(url: String, headers: [String: String], disk: URL) async throws -> Data {
+    /// Different pixel-size image flights share one disk path; serialize its full cache lifecycle so a stale
+    /// decode cannot delete bytes another size has already validated and persisted.
+    private func loadDiskCached(url: String, headers: [String: String], px: Int?, maxWidth: Int?) async throws -> UIImage {
+        await acquireDiskLoad(for: url)
+        defer { releaseDiskLoad(for: url) }
+        try Task.checkCancellation()
+
+        let disk = Self.diskFile(url)
+        if FileManager.default.fileExists(atPath: disk.path) {
+            do {
+                let img = try await Self.offMain { try Self.decode(file: disk, px: px, maxWidth: maxWidth) }
+                return img
+            } catch {
+                // Cancellation says nothing about cache validity. In particular, don't remove a file merely
+                // because this size's decode was canceled while another caller may use the same entry.
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+            }
+            // A stale or partial cache entry must not prevent a fresh download on subsequent loads.
+            try? FileManager.default.removeItem(at: disk)
+        }
+        try Task.checkCancellation()
+        // Keep the existing per-URL byte cache (rather than a downsampled bitmap), but only
+        // persist bytes after ImageIO has confirmed that they can actually be decoded.
+        let data = try await body(url: url, headers: headers)
+        let image = try await Self.offMain { try Self.decode(data: data, px: px, maxWidth: maxWidth) }
+        try Task.checkCancellation()
+        try? data.write(to: disk, options: .atomic)
+        return image
+    }
+
+    private func acquireDiskLoad(for url: String) async {
+        if diskLoads.insert(url).inserted { return }
+        await withCheckedContinuation { continuation in
+            diskLoadWaiters[url, default: []].append(continuation)
+        }
+    }
+
+    private func releaseDiskLoad(for url: String) {
+        if var waiters = diskLoadWaiters[url], !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            diskLoadWaiters[url] = waiters.isEmpty ? nil : waiters
+            next.resume()
+        } else {
+            diskLoads.remove(url)
+        }
+    }
+
+    /// Downloaded (and decrypted, for encrypted CDNs) bytes. Disk persistence is deferred until decode validation.
+    private func body(url: String, headers: [String: String]) async throws -> Data {
         let flight: CoverFlight<Data>
         if let running = bodies[url] {
             flight = running
         } else {
             let session = session
             flight = CoverFlight(Task.detached(priority: .userInitiated) {
-                let data: Data
                 if url.hasPrefix(PluginMedia.scheme) {
-                    // Plugin images: allow-list + per-plugin cookies + native transforms (PluginMedia).
-                    data = try await PluginMedia.load(url)
+                    // Plugin images use their owning plugin's cookies and native transforms (PluginMedia).
+                    return try await PluginMedia.load(url)
                 } else {
-                    data = try await Self.download(url: url, headers: headers, session: session)
+                    return try await Self.download(url: url, headers: headers, session: session)
                 }
-                try? data.write(to: disk, options: .atomic)
-                return data
             })
             bodies[url] = flight
             trimOnce()

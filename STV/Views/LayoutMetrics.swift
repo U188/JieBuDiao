@@ -18,6 +18,9 @@ struct LayoutMetrics: Equatable {
     }
 
     var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    /// Tablet-class canvas: iPad or an unfolded foldable display whose shorter side is at least 600 pt.
+    /// Folded outer displays and standard iPhones remain compact.
+    var isTabletCanvas: Bool { isPad || min(width, height) >= 600 }
     var isLandscape: Bool { width > height }
     var isUltra: Bool { width >= 1180 }
     var useRail: Bool { width >= 840 }

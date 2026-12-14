@@ -232,7 +232,7 @@ extension PlaybackCoordinator {
             return
         }
         if !hasFirstFrame, (!waiting && !stopped && engine.hasRenderedFrame)
-            || (!waiting && !stopped && (openedContainer == .audio || s.width > 0) && t > startPosition + 0.15) {
+            || (!waiting && !stopped && openedContainer == .audio && t > startPosition + 0.15) {
             hasFirstFrame = true
             watchdog?.cancel()
             if let i = readyIndex { attempts[i]?.engines = [] }

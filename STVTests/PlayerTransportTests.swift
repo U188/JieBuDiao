@@ -244,6 +244,104 @@ import MediaPlayer
         return co
     }
 
+    func testPreferredAVPlayerDowngrades4KTo1080P() async throws {
+        let oldPref = PlayerEngineSettings.preferred
+        PlayerEngineSettings.resetDecoderMemory()
+        defer {
+            PlayerEngineSettings.preferred = oldPref
+            PlayerEngineSettings.resetDecoderMemory()
+        }
+        PlayerEngineSettings.preferred = .avplayer
+
+        let e = TestPlayerEngine()
+        let co = coordinator(e); defer { co.teardown() }
+        let s4k = HGStream(streamId: "4k", quality: "4K", url: "https://cdn.example/4k.m3u8", key: "", width: 3840, height: 2160, codec: "hevc", kind: .hls)
+        let s1080 = HGStream(streamId: "1080p", quality: "1080P", url: "https://cdn.example/1080p.m3u8", key: "", width: 1920, height: 1080, codec: "h264", kind: .hls)
+        let s720 = HGStream(streamId: "720p", quality: "720P", url: "https://cdn.example/720p.m3u8", key: "", width: 1280, height: 720, codec: "h264", kind: .hls)
+        co.streams[0] = [s4k, s1080, s720]
+        co.chosen[0] = s4k
+        co.select(0); try await ready(co, 0)
+
+        let src = PlaybackCoordinator.Source.remote(URL(string: s4k.url)!, [:])
+        XCTAssertTrue(co.canTryOtherEngine(0, src, .hls), "manual AVPlayer preference retains cross-core fallback")
+        co.playbackFailed(0, src: src, container: .hls, engine: .avplayer, error: AVError(.decoderNotFound), stalled: false)
+        try await ready(co, 0)
+
+        XCTAssertEqual(co.chosen[0]?.id, "1080p")
+        XCTAssertEqual(co.notice, "4K 当前播放器不支持，已自动切换至 1080P")
+        XCTAssertEqual(co.engineKind, .avplayer)
+    }
+
+    func testDecoderFailureWithoutLowerQualityDoesNotTreatHigherQualityAsDowngrade() {
+        let e = TestPlayerEngine()
+        let co = coordinator(e); defer { co.teardown() }
+        let s4k = HGStream(streamId: "4k", quality: "4K", url: "https://cdn.example/4k.m3u8", key: "", width: 3840, height: 2160, kind: .hls)
+        let s8k = HGStream(streamId: "8k", quality: "8K", url: "https://cdn.example/8k.m3u8", key: "", width: 7680, height: 4320, kind: .hls)
+        co.streams[0] = [s4k, s8k]
+        co.chosen[0] = s4k
+        XCTAssertNil(co.nextStream(0, preferLowerThan: s4k))
+        XCTAssertEqual(co.nextStream(0)?.id, s8k.id, "other streams remain available after trying another core")
+    }
+
+    func testAutoDecoderMemoryChangesSelectedEngineAndManualModesStayLocked() throws {
+        let oldPref = UserDefaults.standard.object(forKey: PlayerEngineSettings.key)
+        defer {
+            UserDefaults.standard.set(oldPref, forKey: PlayerEngineSettings.key)
+            PlayerEngineSettings.resetDecoderMemory()
+        }
+        guard ProcessInfo.processInfo.environment["STV_ENGINE"] == nil else {
+            throw XCTSkip("This test changes the engine preference")
+        }
+        PlayerEngineSettings.preferred = .auto
+        PlayerEngineSettings.resetDecoderMemory()
+        let series = HGSeries(source: .telegram, seriesId: UUID().uuidString, title: "memory", cover: "")
+        let co = PlaybackCoordinator(series: series); defer { co.teardown() }
+        co.playbackRate = 1
+        let stream = HGStream(quality: "4K", url: "https://cdn.example/4k.m3u8", key: "", width: 3840, height: 2160, codec: "hevc", kind: .hls)
+        let src = PlaybackCoordinator.Source.remote(URL(string: stream.url)!, [:])
+        co.chosen[0] = stream
+        XCTAssertEqual(co.chooseEngine(0, src, .hls)?.kind, .avplayer)
+        guard co.mpv != nil else { throw XCTSkip("MPV unavailable in this runtime") }
+        PlayerEngineSettings.rememberAVPlayerDecoderFailure(sourceKey: series.source.rawValue, seriesID: series.seriesId, host: "cdn.example", stream: stream)
+        XCTAssertEqual(co.chooseEngine(0, src, .hls)?.kind, .mpv)
+        PlayerEngineSettings.preferred = .avplayer
+        XCTAssertEqual(co.chooseEngine(0, src, .dash)?.kind, .avplayer)
+        XCTAssertTrue(co.canTryOtherEngine(0, src, .dash))
+        co.attempts[0] = PlaybackCoordinator.Attempts(engines: [.avplayer])
+        XCTAssertEqual(co.chooseEngine(0, src, .dash)?.kind, .mpv)
+        co.attempts[0] = PlaybackCoordinator.Attempts(engines: [.avplayer, .mpv])
+        XCTAssertNil(co.chooseEngine(0, src, .dash), "returns nil when every supported core has been tried")
+        PlayerEngineSettings.preferred = .mpv
+        let unsupported = PlaybackCoordinator.Source.stream(HLSPlayback(headers: [:], keyHex: "00ff"), stream.url)
+        XCTAssertEqual(co.chooseEngine(0, unsupported, .hls)?.kind, .mpv)
+        XCTAssertTrue(co.canTryOtherEngine(0, unsupported, .hls))
+    }
+
+    func testAutoModeRemembersDecoderFailureBySeriesHostAndQuality() async throws {
+        let oldPref = PlayerEngineSettings.preferred
+        PlayerEngineSettings.resetDecoderMemory()
+        defer {
+            PlayerEngineSettings.preferred = oldPref
+            PlayerEngineSettings.resetDecoderMemory()
+        }
+        PlayerEngineSettings.preferred = .auto
+
+        let e = TestPlayerEngine()
+        let co = coordinator(e); defer { co.teardown() }
+        let s4k = HGStream(streamId: "4k", quality: "4K", url: "https://4k-cdn.example/ep1.m3u8", key: "", width: 3840, height: 2160, kind: .hls)
+        let s1080 = HGStream(streamId: "1080p", quality: "1080P", url: "https://4k-cdn.example/ep1-1080.m3u8", key: "", width: 1920, height: 1080, kind: .hls)
+        co.streams[0] = [s4k, s1080]
+        co.chosen[0] = s4k
+        co.select(0); try await ready(co, 0)
+
+        let src = PlaybackCoordinator.Source.remote(URL(string: s4k.url)!, [:])
+        co.playbackFailed(0, src: src, container: .hls, engine: .avplayer, error: AVError(.decoderNotFound), stalled: false)
+
+        XCTAssertTrue(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: co.series.source.rawValue, seriesID: co.series.seriesId, host: "4k-cdn.example", stream: s4k))
+        XCTAssertFalse(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: co.series.source.rawValue, seriesID: co.series.seriesId, host: "4k-cdn.example", stream: s1080))
+        XCTAssertFalse(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: co.series.source.rawValue, seriesID: "another-series", host: "4k-cdn.example", stream: s4k))
+    }
+
     func testDeadLineFallsThroughToTheNextOneAndKeepsTheEpisode() async throws {
         let e = TestPlayerEngine(); e.failLoads = 1
         let co = multiLine(e); defer { co.teardown() }

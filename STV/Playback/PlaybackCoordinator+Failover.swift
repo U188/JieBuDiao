@@ -17,7 +17,7 @@ extension PlaybackCoordinator {
         let clamped = min(r, engine.maxRate)
         playbackRate = clamped
         // AVPlayer only renders normal audio + full-frame video up to 2.0×; above 2.0× (`2.5×`, `3.0×`) seamlessly
-        // hand over to MPV (`libmpv` + `scaletempo2` + `framedrop=vo`) when inline so speed-up never mutes or stalls.
+        // hand over to MPV (`libmpv` + `scaletempo2` + `framedrop=vo`) only in Auto mode.
         if clamped > 2.0, suppliedEngine == nil, engine.kind == .avplayer,
            !pipActive, !continuePiP, !backgrounded,
            let i = current, readyIndex == i,
@@ -28,6 +28,9 @@ extension PlaybackCoordinator {
             if pos > 0.05 { carryPosition = (i, pos) }
             activate(i)
             return
+        }
+        if clamped > 2.0, suppliedEngine == nil, engine.kind == .avplayer, PlayerEngineSettings.preferred == .avplayer {
+            notice = "已锁定系统播放器，部分片源最高支持 2.0×"
         }
         if wantsPlayback, !interrupted, readyIndex != nil { engine.setRate(clamped) }
     }
@@ -187,7 +190,11 @@ extension PlaybackCoordinator {
                 // Activate the playback audio session BEFORE initializing MPV (`ao=audiounit`) or loading/seeking
                 // an AVPlayerItem at `start > 0` (e.g. resuming from Favorites/History) so audio routing is live.
                 activateAudioSession()
-                let next = chooseEngine(i, src, container)
+                guard let next = chooseEngine(i, src, container) else {
+                    playbackFailed(i, src: src, container: container, engine: PlayerEngineSettings.preferred == .mpv ? .mpv : .avplayer,
+                                   error: AVError(.formatUnsupported))
+                    return
+                }
                 if let av = next as? AVPlayerEngine { av.prefersLowLatency = isLive }
                 switchEngine(to: next)
                 audioOptions = []; subtitleOptions = []; audioSelected = nil; subtitleSelected = nil
@@ -387,10 +394,21 @@ extension PlaybackCoordinator {
 
     nonisolated static func endsEarly(at: Double, of end: Double) -> Bool { end > 0 && at.isFinite && at < end - max(10, end * 0.03) }
 
-    func nextStream(_ i: Int) -> HGStream? {
+    func nextStream(_ i: Int, preferLowerThan failed: HGStream? = nil) -> HGStream? {
         guard let all = streams[i], all.count > 1 else { return nil }
         let tried = attempts[i]?.streams ?? []
-        return all.first { $0 != chosen[i] && !tried.contains($0.id) }
+        let candidates = all.filter { $0 != chosen[i] && !tried.contains($0.id) }
+        guard !candidates.isEmpty else { return nil }
+        if let failed {
+            let failedRank = PlayerEngineSettings.resolutionRank(failed)
+            if failedRank > 0 {
+                let lower = candidates.filter { let r = PlayerEngineSettings.resolutionRank($0); return r > 0 && r < failedRank }
+                    .sorted { PlayerEngineSettings.resolutionRank($0) > PlayerEngineSettings.resolutionRank($1) }
+                if let bestLower = lower.first { return bestLower }
+            }
+            return nil
+        }
+        return candidates.first
     }
 
     func nextLine(_ i: Int) -> Int? {
@@ -469,24 +487,50 @@ extension PlaybackCoordinator {
         return UIImage(cgImage: cg)
     }
 
-    /// First core of the preferred order that takes the source and has not failed on it (see `PlayerEngineSettings.order`).
-    func chooseEngine(_ i: Int, _ src: Source, _ container: MediaContainer) -> PlayerEngine {
-        if let suppliedEngine { return suppliedEngine }
+    nonisolated static func streamHost(src: Source, stream: HGStream?) -> String {
+        if let raw = stream?.url, let u = URL(string: raw), let h = u.host, !h.isEmpty, h != "127.0.0.1", h != "localhost" { return h.lowercased() }
+        let u: URL? = {
+            switch src {
+            case .file: return nil
+            case .direct(let u), .remote(let u, _): return u
+            case .stream(_, let s): return URL(string: s)
+            }
+        }()
+        if let h = u?.host, !h.isEmpty, h != "127.0.0.1", h != "localhost" { return h.lowercased() }
+        return ""
+    }
+
+    private func engineOrder(for i: Int, src: Source, container: MediaContainer, preferred: PlayerEngineKind) -> [PlayerEngineKind] {
+        if preferred == .auto, !isLive, playbackRate > 2.0, !pipActive, !continuePiP, !backgrounded { return [.mpv, .avplayer] }
+        let stream = chosen[i]
+        let preferMPV = preferred == .auto && PlayerEngineSettings.shouldPreferMPVFromMemory(
+            sourceKey: series.source.rawValue, seriesID: series.seriesId,
+            host: Self.streamHost(src: src, stream: stream), stream: stream)
+        return PlayerEngineSettings.order(container, preferred: preferred, stream: stream, preferMPV: preferMPV)
+    }
+
+    /// First core of the preferred order that takes the source and has not failed on it.
+    func chooseEngine(_ i: Int, _ src: Source, _ container: MediaContainer) -> PlayerEngine? {
+        let preferred = PlayerEngineSettings.preferred
         let failed = attempts[i]?.engines ?? []
-        let order: [PlayerEngineKind] = (!isLive && playbackRate > 2.0 && !pipActive && !continuePiP && !backgrounded)
-            ? [.mpv, .avplayer]
-            : PlayerEngineSettings.order(container)
+        let order = engineOrder(for: i, src: src, container: container, preferred: preferred)
         for kind in order where !failed.contains(kind) {
-            if kind == .avplayer { return av }
-            if let m = mpv, m.supports(src) { return m }
+            if let suppliedEngine {
+                if suppliedEngine.kind == kind, suppliedEngine.supports(src) { return suppliedEngine }
+            } else if kind == .avplayer, av.supports(src) {
+                return av
+            } else if kind == .mpv, let m = mpv, m.supports(src) {
+                return m
+            }
         }
-        return av
+        return nil
     }
 
     func canTryOtherEngine(_ i: Int, _ src: Source, _ container: MediaContainer) -> Bool {
         guard suppliedEngine == nil else { return false }
+        let preferred = PlayerEngineSettings.preferred
         let failed = attempts[i]?.engines ?? []
-        return PlayerEngineSettings.order(container).contains { kind in
+        return engineOrder(for: i, src: src, container: container, preferred: preferred).contains { kind in
             guard !failed.contains(kind) else { return false }
             return kind == .avplayer || (mpv?.supports(src) ?? false)
         }
@@ -506,9 +550,9 @@ extension PlaybackCoordinator {
         if engineKind != next.kind { engineKind = next.kind }
     }
 
-    /// Fallback ladder: the other core on the same source → a fresh address → straight from the CDN (loopback-proxied source,
-    /// fresh resolve) → next stream (画质 / 播放源) → next 线路 → error with the code. When AVPlayer stalls before showing a frame,
-    /// MPVKit still gets one chance on the same source before refreshing or switching lines.
+    /// Fallback ladder: in Auto mode the other core on the same source → a fresh address → straight from the CDN
+    /// (loopback-proxied source, fresh resolve) → next stream (画质 / 播放源) → next 线路 → error with the code.
+    /// Decoder failures prefer a lower quality before retrying the same address with another core.
     func playbackFailed(_ i: Int, src: Source, container: MediaContainer, engine kind: PlayerEngineKind, error: Error?, stalled: Bool = false) {
         let hadFirstFrame = hasFirstFrame
         readyIndex = nil
@@ -550,17 +594,27 @@ extension PlaybackCoordinator {
             }
         }
         let sourceDead = !loopback && Self.sourceIsDead(error)
+        let decoderFailed = !sourceDead && Self.isDecoderFailure(error)
         let avStalledBeforeFirstFrame = stalled && kind == .avplayer && !hadFirstFrame
-        if (!stalled && !sourceDead) || avStalledBeforeFirstFrame, canTryOtherEngine(i, src, container) {
+        let decodeIssue = decoderFailed || avStalledBeforeFirstFrame
+        let failedStream = chosen[i]
+        let hasLowerQuality = decodeIssue && a.switches < Self.maxAutoSwitches
+            && nextStream(i, preferLowerThan: failedStream) != nil
+        if PlayerEngineSettings.preferred == .auto, kind == .avplayer, !sourceDead, decodeIssue {
+            PlayerEngineSettings.rememberAVPlayerDecoderFailure(
+                sourceKey: series.source.rawValue, seriesID: series.seriesId,
+                host: Self.streamHost(src: src, stream: chosen[i]), stream: chosen[i])
+        }
+        if ((!stalled && !sourceDead) || avStalledBeforeFirstFrame), !hasLowerQuality, canTryOtherEngine(i, src, container) {
             let pos = max(0, seekHold?.target ?? engine.currentTime)
             if !isLive, pos > 0.05 { carryPosition = (i, pos) }
             activate(i)
             return
         }
-        if !stalled, refreshAddress(i) { return }
+        if !stalled && !decodeIssue, refreshAddress(i) { return }
         // a dynamic source that is silent or gone is so without the proxy as well
         let hopeless = series.source.isDynamic && (stalled || sourceDead && hasAlternative(i, src: src))
-        if !hopeless, Self.canBypassProxy(src, stream: chosen[i]), !bypassProxy.contains(i) {
+        if !decodeIssue, !hopeless, Self.canBypassProxy(src, stream: chosen[i]), !bypassProxy.contains(i) {
             bypassProxy.insert(i)
             // If a spider/source tagged an extensionless URL as HLS but the HLS proxy failed (e.g. upstream
             // actually returned MP4/FLV), drop the stale HLS format hint so direct playback sniffs the real media.
@@ -575,12 +629,19 @@ extension PlaybackCoordinator {
             activate(i)
             return
         }
-        if a.switches < Self.maxAutoSwitches, let next = nextStream(i) {
+        if a.switches < Self.maxAutoSwitches,
+           let next = nextStream(i, preferLowerThan: decodeIssue ? failedStream : nil) ?? nextStream(i) {
             a.switches += 1
             a.engines = []
-            if let c = chosen[i] { a.streams.insert(c.id) }
+            if let c = failedStream { a.streams.insert(c.id) }
             attempts[i] = a
-            notice = "播放失败，已切换到「\(next.quality ?? "其他画质")」"
+            let nextLabel = next.quality ?? "其他画质"
+            if decodeIssue {
+                let prevLabel = PlayerEngineSettings.isHighResolution4K(failedStream) ? (failedStream?.quality ?? "4K") : (failedStream?.quality ?? "当前画质")
+                notice = "\(prevLabel) 当前播放器不支持，已自动切换至 \(nextLabel)"
+            } else {
+                notice = "播放失败，已切换到「\(nextLabel)」"
+            }
             choose(next, for: i, automatic: true)
             return
         }
@@ -610,10 +671,22 @@ extension PlaybackCoordinator {
         guard let ns = e as NSError? else { return false }
         let dead: Set<Int> = [NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed, NSURLErrorCannotConnectToHost,
                               NSURLErrorNotConnectedToInternet, NSURLErrorFileDoesNotExist,
-                              NSURLErrorNoPermissionsToReadFile,
-                              -12660 /* HTTP 403 */, -12938 /* HTTP 404 */]
+                              NSURLErrorNoPermissionsToReadFile, NSURLErrorUserAuthenticationRequired,
+                              -12660 /* HTTP 403 */, -12661 /* HTTP 401 */, -12938 /* HTTP 404 */]
         if ns.domain == NSURLErrorDomain || ns.domain == "CoreMediaErrorDomain", dead.contains(ns.code) { return true }
         return (ns.userInfo[NSUnderlyingErrorKey] as? NSError).map { sourceIsDead($0) } ?? false
+    }
+
+    nonisolated static func isDecoderFailure(_ e: Error?) -> Bool {
+        guard let ns = e as NSError? else { return false }
+        if ns.domain == AVFoundationErrorDomain {
+            let codes: Set<Int> = [AVError.decoderNotFound.rawValue, AVError.decoderTemporarilyUnavailable.rawValue,
+                                   AVError.formatUnsupported.rawValue, AVError.fileFormatNotRecognized.rawValue,
+                                   AVError.decodeFailed.rawValue, AVError.undecodableMediaData.rawValue]
+            if codes.contains(ns.code) { return true }
+        }
+        if ns.domain == "CoreMediaErrorDomain", [-12909, -12911, -12912, -12913, -12915, -12894, -12780].contains(ns.code) { return true }
+        return (ns.userInfo[NSUnderlyingErrorKey] as? NSError).map { isDecoderFailure($0) } ?? false
     }
 
     #if DEBUG

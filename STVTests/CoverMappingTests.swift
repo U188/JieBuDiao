@@ -26,10 +26,14 @@ final class CoverMappingTests: XCTestCase {
         XCTAssertEqual(HuangguoClient.aiDetailCover(#"{"posterSrc":"/static/p/1.jpg"}"#, page: page, listCover: ""), "https://00b4b.adihsppe.cc/static/p/1.jpg")
         // Bare drleao URL somewhere in the page.
         XCTAssertEqual(HuangguoClient.aiDetailCover(#"<img data-src="https://pic.drleao.cn/u/b.jpg?auth_key=2">"#, page: page, listCover: ""), "https://pic.drleao.cn/u/b.jpg?auth_key=2")
-        // Bare gwvoos URL (new AI CDN, same AES): must also take the AES path.
+        // Rotated AI CDNs use the same AES path.
         XCTAssertEqual(HuangguoClient.aiDetailCover(#"<img data-src="https://pic.gwvoos.com/u/b.jpg?auth_key=2">"#, page: page, listCover: ""), "https://pic.gwvoos.com/u/b.jpg?auth_key=2")
         XCTAssertEqual(CoverCrypto.kind(for: "https://pic.gwvoos.com/u/b.jpg"), .aiAES, "gwvoos covers must go through the AES path")
         XCTAssertEqual(CoverCrypto.kind(for: "https://img.gwvoos.com/u/b.jpg"), .plain, "other gwvoos hosts are not encrypted cover CDNs")
+        XCTAssertEqual(CoverCrypto.kind(for: "https://pic.hfdqcn.cn/upload_01/xiao/20261212/a.png?auth_key=2"), .aiAES, "hfdqcn covers must go through the AES path")
+        XCTAssertEqual(CoverCrypto.kind(for: "https://pic.rotated-cdn.example/upload_01/20261212/a.png"), .aiAES, "pic.* upload_01 URLs use the generic Huangguo AES path")
+        XCTAssertEqual(CoverCrypto.kind(for: "https://img.rotated-cdn.example/upload_01/20261212/a.png"), .plain, "generic AES classification is limited to pic.* hosts")
+        XCTAssertEqual(CoverCrypto.kind(for: "https://pic.rotated-cdn.example/images/a.png"), .plain, "generic AES classification requires the upload_01 path")
     }
 
     // 黄果 视频站: og:image may be relative (/uploads/…/cover.webp).
