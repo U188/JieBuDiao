@@ -113,6 +113,7 @@ jobs:
           if-no-files-found: error
 
   desktop-macos:
+    if: false
     name: build PC macOS DMG
     runs-on: macos-15
     timeout-minutes: 60
@@ -149,6 +150,7 @@ jobs:
           if-no-files-found: error
 
   desktop-macos-intel:
+    if: false
     name: build PC macOS DMG (Intel x86_64)
     runs-on: macos-15-intel
     timeout-minutes: 60
@@ -204,6 +206,7 @@ jobs:
           if-no-files-found: error
 
   desktop-windows:
+    if: false
     name: build PC Windows x64 ZIP
     runs-on: windows-latest
     timeout-minutes: 60
@@ -268,7 +271,7 @@ jobs:
 
   publish:
     name: verify and publish GitHub Release
-    needs: [ios, apk, desktop-macos, desktop-macos-intel, desktop-windows]
+    needs: [ios, apk]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -284,18 +287,6 @@ jobs:
         with:
           name: ios-unsigned
           path: dist/incoming-ios
-      - uses: actions/download-artifact@v4
-        with:
-          name: desktop-macos
-          path: dist/incoming-desktop-macos
-      - uses: actions/download-artifact@v4
-        with:
-          name: desktop-macos-intel
-          path: dist/incoming-desktop-macos-intel
-      - uses: actions/download-artifact@v4
-        with:
-          name: desktop-windows
-          path: dist/incoming-desktop-windows
       - uses: actions/download-artifact@v4
         with:
           name: android-apk
@@ -378,48 +369,8 @@ jobs:
           apk = apk_src.rename(release_dir / f'JieBuDiao-{android_version}{suffix_dash}-android.apk')
           ipa = ipa.rename(release_dir / ipa.name)
 
-          dmg_dests = []
-          for dmg_dir, expected_arch in (
-              ('dist/incoming-desktop-macos', 'arm64'),
-              ('dist/incoming-desktop-macos-intel', 'x86_64'),
-          ):
-              matches = list(pathlib.Path(dmg_dir).glob('*.dmg'))
-              assert len(matches) == 1, f'Expected one macOS DMG in {dmg_dir}, found {matches}'
-              dmg = matches[0]
-              assert f'-macos-{expected_arch}.dmg' in dmg.name, (
-                  f'Expected {expected_arch} DMG in {dmg_dir}, got {dmg.name}'
-              )
-              assert dmg.stat().st_size > 5 * 1024 * 1024, f'Unexpectedly small DMG: {dmg.stat().st_size}'
-              dmg_dest = release_dir / dmg.name
-              dmg.rename(dmg_dest)
-              dmg_dests.append(dmg_dest)
-
-          win_zips = list(pathlib.Path('dist/incoming-desktop-windows').glob('*.zip'))
-          assert len(win_zips) == 1, f'Expected one Windows ZIP, found {win_zips}'
-          win_zip = win_zips[0]
-          with zipfile.ZipFile(win_zip) as wz:
-              assert wz.testzip() is None, 'Corrupt Windows ZIP'
-              names = wz.namelist()
-              assert any(n.endswith('jiebudiao_desktop.exe') for n in names), 'Missing jiebudiao_desktop.exe in Windows ZIP'
-              assert any(n.endswith('idj_core.dll') for n in names), 'Missing idj_core.dll in Windows ZIP'
-              for required in ('flutter_windows.dll', 'libmpv-2.dll', 'msvcp140.dll',
-                               'vcruntime140.dll', 'vcruntime140_1.dll', 'data/icudtl.dat',
-                               'data/app.so', 'data/flutter_assets/AssetManifest.bin'):
-                  assert any(n.endswith('/' + required) for n in names), f'Missing {required} in Windows ZIP'
-          win_dest = release_dir / win_zip.name
-          win_zip.rename(win_dest)
-
-          win_exes = list(pathlib.Path('dist/incoming-desktop-windows').glob('*-setup.exe'))
-          assert len(win_exes) == 1, f'Expected one Windows installer EXE, found {win_exes}'
-          win_exe = win_exes[0]
-          assert win_exe.stat().st_size > 5 * 1024 * 1024, f'Unexpectedly small Windows installer EXE: {win_exe.stat().st_size}'
-          with win_exe.open('rb') as f:
-              assert f.read(2) == b'MZ', 'Windows installer EXE missing MZ PE header'
-          win_exe_dest = release_dir / win_exe.name
-          win_exe.rename(win_exe_dest)
-
           sums = []
-          for package in (apk, ipa, *dmg_dests, win_exe_dest, win_dest):
+          for package in (apk, ipa):
               digest = hashlib.sha256(package.read_bytes()).hexdigest()
               sums.append(f'{digest}  {package.name}\n')
               print(f'Verified {package.name}: SHA256 {digest}')
