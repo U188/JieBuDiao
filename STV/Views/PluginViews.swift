@@ -255,7 +255,7 @@ struct PluginsView: View {
                 if hiddenAdult > 0 && mode == .channels {
                     note("另有 \(hiddenAdult) 个成人插件已隐藏：在「片源管理」解锁后显示。").padding(.top, 12)
                 }
-                note("插件在独立沙箱里运行：无 eval、严控域名白名单与私网隔离，Cookie 与存储互不可见。")
+                note("插件在独立沙箱里运行：无 eval；网络地址不按域名或内外网限制，Cookie 与存储互不可见。")
                     .padding(.top, 10)
                     .padding(.bottom, batchMode ? 110 : 36)
             }
@@ -435,11 +435,6 @@ struct PluginsView: View {
                         .accessibilityIdentifier("plugins.cms.add")
                     }
                     Divider()
-                    Toggle("允许不安全的订阅/插件地址", isOn: Binding(
-                        get: { PluginInstaller.allowInsecureURLs },
-                        set: { PluginInstaller.allowInsecureURLs = $0 }
-                    ))
-                    .accessibilityIdentifier("plugins.allowInsecure")
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 15, weight: .bold))

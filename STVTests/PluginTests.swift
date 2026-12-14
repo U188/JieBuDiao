@@ -51,7 +51,6 @@ final class PluginTests: XCTestCase {
         PluginFixtures.responder = nil
         PluginNet.testProtocolClasses = nil
         NetGuard.resolverOverride = nil
-        PluginDomainAuthorizer.resetForTesting()
         super.tearDown()
     }
 
@@ -93,33 +92,47 @@ final class PluginTests: XCTestCase {
         await expectCode("E_MEMORY") { try await p.call("home", [:], timeout: 20) }
     }
 
-    func testHttpAllowListAndAddressGuards() async throws {
+    func testPluginHTTPAllowsHTTPSTargetsAndRejectsOtherSchemes() async throws {
         PluginFixtures.responder = { _ in PluginFixtures.Reply(body: Data("ok".utf8)) }
         let p = try instance()
         defer { p.shutdown() }
         let ok = try await p.evalForTest("(async () => (await host.http.get('https://www.example.com/a')).body)()")
         XCTAssertEqual(ok as? String, "ok")
-        for u in ["https://evil.test/", "https://127.0.0.1/", "https://[::1]/", "http://example.com:8080/", "file:///etc/passwd", "ftp://example.com/"] {
+        for u in ["https://evil.test/", "https://127.0.0.1/", "https://[::1]/", "http://example.com:8080/", "http://192.168.1.2/", "http://198.18.0.1/", "https://u:p@evil.test:8443/path"] {
+            let status = try await p.evalForTest("(async () => (await host.http.get('\(u)')).status)()")
+            XCTAssertEqual(status as? Int, 200, "\(u) should reach fixture")
+        }
+        for u in ["file:///etc/passwd", "ftp://example.com/"] {
             do { _ = try await p.evalForTest("(async () => (await host.http.get('\(u)')).status)()"); XCTFail("\(u) should be blocked") }
             catch { XCTAssertEqual(code(error), "E_PERMISSION", "\(u): \(error)") }
         }
         let allowed = try await p.evalForTest("[host.http.allowed('https://example.com/'), host.http.allowed('https://example.com.evil.test/'), host.http.allowed('https://10.0.0.1/')]")
-        XCTAssertEqual(allowed as? [Bool], [true, false, false])
+        XCTAssertEqual(allowed as? [Bool], [true, true, true])
     }
 
-    func testPrivateDNSAndLoopbackResolutionBlocked() async throws {
+    func testPluginRequestsIgnorePrivateDNSAndFakeIPURLClassificationInFixtures() async throws {
         NetGuard.resolverOverride = { h in h.hasPrefix("lan.") ? ["192.168.1.10"] : h.hasPrefix("lo.") ? ["127.0.0.1"] : h.hasPrefix("v6.") ? ["fd00::1"] : ["93.184.216.34"] }
         for ip in ["10.1.2.3", "172.16.0.1", "192.168.0.1", "127.0.0.1", "169.254.1.1", "100.64.0.1", "::1", "fe80::1", "fd12::1", "0.0.0.0"] {
             XCTAssertTrue(NetGuard.isBlockedIP(ip), ip)
         }
         XCTAssertFalse(NetGuard.isBlockedIP("93.184.216.34"))
         XCTAssertFalse(NetGuard.isBlockedIP("198.18.0.5"), "Clash fake-ip range must stay usable")
+        var seen: [URL] = []
+        PluginFixtures.responder = { request in
+            if let url = request.url { seen.append(url) }
+            return PluginFixtures.Reply(body: Data("ok".utf8))
+        }
         let p = try instance()
         defer { p.shutdown() }
-        for h in ["lan.example.com", "lo.example.com", "v6.example.com"] {
-            do { _ = try await p.evalForTest("(async () => (await host.http.get('https://\(h)/')).status)()"); XCTFail(h) }
-            catch { XCTAssertEqual(code(error), "E_PERMISSION", "\(h): \(error)") }
+        for h in ["lan.example.com", "lo.example.com", "v6.example.com", "fakeip.example.com"] {
+            let status = try await p.evalForTest("(async () => (await host.http.get('https://\(h)/')).status)()")
+            XCTAssertEqual(status as? Int, 200, h)
         }
+        for u in ["http://192.168.1.10/", "http://127.0.0.1/", "http://[::1]/", "http://198.18.0.1/"] {
+            let status = try await p.evalForTest("(async () => (await host.http.get('\(u)')).status)()")
+            XCTAssertEqual(status as? Int, 200, u)
+        }
+        XCTAssertEqual(seen.count, 8)
     }
 
     final class RedirectStub: URLProtocol {
@@ -128,7 +141,13 @@ final class PluginTests: XCTestCase {
         override func startLoading() {
             let u = request.url!
             if u.host == "a.example.com" {
-                let to = URL(string: u.path == "/ok" ? "https://b.example.com/final" : "https://evil.test/steal")!
+                let target: String
+                switch u.path {
+                case "/ok": target = "https://b.example.com/final"
+                case "/evil": target = "https://evil.test:9443/redirected"
+                default: target = "http://192.168.1.1:8080/steal"
+                }
+                let to = URL(string: target)!
                 let r = HTTPURLResponse(url: u, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": to.absoluteString, "Set-Cookie": "sid=1; Path=/"])!
                 client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: to), redirectResponse: r)
                 return
@@ -141,14 +160,16 @@ final class PluginTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    func testRedirectToUnlistedHostIsBlocked() async throws {
+    func testRedirectToUnlistedPrivateHTTPHostIsAllowed() async throws {
         PluginNet.testProtocolClasses = [RedirectStub.self]
-        NetGuard.resolverOverride = { _ in ["93.184.216.34"] }
         let p = try instance()
         defer { p.shutdown() }
         let ok = try await p.evalForTest("(async () => { const r = await host.http.get('https://a.example.com/ok'); return r.body + '@' + r.url })()")
         XCTAssertEqual(ok as? String, "final@https://b.example.com/final")
-        await expectCode("E_PERMISSION") { try await p.evalForTest("(async () => (await host.http.get('https://a.example.com/bad')).body)()") }
+        let undeclared = try await p.evalForTest("(async () => { const r = await host.http.get('https://a.example.com/evil'); return r.body + '@' + r.url })()")
+        XCTAssertEqual(undeclared as? String, "final@https://evil.test:9443/redirected")
+        let redirected = try await p.evalForTest("(async () => { const r = await host.http.get('https://a.example.com/bad'); return r.body + '@' + r.url })()")
+        XCTAssertEqual(redirected as? String, "final@http://192.168.1.1:8080/steal")
     }
 
     func testForbiddenHeadersAndPerPluginCookies() async throws {
@@ -365,19 +386,24 @@ final class PluginTests: XCTestCase {
         var noLogin = validPerms; noLogin["login"] = false
         XCTAssertFalse(try m(noLogin).problems(appVersion: "1.6.49").isEmpty)
 
-        // cookieShare target outside permissions.http must fail
+        // Address declarations are informational; an undeclared but valid target is accepted.
         var badTo = validPerms
         badTo["cookieShare"] = [["from": "auth.example.com", "to": ["evil.net"], "names": ["sessionid"]]]
-        XCTAssertFalse(try m(badTo).problems(appVersion: "1.6.49").isEmpty)
+        XCTAssertEqual(try m(badTo).problems(appVersion: "1.6.49"), [])
+
+        var invalidTo = validPerms
+        invalidTo["cookieShare"] = [["from": "auth.example.com", "to": ["not a domain"], "names": ["sessionid"]]]
+        XCTAssertFalse(try m(invalidTo).problems(appVersion: "1.6.49").isEmpty, "cookieShare target shape must still be validated")
 
         // wildcard cookie name must fail
         var wildcardName = validPerms
         wildcardName["cookieShare"] = [["from": "auth.example.com", "to": ["api.example.com"], "names": ["*"]]]
         XCTAssertFalse(try m(wildcardName).problems(appVersion: "1.6.49").isEmpty)
 
-        // non-https or unapproved loginUrl must fail
-        XCTAssertFalse(try m(validPerms, loginUrl: "http://auth.example.com/").problems(appVersion: "1.6.49").isEmpty)
-        XCTAssertFalse(try m(validPerms, loginUrl: "https://evil.net/").problems(appVersion: "1.6.49").isEmpty)
+        // Valid HTTP(S) login URLs are accepted regardless of scheme security or declarations.
+        XCTAssertEqual(try m(validPerms, loginUrl: "http://auth.example.com/").problems(appVersion: "1.6.49"), [])
+        XCTAssertEqual(try m(validPerms, loginUrl: "https://evil.net/").problems(appVersion: "1.6.49"), [])
+        XCTAssertFalse(try m(validPerms, loginUrl: "ftp://auth.example.com/").problems(appVersion: "1.6.49").isEmpty, "loginUrl must still be an HTTP(S) URL")
 
         // PermissionDiff detects added cookieShare rules
         let baseM = try m(["http": ["auth.example.com", "api.example.com"], "login": true])
@@ -456,17 +482,243 @@ final class PluginTests: XCTestCase {
         XCTAssertTrue(reloadedJar.all.isEmpty)
     }
 
-    func testInstallerRejectsUnsafeRedirectsAndHeaders() async throws {
-        for url in ["http://example.org/x","https://u:p@example.org/x","https://127.0.0.1/x","https://example.org:8443/x"] {
-            XCTAssertThrowsError(try PluginInstaller.checkedDownloadURL(url))
+    func testPluginNetworkURLsAllowHTTPPrivateCredentialsAndPorts() throws {
+        for raw in ["http://example.org/x", "https://u:p@example.org/x", "http://127.0.0.1:8080/x", "http://[::1]:9000/x", "https://example.org:8443/x"] {
+            let url = try PluginInstaller.checkedDownloadURL(raw)
+            XCTAssertTrue(PluginNet.isValidPluginURL(url), raw)
         }
+        XCTAssertFalse(PluginNet.isValidPluginURL(URL(string: "file:///tmp/x")!))
+    }
+
+    func testPluginMediaForwardsOnlyExplicitlySharedCookies() async throws {
+        var requests: [URLRequest] = []
+        PluginFixtures.responder = { request in
+            requests.append(request)
+            return PluginFixtures.Reply(body: Data("image".utf8))
+        }
+        let manifestObj: [String: Any] = [
+            "schema": 1, "id": "com.test.imagecookies", "name": "ImageCookies", "version": "1.0.0",
+            "author": ["name": "t"], "type": "comic", "adult": false, "minAppVersion": "1.5",
+            "entry": "main.js",
+            "permissions": ["http": ["auth.example.com"], "login": true,
+                             "cookieShare": [["from": "auth.example.com", "to": ["images.example.com"], "names": ["sessionid"]]]],
+            "capabilities": ["detail", "pages"],
+        ]
+        let bundleData = try JSONSerialization.data(withJSONObject: ["manifest": manifestObj, "files": ["main.js": Self.stub]])
+        let pending = try PluginInstaller.prepare(bundle: bundleData, origin: "test")
+        PluginRuntime.unload(pending.manifest.id)
+        try PluginStore.shared.commit(pending)
+        PluginStore.shared.setEnabled(pending.manifest.id, true)
+        defer { PluginStore.shared.uninstall(pending.manifest.id) }
+
+        PluginRuntime.jar(pending.manifest.id).add([
+            HTTPCookie(properties: [.domain: "auth.example.com", .path: "/", .name: "sessionid", .value: "S1", .secure: "TRUE"])!,
+            HTTPCookie(properties: [.domain: "auth.example.com", .path: "/", .name: "private_only", .value: "NOPE", .secure: "TRUE"])!,
+        ])
+        let allowedRef = PluginMedia.ref(plugin: pending.manifest.id, url: "https://images.example.com/cover.jpg")
+        let unmatchedRef = PluginMedia.ref(plugin: pending.manifest.id, url: "https://other.example.com/cover.jpg")
+        _ = try await PluginMedia.load(allowedRef)
+        _ = try await PluginMedia.load(unmatchedRef)
+
+        XCTAssertEqual(requests[0].value(forHTTPHeaderField: "User-Agent"), PluginHostContext.defaultUA)
+        XCTAssertEqual(requests[0].url?.absoluteString, "https://images.example.com/cover.jpg")
+        let shared = requests[0].value(forHTTPHeaderField: "Cookie") ?? ""
+        XCTAssertTrue(shared.contains("sessionid=S1"), shared)
+        XCTAssertFalse(shared.contains("private_only"), shared)
+        XCTAssertNil(requests[1].value(forHTTPHeaderField: "Cookie"), "unmatched image host must not receive shared cookies")
+    }
+
+    final class ImageSizeProtocol: URLProtocol {
+        static let lock = NSLock()
+        static var requestCounts: [String: Int] = [:]
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "image-size.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            Self.lock.lock()
+            Self.requestCounts[request.url?.path ?? "", default: 0] += 1
+            Self.lock.unlock()
+            let overLimit = request.url?.path == "/over"
+            let size = (30 << 20) + (overLimit ? 1 : 0)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "image/jpeg", "Content-Length": "\(size)"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            let chunk = Data(repeating: 0x41, count: 64 * 1024)
+            var remaining = size
+            while remaining > 0 {
+                let count = min(remaining, chunk.count)
+                client?.urlProtocol(self, didLoad: count == chunk.count ? chunk : chunk.prefix(count))
+                remaining -= count
+            }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
+    func testPluginMediaEnforcesStreamingImageSizeLimit() async throws {
+        ImageSizeProtocol.lock.lock()
+        ImageSizeProtocol.requestCounts = [:]
+        ImageSizeProtocol.lock.unlock()
+        PluginNet.testProtocolClasses = [ImageSizeProtocol.self]
+        let manifestObj: [String: Any] = [
+            "schema": 1, "id": "com.test.imagesize", "name": "ImageSize", "version": "1.0.0",
+            "author": ["name": "t"], "type": "comic", "adult": false, "minAppVersion": "1.5",
+            "entry": "main.js", "permissions": ["http": []], "capabilities": ["detail", "pages"],
+        ]
+        let bundleData = try JSONSerialization.data(withJSONObject: ["manifest": manifestObj, "files": ["main.js": Self.stub]])
+        let pending = try PluginInstaller.prepare(bundle: bundleData, origin: "test")
+        PluginRuntime.unload(pending.manifest.id)
+        try PluginStore.shared.commit(pending)
+        PluginStore.shared.setEnabled(pending.manifest.id, true)
+        defer { PluginStore.shared.uninstall(pending.manifest.id) }
+
+        let withinLimit = PluginMedia.ref(plugin: pending.manifest.id, url: "https://image-size.test/limit")
+        let data = try await PluginMedia.load(withinLimit)
+        XCTAssertEqual(data.count, 30 << 20)
+
+        let overLimit = PluginMedia.ref(plugin: pending.manifest.id, url: "https://image-size.test/over")
+        do {
+            _ = try await PluginMedia.load(overLimit)
+            XCTFail("response over 30 MiB should be rejected")
+        } catch {
+            XCTAssertTrue("\(error)".contains("图片太大"), "unexpected error: \(error)")
+        }
+        ImageSizeProtocol.lock.lock()
+        let overLimitRequests = ImageSizeProtocol.requestCounts["/over", default: 0]
+        ImageSizeProtocol.lock.unlock()
+        XCTAssertEqual(overLimitRequests, 1, "oversized responses must not be retried")
+    }
+
+    func testPluginMediaRejectsOverCapFixture() async throws {
+        PluginFixtures.responder = { _ in .init(body: Data(repeating: 0x41, count: (30 << 20) + 1)) }
+        defer { PluginFixtures.responder = nil }
+        let manifestObj: [String: Any] = [
+            "schema": 1, "id": "com.test.imagefixturecap", "name": "ImageFixtureCap", "version": "1.0.0",
+            "author": ["name": "t"], "type": "comic", "adult": false, "minAppVersion": "1.5",
+            "entry": "main.js", "permissions": ["http": []], "capabilities": ["detail", "pages"],
+        ]
+        let bundleData = try JSONSerialization.data(withJSONObject: ["manifest": manifestObj, "files": ["main.js": Self.stub]])
+        let pending = try PluginInstaller.prepare(bundle: bundleData, origin: "test")
+        try PluginStore.shared.commit(pending)
+        PluginStore.shared.setEnabled(pending.manifest.id, true)
+        defer { PluginStore.shared.uninstall(pending.manifest.id) }
+        do {
+            _ = try await PluginMedia.load(PluginMedia.ref(plugin: pending.manifest.id, url: "https://fixture-cap.test/image"))
+            XCTFail("oversized fixture image should be rejected")
+        } catch {
+            XCTAssertTrue("\(error)".contains("图片太大"), "unexpected error: \(error)")
+        }
+    }
+
+    func testInstallerFollowsPrivateHTTPRedirectAndPreservesLimits() async throws {
         var calls=0
-        PluginFixtures.responder={ request in calls+=1;return .init(status:302,headers:["Location":"http://127.0.0.1/private"],body:Data()) }
+        var seen:[URLRequest]=[]
+        PluginFixtures.responder={ request in
+            calls += 1; seen.append(request)
+            return calls == 1
+                ? .init(status:302,headers:["Location":"http://127.0.0.1:8080/private"],body:Data())
+                : .init(status:200,body:Data("ok".utf8))
+        }
         defer {PluginFixtures.responder=nil}
-        do { _=try await PluginInstaller.download("https://example.org/start",limit:1024);XCTFail("unsafe redirect accepted") } catch {}
-        XCTAssertEqual(calls,1,"must reject redirected target before any fetch")
+        let data=try await PluginInstaller.download("https://example.org/start",limit:1024)
+        XCTAssertEqual(String(decoding:data,as:UTF8.self),"ok")
+        XCTAssertEqual(calls,2,"HTTP private redirect is permitted")
+        XCTAssertEqual(seen.last?.url?.absoluteString,"http://127.0.0.1:8080/private")
         let headers=PluginOut.headers(["Referer":"safe\r\nInjected: yes","User-Agent":"safe","Authorization":"not allowed"])
         XCTAssertNil(headers["Referer"]);XCTAssertNil(headers["Authorization"]);XCTAssertEqual(headers["User-Agent"],"safe")
+    }
+
+    final class InstallerRedirectProtocol: URLProtocol {
+        static let lock = NSLock()
+        static var requests: [String] = []
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "installer-redirect.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            guard let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
+            Self.lock.lock()
+            Self.requests.append(url.path)
+            Self.lock.unlock()
+            if url.path == "/start" {
+                let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": "/final"])!
+                client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: URL(string: "/final", relativeTo: url)!.absoluteURL), redirectResponse: response)
+            } else {
+                let data = Data("redirected".utf8)
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        override func stopLoading() {}
+    }
+
+    func testInstallerHandlesActualURLSessionRedirect() async throws {
+        InstallerRedirectProtocol.lock.lock()
+        InstallerRedirectProtocol.requests = []
+        InstallerRedirectProtocol.lock.unlock()
+        PluginNet.testProtocolClasses = [InstallerRedirectProtocol.self]
+        defer { PluginNet.testProtocolClasses = nil }
+        let data = try await PluginInstaller.download("https://installer-redirect.test/start", limit: 1024)
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), "redirected")
+        InstallerRedirectProtocol.lock.lock()
+        let requests = InstallerRedirectProtocol.requests
+        InstallerRedirectProtocol.lock.unlock()
+        XCTAssertEqual(requests, ["/start", "/final"])
+
+        _ = try await PluginInstaller.download("https://installer-redirect.test/start", limit: 1024)
+        InstallerRedirectProtocol.lock.lock()
+        let repeatedRequests = InstallerRedirectProtocol.requests
+        InstallerRedirectProtocol.lock.unlock()
+        XCTAssertEqual(repeatedRequests, ["/start", "/final", "/start", "/final"],
+                       "each download gets its own redirect hop budget")
+    }
+
+    final class InstallerRedirectChainProtocol: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "installer-chain.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            guard let url = request.url, let index = Int(url.lastPathComponent) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+            }
+            let response: HTTPURLResponse
+            if index < 6 {
+                let target = URL(string: "/\(index + 1)", relativeTo: url)!.absoluteURL
+                response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": target.absoluteString])!
+                client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
+            } else {
+                response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data("ok".utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        override func stopLoading() {}
+    }
+
+    func testInstallerRedirectBudgetSpansSessionAndManualHopsAndResetsPerDownload() async throws {
+        PluginNet.testProtocolClasses = [InstallerRedirectChainProtocol.self]
+        PluginFixtures.responder = { request in
+            request.url?.path == "/fixture-start"
+                ? .init(status: 302, headers: ["Location": "https://installer-chain.test/1"], body: Data())
+                : nil
+        }
+        do {
+            _ = try await PluginInstaller.download("https://fixture-redirect.test/fixture-start", limit: 1024)
+            XCTFail("one manual plus five URLSession redirects must exceed the shared limit")
+        } catch { /* Expected: the shared redirect budget rejects this chain. */ }
+
+        PluginNet.testProtocolClasses = nil
+        PluginFixtures.responder = { request in
+            let path = request.url?.path ?? ""
+            let hop = Int(path.dropFirst(1)) ?? 0
+            if hop < 5 {
+                return .init(status: 302, headers: ["Location": "/\(hop + 1)"], body: Data())
+            }
+            return .init(body: Data("ok".utf8))
+        }
+        defer { PluginFixtures.responder = nil; PluginNet.testProtocolClasses = nil }
+        let first = try await PluginInstaller.download("https://fixture-budget.test/0", limit: 1024)
+        let second = try await PluginInstaller.download("https://fixture-budget.test/0", limit: 1024)
+        XCTAssertEqual(first, Data("ok".utf8))
+        XCTAssertEqual(second, Data("ok".utf8))
     }
 
     func testInstallerDownloadSendsClientHeaderOnEveryRedirectHop() async throws {
@@ -1019,7 +1271,7 @@ final class PluginTests: XCTestCase {
         XCTAssertEqual(prov.categories.map(\.title), ["首页", "热门"], "isHome category suppresses synthetic 推荐")
 
         let detail = try await prov.detail(HGSeries(source: .plugin("com.test.blocks"), seriesId: "p1", title: "测试图文帖", cover: ""))
-        XCTAssertEqual(detail.blocks.count, 4, "unauthorized image and local video must be dropped")
+        XCTAssertEqual(detail.blocks.count, 5, "undeclared image and private HTTP video remain valid plugin media")
         if case .text(let t, let heading) = detail.blocks[0].kind {
             XCTAssertEqual(t, "小标题")
             XCTAssertTrue(heading)
@@ -1031,7 +1283,8 @@ final class PluginTests: XCTestCase {
         if case .image(_, let caption) = detail.blocks[2].kind {
             XCTAssertEqual(caption, "配图1")
         } else { XCTFail("expected image block") }
-        if case .video(let u, let fmt, let poster, _, let caption) = detail.blocks[3].kind {
+        if case .image(_, _) = detail.blocks[3].kind { } else { XCTFail("expected undeclared image") }
+        if case .video(let u, let fmt, let poster, _, let caption) = detail.blocks[4].kind {
             XCTAssertEqual(u, "https://cdn.example.com/v1.m3u8")
             XCTAssertEqual(fmt, "hls")
             XCTAssertNotNil(poster)
@@ -1052,18 +1305,9 @@ final class PluginTests: XCTestCase {
     }
 
     @MainActor
-    func testDynamicDomainAuthorizationPromptAndCooldown() async throws {
+    func testUndeclaredPrivateAndIPPluginRequestsDoNotRequireAuthorization() async throws {
         PluginFixtures.responder = { req in
             PluginFixtures.Reply(body: Data("ok:\(req.url?.host ?? "")".utf8))
-        }
-        NetGuard.resolverOverride = { h in
-            h.hasPrefix("lan.") ? ["192.168.1.20"] : ["93.184.216.34"]
-        }
-        var prompts: [(String, String, String?)] = []
-        PluginDomainAuthorizer.testHandler = { pluginID, host, wild in
-            prompts.append((pluginID, host, wild))
-            if host.hasSuffix("mirror2026.xyz") { return .allowWildcard }
-            return .deny
         }
 
         let srcCode = """
@@ -1088,39 +1332,15 @@ final class PluginTests: XCTestCase {
         let inst = try await PluginRuntime.instance("com.test.dynauth")
 
         // 1. Passive host.http.allowed() must NOT trigger authorization prompt.
-        let passiveAllowed = try await inst.evalForTest("host.http.allowed('https://api.mirror2026.xyz/list')")
-        XCTAssertEqual(passiveAllowed as? Bool, false)
-        XCTAssertTrue(prompts.isEmpty)
-
-        // 2. First request to undeclared domain prompts once, persists *.mirror2026.xyz, and succeeds in-flight.
-        let firstBody = try await inst.evalForTest("(async () => (await host.http.get('https://api.mirror2026.xyz/list')).body)()")
-        XCTAssertEqual(firstBody as? String, "ok:api.mirror2026.xyz")
-        XCTAssertEqual(prompts.count, 1)
-        XCTAssertEqual(prompts.first?.1, "api.mirror2026.xyz")
-        XCTAssertEqual(prompts.first?.2, "*.mirror2026.xyz")
-        XCTAssertEqual(PluginStore.shared.plugin("com.test.dynauth")?.extraDomains, ["*.mirror2026.xyz"])
-
-        // 3. Sibling subdomain is now covered without a second prompt, and http.allowed() reflects it immediately.
-        let siblingBody = try await inst.evalForTest("(async () => (await host.http.get('https://img.mirror2026.xyz/cover.jpg')).body)()")
-        XCTAssertEqual(siblingBody as? String, "ok:img.mirror2026.xyz")
-        XCTAssertEqual(prompts.count, 1)
-        let activeAllowed = try await inst.evalForTest("host.http.allowed('https://cdn.mirror2026.xyz/x')")
-        XCTAssertEqual(activeAllowed as? Bool, true)
-
-        // 4. Denied domain throws E_PERMISSION and caches denial during cooldown so repeated calls don't spam prompts.
-        await expectCode("E_PERMISSION") {
-            try await inst.evalForTest("(async () => (await host.http.get('https://blocked-mirror.org/a')).body)()")
+        let allowed = try await inst.evalForTest("host.http.allowed('https://api.mirror2026.xyz/list')")
+        XCTAssertEqual(allowed as? Bool, true)
+        let urls = ["http://api.mirror2026.xyz:8088/list", "http://192.168.1.1/admin", "http://127.0.0.1:9000/x", "https://u:p@undeclared.invalid:8443/a"]
+        for raw in urls {
+            let js = "(async () => (await host.http.get('" + raw + "')).body)()"
+            let body = try await inst.evalForTest(js) as? String
+            XCTAssertTrue(body?.hasPrefix("ok:") == true, raw)
         }
-        XCTAssertEqual(prompts.count, 2)
-        await expectCode("E_PERMISSION") {
-            try await inst.evalForTest("(async () => (await host.http.get('https://blocked-mirror.org/b')).body)()")
-        }
-        XCTAssertEqual(prompts.count, 2, "denied host must not re-prompt during cooldown")
-
-        // 5. IP literals must never invoke prompt handler.
-        await expectCode("E_PERMISSION") {
-            try await inst.evalForTest("(async () => (await host.http.get('https://127.0.0.1/')).body)()")
-        }
-        XCTAssertEqual(prompts.count, 2)
+        XCTAssertTrue(PluginStore.shared.plugin("com.test.dynauth")?.extraDomains.isEmpty ?? true,
+                      "informational declarations must not be rewritten as user authorization")
     }
 }

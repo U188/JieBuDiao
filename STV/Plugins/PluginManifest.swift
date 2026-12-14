@@ -171,25 +171,24 @@ struct PluginManifest: Codable, Hashable {
         for d in permissions.http + (permissions.media ?? []) where DomainRule(d) == nil {
             p.append("域名格式不对：\(d)（只允许 example.com 或 *.example.com）")
         }
-        let httpPolicy = DomainPolicy(permissions.http)
         if let lu = loginUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !lu.isEmpty {
-            if let u = URL(string: lu), u.scheme == "https", let h = u.host, !h.isEmpty {
-                if !httpPolicy.allows(h) { p.append("loginUrl 域名未在 permissions.http 中声明：\(h)") }
+            if let u = URL(string: lu), PluginNet.isValidPluginURL(u) {
+                // URL is syntactically valid; network address declarations are informational.
             } else {
-                p.append("loginUrl 必须是合法的 https 地址")
+                p.append("loginUrl 必须是合法的 http(s) 地址")
             }
         }
         if !cookieShareRules.isEmpty {
             if !allowsLogin { p.append("声明 cookieShare 时必须同时声明 permissions.login: true") }
             for rule in cookieShareRules {
-                guard let fromRule = DomainRule(rule.from), httpPolicy.allows(fromRule.suffix) else {
-                    p.append("cookieShare.from 必须在 permissions.http 白名单内：\(rule.from)")
+                guard DomainRule(rule.from) != nil else {
+                    p.append("cookieShare.from 域名格式不对：\(rule.from)")
                     continue
                 }
                 if rule.to.isEmpty { p.append("cookieShare.to 不能为空") }
                 for t in rule.to {
-                    guard let toRule = DomainRule(t), httpPolicy.allows(toRule.suffix) else {
-                        p.append("cookieShare.to 必须在 permissions.http 白名单内：\(t)")
+                    guard DomainRule(t) != nil else {
+                        p.append("cookieShare.to 域名格式不对：\(t)")
                         continue
                     }
                 }
@@ -324,7 +323,7 @@ struct PermissionDiff: Hashable {
         flag("成人内容", old.adult, new.adult)
         let oldShare = Set(old.cookieShareRules.map { "\($0.from)->\($0.to.sorted().joined(separator: ","))[\($0.names.sorted().joined(separator: ","))]" })
         let newShare = Set(new.cookieShareRules.map { "\($0.from)->\($0.to.sorted().joined(separator: ","))[\($0.names.sorted().joined(separator: ","))]" })
-        if !newShare.subtracting(oldShare).isEmpty { flags.append("新增：跨授权域名共享指定登录 Cookie") }
+        if !newShare.subtracting(oldShare).isEmpty { flags.append("新增：向目标域名转发指定登录 Cookie") }
         else if !oldShare.subtracting(newShare).isEmpty { flags.append("取消：部分跨域名 Cookie 共享") }
         if old.type != new.type { flags.append("新增：类型改为 \(new.type.label)") }
     }

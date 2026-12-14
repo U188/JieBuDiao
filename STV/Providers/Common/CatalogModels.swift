@@ -230,6 +230,9 @@ struct HGStream: Hashable, Identifiable {
     var format: String? = nil
     /// TVBox: whether this stream may be on the local network (see `LanPolicy`); nil = no policy.
     var lan: Bool? = nil
+    /// Explicit provenance: this stream URL came from an installed plugin. Plugin media follows
+    /// plugin networking policy and must not inherit TVBox's address restrictions.
+    var pluginNetwork: Bool = false
     /// Optional pre-resolved/rewritten HLS playlist text (e.g. plugins decrypting out-of-band AES-128 keys).
     var hlsManifest: String? = nil
     /// Plugin-declared `proxy.parallelRange` connections (0 = off): concurrent MP4 chunk fetches in the loopback proxy.

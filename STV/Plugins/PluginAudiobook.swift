@@ -152,8 +152,8 @@ struct JSAudiobookProvider: Sendable {
     func play(bookID: String, chapterID: String) async throws -> PluginAudiobookAudio {
         let raw = try await call("play", ["bookId": bookID, "chapterId": chapterID], timeout: 30)
         let url = PluginOut.url(raw["url"])
-        guard let parsed = URL(string: url), let host = parsed.host, parsed.scheme == "https", DomainPolicy(PluginStore.snapshot(pluginID)?.manifest.mediaDomains ?? []).allows(host), !NetGuard.isIPLiteral(host), !NetGuard.resolvesToBlocked(host) else {
-            throw PluginError.runtime(code: "E_PERMISSION", message: "听书音频地址未通过公网域名校验")
+        guard let parsed = URL(string: url), PluginNet.isValidPluginURL(parsed) else {
+            throw PluginError.runtime(code: "E_PERMISSION", message: "听书音频地址无效")
         }
         return PluginAudiobookAudio(url: url, headers: PluginOut.headers(raw["headers"]), format: PluginOut.s(raw["format"], max: 30))
     }

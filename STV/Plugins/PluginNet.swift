@@ -1,5 +1,4 @@
 import Foundation
-import UIKit
 import Darwin
 
 /// Per-plugin cookie jar. Never shared with `HTTPCookieStorage.shared`, other plugins, WebKit's default store,
@@ -149,8 +148,9 @@ final class PluginCookieJar: @unchecked Sendable {
     }
 }
 
-/// Blocks loopback / private / link-local / multicast targets (protects the app's own 127.0.0.1 proxy,
-/// the LAN, and DNS-rebinding of an allow-listed domain onto those ranges).
+/// Shared address classification for restricted first-party, TVBox and legacy-media callers.
+/// Installed plugin requests intentionally do not apply these checks; their endpoint declarations
+/// are informational and HTTP(S) access may include private/LAN destinations.
 enum NetGuard {
     static func isBlockedIP(_ s: String) -> Bool {
         var v4 = in_addr()
@@ -241,16 +241,17 @@ enum PluginFixtures {
     nonisolated(unsafe) static var responder: ((URLRequest) -> Reply?)?
 }
 
-/// The only network path a plugin has. Every request (and every redirect hop) must hit an allow-listed
-/// domain that does not resolve to loopback/private ranges. Cookies come from the plugin's own jar only.
+/// The only network path a plugin has. Parseable HTTP(S) URLs are not address-filtered: installed
+/// plugins may use arbitrary hosts, ports, credentials, IPs, and private/LAN addresses.
 final class PluginNet: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     struct Response { var status: Int; var url: URL; var headers: [String: String]; var body: Data }
 
     let pluginID: String
     let jar: PluginCookieJar
+    // Used only by the separate legacy-media bridge. Installed-plugin instances set unrestrictedAddresses.
     private let policy: () -> DomainPolicy
     private let shareRules: () -> [PluginManifest.Permissions.CookieShareRule]
-    private let onUnauthorizedDomain: ((String) -> Bool)?
+    private let unrestrictedAddresses: Bool
     private let log: (String) -> Void
     private var session: URLSession!
     private var directSession: URLSession!
@@ -268,14 +269,14 @@ final class PluginNet: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         jar: PluginCookieJar,
         policy: @escaping () -> DomainPolicy,
         shareRules: @escaping () -> [PluginManifest.Permissions.CookieShareRule] = { [] },
-        onUnauthorizedDomain: ((String) -> Bool)? = nil,
+        unrestrictedAddresses: Bool = false,
         log: @escaping (String) -> Void
     ) {
         self.pluginID = pluginID
         self.jar = jar
         self.policy = policy
         self.shareRules = shareRules
-        self.onUnauthorizedDomain = onUnauthorizedDomain
+        self.unrestrictedAddresses = unrestrictedAddresses
         self.log = log
         super.init()
         func makeConfig(direct: Bool) -> URLSessionConfiguration {
@@ -316,25 +317,25 @@ final class PluginNet: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Throws E_PERMISSION when the URL is not reachable for this plugin.
+    /// Validates URL syntax only. Address authorization and public-network checks are intentionally absent.
     func check(_ url: URL, allowPrompt: Bool = true) throws {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
             throw PluginError.runtime(code: "E_PERMISSION", message: "只允许 http/https：\(url.absoluteString.prefix(80))")
         }
-        guard url.user == nil, url.password == nil else { throw PluginError.runtime(code:"E_PERMISSION",message:"网址不可携带凭证") }
         guard let host = url.host?.lowercased(), !host.isEmpty else { throw PluginError.runtime(code: "E_PERMISSION", message: "地址没有域名") }
+        guard !unrestrictedAddresses else { return }
         if NetGuard.isIPLiteral(host) { throw PluginError.runtime(code: "E_PERMISSION", message: "不允许直接访问 IP：\(host)") }
         if url.port != nil && url.port != 443 && url.port != 80 { throw PluginError.runtime(code: "E_PERMISSION", message: "不允许非标准端口：\(host):\(url.port!)") }
-        if !policy().allows(host) {
-            if allowPrompt, DomainRule(host) != nil, onUnauthorizedDomain?(host) == true, policy().allows(host) {
-                // Newly authorized by user; continue to DNS SSRF validation below.
-            } else {
-                throw PluginError.runtime(code: "E_PERMISSION", message: "域名未授权：\(host)")
-            }
-        }
+        if !policy().allows(host) { throw PluginError.runtime(code: "E_PERMISSION", message: "域名未授权：\(host)") }
         if PluginFixtures.responder == nil, NetGuard.resolvesToBlocked(host) {
             throw PluginError.runtime(code: "E_PERMISSION", message: "\(host) 解析到本机/内网地址，已拦截")
         }
+    }
+
+    static func isValidPluginURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else { return false }
+        return true
     }
 
     func allowed(_ url: URL) -> Bool { (try? check(url, allowPrompt: false)) != nil }
@@ -377,10 +378,6 @@ final class PluginNet: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         task.resume()
         sem.wait()
         lock.lock(); let info = redirectInfo.removeValue(forKey: task.taskIdentifier); lock.unlock()
-        if let blocked = info?.blocked {
-            log("✕ 跳转被拦截 \(url.host ?? "") → \(blocked)")
-            throw PluginError.runtime(code: "E_PERMISSION", message: "跳转到未授权地址：\(blocked)")
-        }
         switch result {
         case .failure(let e):
             let ns = e as NSError
@@ -457,253 +454,26 @@ final class PluginNet: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         lock.unlock()
         guard info.follow, info.hops <= 10 else { completionHandler(nil); return }
         guard let next = request.url else { completionHandler(nil); return }
-        if let _ = try? check(next) {
+        if Self.isValidPluginURL(next) {
             var r = request
-            applyCookies(&r, extraCookies: info.extraCookies)
+            let sameOrigin = response.url.map { Self.sameOrigin($0, next) } ?? false
+            if !sameOrigin {
+                // Never forward caller-supplied authorization across origins. Rebuild Cookie from
+                // the plugin jar for the new URL; shareRules still applies explicitly if configured.
+                r.setValue(nil, forHTTPHeaderField: "Authorization")
+                r.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
+                r.setValue(nil, forHTTPHeaderField: "Cookie")
+            }
+            applyCookies(&r, extraCookies: sameOrigin ? info.extraCookies : [:])
             lock.lock(); redirectInfo[task.taskIdentifier] = info; lock.unlock()
             completionHandler(r)
-        } else {
-            info.blocked = next.host ?? next.absoluteString
-            lock.lock(); redirectInfo[task.taskIdentifier] = info; lock.unlock()
-            task.cancel()
-            completionHandler(nil)
-        }
-    }
-}
-
-/// Interactive user consent gate when a plugin attempts to access a public domain not yet in its manifest or `extraDomains`.
-/// Coalesces concurrent requests for the same `(pluginID, host)`, serializes prompt dialogs so wildcard approval unlocks
-/// queued sibling subdomains immediately, caches user denials briefly to avoid popup storms, and never prompts on IP/LAN hosts.
-@MainActor
-final class PluginDomainAuthorizer {
-    enum Decision: Equatable, Sendable {
-        case allowHost
-        case allowWildcard
-        case deny
+        } else { completionHandler(nil) }
     }
 
-    static let shared = PluginDomainAuthorizer()
-    nonisolated static let denyCooldown: TimeInterval = 60
-    /// Test hook overriding interactive UI presentation in unit tests.
-    nonisolated(unsafe) static var testHandler: ((_ pluginID: String, _ host: String, _ suggestedWildcard: String?) -> Decision)?
-
-    private var inflight: [String: Task<Bool, Never>] = [:]
-    private var deniedUntil: [String: Date] = [:]
-    private var isPresentingDialog = false
-    private var dialogWaiters: [CheckedContinuation<Void, Never>] = []
-
-    func clearDenials(for pluginID: String? = nil) {
-        if let pluginID {
-            let prefix = pluginID + "#"
-            deniedUntil = deniedUntil.filter { !$0.key.hasPrefix(prefix) }
-        } else {
-            deniedUntil.removeAll()
-        }
-    }
-
-    nonisolated static func resetForTesting() {
-        testHandler = nil
-        if Thread.isMainThread {
-            MainActor.assumeIsolated { shared.clearDenials() }
-        } else {
-            let sem = DispatchSemaphore(value: 0)
-            Task { @MainActor in shared.clearDenials(); sem.signal() }
-            sem.wait()
-        }
-    }
-
-    nonisolated static func requestApprovalBlocking(
-        pluginID: String,
-        pluginName: String,
-        host: String,
-        isAlreadyAllowed: @escaping @Sendable () -> Bool = { false },
-        onGrant: @escaping @Sendable (String) -> Void = { _ in }
-    ) -> Bool {
-        guard !Thread.isMainThread else { return false }
-        guard let exact = DomainRule(host), !exact.wildcard, !NetGuard.isIPLiteral(exact.suffix) else { return false }
-        if testHandler == nil && NSClassFromString("XCTestCase") != nil {
-            return false
-        }
-        if PluginFixtures.responder == nil && NetGuard.resolvesToBlocked(exact.suffix) {
-            return false
-        }
-        final class Box: @unchecked Sendable { var ok = false }
-        let box = Box()
-        let sem = DispatchSemaphore(value: 0)
-        let normalizedHost = exact.suffix
-        Task { @MainActor in
-            box.ok = await shared.requestApproval(
-                pluginID: pluginID,
-                pluginName: pluginName,
-                exactHost: normalizedHost,
-                isAlreadyAllowed: isAlreadyAllowed,
-                onGrant: onGrant
-            )
-            sem.signal()
-        }
-        guard sem.wait(timeout: .now() + 60) == .success else { return false }
-        return box.ok
-    }
-
-    nonisolated static func requestApprovalAsync(
-        pluginID: String,
-        pluginName: String,
-        host: String,
-        isAlreadyAllowed: @escaping @Sendable () -> Bool = { false },
-        onGrant: @escaping @Sendable (String) -> Void = { _ in }
-    ) async -> Bool {
-        guard let exact = DomainRule(host), !exact.wildcard, !NetGuard.isIPLiteral(exact.suffix) else { return false }
-        if testHandler == nil && NSClassFromString("XCTestCase") != nil {
-            return false
-        }
-        let normalizedHost = exact.suffix
-        if PluginFixtures.responder == nil {
-            let blocked = await Task.detached { NetGuard.resolvesToBlocked(normalizedHost) }.value
-            if blocked { return false }
-        }
-        return await shared.requestApproval(
-            pluginID: pluginID,
-            pluginName: pluginName,
-            exactHost: normalizedHost,
-            isAlreadyAllowed: isAlreadyAllowed,
-            onGrant: onGrant
-        )
-    }
-
-    private static func storeMatchingRule(pluginID: String, host: String) -> String? {
-        guard let rec = PluginStore.snapshot(pluginID) else { return nil }
-        for raw in (rec.manifest.httpDomains + rec.manifest.mediaDomains + rec.extraDomains) {
-            if let r = DomainRule(raw), r.matches(host) { return r.text }
-        }
-        return nil
-    }
-
-    private func requestApproval(
-        pluginID: String,
-        pluginName: String,
-        exactHost: String,
-        isAlreadyAllowed: @escaping @Sendable () -> Bool,
-        onGrant: @escaping @Sendable (String) -> Void
-    ) async -> Bool {
-        if isAlreadyAllowed() { return true }
-        if let matched = Self.storeMatchingRule(pluginID: pluginID, host: exactHost) {
-            onGrant(matched)
-            return true
-        }
-        let key = "\(pluginID)#\(exactHost)"
-        if let until = deniedUntil[key], until > Date() {
-            return false
-        }
-        if let existing = inflight[key] {
-            return await existing.value
-        }
-        let task = Task<Bool, Never> { @MainActor [weak self] in
-            guard let self else { return false }
-            while self.isPresentingDialog {
-                await withCheckedContinuation { self.dialogWaiters.append($0) }
-            }
-            self.isPresentingDialog = true
-            defer {
-                self.isPresentingDialog = false
-                if !self.dialogWaiters.isEmpty {
-                    self.dialogWaiters.removeFirst().resume()
-                }
-            }
-            if isAlreadyAllowed() { return true }
-            if let matched = Self.storeMatchingRule(pluginID: pluginID, host: exactHost) {
-                onGrant(matched)
-                return true
-            }
-            if let until = self.deniedUntil[key], until > Date() {
-                return false
-            }
-            let wild = DomainRule.suggestedWildcard(for: exactHost)
-            let decision: Decision
-            if let handler = Self.testHandler {
-                decision = handler(pluginID, exactHost, wild)
-            } else {
-                guard NSClassFromString("XCTestCase") == nil else { return false }
-                guard let shown = await self.presentAlert(pluginName: pluginName, host: exactHost, wildcard: wild) else {
-                    return false
-                }
-                decision = shown
-            }
-            switch decision {
-            case .allowWildcard:
-                let chosen = wild ?? exactHost
-                _ = PluginStore.shared.addDomain(pluginID, chosen)
-                onGrant(chosen)
-                return true
-            case .allowHost:
-                _ = PluginStore.shared.addDomain(pluginID, exactHost)
-                onGrant(exactHost)
-                return true
-            case .deny:
-                self.deniedUntil[key] = Date().addingTimeInterval(Self.denyCooldown)
-                PluginLog.add(pluginID, "✕ 用户拒绝授权新域名 \(exactHost)")
-                return false
-            }
-        }
-        inflight[key] = task
-        let ok = await task.value
-        inflight.removeValue(forKey: key)
-        return ok
-    }
-
-    private func topPresenter() async -> UIViewController? {
-        for attempt in 0..<4 {
-            if attempt > 0 {
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-            guard UIApplication.shared.applicationState == .active else { continue }
-            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            let activeScenes = scenes.filter { $0.activationState == .foregroundActive }
-            let window = (activeScenes.isEmpty ? scenes : activeScenes)
-                .flatMap(\.windows)
-                .first(where: { $0.isKeyWindow })
-                ?? activeScenes.first?.windows.first
-            guard var top = window?.rootViewController else { continue }
-            while let presented = top.presentedViewController, !presented.isBeingDismissed {
-                top = presented
-            }
-            if top.isBeingPresented || top.isBeingDismissed || top is UIAlertController {
-                continue
-            }
-            return top
-        }
-        return nil
-    }
-
-    private func presentAlert(pluginName: String, host: String, wildcard: String?) async -> Decision? {
-        guard let presenter = await topPresenter() else { return nil }
-        return await withCheckedContinuation { cont in
-            let alert = UIAlertController(
-                title: "允许插件访问新域名？",
-                message: "插件「\(pluginName)」请求访问未声明的域名：\n\(host)\n\n部分站点会定期更换域名或使用独立接口/图床域名，确认信任后可加入该插件的域名权限。",
-                preferredStyle: .alert
-            )
-            var resumed = false
-            func finish(_ d: Decision) {
-                guard !resumed else { return }
-                resumed = true
-                cont.resume(returning: d)
-            }
-            if let wildcard {
-                alert.addAction(UIAlertAction(title: "允许 \(wildcard)（含子域名）", style: .default) { _ in
-                    finish(.allowWildcard)
-                })
-                alert.addAction(UIAlertAction(title: "仅允许 \(host)", style: .default) { _ in
-                    finish(.allowHost)
-                })
-            } else {
-                alert.addAction(UIAlertAction(title: "允许 \(host)", style: .default) { _ in
-                    finish(.allowHost)
-                })
-            }
-            alert.addAction(UIAlertAction(title: "拒绝", style: .cancel) { _ in
-                finish(.deny)
-            })
-            presenter.present(alert, animated: true)
-        }
+    static func sameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.scheme?.lowercased() == rhs.scheme?.lowercased() &&
+        lhs.host?.lowercased() == rhs.host?.lowercased() &&
+        (lhs.port ?? (lhs.scheme?.lowercased() == "https" ? 443 : 80)) ==
+        (rhs.port ?? (rhs.scheme?.lowercased() == "https" ? 443 : 80))
     }
 }

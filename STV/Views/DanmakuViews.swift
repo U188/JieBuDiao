@@ -1197,15 +1197,14 @@ enum PluginDanmaku {
         guard let raw, !(raw is NSNull) else { return nil }
         let key = cacheKey(pluginID, seriesId, vid)
         let token = "idj-danmaku://\(key)"
-        let policy = DomainPolicy(rec.manifest.httpDomains + rec.manifest.mediaDomains + rec.extraDomains)
         let defaultUA = rec.learnedUA ?? PluginHostContext.defaultUA
 
         if let s = raw as? String {
             let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             if trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") {
-                guard let u = checkedPluginURL(trimmed, policy: policy) else {
-                    PluginLog.add(pluginID, "✕ 丢弃未授权的弹幕地址 \(trimmed.prefix(60))")
+                guard let u = checkedPluginURL(trimmed) else {
+                    PluginLog.add(pluginID, "✕ 丢弃无效弹幕地址 \(trimmed.prefix(60))")
                     return nil
                 }
                 storePayload(key, .remote(url: u, headers: ["User-Agent": defaultUA]))
@@ -1220,8 +1219,8 @@ enum PluginDanmaku {
         if let dict = raw as? [String: Any] {
             let urlStr = PluginOut.url(dict["url"])
             if !urlStr.isEmpty {
-                guard let u = checkedPluginURL(urlStr, policy: policy) else {
-                    PluginLog.add(pluginID, "✕ 丢弃未授权的弹幕地址 \(urlStr.prefix(60))")
+                guard let u = checkedPluginURL(urlStr) else {
+                    PluginLog.add(pluginID, "✕ 丢弃无效弹幕地址 \(urlStr.prefix(60))")
                     return nil
                 }
                 var h = PluginOut.headers(dict["headers"])
@@ -1283,9 +1282,8 @@ enum PluginDanmaku {
                 let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
                 if t.hasPrefix("https://") || t.hasPrefix("http://") {
                     guard let rec = PluginStore.snapshot(pluginID) else { return HGDanmakuResult(items: [], error: "插件未安装") }
-                    let policy = DomainPolicy(rec.manifest.httpDomains + rec.manifest.mediaDomains + rec.extraDomains)
-                    guard let u = checkedPluginURL(t, policy: policy) else {
-                        return HGDanmakuResult(items: [], error: "弹幕地址未在插件 permissions.http / media 白名单中")
+                    guard let u = checkedPluginURL(t) else {
+                        return HGDanmakuResult(items: [], error: "弹幕地址无效")
                     }
                     return await fetchPluginURL(pluginID: pluginID, urlString: u, headers: ["User-Agent": rec.learnedUA ?? PluginHostContext.defaultUA])
                 }
@@ -1295,9 +1293,8 @@ enum PluginDanmaku {
                 let uStr = PluginOut.url(dict["url"])
                 if !uStr.isEmpty, dict["items"] == nil {
                     guard let rec = PluginStore.snapshot(pluginID) else { return HGDanmakuResult(items: [], error: "插件未安装") }
-                    let policy = DomainPolicy(rec.manifest.httpDomains + rec.manifest.mediaDomains + rec.extraDomains)
-                    guard let u = checkedPluginURL(uStr, policy: policy) else {
-                        return HGDanmakuResult(items: [], error: "弹幕地址未在插件 permissions.http / media 白名单中")
+                    guard let u = checkedPluginURL(uStr) else {
+                        return HGDanmakuResult(items: [], error: "弹幕地址无效")
                     }
                     var h = PluginOut.headers(dict["headers"])
                     if h["User-Agent"] == nil { h["User-Agent"] = rec.learnedUA ?? PluginHostContext.defaultUA }
@@ -1311,23 +1308,15 @@ enum PluginDanmaku {
         }
     }
 
-    private nonisolated static func checkedPluginURL(_ raw: String, policy: DomainPolicy) -> String? {
-        guard let url = URL(string: raw),
-              url.scheme == "https",
-              let host = url.host,
-              url.user == nil, url.password == nil,
-              url.port == nil || url.port == 443,
-              !NetGuard.isIPLiteral(host),
-              policy.allows(host) else { return nil }
+    private nonisolated static func checkedPluginURL(_ raw: String) -> String? {
+        guard let url = URL(string: raw), PluginNet.isValidPluginURL(url) else { return nil }
         return raw
     }
 
     private static func fetchPluginURL(pluginID: String, urlString: String, headers: [String: String]) async -> HGDanmakuResult {
-        guard let url = URL(string: urlString), let host = url.host else {
+        guard let url = URL(string: urlString), PluginNet.isValidPluginURL(url) else {
             return HGDanmakuResult(items: [], error: "弹幕地址无效")
         }
-        let blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
-        if blocked { return HGDanmakuResult(items: [], error: "弹幕地址解析到内网，已拦截") }
         do {
             var req = URLRequest(url: url, timeoutInterval: 15)
             for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }

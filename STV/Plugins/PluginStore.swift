@@ -292,24 +292,6 @@ final class PluginStore: ObservableObject {
         PluginRuntime.unload(id)
     }
 
-    func addDomain(_ id: String, _ domain: String) -> Bool {
-        guard let r = DomainRule(domain) else { return false }
-        guard plugin(id) != nil else { return false }
-        mutate(id) { if !$0.extraDomains.contains(r.text) { $0.extraDomains.append(r.text) } }
-        PluginDomainAuthorizer.shared.clearDenials(for: id)
-        PluginLog.add(id, "用户授权新域名 \(r.text)")
-        PluginRuntime.grantDomainInPlace(id, r.text)
-        BoardCache.shared.invalidate(pluginID: id)
-        Catalog.invalidate(pluginID: id)
-        return true
-    }
-
-    func removeDomain(_ id: String, _ domain: String) {
-        mutate(id) { $0.extraDomains.removeAll { $0 == domain } }
-        PluginDomainAuthorizer.shared.clearDenials(for: id)
-        PluginRuntime.unload(id)
-    }
-
     /// 清除数据：cookies, storage, WebKit store (keeps the plugin installed).
     func clearData(_ id: String) {
         PluginRuntime.unload(id)
@@ -353,14 +335,10 @@ final class PluginStore: ObservableObject {
 
     func importWebCookies(_ id: String) async {
         guard let rec = plugin(id) else { return }
-        let policy = DomainPolicy(rec.manifest.httpDomains + rec.extraDomains)
-        let allowedHosts = (rec.manifest.httpDomains + rec.extraDomains).map { $0.lowercased().replacingOccurrences(of: "*.", with: "") }
         let store = PluginCF.configuration(id).websiteDataStore
         let cookies = await store.httpCookieStore.allCookies().filter { c in
             let d = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            guard !d.isEmpty else { return false }
-            if policy.allows(d) { return true }
-            return allowedHosts.contains { $0 == d || $0.hasSuffix(".\(d)") }
+            return !d.isEmpty
         }
         PluginRuntime.jar(id).add(cookies)
         PluginLog.add(id, "从验证页同步 \(cookies.count) 个 cookie")
@@ -442,7 +420,7 @@ final class PluginStore: ObservableObject {
         }
         guard !built.isEmpty else { return 0 }
         PluginRuntime.jar(id).add(built)
-        PluginLog.add(id, "已导入 \(built.count) 条登录 Cookie（覆盖 \(targetDomains.count) 个授权域）")
+        PluginLog.add(id, "已导入 \(built.count) 条登录 Cookie（覆盖 \(targetDomains.count) 个目标域）")
         return built.count
     }
 
@@ -545,35 +523,54 @@ final class PluginStore: ObservableObject {
 
 /// Download / parse / validate a plugin before the user confirms. Nothing here touches installed state.
 enum PluginInstaller {
-    private final class NoRedirects:NSObject,URLSessionTaskDelegate,@unchecked Sendable {
-        func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping(URLRequest?)->Void){completionHandler(nil)}
+    private final class RedirectBudget: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hops = 0
+
+        /// Reserve a redirect hop for this logical download, shared by URLSession and
+        /// the installer's manual redirect fallback.
+        func consume() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            hops += 1
+            return hops <= 5
+        }
+
+        var remaining: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return max(0, 5 - hops)
+        }
     }
-    static let allowInsecureKey = "stv.plugins.allowInsecureURLs"
-    /// Opt-in for self-hosted reverse proxies: http, custom ports, credentials, IP literals and LAN hosts.
-    static var allowInsecureURLs: Bool {
-        get { UserDefaults.standard.bool(forKey: allowInsecureKey) }
-        set { UserDefaults.standard.set(newValue, forKey: allowInsecureKey) }
+
+    private final class ManualRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let budget: RedirectBudget
+
+        init(budget: RedirectBudget) { self.budget = budget }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            let allowed = budget.consume() && (try? PluginInstaller.checkedDownloadURL(request.url?.absoluteString ?? "")) != nil
+            // URLSession follows this request; validate every target and cap total hops.
+            completionHandler(allowed ? request : nil)
+        }
     }
     static func checkedDownloadURL(_ value:String) throws -> URL {
         guard let url=URL(string:value), let scheme=url.scheme?.lowercased(), scheme=="https" || scheme=="http", let host=url.host, !host.isEmpty else {
             throw PluginError.install("插件/订阅地址无效")
         }
-        if !allowInsecureURLs {
-            guard url.scheme=="https", url.user==nil, url.password==nil, url.port==nil || url.port==443, !NetGuard.isIPLiteral(host) else {
-                throw PluginError.install("插件/订阅地址只支持无凭证的 HTTPS 公网域名和443端口")
-            }
-        }
         return url
     }
-    static let session: URLSession = {
+    private static func makeSession(budget: RedirectBudget) -> URLSession {
         let c = URLSessionConfiguration.ephemeral
         c.httpCookieStorage = nil
         c.httpShouldSetCookies = false
         c.urlCache = nil
         c.timeoutIntervalForRequest = 20
         c.timeoutIntervalForResource = 30
-        return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
-    }()
+        if let testClasses = PluginNet.testProtocolClasses { c.protocolClasses = testClasses + (c.protocolClasses ?? []) }
+        return URLSession(configuration: c, delegate: ManualRedirects(budget: budget), delegateQueue: nil)
+    }
 
     /// Collect a response incrementally so an untrusted Content-Length (or no length at all)
     /// cannot make URLSession allocate an unbounded Data before we enforce the install limit.
@@ -589,7 +586,8 @@ enum PluginInstaller {
 
     static func download(_ url: String, limit: Int) async throws -> Data {
         var next=url
-        for hop in 0...5 {
+        let budget = RedirectBudget()
+        while true {
             let u=try checkedDownloadURL(next)
             var req=URLRequest(url:u)
             req.setValue("STV/\(AppInfo.version) plugin-installer",forHTTPHeaderField:"User-Agent")
@@ -607,17 +605,18 @@ enum PluginInstaller {
                 bytes=nil
                 response=HTTPURLResponse(url:u,statusCode:fixture.status,httpVersion:nil,headerFields:fixture.headers)!
             } else {
-                if !allowInsecureURLs {
-                    if await Task.detached(operation:{NetGuard.resolvesToBlocked(u.host!)}).value { throw PluginError.install("插件/订阅地址解析到本机或内网，已拒绝") }
-                }
-                let (responseBytes,resp)=try await session.bytes(for:req)
+                let (responseBytes,resp)=try await makeSession(budget: budget).bytes(for:req)
                 guard let http=resp as? HTTPURLResponse else { throw PluginError.install("插件下载响应无效") }
                 fixtureData=nil
                 bytes=responseBytes
                 response=http
             }
             if [301,302,303,307,308].contains(response.statusCode),let location=response.value(forHTTPHeaderField:"Location") {
-                guard hop<5,let target=URL(string:location,relativeTo:u)?.absoluteURL else { throw PluginError.install("插件跳转过多或地址无效") }
+                // Fixture redirects don't pass through URLSession's delegate. Real
+                // responses normally follow in the delegate; if a 3xx reaches here,
+                // it was not followed and must consume this logical hop as well.
+                guard budget.consume() else { throw PluginError.install("插件跳转过多或地址无效") }
+                guard let target=URL(string:location,relativeTo:u)?.absoluteURL else { throw PluginError.install("插件跳转过多或地址无效") }
                 next=target.absoluteString;continue
             }
             guard (200..<300).contains(response.statusCode) else { throw PluginError.install("下载失败 HTTP \(response.statusCode)：\(u.host ?? "")") }
@@ -630,7 +629,6 @@ enum PluginInstaller {
             }
             return data
         }
-        throw PluginError.install("插件跳转过多")
     }
 
     /// Text pasted / scanned by the user: a manifest URL, a subscription URL, an M3U URL, a bundle JSON or an M3U list.
@@ -789,10 +787,6 @@ enum PluginRuntime {
     static func unload(_ id: String) {
         lock.lock(); let i = instances.removeValue(forKey: id); jars[id] = nil; lock.unlock()
         i?.shutdown()
-    }
-
-    static func grantDomainInPlace(_ id: String, _ ruleText: String) {
-        lock.withLock { instances[id]?.host.addExtraDomain(ruleText) }
     }
 
     static func unloadAll() {

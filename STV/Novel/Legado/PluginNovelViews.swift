@@ -856,7 +856,7 @@ struct ReviewsSheet: View {
     }
 }
 
-// MARK: - 插图（`idjimg://` 引用走插件媒体白名单）
+// MARK: - 插图（`idjimg://` 引用由插件媒体加载器处理）
 
 /// 插件章节里的插图：与书源插图分开取，因为 `PluginMedia.load` 需要校验该插件的 `permissions.media`。
 struct PluginNovelImageView: View {

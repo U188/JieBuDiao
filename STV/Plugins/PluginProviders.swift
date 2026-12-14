@@ -13,8 +13,7 @@ enum ContentFilter {
     static func isBlocked(_ texts: [String]) -> Bool { rules.blocks(texts) }
 }
 
-/// Plugin-provided images go through `idjimg://` refs so that every fetch is checked against that plugin's
-/// media allow-list, uses only that plugin's cookies, and applies declared transforms natively.
+/// Plugin-provided images go through `idjimg://` refs, use only that plugin's cookies, and apply transforms.
 enum PluginMedia {
     static let scheme = "idjimg://"
     static let allowedHeaders: Set<String> = ["referer", "user-agent", "origin", "accept", "accept-language"]
@@ -42,80 +41,80 @@ enum PluginMedia {
     }
 
     private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
-        let policy: DomainPolicy
-        var blocked: String?
-        init(policy: DomainPolicy) { self.policy = policy }
+        var hops = 0
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
-            guard let u = request.url, let h = u.host, u.scheme == "https" || u.scheme == "http", policy.allows(h),
-                  !NetGuard.isIPLiteral(h), !NetGuard.resolvesToBlocked(h) else { blocked = request.url?.host; return nil }
+            hops += 1
+            guard hops <= 10, let u = request.url, PluginNet.isValidPluginURL(u) else { return nil }
+            guard let old = response.url, PluginNet.sameOrigin(old, u) else {
+                var safe = request
+                safe.setValue(nil, forHTTPHeaderField: "Authorization")
+                safe.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
+                safe.setValue(nil, forHTTPHeaderField: "Cookie")
+                return safe
+            }
             return request
         }
     }
 
-    static let session: URLSession = {
+    private static let maxImageBytes = 30 << 20
+
+    private static func makeSession() -> URLSession {
         let c = URLSessionConfiguration.ephemeral
         c.httpCookieStorage = nil
         c.httpShouldSetCookies = false
         c.urlCache = nil
         c.timeoutIntervalForRequest = 20
+        if let testClasses = PluginNet.testProtocolClasses { c.protocolClasses = testClasses + (c.protocolClasses ?? []) }
         return URLSession(configuration: c)
-    }()
+    }
 
     /// Final image bytes (transform applied).
     static func load(_ ref: String) async throws -> Data {
         guard let r = parse(ref) else { throw ProviderError.invalid("图片地址无效") }
-        guard var rec = PluginStore.snapshot(r.plugin), rec.enabled else { throw ProviderError.invalid("插件未启用") }
-        var policy = DomainPolicy(rec.manifest.mediaDomains + rec.manifest.httpDomains + rec.extraDomains)
-        guard let host = r.url.host?.lowercased(), r.url.scheme == "https" || r.url.scheme == "http", !NetGuard.isIPLiteral(host) else {
-            PluginLog.add(r.plugin, "✕ 图片域名未授权 \(r.url.host ?? "?")")
-            throw ProviderError.invalid("图片域名未授权：\(r.url.host ?? "")")
+        guard let rec = PluginStore.snapshot(r.plugin), rec.enabled else { throw ProviderError.invalid("插件未启用") }
+        guard PluginNet.isValidPluginURL(r.url), let host = r.url.host?.lowercased() else { throw ProviderError.invalid("图片地址无效") }
+        var req = URLRequest(url: r.url)
+        req.setValue(rec.learnedUA ?? PluginHostContext.defaultUA, forHTTPHeaderField: "User-Agent")
+        let ck = CoverCrypto.kind(for: r.url.absoluteString)
+        if ck == .legacyXOR {
+            req.setValue(HuangguoClient.frontendURL + "/", forHTTPHeaderField: "Referer")
+            req.setValue(HuangguoClient.frontendURL, forHTTPHeaderField: "Origin")
         }
-        if !policy.allows(host) {
-            let granted = await PluginDomainAuthorizer.requestApprovalAsync(
-                pluginID: r.plugin,
-                pluginName: rec.manifest.name,
-                host: host
-            )
-            if granted, let refreshed = PluginStore.snapshot(r.plugin) {
-                rec = refreshed
-                policy = DomainPolicy(rec.manifest.mediaDomains + rec.manifest.httpDomains + rec.extraDomains)
-            }
-        }
-        guard policy.allows(host) else {
-            PluginLog.add(r.plugin, "✕ 图片域名未授权 \(host)")
-            throw ProviderError.invalid("图片域名未授权：\(host)")
-        }
-        let blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
-        if blocked { throw ProviderError.invalid("图片地址解析到内网") }
+        for (k, v) in r.headers where allowedHeaders.contains(k.lowercased()) { req.setValue(v, forHTTPHeaderField: k) }
+        let cs = PluginRuntime.jar(r.plugin).cookies(for: r.url, shareRules: rec.manifest.cookieShareRules)
+        for (k, v) in HTTPCookie.requestHeaderFields(with: cs) { req.setValue(v, forHTTPHeaderField: k) }
+
         var data: Data
-        if let fx = PluginFixtures.responder, let reply = fx(URLRequest(url: r.url)) { data = reply.body }
+        if let fx = PluginFixtures.responder, let reply = fx(req) {
+            guard reply.body.count <= maxImageBytes else { throw ProviderError.upstream("图片太大") }
+            data = reply.body
+        }
         else {
-            var req = URLRequest(url: r.url)
-            req.setValue(rec.learnedUA ?? PluginHostContext.defaultUA, forHTTPHeaderField: "User-Agent")
-            let ck = CoverCrypto.kind(for: r.url.absoluteString)
-            if ck == .legacyXOR {
-                req.setValue(HuangguoClient.frontendURL + "/", forHTTPHeaderField: "Referer")
-                req.setValue(HuangguoClient.frontendURL, forHTTPHeaderField: "Origin")
-            }
-            for (k, v) in r.headers where allowedHeaders.contains(k.lowercased()) { req.setValue(v, forHTTPHeaderField: k) }
-            let cs = PluginRuntime.jar(r.plugin).cookies(for: r.url)
-            for (k, v) in HTTPCookie.requestHeaderFields(with: cs) { req.setValue(v, forHTTPHeaderField: k) }
             var lastError: Error?
             var fetched: Data?
             for attempt in 0..<3 {
-                let guardD = RedirectGuard(policy: policy)
+                let guardD = RedirectGuard()
+                let session = makeSession()
                 do {
-                    let (d, resp) = try await session.data(for: req, delegate: guardD)
-                    if let b = guardD.blocked { throw ProviderError.invalid("图片跳转到未授权域名 \(b)") }
+                    let (bytes, resp) = try await session.bytes(for: req, delegate: guardD)
                     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                    guard (200..<300).contains(code), !d.isEmpty else {
+                    guard (200..<300).contains(code) else {
                         throw ProviderError.upstream("图片 HTTP \(code) · \(host)")
                     }
-                    guard d.count <= 30 << 20 else { throw ProviderError.upstream("图片太大") }
+                    var d = Data()
+                    d.reserveCapacity(min((resp.expectedContentLength > 0 ? Int(resp.expectedContentLength) : 0), maxImageBytes))
+                    var head: [UInt8] = []
+                    head.reserveCapacity(64)
+                    for try await byte in bytes {
+                        guard d.count < maxImageBytes else { throw ImageTooLarge() }
+                        d.append(byte)
+                        if head.count < 64 { head.append(byte) }
+                    }
+                    guard !d.isEmpty else { throw ProviderError.upstream("图片 HTTP \(code) · \(host)") }
                     let type = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
-                    let head = String(decoding: d.prefix(64), as: UTF8.self).lowercased()
-                    let challenge = type.contains("text/html") || head.contains("<!doctype") || head.contains("<html")
+                    let headText = String(decoding: head, as: UTF8.self).lowercased()
+                    let challenge = type.contains("text/html") || headText.contains("<!doctype") || headText.contains("<html")
                     if challenge {
                         if attempt < 2 { continue }
                         throw ProviderError.upstream("图片源返回验证页")
@@ -125,6 +124,10 @@ enum PluginMedia {
                     break
                 } catch is CancellationError {
                     throw CancellationError()
+                } catch let error as NSError where error.code == NSURLErrorCancelled {
+                    throw CancellationError()
+                } catch is ImageTooLarge {
+                    throw ProviderError.upstream("图片太大")
                 } catch let err as ProviderError {
                     if case .invalid = err { throw err }
                     lastError = err
@@ -140,6 +143,7 @@ enum PluginMedia {
                 throw lastError ?? ProviderError.upstream("图片加载失败 · \(host)")
             }
         }
+        guard data.count <= maxImageBytes else { throw ProviderError.upstream("图片太大") }
         if let t = r.transform {
             data = try apply(t, data)
         } else {
@@ -148,6 +152,8 @@ enum PluginMedia {
         }
         return data
     }
+
+    private struct ImageTooLarge: Error {}
 
     static func apply(_ t: [String: Any], _ data: Data) throws -> Data {
         switch t["type"] as? String ?? "" {
@@ -636,21 +642,7 @@ struct JSVideoProvider: SiteProvider {
 
     private func parseDetailBlocks(_ raw: Any?) async -> [HGDetailBlock] {
         guard let list = raw as? [[String: Any]], !list.isEmpty else { return [] }
-        var rec = PluginStore.snapshot(pluginID)
-        var policy = DomainPolicy((rec?.manifest.mediaDomains ?? []) + (rec?.manifest.httpDomains ?? []) + (rec?.extraDomains ?? []))
-        func ensureHostAllowed(_ host: String) async -> Bool {
-            if policy.allows(host) { return true }
-            let granted = await PluginDomainAuthorizer.requestApprovalAsync(
-                pluginID: pluginID,
-                pluginName: rec?.manifest.name ?? pluginID,
-                host: host
-            )
-            if granted, let refreshed = PluginStore.snapshot(pluginID) {
-                rec = refreshed
-                policy = DomainPolicy(refreshed.manifest.mediaDomains + refreshed.manifest.httpDomains + refreshed.extraDomains)
-            }
-            return policy.allows(host)
-        }
+        let rec = PluginStore.snapshot(pluginID)
         var out: [HGDetailBlock] = []
         for (idx, item) in list.prefix(80).enumerated() {
             let kind = PluginOut.s(item["type"], max: 20).lowercased()
@@ -663,27 +655,20 @@ struct JSVideoProvider: SiteProvider {
                 out.append(HGDetailBlock(id: "b\(idx)", kind: .text(text, heading: heading)))
             case "image":
                 let u = PluginOut.url(item["url"])
-                guard let url = URL(string: u), let host = url.host?.lowercased(), url.scheme == "https" || url.scheme == "http",
-                      !NetGuard.isIPLiteral(host), await ensureHostAllowed(host) else { continue }
+                guard let url = URL(string: u), PluginNet.isValidPluginURL(url) else { continue }
                 let caption = PluginOut.s(item["caption"], max: 300).nilIfEmpty
                 if let caption, ContentFilter.isBlocked([caption]) { continue }
                 let ref = PluginMedia.ref(plugin: pluginID, url: u, headers: PluginOut.headers(item["headers"]), transform: PluginOut.transform(item["transform"]))
                 out.append(HGDetailBlock(id: "b\(idx)", kind: .image(url: ref, caption: caption)))
             case "video":
                 let u = PluginOut.url(item["url"])
-                guard let url = URL(string: u), let host = url.host?.lowercased(), url.scheme == "https",
-                      url.user == nil, url.password == nil, (url.port == nil || url.port == 443),
-                      !NetGuard.isIPLiteral(host), await ensureHostAllowed(host) else { continue }
-                if PluginFixtures.responder == nil {
-                    let blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
-                    if blocked { continue }
-                }
+                guard let url = URL(string: u), PluginNet.isValidPluginURL(url), let host = url.host?.lowercased() else { continue }
                 let fmtRaw = PluginOut.s(item["format"], max: 16).lowercased()
                 let fmt = fmtRaw.isEmpty ? (u.lowercased().contains(".m3u8") ? "hls" : "mp4") : fmtRaw
                 let posterRaw = PluginOut.url(item["poster"])
                 let poster: String? = {
                     guard !posterRaw.isEmpty, let pu = URL(string: posterRaw), let ph = pu.host,
-                          policy.allows(ph), !NetGuard.isIPLiteral(ph) else { return nil }
+                          PluginNet.isValidPluginURL(pu) else { return nil }
                     let phdr = PluginOut.headers(item["posterHeaders"] ?? item["headers"])
                     let ptf = PluginOut.transform(item["posterTransform"] ?? item["transform"])
                     return PluginMedia.ref(plugin: pluginID, url: posterRaw, headers: phdr, transform: ptf)
@@ -706,14 +691,10 @@ struct JSVideoProvider: SiteProvider {
         var streams: [HGStream] = []
         for (i, st) in ((o["streams"] as? [[String: Any]]) ?? []).prefix(12).enumerated() {
             let u = PluginOut.url(st["url"])
-            // Session-authorized playback URLs: allow any public HTTPS-443 CDN host returned by play()
-            // while enforcing strict scheme/port/credential/non-IP/public-DNS SSRF guards.
-            guard let url = URL(string: u), let host = url.host, url.scheme == "https", url.user == nil, url.password == nil, (url.port == nil || url.port == 443), !NetGuard.isIPLiteral(host) else {
-                PluginLog.add(pluginID, "✕ 丢弃非公网 HTTPS 的流地址 \(URL(string: u)?.host ?? u.prefix(40).description)")
+            guard let url = URL(string: u), PluginNet.isValidPluginURL(url), let host = url.host else {
+                PluginLog.add(pluginID, "✕ 丢弃无效的插件流地址 \(URL(string: u)?.host ?? u.prefix(40).description)")
                 continue
             }
-            let blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
-            if blocked { PluginLog.add(pluginID,"✕ 丢弃解析到内网的媒体地址");continue }
             let fmt = (st["format"] as? String) ?? (u.contains(".m3u8") ? "hls" : "mp4")
             var key = PluginOut.s(st["key"], max: 64)
             var inlineManifest: String? = nil
@@ -747,12 +728,12 @@ struct JSVideoProvider: SiteProvider {
                       let n = pr["connections"] as? NSNumber else { return 0 }
                 return min(max(n.intValue, 0), 16)
             }()
-            streams.append(HGStream(streamId: "p\(i)", quality: PluginOut.s(st["name"], max: 40).nonEmptyOr(host), url: u, key: key,
+            streams.append(HGStream(streamId: "p\(i)", quality: PluginOut.s(st["name"], max: 40).nonEmptyOr(host), url: u, key: key, pluginNetwork: true,
                                     width: dimWH("width"), height: dimWH("height"),
                                     kind: kind, headers: h, format: mimeHint, hlsManifest: inlineManifest,
                                     parallelConnections: parallelConns))
         }
-        guard let first = streams.first else { throw ProviderError.upstream("插件没有返回可播放的公网 HTTPS 地址") }
+        guard let first = streams.first else { throw ProviderError.upstream("插件没有返回可播放的 HTTP(S) 地址") }
         let danmakuURL = PluginDanmaku.capturePlayDanmaku(
             raw: o["danmaku"],
             pluginID: pluginID,
@@ -1236,11 +1217,6 @@ struct JSMusicProvider: Sendable {
         PluginStore.snapshot(pluginID)?.manifest.name ?? pluginID
     }
 
-    private func mediaPolicy() -> DomainPolicy? {
-        guard let rec = PluginStore.snapshot(pluginID) else { return nil }
-        return DomainPolicy(rec.manifest.mediaDomains + rec.manifest.httpDomains + rec.extraDomains)
-    }
-
     private func coverURL(_ raw: Any?) -> String {
         let u = PluginOut.url(raw)
         guard !u.isEmpty else { return "" }
@@ -1517,17 +1493,8 @@ struct JSMusicProvider: Sendable {
         }
 
         for cand in candidates {
-            guard let url = URL(string: cand.url), let host = url.host,
-                  (url.scheme == "https" || url.scheme == "http"),
-                  url.user == nil, url.password == nil,
-                  (url.port == nil || url.port == 443 || url.port == 80),
-                  !NetGuard.isIPLiteral(host) else {
+            guard let url = URL(string: cand.url), PluginNet.isValidPluginURL(url) else {
                 PluginLog.add(pluginID, "✕ 丢弃非法音乐流地址 \(URL(string: cand.url)?.host ?? "")")
-                continue
-            }
-            let blocked = await Task.detached { NetGuard.resolvesToBlocked(host) }.value
-            if blocked {
-                PluginLog.add(pluginID, "✕ 拦截内网音乐流地址 \(host)")
                 continue
             }
             let qLabel = cand.q.isEmpty ? "\(quality.label) · \(pluginName)" : "\(cand.q) · \(pluginName)"

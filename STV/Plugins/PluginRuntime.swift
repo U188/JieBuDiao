@@ -35,39 +35,11 @@ final class PluginThread: Thread, @unchecked Sendable {
 
 /// What a plugin's host calls can touch: its own manifest, its own cookie jar / storage / settings / log.
 final class PluginHostContext: @unchecked Sendable {
-    final class PolicyBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private let baseDomains: [String]
-        private var extraDomains: [String]
-        private var cached: DomainPolicy
-
-        init(baseDomains: [String], extraDomains: [String]) {
-            self.baseDomains = baseDomains
-            self.extraDomains = extraDomains
-            self.cached = DomainPolicy(baseDomains + extraDomains)
-        }
-
-        func policy() -> DomainPolicy {
-            lock.lock(); defer { lock.unlock() }
-            return cached
-        }
-
-        func add(_ ruleText: String) {
-            lock.lock()
-            if !extraDomains.contains(ruleText) {
-                extraDomains.append(ruleText)
-                cached = DomainPolicy(baseDomains + extraDomains)
-            }
-            lock.unlock()
-        }
-    }
-
     let id: String
     let manifest: PluginManifest
     let dir: URL
     let net: PluginNet
     let html = HTMLSession()
-    private let policyBox: PolicyBox
     private var settings: [String: String]
     private let lock = NSLock()
     private var kv: [String: Any]
@@ -83,33 +55,18 @@ final class PluginHostContext: @unchecked Sendable {
         self.settings = settings
         self.learnedUA = learnedUA
         let jar = PluginCookieJar(file: dir.appendingPathComponent("cookies.plist"), persistSessionCookies: manifest.allowsLogin)
-        let box = PolicyBox(baseDomains: manifest.httpDomains, extraDomains: extraDomains)
-        self.policyBox = box
         let rules = manifest.cookieShareRules
         let pid = manifest.id
-        let pname = manifest.name
         net = PluginNet(
             pluginID: pid,
             jar: jar,
-            policy: { box.policy() },
+            policy: { DomainPolicy([]) },
             shareRules: { rules },
-            onUnauthorizedDomain: { host in
-                PluginDomainAuthorizer.requestApprovalBlocking(
-                    pluginID: pid,
-                    pluginName: pname,
-                    host: host,
-                    isAlreadyAllowed: { box.policy().allows(host) },
-                    onGrant: { box.add($0) }
-                )
-            },
+            unrestrictedAddresses: true,
             log: { PluginLog.add(pid, $0) }
         )
         let f = dir.appendingPathComponent("storage.json")
         kv = (try? Data(contentsOf: f)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-    }
-
-    func addExtraDomain(_ ruleText: String) {
-        policyBox.add(ruleText)
     }
 
     func beginCall() { requestsThisCall = 0 }
@@ -285,7 +242,7 @@ final class PluginHostContext: @unchecked Sendable {
         }
     }
 
-    /// `@@secret:key@@` → Keychain value, only ever inside a request to an allow-listed host.
+    /// `@@secret:key@@` → Keychain value when constructing plugin request data; address declarations do not gate it.
     func substituteSecrets(_ s: String) -> String {
         guard s.contains("@@secret:") else { return s }
         var r = s
@@ -500,7 +457,7 @@ final class PluginInstance: @unchecked Sendable {
 }
 
 /// Plugin secrets (settings of type "secret"). Stored by the host in the Keychain; scripts only ever see the
-/// `@@secret:key@@` handle, which the host substitutes inside requests to the plugin's own allow-listed domains.
+/// `@@secret:key@@` handle, which the host substitutes into plugin request data. Address declarations are informational.
 enum PluginSecrets {
     static let service = "stv.plugin.secret"
     static func get(_ plugin: String, _ key: String) -> String? {

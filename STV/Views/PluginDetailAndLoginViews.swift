@@ -336,7 +336,7 @@ struct PluginSubscriptionDetailView: View {
     }
 }
 
-/// Install / update consent: what the plugin is, which domains it may reach, extra powers, and the diff on update.
+/// Install / update consent: what the plugin is, informational network declarations, extra powers, and update diff.
 struct PluginConsentSheet: View {
     let pending: PendingInstall
     let done: (Bool) -> Void
@@ -361,25 +361,25 @@ struct PluginConsentSheet: View {
                     if let diff = pending.diff, pending.isUpdate {
                         DSSection("更新：从 v\(pending.existing?.manifest.version ?? "?") 到 v\(m.version) 的权限变化") {
                             if diff.isEmpty { line("权限没有变化", "checkmark.circle", STVTheme.secondary).dsRow() }
-                            ForEach(diff.addedHTTP, id: \.self) { line("新增网络域名 \($0)", "plus.circle", STVTheme.accentWarm).dsRow() }
-                            ForEach(diff.addedMedia, id: \.self) { line("新增图片/视频域名 \($0)", "plus.circle", STVTheme.accentWarm).dsRow() }
-                            ForEach(diff.removedHTTP + diff.removedMedia, id: \.self) { line("移除 \($0)", "minus.circle", STVTheme.secondary).dsRow() }
+                            ForEach(diff.addedHTTP, id: \.self) { line("新增网络声明 \($0)", "plus.circle", STVTheme.accentWarm).dsRow() }
+                            ForEach(diff.addedMedia, id: \.self) { line("新增媒体网络声明 \($0)", "plus.circle", STVTheme.accentWarm).dsRow() }
+                            ForEach(diff.removedHTTP + diff.removedMedia, id: \.self) { line("移除网络声明 \($0)", "minus.circle", STVTheme.secondary).dsRow() }
                             ForEach(diff.flags, id: \.self) { line($0, $0.hasPrefix("新增") ? "exclamationmark.triangle" : "minus.circle", $0.hasPrefix("新增") ? STVTheme.accentWarm : STVTheme.secondary).dsRow() }
                         }
                     }
-                    DSSection("允许访问的网站（只能访问这些域名）") {
+                    DSSection("网络声明（仅供参考，不是访问限制）") {
                         ForEach(m.httpDomains, id: \.self) { line($0, "globe", STVTheme.text).dsRow() }
                     }
                     if Set(m.mediaDomains) != Set(m.httpDomains) {
-                        DSSection("图片 / 视频地址") { ForEach(m.mediaDomains, id: \.self) { line($0, "photo", STVTheme.text).dsRow() } }
+                        DSSection("媒体网络声明（仅供参考）") { ForEach(m.mediaDomains, id: \.self) { line($0, "photo", STVTheme.text).dsRow() } }
                     }
-                    DSSection("额外能力", footer: "插件始终不能：eval / 动态代码、访问本机或局域网地址、读取其他插件或系统钥匙串数据。") {
+                    DSSection("额外能力", footer: "插件始终不能：eval / 动态代码、读取其他插件或系统钥匙串数据。插件网络可访问任意 HTTP(S) 地址，包括本机与局域网；请只安装你信任的插件。") {
                         capability("Cloudflare 验证（本插件独立的隐藏网页，cookie 不与其他插件共享）", m.allowsCF)
                         capability("插件私有存储（≤1MB）", m.allowsStorage)
                         capability("支持账号登录与云同步（独立 Cookie 容器）", m.allowsLogin)
                         if !m.cookieShareRules.isEmpty {
                             let desc = m.cookieShareRules.map { "\($0.from) → \($0.to.joined(separator: ", "))" }.joined(separator: "；")
-                            capability("跨授权域名共享指定登录 Cookie（仅宿主转发，脚本不可读）：\(desc)", true)
+                            capability("按配置规则跨域共享指定登录 Cookie（仅宿主转发，脚本不可读）：\(desc)", true)
                         }
                     }
                     DSSection("脚本") {
@@ -417,8 +417,8 @@ struct PluginConsentSheet: View {
     }
 }
 
-/// One consent prompt for a subscription's "全部安装": every prepared plugin with its origin, signature
-/// state and allowed domains, then a single install action.
+/// One consent prompt for a subscription's "全部安装": each prepared plugin with origin, signature
+/// state and informational network declarations, then a single install action.
 struct BatchInstall: Identifiable {
     let id = UUID()
     var items: [PendingInstall]
@@ -454,7 +454,7 @@ struct PluginBatchConsentSheet: View {
                         Text("以下插件校验失败，将跳过：\n" + batch.failed.joined(separator: "\n"))
                             .dsFont(12, relativeTo: .caption).foregroundStyle(STVTheme.accentWarm).padding(.horizontal, 20)
                     }
-                    Text("每个插件只能访问上面列出的域名，运行在独立沙箱里：没有 eval、不能访问本机 / 局域网地址，也读不到其他插件的数据。")
+                    Text("上列域名是信息声明，不构成访问限制。插件可请求任意 HTTP(S) 地址（含本机 / 局域网）；插件运行在独立沙箱里：没有 eval，也读不到其他插件的数据。")
                         .dsFont(12, relativeTo: .caption).foregroundStyle(STVTheme.tertiary).lineSpacing(3).padding(.horizontal, 20)
                 }
                 .padding(.bottom, 20)
@@ -542,14 +542,12 @@ struct AddCMSSheet: View {
     }
 }
 
-/// One installed plugin: switch, account, settings, domains, data, logs, uninstall.
+/// One installed plugin: switch, account, settings, network declarations, data, logs, uninstall.
 struct PluginDetailView: View {
     let id: String
     @ObservedObject private var store = PluginStore.shared
     @ObservedObject private var accounts = PluginAccountManager.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var newDomain = ""
-    @State private var askDomain = false
     @State private var confirmUninstall = false
     @State private var message: String?
     @State private var secretDrafts: [String: String] = [:]
@@ -622,14 +620,9 @@ struct PluginDetailView: View {
                 if let settings = p.manifest.settings, !settings.isEmpty {
                     DSSection("设置") { ForEach(settings) { s in settingRow(p, s) } }
                 }
-                DSSection("可访问的域名", footer: "站点换了新镜像时，可以在这里手动授权新域名（只允许 example.com 或 *.example.com）。") {
+                DSSection("网络声明", footer: "以下域名是插件作者提供的信息，不是访问限制；插件网络可使用任意 HTTP(S) 主机、端口及内外网地址。") {
                     ForEach(p.manifest.httpDomains, id: \.self) { DSRow($0, icon: "globe") }
-                    ForEach(p.extraDomains, id: \.self) { d in
-                        DSRow(title: d, icon: "globe.badge.chevron.backward", subtitle: "你添加的") {
-                            Button { store.removeDomain(id, d) } label: { MiniButtonLabel(title: "移除", tint: DSTone.danger, ground: DSTone.dangerSoft) }.buttonStyle(PressScale())
-                        }
-                    }
-                    DSRow("添加域名…", icon: "plus") { newDomain = ""; askDomain = true }
+                    ForEach(p.manifest.mediaDomains, id: \.self) { DSRow($0, icon: "photo") }
                 }
                 DSSection("数据", separatorInset: 58) {
                     if (p.manifest.allowsCF || p.manifest.allowsLogin),
@@ -643,11 +636,6 @@ struct PluginDetailView: View {
                 DSSection { DSRow("卸载插件", icon: "trash", role: .destructive) { confirmUninstall = true } }
             }
             .padding(.top, 4).padding(.bottom, 32)
-        }
-        .dsDialog("授权新域名", isPresented: $askDomain, message: "插件之后可以访问这个域名（包括图片）。只在你信任这个插件时授权。") {
-            [.cancel(), .primary("授权", disabled: { newDomain.isEmpty }) { message = store.addDomain(id, newDomain.lowercased()) ? "已授权 \(newDomain)" : "域名格式不对" }]
-        } extra: {
-            DSTextField("mirror.example.com", text: $newDomain, icon: "globe").textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
         }
         .dsConfirm("卸载插件？", isPresented: $confirmUninstall, message: "卸载后会删除脚本、设置、cookie 和存储。", confirm: "卸载") { store.uninstall(id); dismiss() }
         .sheet(isPresented: $showLogin) {

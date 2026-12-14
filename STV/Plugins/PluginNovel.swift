@@ -26,7 +26,7 @@ struct PluginNovelItem: Hashable {
     var id: String
     var title: String
     var author: String = ""
-    var cover: String = ""          // already an `idjimg://` ref (allow-listed) or empty
+    var cover: String = ""          // already an `idjimg://` ref or empty
     var remarks: String = ""
     var desc: String = ""
     var tags: [String] = []
@@ -455,14 +455,8 @@ struct JSNovelProvider: Sendable {
         let o = try await call("audioPlay", arg, timeout: 20)
         let url = PluginOut.url(o["url"])
         guard !url.isEmpty else { throw PluginError.runtime(code: "E_PARSE", message: "插件没有返回音频地址") }
-        // Same SSRF/scheme guard as video `play()`: public HTTPS-443, no credentials, no IP literal, no private DNS.
-        guard let parsed = URL(string: url), let host = parsed.host, parsed.scheme == "https",
-              parsed.user == nil, parsed.password == nil, parsed.port == nil || parsed.port == 443,
-              !NetGuard.isIPLiteral(host) else {
-            throw PluginError.runtime(code: "E_PERMISSION", message: "音频地址不是可播放的公网 HTTPS 地址")
-        }
-        if await Task.detached(priority: .utility, operation: { NetGuard.resolvesToBlocked(host) }).value {
-            throw PluginError.runtime(code: "E_PERMISSION", message: "音频地址解析到内网")
+        guard let parsed = URL(string: url), PluginNet.isValidPluginURL(parsed) else {
+            throw PluginError.runtime(code: "E_PERMISSION", message: "音频地址无效")
         }
         let tones: [PluginNovelAudioTone] = ((o["tones"] as? [[String: Any]]) ?? []).prefix(50).compactMap { raw in
             let id = PluginOut.s(raw["id"], max: 100)

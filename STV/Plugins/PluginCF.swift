@@ -5,8 +5,8 @@ import SwiftUI
 
 /// Cloudflare pass for plugins. Every plugin gets its **own** persistent `WKWebsiteDataStore(forIdentifier:)`
 /// (iOS 17+), so a plugin's clearance / login cookies never mix with WebKit's default store, the built-in
-/// sites, or other plugins. Main-frame navigation is limited to the plugin's allow-listed domains. After a
-/// pass only cookies for allow-listed domains are copied into that plugin's cookie jar.
+/// sites, or other plugins. Main-frame navigation accepts HTTP(S) destinations. After a pass, all cookies
+/// from that plugin's isolated WebKit store are copied into that plugin's cookie jar.
 @MainActor final class PluginCF: NSObject, WKNavigationDelegate {
     static let shared = PluginCF()
     nonisolated static let timeout: TimeInterval = 20
@@ -49,14 +49,14 @@ import SwiftUI
     nonisolated static func solveBlocking(_ ctx: PluginHostContext, url: URL) -> Bool {
         let sem = DispatchSemaphore(value: 0)
         let box = ResultBox()
-        let id = ctx.id, policy = DomainPolicy(ctx.manifest.httpDomains + (PluginStore.snapshot(id)?.extraDomains ?? []))
+        let id = ctx.id, policy = DomainPolicy([])
         Task { @MainActor in
             let r = await shared.solve(id, policy: policy, url: url)
             box.ok = r.ok; box.ua = r.ua; box.cookies = r.cookies
             sem.signal()
         }
         guard sem.wait(timeout: .now() + timeout + 8) == .success, box.ok else { return false }
-        let mine = box.cookies.filter { policy.allows($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
+        let mine = box.cookies
         ctx.net.jar.add(mine)
         if let ua = box.ua, !ua.isEmpty {
             ctx.learnedUA = ua
@@ -93,7 +93,7 @@ import SwiftUI
     }
 
     func solve(_ pluginID: String, policy: DomainPolicy, url: URL) async -> (ok: Bool, ua: String?, cookies: [HTTPCookie]) {
-        guard let host = url.host, policy.allows(host) else { return (false, nil, []) }
+        guard PluginNet.isValidPluginURL(url), let host = url.host else { return (false, nil, []) }
         policies[pluginID] = policy
         if let f = failedAt[pluginID], Date().timeIntervalSince(f) < 30 { return (false, nil, []) }
         if let t = inflight[pluginID] { _ = await t.value }
@@ -127,7 +127,7 @@ import SwiftUI
     }
 
     func fetch(_ pluginID: String, url: URL) async -> String? {
-        guard let wv = webs[pluginID], let host = url.host, policies[pluginID]?.allows(host) == true else { return nil }
+        guard let wv = webs[pluginID], PluginNet.isValidPluginURL(url), let host = url.host else { return nil }
         if wv.url?.host != host {
             wv.load(URLRequest(url: url))
             for _ in 0..<20 where wv.isLoading { try? await Task.sleep(for: .milliseconds(300)) }
@@ -157,19 +157,19 @@ import SwiftUI
         }
     }
 
-    /// Main frame may only go to allow-listed hosts; Cloudflare's challenge iframe is allowed as a sub-frame.
+    /// Main-frame HTTP(S) navigation is allowed; Cloudflare challenge sub-frames are allowed as well.
     nonisolated func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         await MainActor.run {
             guard let u = action.request.url, let host = u.host else { return action.request.url?.scheme == "about" ? .allow : .cancel }
             guard u.scheme == "https" || u.scheme == "http" else { return .cancel }
             if action.targetFrame?.isMainFrame == false { return .allow }
             let pid = webs.first { $0.value === webView }?.key
-            return pid.flatMap { policies[$0] }?.allows(host) == true ? .allow : .cancel
+            return pid != nil ? .allow : .cancel
         }
     }
 }
 
-/// Visible verification / login page for one plugin (its own data store; same allow-list rule).
+/// Visible verification / login page for one plugin, using its isolated data store and HTTP(S) navigation.
 struct PluginVerifySheet: View {
     let pluginID: String
     let url: URL
@@ -204,7 +204,7 @@ struct PluginWebView: UIViewRepresentable {
     var allowOAuthRedirects: Bool = false
     func makeCoordinator() -> Coordinator {
         Coordinator(
-            policy: DomainPolicy((PluginStore.snapshot(pluginID)?.manifest.httpDomains ?? []) + (PluginStore.snapshot(pluginID)?.extraDomains ?? [])),
+            policy: DomainPolicy([]),
             allowOAuthRedirects: allowOAuthRedirects
         )
     }
@@ -256,7 +256,7 @@ struct PluginWebView: UIViewRepresentable {
             guard let host = u.host else { return .allow }
             if allowOAuthRedirects && MusicWebLoginGuard.shouldBlock(url: u) { return .cancel }
             if action.targetFrame?.isMainFrame == false { return .allow }
-            if policy.allows(host) { return .allow }
+            if PluginNet.isValidPluginURL(u) { return .allow }
             if allowOAuthRedirects && isOAuthHost(host) { return .allow }
             return .cancel
         }

@@ -730,7 +730,7 @@ extension PlaybackCoordinator {
             case _ where series.source.isTVBox:
                 // Any container, any host, often token-bound to one connection: only 点播 HLS goes through the proxy
                 // (ad filter, pre-buffer); everything else is opened directly by whichever core handles it.
-                try await LanPolicy.check(s.url, lan: s.lan)
+                try await LanPolicy.check(s.url, lan: s.pluginNetwork ? nil : s.lan)
                 guard let u = URL(string: s.url) ?? TVBoxUrl.url(s.url) else { throw ProviderError.invalid(s.url) }
                 if !bypass, series.source.tvboxLiveUID == nil, s.key.isEmpty, MediaContainer.of(u, stream: s) == .hls {
                     if let proxied = await self?.prebuffered(s, budget: BufferSettings.budget(for: series.source), index: i) { return proxied }
