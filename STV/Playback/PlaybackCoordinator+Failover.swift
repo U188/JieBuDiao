@@ -548,6 +548,8 @@ extension PlaybackCoordinator {
         engine.setSdrToHdr(sdrToHdr && !nativeHDR)
         bindTransportRequests(engine)
         if engineKind != next.kind { engineKind = next.kind }
+        // Engine replacement must inherit the coordinator's current lifecycle intent immediately.
+        reconcileBackgroundAudioOnly()
     }
 
     /// Fallback ladder: in Auto mode the other core on the same source → a fresh address → straight from the CDN

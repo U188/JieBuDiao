@@ -95,15 +95,42 @@ internal fun guardedMediaRequest(req:okhttp3.Request,origin:String):okhttp3.Requ
 @Composable
 fun NovelMediaPlayer(state: NovelPlayback.State, onClose: () -> Unit) {
     val player = NovelPlayback.exo ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val activity = context as? android.app.Activity
+    val inPip by com.iduanju.jiebudiao.PipHost.isInPip
     DisposableEffect(Unit) {
         com.iduanju.jiebudiao.IdjApp.instance.musicPlayer.enterImmersive("novelAudio")
         onDispose { com.iduanju.jiebudiao.IdjApp.instance.musicPlayer.leaveImmersive("novelAudio") }
     }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
-    DisposableEffect(lifecycle, player, state.video) {
-        val observer = LifecycleEventObserver { _, event -> if (state.video && event == Lifecycle.Event.ON_STOP) player.pause() }
+    DisposableEffect(lifecycle, player, state.video, context, activity) {
+        fun updateGate(foreground: Boolean) {
+            NovelPlayback.setVideoPlaybackAllowed(
+                !state.video || foreground || com.iduanju.jiebudiao.ui.player.PlayerPrefs.getBackgroundPlay(context),
+            )
+        }
+        updateGate(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)
+        val observer = LifecycleEventObserver { _, event ->
+            val pipNow = com.iduanju.jiebudiao.PipHost.isInPip.value ||
+                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    val allowed = pipNow || com.iduanju.jiebudiao.ui.player.PlayerPrefs.getBackgroundPlay(context)
+                    updateGate(allowed)
+                    if (state.video && !allowed) player.pause()
+                }
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> updateGate(true)
+                else -> Unit
+            }
+        }
         lifecycle?.addObserver(observer)
         onDispose { lifecycle?.removeObserver(observer) }
+    }
+    LaunchedEffect(inPip, state.video) {
+        NovelPlayback.setVideoPlaybackAllowed(
+            inPip || lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true ||
+                com.iduanju.jiebudiao.ui.player.PlayerPrefs.getBackgroundPlay(context),
+        )
     }
     DisposableEffect(player) { onDispose { if (NovelPlayback.state?.video == true) NovelPlayback.stop() } }
     BackHandler(onBack = onClose)

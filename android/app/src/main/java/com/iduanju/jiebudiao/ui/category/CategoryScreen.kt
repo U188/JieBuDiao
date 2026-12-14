@@ -153,7 +153,7 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
         if (reset) { items.clear(); nextOffset = 0; session = null; hasMore = false; gen++ }
         val myGen = gen
         val isFilter = filterMode
-        val selectedIds = selected.values.filter { it.isNotEmpty() }.sorted()
+        val selectedIds = FilterSelection.flatten(selected)
         val seenIds = items.mapNotNull { com.iduanju.jiebudiao.core.plugin.PluginVideo.parseSid(it.seriesId)?.second }
         val requestOffset = nextOffset
         val requestSession = session
@@ -226,12 +226,12 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
 
     suspend fun loadPanel() {
         val fPid = activeFilterPlugin?.id ?: run { panel = null; return }
-        val selectedGenre = selected["genre"] ?: ""
+        val selectedGenre = selected["genre"]?.firstOrNull().orEmpty()
         val token = ++panelGen
         panelErr = null
         try {
             val fresh = withContext(Dispatchers.IO) { ia.plugins.video(fPid).filterPanel(selectedGenre) }
-            if (token == panelGen && selectedGenre == (selected["genre"] ?: "")) panel = fresh
+            if (token == panelGen && selectedGenre == selected["genre"]?.firstOrNull().orEmpty()) panel = fresh
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { if (token == panelGen) panelErr = e.message }
     }
@@ -279,19 +279,27 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     val collapsed by remember { derivedStateOf { filterMode && panel != null && grid.firstVisibleItemIndex >= 2 } }
 
     fun selectOption(row: HGFilterRow, value: String) {
+        val current = selected[row.type].orEmpty()
+        val next = FilterSelection.toggle(current, value, FilterSelection.isMulti(row.selectType, row.type))
         if (row.type == "genre") {
-            selected.clear(); names.clear(); if (value.isNotEmpty()) { selected["genre"] = value; names["genre"] = row.items.firstOrNull { it.id == value }?.name ?: "" }
+            if (current == next && selected.size <= 1) return
+            selected.clear(); names.clear()
+            if (next.isNotEmpty()) { selected["genre"] = next; names["genre"] = row.items.firstOrNull { it.id == value }?.name ?: "" }
             gen++; items.clear(); hasMore = false; panel = null
             scope.launch { loadPanel(); if (panel != null) load(true) }
         } else {
-            if (value.isEmpty()) { selected.remove(row.type); names.remove(row.type) }
-            else { selected[row.type] = value; names[row.type] = row.items.firstOrNull { it.id == value }?.name ?: "" }
+            if (current == next) return
+            if (next.isEmpty()) { selected.remove(row.type); names.remove(row.type) }
+            else {
+                selected[row.type] = next
+                names[row.type] = next.mapNotNull { id -> row.items.firstOrNull { it.id == id }?.name }.joinToString(" · ")
+            }
             load(true)
         }
     }
     fun resetAll() { selected.clear(); names.clear(); gen++; items.clear(); panel = null; scope.launch { loadPanel(); if (panel != null) load(true) } }
     val picks by remember { derivedStateOf {
-        panel?.rows?.mapNotNull { r -> selected[r.type]?.takeIf { it.isNotEmpty() }?.let { id -> r.type to (r.items.firstOrNull { it.id == id }?.name ?: names[r.type] ?: "") } }?.filter { it.second.isNotEmpty() } ?: emptyList()
+        panel?.rows?.flatMap { r -> selected[r.type].orEmpty().mapNotNull { id -> r.items.firstOrNull { it.id == id }?.name?.let { (r.type to id) to it } } } ?: emptyList()
     } }
     val cols = LocalLayoutMetrics.current.posterCols
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
@@ -389,7 +397,18 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                         Column(Modifier.padding(top = 22.dp, bottom = 16.dp)) {
                             val p = panel
                             when {
-                                p != null -> FilterPanel(p, selected, picks, ::selectOption, onRemove = { t -> p.rows.firstOrNull { it.type == t }?.let { selectOption(it, "") } }, onReset = ::resetAll)
+                            p != null -> FilterPanel(p, selected, picks, ::selectOption, onRemove = { type, id ->
+                                p.rows.firstOrNull { it.type == type }?.let { row ->
+                                    if (type == "genre") {
+                                        selectOption(row, "")
+                                    } else {
+                                        val remaining = selected[type].orEmpty() - id
+                                        if (remaining.isEmpty()) { selected.remove(type); names.remove(type) }
+                                        else { selected[type] = remaining; names[type] = row.items.filter { it.id in remaining }.joinToString(" · ") { it.name } }
+                                        load(true)
+                                    }
+                                }
+                            }, onReset = ::resetAll)
                                 panelErr != null -> ErrorState("加载失败", note = panelErr) { scope.launch { loadPanel(); if (panel != null) load(true) } }
                                 else -> SkeletonBlock(Modifier.fillMaxWidth().height(230.dp), 20.dp)
                             }
@@ -424,21 +443,30 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
 }
 
 @Composable
-private fun FilterPanel(p: HGPanel, selected: Map<String, String>, picks: List<Pair<String, String>>, onSelect: (HGFilterRow, String) -> Unit,
-                        onRemove: (String) -> Unit, onReset: () -> Unit) {
+private fun FilterPanel(p: HGPanel, selected: Map<String, List<String>>, picks: List<Pair<Pair<String, String>, String>>, onSelect: (HGFilterRow, String) -> Unit,
+                        onRemove: (String, String) -> Unit, onReset: () -> Unit) {
     val c = IdjThemeColors
     Column(Modifier.fillMaxWidth().dsCard(20.dp).padding(start = 14.dp, top = 14.dp)) {
         p.rows.firstOrNull { it.type == "genre" }?.let { row ->
             val opts = listOf(HGFilterOption("", "全部")) + row.items
-            SegmentedTabs(opts, opts.firstOrNull { it.id == (selected["genre"] ?: "") } ?: opts[0], { it.name }, { onSelect(row, it.id) },
+            SegmentedTabs(opts, opts.firstOrNull { it.id == selected["genre"]?.firstOrNull().orEmpty() } ?: opts[0], { it.name }, { onSelect(row, it.id) },
                 Modifier.padding(end = 14.dp, bottom = 8.dp))
         }
         p.rows.filter { it.type != "genre" }.forEach { row ->
             val opts = listOf(HGFilterOption("", "全部")) + row.items
             Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(row.name, color = c.tertiary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.widthIn(min = 36.dp).padding(end = 6.dp))
-                ChipRow(opts, opts.firstOrNull { it.id == (selected[row.type] ?: "") } ?: opts[0], { it.name }, { onSelect(row, it.id) },
-                    neutral = { it.id.isEmpty() }, start = 0.dp)
+                if (FilterSelection.isMulti(row.selectType, row.type)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        opts.forEach { option ->
+                            val isSelected = if (option.id.isEmpty()) selected[row.type].isNullOrEmpty() else option.id in selected[row.type].orEmpty()
+                            ToneChip(option.name, isSelected, neutral = option.id.isEmpty()) { onSelect(row, option.id) }
+                        }
+                    }
+                } else {
+                    ChipRow(opts, opts.firstOrNull { it.id == selected[row.type]?.firstOrNull().orEmpty() } ?: opts[0], { it.name }, { onSelect(row, it.id) },
+                        neutral = { it.id.isEmpty() }, start = 0.dp)
+                }
             }
         }
         Hairline(Modifier.padding(top = 6.dp))
@@ -446,8 +474,9 @@ private fun FilterPanel(p: HGPanel, selected: Map<String, String>, picks: List<P
             Text("已选", color = c.tertiary, fontSize = 13.sp)
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (picks.isEmpty()) Text("全部剧集", color = c.tertiary, fontSize = 13.sp)
-                picks.forEach { (t, name) ->
-                    Row(Modifier.heightIn(min = 28.dp).clip(CircleShape).background(c.glass).testTag("filter.pick.$name").pressClick(label = "移除 $name") { onRemove(t) }
+                picks.forEach { (key, name) ->
+                    val (type, id) = key
+                    Row(Modifier.heightIn(min = 28.dp).clip(CircleShape).background(c.glass).testTag("filter.pick.$name").pressClick(label = "移除 $name") { onRemove(type, id) }
                         .padding(start = 9.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(name, color = c.text, fontSize = 12.sp)
                         Icon(Icons.Rounded.Close, null, Modifier.size(10.dp), tint = c.tertiary)
@@ -541,7 +570,7 @@ class CategoryState : androidx.lifecycle.ViewModel() {
     val rankCats = androidx.compose.runtime.mutableStateListOf<com.iduanju.jiebudiao.core.cms.CMSCategory>()
     val panel = mutableStateOf<HGPanel?>(null)
     val panelErr = mutableStateOf<String?>(null)
-    val selected = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    val selected = androidx.compose.runtime.mutableStateMapOf<String, List<String>>()
     val names = androidx.compose.runtime.mutableStateMapOf<String, String>()
     val items = androidx.compose.runtime.mutableStateListOf<HGSeries>()
     val nextOffset = androidx.compose.runtime.mutableIntStateOf(0)

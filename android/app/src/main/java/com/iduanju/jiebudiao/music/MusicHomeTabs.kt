@@ -26,6 +26,7 @@ import com.iduanju.jiebudiao.ui.components.ymDockSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -192,6 +193,10 @@ internal fun DiscoverTab(
     onOpenSettings: () -> Unit,
     onPlayFM: () -> Unit,
     onRefresh: () -> Unit,
+    onPlayMood: (MusicMood) -> Unit,
+    activeMoodId: String?,
+    moodLoading: Boolean,
+    moodMessage: String?,
 ) {
     val fg = YMColors.fg
     val sec = YMColors.secondary
@@ -244,6 +249,36 @@ internal fun DiscoverTab(
                     onPick = onPickHistory, onRemove = onRemoveHistory, onClear = onClearHistory,
                     textColor = fg, secondaryColor = sec, chipColor = YMColors.fill,
                 )
+            }
+        }
+
+        if (searchText.isBlank()) {
+            item("mood_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("听歌模式", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg)
+                    Text("按当下氛围搜索真实曲库结果", fontSize = 11.5.sp, color = sec)
+                }
+            }
+            item("mood_tiles") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
+                    items(curatedMusicMoods, key = { it.id }) { mood ->
+                        Column(
+                            Modifier.width(104.dp).height(104.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Brush.linearGradient(mood.colors.map { Color(it) }))
+                                .border(if (activeMoodId == mood.id) 2.dp else 0.8.dp, if (activeMoodId == mood.id) Color.White else Color.White.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                                .clickable(enabled = !moodLoading) { onPlayMood(mood) }
+                                .padding(11.dp),
+                            verticalArrangement = Arrangement.Bottom,
+                        ) {
+                            Text(mood.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                            if (activeMoodId == mood.id && moodLoading) CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                        }
+                    }
+                }
+            }
+            if (moodMessage != null) item("mood_feedback") {
+                Text(moodMessage, fontSize = 12.5.sp, color = sec, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
             }
         }
 
@@ -940,7 +975,7 @@ internal fun ChartsTab(
     }
 }
 
-// ── Tab 3: Archive (典藏 · 益梦 3D 竖滑唱片栈) ───────────────────────────────────────────────────────
+// ── Tab 3: Archive (典藏 · 横向 Cover Flow) ──────────────────────────────────────────────────────────
 
 @Composable
 internal fun ArchiveTab(
@@ -1000,22 +1035,22 @@ internal fun ArchiveTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("典藏唱片栈 · ARCHIVE", fontSize = 11.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold, color = YMColors.secondary)
-            Text("${focalIdx + 1} / ${tracks.size} · 上下滑动切歌", fontSize = 11.sp, color = YMColors.tertiary)
+            Text("${focalIdx + 1} / ${tracks.size} · 左右滑动切歌", fontSize = 11.sp, color = YMColors.tertiary)
         }
 
-        // Yimeng-faithful vertical-drag 3D tilting vinyl deck (no outer verticalScroll stealing drag!)
+        // Horizontal Cover Flow; arrows and card taps remain available for touch and remote focus.
         Box(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .heightIn(min = 260.dp)
                 .pointerInput(tracks.size) {
-                    detectVerticalDragGestures(
+                    detectHorizontalDragGestures(
                         onDragStart = {
                             dragOffsetPx = 0f
                             lastTickIdx = focusAnim.value.roundToInt().coerceIn(0, tracks.lastIndex)
                         },
-                        onVerticalDrag = { change, dragAmount ->
+                        onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             dragOffsetPx += dragAmount
                             val live = (focusAnim.value - dragOffsetPx / 210f)
@@ -1056,14 +1091,14 @@ internal fun ArchiveTab(
             for (idx in maxIdx downTo minIdx) {
                 val track = tracks[idx]
                 val rel = idx - effectiveFocus
-                val rotX = when {
-                    rel > 0f -> -36f * rel.coerceAtMost(1.35f)
-                    rel < 0f -> 18f * (-rel).coerceAtMost(1.25f)
+                val rotY = when {
+                    rel > 0f -> -34f * rel.coerceAtMost(1.35f)
+                    rel < 0f -> 34f * (-rel).coerceAtMost(1.25f)
                     else -> 0f
                 }
-                val transY = when {
-                    rel > 0f -> rel * 44f * density
-                    rel < 0f -> rel * 185f * density
+                val transX = when {
+                    rel > 0f -> rel * 138f * density
+                    rel < 0f -> rel * 138f * density
                     else -> 0f
                 }
                 val scale = when {
@@ -1084,8 +1119,8 @@ internal fun ArchiveTab(
                         .zIndex(z)
                         .size(236.dp)
                         .graphicsLayer {
-                            rotationX = rotX
-                            translationY = transY
+                            rotationY = rotY
+                            translationX = transX
                             scaleX = scale
                             scaleY = scale
                             alpha = cardAlpha
@@ -1100,7 +1135,8 @@ internal fun ArchiveTab(
                         )
                         .clickable {
                             if (idx == focalIdx) onPlay(track, tracks) else jumpTo(idx)
-                        },
+                        }
+                        .focusable(),
                 ) {
                     YMCoverImage(track.coverURL, Modifier.fillMaxSize(), corner = 24.dp)
                 }

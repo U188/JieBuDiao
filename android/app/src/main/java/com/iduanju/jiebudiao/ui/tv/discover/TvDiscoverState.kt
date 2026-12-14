@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import com.iduanju.jiebudiao.core.hongguo.HGPanel
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.ui.tv.source.TvSource
+import com.iduanju.jiebudiao.ui.category.FilterSelection
 import kotlinx.coroutines.CancellationException
 
 /** 找剧的两种模式（原型 MODES）。 */
@@ -21,9 +22,9 @@ fun discoverTabKey(mode: TvDiscoverMode) = "discover:tab:${mode.id}"
 fun discoverSourceKey(id: String) = "discover:source:$id"
 fun discoverBoardKey(id: String) = "discover:board:$id"
 fun discoverRankKey(sid: String) = "discover:rank:$sid"
-fun discoverFilterKey(dimension: String, value: String) = "discover:filter:$dimension:${value.ifEmpty { "all" }}"
+fun discoverFilterKey(dimension: String, value: String?) =
+    value?.let { "discover:filter:$dimension:id:${it.length}:$it" } ?: "discover:filter:$dimension:all"
 const val DISCOVER_FILTER_RESET_KEY = "discover:filter:reset"
-const val DISCOVER_ALL_OPTION = "all"
 
 /**
  * 找剧页状态：模式、片源、子榜、筛选条件与各面板的数据。返回时保留全部状态（开发说明 §4 第 8 条）。
@@ -37,8 +38,8 @@ class TvDiscoverState : androidx.lifecycle.ViewModel() {
     var mode by mutableStateOf(TvDiscoverMode.Rank)
     var sourceId by mutableStateOf<String?>(null)
     var boardId by mutableStateOf<String?>(null)
-    private val selectedFilters = mutableStateMapOf<String, String>()
-    val filters: Map<String, String> get() = selectedFilters
+    private val selectedFilters = mutableStateMapOf<String, List<String>>()
+    val filters: Map<String, List<String>> get() = selectedFilters
     var filterRevision by mutableStateOf(0)
         private set
     var rankItems by mutableStateOf<List<HGSeries>>(emptyList())
@@ -65,11 +66,11 @@ class TvDiscoverState : androidx.lifecycle.ViewModel() {
         private set
 
     fun rankIsCurrent(source: TvSource, board: String?) = rankKey == (source to board)
-    fun panelIsCurrent(source: TvSource) = panelKey == (source to filters["genre"].orEmpty())
+    fun panelIsCurrent(source: TvSource) = panelKey == (source to filters["genre"]?.firstOrNull().orEmpty())
     fun filterIsCurrent(source: TvSource) = filterKey == (source to filterIds())
     val filterHasMore get() = filterOffset != null
 
-    private fun filterIds() = filters.toSortedMap().values.filter { it.isNotEmpty() && it != DISCOVER_ALL_OPTION }
+    fun filterIds() = FilterSelection.flatten(filters)
     fun selectedBoard(boards: List<com.iduanju.jiebudiao.ui.tv.source.TvBoard>) = boards.firstOrNull { it.id == boardId } ?: boards.firstOrNull()
     fun selectSource(source: TvSource) {
         if (sourceId == source.id) return
@@ -117,7 +118,7 @@ class TvDiscoverState : androidx.lifecycle.ViewModel() {
     }
 
     suspend fun loadPanel(source: TvSource) {
-        val genre = filters["genre"].orEmpty()
+        val genre = filters["genre"]?.firstOrNull().orEmpty()
         panelKey = source to genre
         panel = null
         panelError = null
@@ -163,10 +164,29 @@ class TvDiscoverState : androidx.lifecycle.ViewModel() {
         }
     }
 
-    fun selectFilter(dimension: String, value: String) {
-        val next = value.takeUnless { it == DISCOVER_ALL_OPTION }
-        if (selectedFilters[dimension] == next) return
-        if (next == null) selectedFilters.remove(dimension) else selectedFilters[dimension] = next
+    fun selectFilter(dimension: String, value: String?) {
+        val current = selectedFilters[dimension].orEmpty()
+        val chosen = value.orEmpty()
+        val row = panel?.rows?.firstOrNull { it.type == dimension }
+        val next = FilterSelection.toggle(current, chosen, row?.let { FilterSelection.isMulti(it.selectType, dimension) } == true)
+        if (dimension == "genre") {
+            if (current == next && selectedFilters.size <= 1) return
+            selectedFilters.clear()
+        } else if (current == next) return
+        if (next.isNotEmpty()) selectedFilters[dimension] = next
+        invalidateFiltered()
+    }
+
+    fun removeFilter(dimension: String, value: String) {
+        if (dimension == "genre") {
+            if (selectedFilters.isEmpty()) return
+            selectedFilters.clear()
+            invalidateFiltered()
+            return
+        }
+        val remaining = selectedFilters[dimension].orEmpty() - value
+        if (remaining == selectedFilters[dimension].orEmpty()) return
+        if (remaining.isEmpty()) selectedFilters.remove(dimension) else selectedFilters[dimension] = remaining
         invalidateFiltered()
     }
 

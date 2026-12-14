@@ -1,6 +1,61 @@
 part of '../app_controller.dart';
 
 extension AppControllerDiscoverExt on AppController {
+  static int filterSelectType(dynamic value) {
+    if (value is num) {
+      return value == 1 ? 1 : 2;
+    }
+    switch (value?.toString().trim().toLowerCase()) {
+      case '1':
+        return 1;
+      case 'multi':
+        return 1;
+      case '2':
+      case 'single':
+      default:
+        return 2;
+    }
+  }
+
+  static Map<String, Set<String>> updateFilterSelection({
+    required Map<String, Set<String>> current,
+    required List<FilterRow> rows,
+    required String rowType,
+    required String optionId,
+  }) {
+    final row = rows.where((row) => row.type == rowType).firstOrNull;
+    final isGenre = rowType == 'genre';
+    final isMulti =
+        !isGenre && row != null && filterSelectType(row.selectType) == 1;
+    final updated = {
+      for (final entry in current.entries) entry.key: {...entry.value},
+    };
+    if (optionId.isEmpty) {
+      updated.remove(rowType);
+    } else if (isMulti) {
+      final values = {...?updated[rowType]};
+      if (!values.add(optionId)) values.remove(optionId);
+      if (values.isEmpty) {
+        updated.remove(rowType);
+      } else {
+        updated[rowType] = values;
+      }
+    } else {
+      updated[rowType] = {optionId};
+    }
+    if (isGenre) {
+      final genre = updated['genre']?.firstOrNull;
+      return genre == null
+          ? {}
+          : {
+              'genre': {genre},
+            };
+    }
+    return updated;
+  }
+
+  static Map<String, Set<String>> resetFilterSelection() => {};
+
   // ==================== Home Feed ====================
 
   Future<void> selectHomeSource(String sourceId) async {
@@ -282,7 +337,7 @@ extension AppControllerDiscoverExt on AppController {
   }
 
   Future<void> selectFilterPlugin(String pid) async {
-    if (core == null) return;
+    if (core == null && discoverFilterInvoker == null) return;
     filterPluginId = pid;
     selectedFilters = {};
     filterRows = [];
@@ -293,67 +348,125 @@ extension AppControllerDiscoverExt on AppController {
   }
 
   Future<void> selectFilterOption(String rowType, String optionId) async {
-    if (optionId.isEmpty) {
-      selectedFilters.remove(rowType);
-    } else {
-      selectedFilters[rowType] = optionId;
-    }
+    // The current rows describe the previous panel while a genre/reset panel
+    // request is in flight. Ignore taps from those stale rows.
+    if (_loadingFilterPanel) return;
+    selectedFilters = updateFilterSelection(
+      current: selectedFilters,
+      rows: filterRows,
+      rowType: rowType,
+      optionId: optionId,
+    );
     if (rowType == 'genre') {
-      // Genre row reloads dependent rows from plugin
-      final kept = selectedFilters['genre'] ?? '';
-      selectedFilters = kept.isEmpty ? {} : {'genre': kept};
+      // Genre changes reload dependent rows and discard every other dimension.
+      final kept = selectedFilters['genre']?.firstOrNull ?? '';
       await _loadFilterPanelAndQuery(genre: kept);
-    } else {
-      await queryFilteredItems(loadMore: false);
-    }
-  }
-
-  Future<void> resetAllFilters() async {
-    selectedFilters = {};
-    await _loadFilterPanelAndQuery(genre: '');
-  }
-
-  Future<void> _loadFilterPanelAndQuery({required String genre}) async {
-    if (core == null || filterPluginId == null) return;
-    loadingFilter = true;
-    notifyListeners();
-    try {
-      final res = await core!.invoke('plugin.filter_panel', {
-        'pluginId': filterPluginId,
-        'genre': genre,
-      }) as Map<String, dynamic>;
-      filterRows = ((res['rows'] as List?) ?? const [])
-          .map((e) => FilterRow.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
-    } catch (e) {
-      showToast('加载筛选条件失败：$e');
+      return;
     }
     await queryFilteredItems(loadMore: false);
   }
 
+  int get selectedFilterValueCount =>
+      selectedFilters.values.fold(0, (count, values) => count + values.length);
+
+  List<String> get selectedFilterIds =>
+      AppControllerDiscoverExt.flattenFilterIds(selectedFilters);
+
+  static List<String> flattenFilterIds(Map<String, Set<String>> selections) =>
+      selections.values
+          .expand((values) => values)
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+
+  Future<void> resetAllFilters() async {
+    selectedFilters = resetFilterSelection();
+    await _loadFilterPanelAndQuery(genre: '');
+  }
+
+  Future<void> _loadFilterPanelAndQuery({required String genre}) async {
+    if ((core == null && discoverFilterInvoker == null) ||
+        filterPluginId == null) {
+      return;
+    }
+    final panelGen = ++_filterPanelGen;
+    ++_filterGen;
+    final pid = filterPluginId!;
+    _loadingFilterPanel = true;
+    filterOffset = 0;
+    filterSessionId = null;
+    filterHasMore = false;
+    filterRows = [];
+    filterItems = [];
+    loadingFilter = true;
+    notifyListeners();
+    try {
+      final res = await _invokeFilter('plugin.filter_panel', {
+        'pluginId': pid,
+        'genre': genre,
+      }) as Map<String, dynamic>;
+      if (panelGen != _filterPanelGen || pid != filterPluginId) return;
+      filterRows = ((res['rows'] as List?) ?? const []).map((e) {
+        final json = Map<String, dynamic>.from(e as Map);
+        json['selectType'] = filterSelectType(json['selectType']);
+        return FilterRow.fromJson(json);
+      }).toList();
+      final validOptions = {
+        for (final row in filterRows)
+          row.type: row.items.map((option) => option.id).toSet(),
+      };
+      selectedFilters = {
+        for (final entry in selectedFilters.entries)
+          if (validOptions.containsKey(entry.key))
+            entry.key: entry.value
+                .where(
+                  (optionId) => validOptions[entry.key]!.contains(optionId),
+                )
+                .toSet(),
+      }..removeWhere((_, values) => values.isEmpty);
+    } catch (e) {
+      if (panelGen != _filterPanelGen || pid != filterPluginId) return;
+      showToast('加载筛选条件失败：$e');
+    }
+    if (panelGen != _filterPanelGen || pid != filterPluginId) return;
+    _loadingFilterPanel = false;
+    await queryFilteredItems(loadMore: false);
+  }
+
   Future<void> queryFilteredItems({required bool loadMore}) async {
-    if (core == null || filterPluginId == null) return;
+    if ((core == null && discoverFilterInvoker == null) ||
+        filterPluginId == null) {
+      return;
+    }
     if (loadMore && (!filterHasMore || loadingFilter)) return;
+    final gen = ++_filterGen;
+    final pid = filterPluginId!;
+    final filters = selectedFilterIds;
+    final offset = loadMore ? filterOffset : 0;
+    final sessionId = loadMore ? filterSessionId : null;
+    final seenIds = loadMore
+        ? filterItems.map((e) => e.id).take(200).toList()
+        : <String>[];
     if (!loadMore) {
       filterOffset = 0;
       filterSessionId = null;
+      filterHasMore = false;
       filterItems = [];
     }
     loadingFilter = true;
     notifyListeners();
     try {
-      final filterIds = selectedFilters.values
-          .where((v) => v.isNotEmpty)
-          .toList();
-      final res = await core!.invoke('plugin.category', {
-        'pluginId': filterPluginId,
+      final res = await _invokeFilter('plugin.category', {
+        'pluginId': pid,
         'categoryId': '__filter',
-        'page': (filterOffset ~/ 12) + 1,
-        'filters': filterIds,
-        'offset': filterOffset,
-        'sessionId': filterSessionId ?? '',
-        'seenIds': filterItems.map((e) => e.id).take(200).toList(),
+        'page': (offset ~/ 12) + 1,
+        'filters': filters,
+        'offset': offset,
+        'sessionId': sessionId ?? '',
+        'seenIds': seenIds,
       }) as Map<String, dynamic>;
+      if (gen != _filterGen || pid != filterPluginId) return;
       final fetched = ((res['items'] as List?) ?? const [])
           .map((e) => MediaItem.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
@@ -367,16 +480,25 @@ extension AppControllerDiscoverExt on AppController {
         filterItems = fetched;
       }
       filterOffset =
-          (res['nextOffset'] as num?)?.toInt() ??
-          (filterOffset + fetched.length);
+          (res['nextOffset'] as num?)?.toInt() ?? (offset + fetched.length);
       filterSessionId = res['sessionId']?.toString();
       filterHasMore = res['hasMore'] == true && fetched.isNotEmpty;
     } catch (e) {
-      showToast('筛选加载失败：$e');
+      if (gen == _filterGen && pid == filterPluginId) {
+        showToast('筛选加载失败：$e');
+      }
     } finally {
-      loadingFilter = false;
-      notifyListeners();
+      if (gen == _filterGen && pid == filterPluginId) {
+        loadingFilter = _loadingFilterPanel;
+        notifyListeners();
+      }
     }
+  }
+
+  Future<dynamic> _invokeFilter(String method, Map<String, dynamic> params) {
+    final invoker = discoverFilterInvoker;
+    if (invoker != null) return invoker(method, params);
+    return core!.invoke(method, params);
   }
 
   Future<void> selectActorRankPlugin(String pid) async {

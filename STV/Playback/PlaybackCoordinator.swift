@@ -313,6 +313,9 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     var statusObservation: NSKeyValueObservation?
     @Published var waitingForMedia = false
     var audioObservers: [NSObjectProtocol] = []
+    var backgroundPreferenceObserver: NSObjectProtocol?
+    /// Coordinator-owned engine intent; reconciled whenever transport, app lifecycle, PiP, or engine changes.
+    var backgroundAudioOnlyIntent = false
     @Published var pipActive = false
     @Published var pipError: String?
     @Published var restoringPiP = false
@@ -321,6 +324,7 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     /// True if `didEnterBackground()` auto-paused before an automatic PiP start callback arrived.
     var pausedByBackground = false
     var backgrounded = false
+    var foregrounding = false
     @Published var interrupted = false
     var recoverInterruptedTransport = false
     var audioSessionActive = false
@@ -380,6 +384,19 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
                 MainActor.assumeIsolated { self?.setPaused(true) }
             }
         })
+        backgroundPreferenceObserver = center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.backgrounded,
+                   !UserDefaults.standard.bool(forKey: "stv.player.backgroundPlay"),
+                   !self.pipActive, !self.continuePiP, self.pip?.isPictureInPictureActive != true,
+                   self.wantsPlayback {
+                    self.setPaused(true)
+                } else {
+                    self.reconcileBackgroundAudioOnly()
+                }
+            }
+        }
         bindTransportRequests(engine)
         observer = NSObject()
         startTimer()
@@ -470,6 +487,8 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
         endObserver = nil
         audioObservers.forEach(NotificationCenter.default.removeObserver)
         audioObservers.removeAll()
+        if let backgroundPreferenceObserver { NotificationCenter.default.removeObserver(backgroundPreferenceObserver) }
+        backgroundPreferenceObserver = nil
         timer?.invalidate(); timer = nil
         observer = nil
         engine.onPlaybackRequested = nil
@@ -500,6 +519,7 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
         current = nil
         finaleEnded = false
         backgrounded = false
+        backgroundAudioOnlyIntent = false
         interrupted = false
         recoverInterruptedTransport = false
         continuePiP = false

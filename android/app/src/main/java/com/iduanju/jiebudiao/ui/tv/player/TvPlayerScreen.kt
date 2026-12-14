@@ -1,5 +1,9 @@
 package com.iduanju.jiebudiao.ui.tv.player
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +38,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.PipHost
 import com.iduanju.jiebudiao.ui.player.DanmakuOverlay
 import com.iduanju.jiebudiao.ui.player.PlayerPrefs
 import com.iduanju.jiebudiao.ui.player.PlayerSession
@@ -53,6 +58,9 @@ import kotlinx.coroutines.delay
 
 private const val RETRY_KEY = "player:retry"
 private const val TOGGLE_KEY = "player:toggle"
+
+internal fun tvPlayerCanResolve(inPip: Boolean, backgroundPlay: Boolean, lifecycleStarted: Boolean): Boolean =
+    inPip || backgroundPlay || lifecycleStarted
 
 /**
  * 电视端播放页：复用 PlayerSession（加载、线路、续播与进度记录），只重写控件层。
@@ -200,12 +208,29 @@ private fun ResumeNotice(session: PlayerSession, startEp: Int, toast: TvToast) {
 
 @Composable
 private fun PlayerLifecycle(session: PlayerSession) {
+    val ctx = LocalContext.current.applicationContext
     val owner = LocalLifecycleOwner.current
+    val activity = LocalContext.current.findActivity()
     DisposableEffect(session, owner) {
-        session.inForeground = { owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+        session.inForeground = {
+            val inPip = PipHost.isInPip.value ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
+            tvPlayerCanResolve(
+                inPip = inPip,
+                backgroundPlay = PlayerPrefs.getBackgroundPlay(ctx),
+                lifecycleStarted = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+            )
+        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> { session.player.playWhenReady = false; session.player.pause() }
+                Lifecycle.Event.ON_STOP -> {
+                    val inPip = PipHost.isInPip.value ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
+                    if (!inPip && !PlayerPrefs.getBackgroundPlay(ctx)) {
+                        session.player.playWhenReady = false
+                        session.player.pause()
+                    }
+                }
                 Lifecycle.Event.ON_RESUME -> session.syncPlayingState()
                 else -> Unit
             }
@@ -217,6 +242,12 @@ private fun PlayerLifecycle(session: PlayerSession) {
             session.release()
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext?.findActivity()
+    else -> null
 }
 
 /** 控件 5 秒无操作后自动隐藏；暂停中或有弹层打开时不隐藏。 */

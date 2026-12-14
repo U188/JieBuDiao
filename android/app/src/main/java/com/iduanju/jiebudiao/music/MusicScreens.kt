@@ -203,6 +203,9 @@ fun MusicHomePage(
     var showNewPlaylist by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var toast by vm::toast
+    var activeMoodId by remember { mutableStateOf<String?>(null) }
+    var moodLoading by remember { mutableStateOf(false) }
+    var moodMessage by remember { mutableStateOf<String?>(null) }
 
     fun showToast(msg: String) {
         toast = msg
@@ -437,11 +440,37 @@ fun MusicHomePage(
                                     fmSourceLabel = res.sourceLabel
                                     player.play(pool.first(), pool)
                                     showToast("${res.sourceLabel} 已开启（共 ${pool.size} 首）")
-                                }
+                                } else showToast("暂时没有可播放的电台结果，请检查音源或稍后重试")
                             }
                         }
                     },
                     onRefresh = { scope.launch { reloadCharts(true) } },
+                    onPlayMood = { mood ->
+                        activeMoodId = mood.id
+                        moodMessage = "正在搜索「${mood.title}」…"
+                        moodLoading = true
+                        scope.launch {
+                            val search = runCatching {
+                                MusicProviderHub.searchAll(mood.keyword, store.enabledOnlineSources, store.nasTracks, store.cookieMap())
+                            }
+                            moodLoading = false
+                            moodMessage = search.fold(
+                                onSuccess = { results ->
+                                    val queue = moodQueue(results)
+                                    if (queue.isEmpty()) {
+                                        "「${mood.title}」暂无匹配歌曲，请检查已启用音源或换个场景再试。未使用榜单歌曲替代。"
+                                    } else {
+                                        player.play(queue.first(), queue)
+                                        "「${mood.title}」场景电台 · ${queue.size} 首搜索结果"
+                                    }
+                                },
+                                onFailure = { "「${mood.title}」搜索失败，请检查网络或稍后重试。" },
+                            )
+                        }
+                    },
+                    activeMoodId = activeMoodId,
+                    moodLoading = moodLoading,
+                    moodMessage = moodMessage,
                 )
 
                 MusicSubTab.CHARTS -> ChartsTab(

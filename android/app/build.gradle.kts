@@ -3,8 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-// TVBox Python sites need the embedded interpreter (wheels are fetched at build time): opt in with -Pidj.python=true.
-val withPython = providers.gradleProperty("idj.python").orNull == "true"
+// TVBox Python sites are included in normal builds. Set -Pidj.python=false only for constrained builds.
+val withPython = providers.gradleProperty("idj.python").orNull != "false"
 // Telegram TDLib native engine (precompiled Maven Central AAR, BSL-1.0, NDK android-21 + 16KB aligned). Enabled by default; opt out with -Pidj.tdlib=false.
 val withTdlib = providers.gradleProperty("idj.tdlib").orNull != "false"
 if (withPython) apply(plugin = "com.chaquo.python")

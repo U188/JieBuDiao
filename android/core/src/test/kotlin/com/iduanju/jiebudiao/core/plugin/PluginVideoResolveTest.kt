@@ -12,6 +12,12 @@ import java.nio.file.Files
 
 class PluginVideoResolveTest {
 
+    @Test fun filterSelectTypeUsesStableSingleTwoMultiOneContract() {
+        assertEquals(2, PluginVideo.parseFilterSelectType("single"))
+        assertEquals(1, PluginVideo.parseFilterSelectType("multi"))
+        assertEquals(2, PluginVideo.parseFilterSelectType(null))
+    }
+
     @Test fun resolveMapsFormatKindAndSizeBytesThroughRealChain() {
         val manifest = PluginManifest.decode("""{"schema":1,"id":"com.example.test.video","name":"Test","version":"1.0.0","author":{"name":"t"},
             "type":"video","adult":false,"minAppVersion":"1.0","entry":"main.js","permissions":{"http":["*.example.com"],"media":["cdn.example.net"],"storage":true},

@@ -79,7 +79,8 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
         session.hasSurface = { enhance.textureView?.isAvailable == true }
         session.inForeground = {
             val pipNow = PipHost.isInPip.value || activity.isInPipMode()
-            pipNow || lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            pipNow || PlayerPrefs.getBackgroundPlay(ctx) ||
+                lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         }
         nextDrama.onSwitchSeries = { switchSeries(it) }
         session.start()
@@ -98,7 +99,7 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
                     val pipNow = PipHost.isInPip.value || activity.isInPipMode()
-                    if (!pipNow && !session.queued && !PlayerPrefs.getBackgroundPlay(ctx)) {
+                    if (!pipNow && !PlayerPrefs.getBackgroundPlay(ctx)) {
                         session.active.playWhenReady = false
                         session.active.pause()
                     }

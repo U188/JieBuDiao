@@ -37,6 +37,23 @@ import kotlinx.coroutines.runInterruptible
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 
+/** Transport intent survives a gate pause and chapter resolution, but never an explicit user pause. */
+internal class NovelVideoPlaybackGate {
+    var allowed = true
+        private set
+    var wantsPlay = false
+        private set
+
+    fun start() { allowed = false; wantsPlay = true }
+    fun transport(play: Boolean) { wantsPlay = play }
+    fun setAllowed(value: Boolean, playWhenReady: Boolean, mediaAvailable: Boolean, resolving: Boolean) {
+        if (allowed && !value && mediaAvailable && !resolving) wantsPlay = playWhenReady
+        allowed = value
+    }
+    fun shouldPlay(mediaAvailable: Boolean, resolving: Boolean): Boolean =
+        allowed && wantsPlay && mediaAvailable && !resolving
+}
+
 /**
  * The process's single Legado audio/video playback, kept outside composition: a stopped activity pauses its recomposer,
  * but lock-screen controls, chapter changes and audio focus have to keep working with the screen off. Main thread only.
@@ -77,6 +94,9 @@ object NovelPlayback {
     private val main = MainScope()
     private var job: Job? = null
     private var prefetch: Job? = null
+    /** Video queued playback follows the screen/PiP/background preference gate; audio remains unrestricted. */
+    private val videoGate = NovelVideoPlaybackGate()
+    private var internalTransport = false
     /** The next chapter's address, resolved while the current one plays and loaded once it ends. */
     private var upcoming: Pair<Int, NovelMedia>? = null
     /** Resolved right before it was loaded and not ready yet: resolving it again would only repeat the failure. */
@@ -105,6 +125,11 @@ object NovelPlayback {
     fun start(context: Context, queue: Queue, index: Int, media: NovelMedia) {
         val app = context.applicationContext.also { this.app = it }
         job?.cancel(); recovered = 0
+        if (queue.type == 4) {
+            // The UI supplies the real foreground/PiP/background gate once composed; never autoplay a
+            // newly queued video in a background activity before that hand-off.
+            videoGate.start()
+        }
         AppAudioArbiter.claim(
             if (queue.type == 4) AppAudioArbiter.Owner.VIDEO
             else AppAudioArbiter.Owner.NOVEL_AUDIO,
@@ -112,6 +137,24 @@ object NovelPlayback {
         if (session == null) create(app)
         load(queue, index, media, 0, resolvedNow = true)
         if (queue.type == 4) app.stopService(Intent(app, NovelPlaybackService::class.java))
+    }
+
+    /** Called by the queued video surface when its lifecycle or PiP state changes. */
+    internal fun setVideoPlaybackAllowed(allowed: Boolean) {
+        val current = state
+        videoGate.setAllowed(allowed, exo?.playWhenReady == true, current?.media != null, job?.isActive == true)
+        if (current?.video == true) {
+            if (!allowed) updateTransport { exo?.pause() }
+            else if (videoGate.shouldPlay(current.media != null, job?.isActive == true)) {
+                updateTransport { exo?.play() }
+            }
+        }
+    }
+
+    private inline fun updateTransport(action: () -> Unit) {
+        val previous = internalTransport
+        internalTransport = true
+        try { action() } finally { internalTransport = previous }
     }
 
     fun next() {
@@ -144,6 +187,13 @@ object NovelPlayback {
     private fun create(app: Context) {
         val exo = ExoPlayer.Builder(app, DecoderCaps.renderers(app)).setLoadControl(PlayerFactory.loadControl(app)).setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
         exo.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (state?.video != true || internalTransport) return
+                videoGate.transport(playWhenReady)
+                if (playWhenReady && !videoGate.shouldPlay(state?.media != null, job?.isActive == true)) {
+                    updateTransport { exo.pause() }
+                }
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) AppAudioArbiter.claim(if (state?.video == true) AppAudioArbiter.Owner.VIDEO else AppAudioArbiter.Owner.NOVEL_AUDIO)
                 // The service holds the notification and keeps the process foreground; Media3 promotes it while playing.
@@ -182,9 +232,15 @@ object NovelPlayback {
         state = State(queue, index, media, null)
         exo.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(if (queue.type == 4) C.AUDIO_CONTENT_TYPE_MOVIE else C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
-        exo.setMediaSource(source(queue, index, media), positionMs)
-        exo.prepare()
-        exo.play()
+        updateTransport {
+            // Clear the previous chapter's playWhenReady before replacing its source.
+            if (queue.type == 4) exo.pause()
+            exo.setMediaSource(source(queue, index, media), positionMs)
+            exo.prepare()
+            // Resolution finishes here, before its coroutine returns.
+            if (queue.type != 4 || videoGate.shouldPlay(mediaAvailable = true, resolving = false)) exo.play()
+            else exo.pause()
+        }
     }
 
     /** Goes on with the next chapter's prefetched address; [skip] resolves it when there is none yet. */
@@ -206,7 +262,7 @@ object NovelPlayback {
                 catch (e: Exception) { state = State(queue, to, null, e.message ?: "媒体解析失败"); return@launch }
             load(queue, to, media, positionMs, resolvedNow = true)
         }
-        exo?.pause()
+        updateTransport { exo?.pause() }
     }
 
     private fun prefetchNext() {
@@ -237,6 +293,20 @@ object NovelPlayback {
      * time, so the player only ever holds the current chapter.
      */
     private class ChapterPlayer(player: Player) : ForwardingPlayer(player) {
+        override fun play() {
+            if (NovelPlayback.state?.video == true) {
+                NovelPlayback.videoGate.transport(true)
+                if (!NovelPlayback.videoGate.shouldPlay(NovelPlayback.state?.media != null, NovelPlayback.job?.isActive == true)) return
+            }
+            super.play()
+        }
+        override fun pause() {
+            if (NovelPlayback.state?.video == true) NovelPlayback.videoGate.transport(false)
+            super.pause()
+        }
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) play() else pause()
+        }
         override fun getAvailableCommands(): Player.Commands {
             val s = NovelPlayback.state ?: return super.getAvailableCommands()
             return super.getAvailableCommands().buildUpon()
@@ -253,4 +323,5 @@ object NovelPlayback {
             if (NovelPlayback.state?.hasPrevious == true) NovelPlayback.previous() else super.seekToPreviousMediaItem()
         }
     }
+
 }

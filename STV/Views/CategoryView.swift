@@ -19,9 +19,9 @@ struct CategoryView: View {
     @State private var selectedCatID: String = ""
     @State private var panel: HGPanel?
     @State private var panelError: Error?
-    @State private var selected: [String: String] = [:]
+    @State private var selected: [String: [String]] = [:]
     /// Display names of the selected option per dimension (the panel reloads per 剧种).
-    @State private var selectedNames: [String: String] = [:]
+    @State private var selectedNames: [String: [String: String]] = [:]
     @StateObject private var pager = Pager()
     @State private var panelGeneration = 0
     @State private var collapsed = false
@@ -110,7 +110,7 @@ struct CategoryView: View {
                             Menu {
                                 ForEach(switcherPlugins) { p in
                                     Button {
-                                        if mode == .rank { selectedRankPluginID = p.id } else { selectedFilterPluginID = p.id }
+                                        if mode == .rank { selectedRankPluginID = p.id } else { switchFilterPlugin(to: p.id) }
                                     } label: {
                                         if p.id == currentPlugin.id {
                                             Label(p.manifest.name, systemImage: "checkmark")
@@ -174,7 +174,6 @@ struct CategoryView: View {
             Task { await warmCategoriesAndReload() }
         }
         .compatOnChange(of: selectedFilterPluginID) {
-            selected = [:]; selectedNames = [:]; panel = nil
             Task { await loadPanel(); reload() }
         }
         .compatOnChange(of: selectedGroup) {
@@ -324,7 +323,9 @@ struct CategoryView: View {
                 HStack(spacing: 6) {
                     Text(row.name).font(.system(size: 13)).foregroundStyle(STVTheme.tertiary).lineLimit(1)
                         .frame(minWidth: 36, alignment: .leading).fixedSize()
-                    if row.prefersDropdown {
+                    if row.selectType == 1 {
+                        FilterMultiOptionRow(options: options, selection: multiBinding(row), idPrefix: "filter.\(row.type)")
+                    } else if row.prefersDropdown {
                         FilterDropdownPicker(rowName: row.name, options: options, selection: binding(row, options), idPrefix: "filter.\(row.type)")
                             .padding(.trailing, 14)
                     } else {
@@ -341,14 +342,16 @@ struct CategoryView: View {
         .padding(.horizontal, 16)
     }
 
-    private struct Pick: Identifiable, Hashable { let type: String; let name: String; var id: String { type } }
+    private struct Pick: Identifiable, Hashable { let type: String; let valueID: String; let name: String; var id: String { type + ":" + valueID } }
 
     private func picks(_ p: HGPanel) -> [Pick] {
         let order = p.rows.map(\.type)
-        return order.compactMap { t in
-            guard let id = selected[t], !id.isEmpty else { return nil }
-            let name = p.rows.first { $0.type == t }?.items.first { $0.id == id }?.name ?? selectedNames[t] ?? ""
-            return name.isEmpty ? nil : Pick(type: t, name: name)
+        return order.flatMap { t in
+            (selected[t] ?? []).compactMap { id in
+                guard !id.isEmpty else { return nil }
+                let name = p.rows.first { $0.type == t }?.items.first { $0.id == id }?.name ?? selectedNames[t]?[id] ?? ""
+                return name.isEmpty ? nil : Pick(type: t, valueID: id, name: name)
+            }
         }
     }
 
@@ -362,7 +365,7 @@ struct CategoryView: View {
                         Text("全部剧集").font(.system(size: 13)).foregroundStyle(STVTheme.tertiary)
                     }
                     ForEach(list) { pk in
-                        Button { remove(pk.type) } label: {
+                        Button { remove(pk.type, valueID: pk.valueID) } label: {
                             HStack(spacing: 3) {
                                 Text(pk.name).font(.system(size: 12)).foregroundStyle(STVTheme.text)
                                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(STVTheme.tertiary)
@@ -450,35 +453,80 @@ struct CategoryView: View {
     // MARK: Data
 
     private func binding(_ row: HGFilterRow, _ options: [HGFilterOption]) -> Binding<HGFilterOption> {
-        Binding(get: { options.first { $0.id == (selected[row.type] ?? "") } ?? options[0] },
-                set: { option in select(option, dimension: row.type) })
+        let token = FilterPanelSelectionToken(generation: panelGeneration, pluginID: activeFilterPlugin?.id ?? "")
+        return Binding(get: { options.first { $0.id == (selected[row.type]?.first ?? "") } ?? options[0] },
+                       set: { option in
+            guard FilterPanelSelectionGuard.allows(token: token, currentGeneration: panelGeneration,
+                                                   currentPluginID: activeFilterPlugin?.id ?? "", panel: panel,
+                                                   rowType: row.type, optionIDs: [option.id]) else { return }
+            select(option, dimension: row.type)
+        })
+    }
+
+    private func multiBinding(_ row: HGFilterRow) -> Binding<[String]> {
+        let token = FilterPanelSelectionToken(generation: panelGeneration, pluginID: activeFilterPlugin?.id ?? "")
+        return Binding(get: { selected[row.type] ?? [] }, set: { values in
+            guard FilterPanelSelectionGuard.allows(token: token, currentGeneration: panelGeneration,
+                                                   currentPluginID: activeFilterPlugin?.id ?? "", panel: panel,
+                                                   rowType: row.type, optionIDs: values) else { return }
+            selected[row.type] = values
+            selectedNames[row.type] = Dictionary(uniqueKeysWithValues: row.items.filter { values.contains($0.id) }.map { ($0.id, $0.name) })
+            reload()
+        })
     }
 
     private func select(_ option: HGFilterOption, dimension: String) {
         if dimension == "genre" {
-            selected = option.id.isEmpty ? [:] : ["genre": option.id]
-            selectedNames = option.id.isEmpty ? [:] : ["genre": option.name]
+            invalidatePanelRequest()
+            selected = option.id.isEmpty ? [:] : ["genre": [option.id]]
+            selectedNames = option.id.isEmpty ? [:] : ["genre": [option.id: option.name]]
             Task { await loadPanel(); reload() }
         } else {
-            selected[dimension] = option.id
-            selectedNames[dimension] = option.id.isEmpty ? nil : option.name
+            selected[dimension] = option.id.isEmpty ? nil : [option.id]
+            selectedNames[dimension] = option.id.isEmpty ? nil : [option.id: option.name]
             reload()
         }
     }
 
-    private func remove(_ type: String) {
+    private func remove(_ type: String, valueID: String) {
         if type == "genre" { select(HGFilterOption(id: "", name: "全部"), dimension: "genre") }
-        else { withAnimation(DS.select) { selected[type] = nil; selectedNames[type] = nil }; reload() }
+        else {
+            withAnimation(DS.select) {
+                selected[type]?.removeAll { $0 == valueID }
+                selectedNames[type]?.removeValue(forKey: valueID)
+                if selected[type]?.isEmpty == true { selected[type] = nil; selectedNames[type] = nil }
+            }
+            reload()
+        }
     }
 
     private func resetAll() {
-        withAnimation(DS.select) { selected = [:]; selectedNames = [:] }
+        invalidatePanelRequest()
+        withAnimation(DS.select) {
+            selected = [:]
+            selectedNames = [:]
+        }
         Task { await loadPanel(); reload() }
+    }
+
+    /// Invalidates in-flight panel responses and callbacks retained by controls in the old panel.
+    private func invalidatePanelRequest() {
+        panelGeneration += 1
+        panel = nil
+        panelError = nil
+    }
+
+    private func switchFilterPlugin(to pluginID: String) {
+        guard selectedFilterPluginID != pluginID else { return }
+        invalidatePanelRequest()
+        selected = [:]
+        selectedNames = [:]
+        selectedFilterPluginID = pluginID
     }
 
     private func ensureInitialized() async {
         if mode == .filter {
-            if let fp = activeFilterPlugin, selectedFilterPluginID != fp.id { selectedFilterPluginID = fp.id }
+            if let fp = activeFilterPlugin, selectedFilterPluginID != fp.id { switchFilterPlugin(to: fp.id) }
             if panel == nil { await loadPanel() }
             if pager.items.isEmpty { reload() }
         } else {
@@ -506,15 +554,30 @@ struct CategoryView: View {
     }
 
     private func loadPanel() async {
-        guard let p = activeFilterPlugin else { panel = nil; return }
-        panelGeneration += 1
-        let generation = panelGeneration, selectedGenre = selected["genre"] ?? ""
-        panelError = nil
+        invalidatePanelRequest()
+        guard let p = activeFilterPlugin else { return }
+        let generation = panelGeneration, pluginID = p.id, selectedGenre = selected["genre"]?.first ?? ""
         do {
-            let fresh = try await JSVideoProvider(source: .plugin(p.id)).filterPanel(genre: selectedGenre)
-            guard generation == panelGeneration, selectedGenre == (selected["genre"] ?? "") else { return }
-            withAnimation(DS.panel) { panel = fresh }
-        } catch { if generation == panelGeneration { panelError = error } }
+            let fresh = try await JSVideoProvider(source: .plugin(pluginID)).filterPanel(genre: selectedGenre)
+            guard FilterPanelSelectionGuard.matches(token: FilterPanelSelectionToken(generation: generation, pluginID: pluginID),
+                                                    currentGeneration: panelGeneration, currentPluginID: activeFilterPlugin?.id ?? "",
+                                                    requestedGenre: selectedGenre, currentGenre: selected["genre"]?.first ?? "") else { return }
+            withAnimation(DS.panel) {
+                selected = FilterPanelSelectionGuard.pruned(selected, for: fresh)
+                selectedNames = [:]
+                for row in fresh.rows {
+                    for option in row.items where selected[row.type]?.contains(option.id) == true {
+                        selectedNames[row.type, default: [:]][option.id] = option.name
+                    }
+                }
+                panel = fresh
+            }
+        } catch {
+            guard FilterPanelSelectionGuard.matches(token: FilterPanelSelectionToken(generation: generation, pluginID: pluginID),
+                                                    currentGeneration: panelGeneration, currentPluginID: activeFilterPlugin?.id ?? "",
+                                                    requestedGenre: selectedGenre, currentGenre: selected["genre"]?.first ?? "") else { return }
+            panelError = error
+        }
     }
 
     private func reload() {
@@ -530,7 +593,7 @@ struct CategoryView: View {
             }
         } else {
             guard let p = activeFilterPlugin, panel != nil else { return }
-            let ids = selected.values.filter { !$0.isEmpty }.sorted()
+            let ids = selected.values.flatMap { $0 }.filter { !$0.isEmpty }.sorted()
             let prov = JSVideoProvider(source: .plugin(p.id))
             pager.reset { prev, seen in
                 try await prov.filteredList(filterIds: ids, offset: prev.nextOffset ?? 0, sessionId: prev.sessionId, seenIds: seen.map(\.seriesId))
@@ -539,10 +602,72 @@ struct CategoryView: View {
     }
 }
 
+struct FilterPanelSelectionToken: Equatable {
+    let generation: Int
+    let pluginID: String
+}
+
+/// Pure validation for controls retaining a previous panel's binding and selections in a refreshed panel.
+enum FilterPanelSelectionGuard {
+    static func matches(token: FilterPanelSelectionToken, currentGeneration: Int, currentPluginID: String,
+                        requestedGenre: String, currentGenre: String) -> Bool {
+        token.generation == currentGeneration && token.pluginID == currentPluginID && requestedGenre == currentGenre
+    }
+
+    static func allows(token: FilterPanelSelectionToken, currentGeneration: Int, currentPluginID: String,
+                       panel: HGPanel?, rowType: String, optionIDs: [String]) -> Bool {
+        guard token.generation == currentGeneration, token.pluginID == currentPluginID,
+              let row = panel?.rows.first(where: { $0.type == rowType }) else { return false }
+        let validIDs = Set(row.items.map(\.id) + [""])
+        return optionIDs.allSatisfy { validIDs.contains($0) }
+    }
+
+    static func pruned(_ selection: [String: [String]], for panel: HGPanel) -> [String: [String]] {
+        var result: [String: [String]] = [:]
+        for row in panel.rows {
+            let validIDs = Set(row.items.map(\.id).filter { !$0.isEmpty })
+            let values = (selection[row.type] ?? []).filter { validIDs.contains($0) }
+            if !values.isEmpty { result[row.type] = row.selectType == 1 ? values : Array(values.prefix(1)) }
+        }
+        return result
+    }
+}
+
 extension HGFilterRow {
     /// Year dimensions carry 15–30+ numeric values that are tedious to swipe horizontally; use a native dropdown menu.
     var prefersDropdown: Bool {
         type == "year" || name.contains("年份") || name.contains("年代")
+    }
+}
+
+/// A filter row whose `selectType == 1` allows independent option toggles.
+struct FilterMultiOptionRow: View {
+    let options: [HGFilterOption]
+    @Binding var selection: [String]
+    var idPrefix: String = "filter.multi"
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(options) { option in
+                    let isSelected = option.id.isEmpty ? selection.isEmpty : selection.contains(option.id)
+                    Button {
+                        DS.tick()
+                        withAnimation(DS.select) {
+                            if option.id.isEmpty { selection = [] }
+                            else {
+                                if selection.contains(option.id) { selection.removeAll { $0 == option.id } }
+                                else { selection.append(option.id) }
+                            }
+                        }
+                    } label: { Text(option.name) }
+                        .buttonStyle(ToneChipStyle(on: isSelected, neutral: option.id.isEmpty))
+                        .accessibilityIdentifier("\(idPrefix).\(option.name)")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+        .compatScrollBounceBasedOnSize(axes: .horizontal)
     }
 }
 

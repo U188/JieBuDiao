@@ -8,6 +8,19 @@ import UIKit
 extension PlaybackCoordinator {
     // MARK: PiP
 
+    /// Applies the current background-only intent to the active engine. This is deliberately derived from
+    /// coordinator state rather than stored only on a particular engine instance, so failover inherits it.
+    func reconcileBackgroundAudioOnly() {
+        let enabled = backgrounded && !foregrounding
+            && UserDefaults.standard.bool(forKey: "stv.player.backgroundPlay")
+            && wantsPlayback && !interrupted && !transportPaused
+            && !pipActive && !continuePiP && !restoringPiP && pip?.isPictureInPictureActive != true
+        backgroundAudioOnlyIntent = enabled
+        // MPV must keep its video output torn down for the entire background lifetime, even
+        // when audio is paused/disabled. AVPlayer only detaches its layer for active audio-only.
+        engine.setBackgroundAudioOnly(enabled || (backgrounded && engine.kind == .mpv))
+    }
+
     /// (Re)build the PiP controller when the active core's picture route changes.
     func refreshPiP() {
         let id = engine.pipIdentity
@@ -50,12 +63,14 @@ extension PlaybackCoordinator {
             restoringPiP = false
             pip.startPictureInPicture()
         }
+        reconcileBackgroundAudioOnly()
     }
 
     func cancelPiPHandover() {
         guard continuePiP else { return }
         continuePiP = false
         engine.setPiPActive(false)
+        reconcileBackgroundAudioOnly()
     }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
@@ -68,6 +83,7 @@ extension PlaybackCoordinator {
         pipRestoreGraceUntil = .distantPast
         pipActive = true
         engine.setPiPActive(true)
+        reconcileBackgroundAudioOnly()
         if pausedByBackground {
             pausedByBackground = false
             setPaused(false)
@@ -79,6 +95,7 @@ extension PlaybackCoordinator {
         pipActive = false
         restoringPiP = false
         engine.setPiPActive(false)
+        reconcileBackgroundAudioOnly()
         continuePiP = false
         if !backgrounded { pipError = error.localizedDescription }
     }
@@ -86,6 +103,7 @@ extension PlaybackCoordinator {
     func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === pip else { return }
         if !continuePiP { pipActive = false }
+        reconcileBackgroundAudioOnly()
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
@@ -97,6 +115,7 @@ extension PlaybackCoordinator {
     func handlePiPRestoreUI(matchesController: Bool = true) -> Bool {
         restoringPiP = true
         pipActive = false
+        reconcileBackgroundAudioOnly()
         return matchesController && observer != nil
     }
 
@@ -118,6 +137,7 @@ extension PlaybackCoordinator {
             if readyIndex != nil { refreshPiP() }
         } else {
             engine.setPiPActive(false)
+            reconcileBackgroundAudioOnly()
             if !wasRestoring {
                 setPaused(true)
             } else {
@@ -134,6 +154,7 @@ extension PlaybackCoordinator {
     }
 
     func didEnterBackground() {
+        foregrounding = false
         backgrounded = true
         save(force: true)
         LibraryStore.shared.flush()
@@ -143,7 +164,6 @@ extension PlaybackCoordinator {
                 pausedByBackground = false
                 try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
                 try? AVAudioSession.sharedInstance().setActive(true)
-                engine.setBackgroundAudioOnly(true)
                 setPrefetchPaused(true)
             } else {
                 setPaused(true)
@@ -153,13 +173,15 @@ extension PlaybackCoordinator {
             pausedByBackground = false
             if !pipActive && !continuePiP { setPrefetchPaused(true) }
         }
+        reconcileBackgroundAudioOnly()
     }
 
     /// Fires before the foreground frame is composited so the inline player never flashes the PiP placeholder pill.
     func willEnterForeground() {
+        foregrounding = true
         LocalHLSProxy.shared.ensureListeningAsync()
         if series.source.isTVBox { TVBoxRuntime.ensureProxyAliveAsync() }
-        engine.setBackgroundAudioOnly(false)
+        reconcileBackgroundAudioOnly()
         if pip?.isPictureInPictureActive == true || pipActive {
             pausedByBackground = false
             continuePiP = false
@@ -177,12 +199,13 @@ extension PlaybackCoordinator {
         pausedByBackground = false
         guard backgrounded else { return }
         backgrounded = false
+        foregrounding = false
         audioSessionActive = false
         continuePiP = false
         if !pipActive {
             engine.setPiPActive(false)
-            engine.setBackgroundAudioOnly(false)
         }
+        reconcileBackgroundAudioOnly()
         if readyIndex != nil { startTimer() }
         if pip?.isPictureInPictureActive == true {
             restoringPiP = true

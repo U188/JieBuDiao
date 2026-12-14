@@ -19,6 +19,15 @@ use std::path::PathBuf;
 use url::Url;
 
 impl CoreEngine {
+    fn parse_filter_select_type(raw: Option<&Value>) -> Option<i32> {
+        match raw {
+            Some(Value::Number(n)) => n.as_i64().and_then(|x| i32::try_from(x).ok()),
+            Some(Value::String(s)) if s.eq_ignore_ascii_case("single") => Some(2),
+            Some(Value::String(s)) if s.eq_ignore_ascii_case("multi") => Some(1),
+            _ => None,
+        }
+    }
+
     // ==================== Video / ShortDrama / Actor / Filter ====================
 
     pub(super) async fn run_plugin_home(&self, pid: &str) -> Result<Value, (String, String)> {
@@ -215,12 +224,7 @@ impl CoreEngine {
                 if kind.is_empty() || items.is_empty() {
                     continue;
                 }
-                let select_type = match r.get("selectType") {
-                    Some(Value::Number(n)) => n.as_i64().map(|x| x as i32),
-                    Some(Value::String(s)) if s == "single" => Some(2),
-                    Some(Value::String(s)) if s == "multi" => Some(1),
-                    _ => None,
-                };
+                let select_type = Self::parse_filter_select_type(r.get("selectType"));
                 rows.push(FilterRow {
                     kind: kind.clone(),
                     name: if name.is_empty() { kind } else { name },
@@ -1264,5 +1268,23 @@ impl CoreEngine {
             }
         }
         Ok(json!(ComicPagesResult { images }))
+    }
+}
+
+#[cfg(test)]
+mod filter_select_type_tests {
+    use super::CoreEngine;
+    use serde_json::json;
+
+    #[test]
+    fn parses_numeric_and_case_insensitive_string_select_types() {
+        assert_eq!(CoreEngine::parse_filter_select_type(Some(&json!(1))), Some(1));
+        assert_eq!(CoreEngine::parse_filter_select_type(Some(&json!(2))), Some(2));
+        assert_eq!(CoreEngine::parse_filter_select_type(Some(&json!("multi"))), Some(1));
+        assert_eq!(CoreEngine::parse_filter_select_type(Some(&json!("MuLtI"))), Some(1));
+        assert_eq!(CoreEngine::parse_filter_select_type(Some(&json!("single"))), Some(2));
+        assert_eq!(CoreEngine::parse_filter_select_type(Some(&json!("SINGLE"))), Some(2));
+        assert_eq!(CoreEngine::parse_filter_select_type(None), None);
+        assert_eq!(CoreEngine::parse_filter_select_type(Some(&json!(4294967297i64))), None);
     }
 }

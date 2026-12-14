@@ -105,7 +105,9 @@ final class MPVMetalView: UIView {
         return q
     }()
     private var lifecycleObservers: [NSObjectProtocol] = []
-    private var suspendedForBackground = false
+    private(set) var suspendedForBackground = false
+    private var backgroundAudioOnly = false
+    var isBackgroundVideoTrackDisabled: Bool { getStringProperty("vid") == "no" }
     private var savedVidForBackground = "auto"
     private var resumeAfterBackground = false
     private var detectedHDR = false
@@ -251,12 +253,18 @@ final class MPVMetalView: UIView {
         )
         lifecycleObservers.append(
             nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.restoreFromBackgroundIfNeeded() }
+                MainActor.assumeIsolated {
+                    self?.backgroundAudioOnly = false
+                    self?.restoreFromBackgroundIfNeeded()
+                }
             }
         )
         lifecycleObservers.append(
             nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.restoreFromBackgroundIfNeeded() }
+                MainActor.assumeIsolated {
+                    self?.backgroundAudioOnly = false
+                    self?.restoreFromBackgroundIfNeeded()
+                }
             }
         )
     }
@@ -266,14 +274,20 @@ final class MPVMetalView: UIView {
         refitTask?.cancel()
         suspendedForBackground = true
         state.write { $0.backgroundSuspended = true }
-        resumeAfterBackground = mounted && !cachedPaused
+        let wasPlaying = mounted && !cachedPaused
+        let allowBackgroundAudio = UserDefaults.standard.bool(forKey: "stv.player.backgroundPlay")
+        resumeAfterBackground = wasPlaying
         let currentVid = getStringProperty("vid") ?? "auto"
         savedVidForBackground = (currentVid == "no" || currentVid.isEmpty) ? "auto" : currentVid
         // Tear down MoltenVK/Metal VO synchronously on `videoQueue` before iOS revokes background GPU access,
         // preventing any queued `scheduleVideoRefit` from re-enabling Metal in background (permanent black screen).
         let teardownBlock = {
-            var pauseFlag: Int32 = 1
-            _ = mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &pauseFlag)
+            // Always destroy the GPU video output in background. Audio continues only when
+            // the user's setting allows it and playback was active at the transition.
+            if !allowBackgroundAudio || !wasPlaying {
+                var pauseFlag: Int32 = 1
+                _ = mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &pauseFlag)
+            }
             _ = mpv_set_property_string(handle, "vid", "no")
         }
         if DispatchQueue.getSpecific(key: Self.videoQueueKey) != nil {
@@ -284,7 +298,8 @@ final class MPVMetalView: UIView {
     }
 
     private func restoreFromBackgroundIfNeeded() {
-        guard !shuttingDown, let handle = mpv else { return }
+        guard !shuttingDown, !backgroundAudioOnly,
+              UIApplication.shared.applicationState != .background, let handle = mpv else { return }
         if !suspendedForBackground {
             // Defensive recovery: if `vid` ever got stuck on `"no"` while active in foreground, restore it.
             if mounted, getStringProperty("vid") == "no" {
@@ -296,14 +311,16 @@ final class MPVMetalView: UIView {
         state.write { $0.backgroundSuspended = false }
         let restoreVid = savedVidForBackground == "no" ? "auto" : savedVidForBackground
         let isMounted = mounted
-        let shouldResume = isMounted && (resumeAfterBackground || !cachedPaused)
+        // `pause` events from automatic background suspension describe the core, not user intent.
+        let shouldResume = isMounted && resumeAfterBackground
         let seekPos: Double? = (isMounted && cachedDuration > 0) ? max(0, cachedTime) : nil
         if isMounted {
             hostView.setNeedsLayout()
             hostView.layoutIfNeeded()
         }
-        videoQueue.async { [weak self] in
-            guard let self, !self.shuttingDown, !self.state.read({ $0.backgroundSuspended }) else { return }
+        // Complete the restore before returning to the main actor. A later user pause/stop/load
+        // must run after this unpause, never be overwritten by a queued restore with old intent.
+        let restore = {
             _ = mpv_set_property_string(handle, "vid", restoreVid)
             if let seekPos {
                 Self.runCommand(handle, ["seek", String(format: "%.3f", seekPos), "absolute+exact"])
@@ -313,6 +330,10 @@ final class MPVMetalView: UIView {
                 _ = mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &flag)
             }
         }
+        if DispatchQueue.getSpecific(key: Self.videoQueueKey) != nil { restore() }
+        else { videoQueue.sync(execute: restore) }
+        resumeAfterBackground = false
+        if shouldResume { state.write { $0.paused = false } }
     }
 
     private func configureOptions(_ handle: OpaquePointer) {
@@ -626,6 +647,7 @@ final class MPVMetalView: UIView {
 
         generation += 1
         let gen = generation
+        resumeAfterBackground = false
         mounted = false
         refitMaskUntil = 0
         state.write { v in
@@ -661,9 +683,17 @@ final class MPVMetalView: UIView {
         var muteFlag: Int32 = isMuted ? 1 : 0
         _ = mpv_set_property(handle, "mute", MPV_FORMAT_FLAG, &muteFlag)
         _ = mpv_set_property_string(handle, "pause", "yes")
-        // Always ensure video track is enabled on load (never inherit a stale `vid="no"` from background teardown/stop).
+        // Keep GPU output disabled for background loads; foreground loads must not inherit stale `vid="no"`.
         let isBg = UIApplication.shared.applicationState == .background
-        if !isBg {
+        if isBg || suspendedForBackground {
+            // A replacement MPV engine can be told to suspend before its first load. Preserve
+            // that coordinator-owned intent across load and keep refit callbacks gated.
+            suspendedForBackground = true
+            state.write { $0.backgroundSuspended = true }
+            let disableVideo = { _ = mpv_set_property_string(handle, "vid", "no") }
+            if DispatchQueue.getSpecific(key: Self.videoQueueKey) != nil { disableVideo() }
+            else { videoQueue.sync(execute: disableVideo) }
+        } else {
             suspendedForBackground = false
             resumeAfterBackground = false
             state.write { $0.backgroundSuspended = false }
@@ -736,11 +766,16 @@ final class MPVMetalView: UIView {
     func play(rate: Double) {
         guard let handle = mpv else { return }
         setRate(rate)
+        if UIApplication.shared.applicationState == .background, !suspendedForBackground {
+            handleDidEnterBackground()
+        }
         if suspendedForBackground {
-            resumeAfterBackground = true
-            cachedPaused = false
-            restoreFromBackgroundIfNeeded()
-            return
+            // Explicit background playback may resume audio, but must never invoke the video
+            // restore path while iOS has revoked GPU access.
+            guard UserDefaults.standard.bool(forKey: "stv.player.backgroundPlay") else {
+                pause()
+                return
+            }
         }
         // If at EOF, seek to 0 before resuming.
         var eof: Int32 = 0
@@ -749,6 +784,7 @@ final class MPVMetalView: UIView {
         }
         var flag: Int32 = 0
         _ = mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &flag)
+        resumeAfterBackground = suspendedForBackground
         state.write { $0.paused = false; $0.eofReached = false }
     }
 
@@ -784,7 +820,7 @@ final class MPVMetalView: UIView {
         refitTask?.cancel()
         refitMaskUntil = 0
         let wasSuspended = suspendedForBackground
-        suspendedForBackground = false
+        suspendedForBackground = backgroundAudioOnly || UIApplication.shared.applicationState == .background
         resumeAfterBackground = false
         mounted = false
         state.write {
@@ -793,7 +829,8 @@ final class MPVMetalView: UIView {
             $0.seeking = false
             $0.seekTarget = 0
             $0.seekStartedAt = 0
-            $0.backgroundSuspended = false
+            $0.backgroundSuspended = suspendedForBackground
+            $0.paused = true
             $0.minEntryID = max($0.minEntryID, $0.activeEntryID)
             $0.activeEntryID = -1
         }
@@ -802,8 +839,13 @@ final class MPVMetalView: UIView {
             cont.resume(throwing: CancellationError())
         }
         command(["stop"])
-        if wasSuspended, UIApplication.shared.applicationState != .background, let handle = mpv {
-            _ = mpv_set_property_string(handle, "vid", "auto")
+        if let handle = mpv {
+            if suspendedForBackground {
+                let disableVideo = { _ = mpv_set_property_string(handle, "vid", "no") }
+                if DispatchQueue.getSpecific(key: Self.videoQueueKey) != nil { disableVideo() }
+                else { videoQueue.sync(execute: disableVideo) }
+            }
+            else if wasSuspended { _ = mpv_set_property_string(handle, "vid", "auto") }
         }
     }
 
@@ -1085,8 +1127,32 @@ final class MPVMetalView: UIView {
     func makePiPController() -> AVPictureInPictureController? { nil }
     func setPiPActive(_ active: Bool) {}
     func setBackgroundAudioOnly(_ enabled: Bool) {
-        guard let handle = mpv else { return }
-        _ = mpv_set_property_string(handle, "vid", enabled ? "no" : "auto")
+        if enabled {
+            guard !shuttingDown, let handle = mpv else { return }
+            backgroundAudioOnly = true
+            guard !suspendedForBackground else { return }
+            refitTask?.cancel()
+            refitTask = nil
+            suspendedForBackground = true
+            state.write { $0.backgroundSuspended = true }
+            let wasPlaying = mounted && !cachedPaused
+            resumeAfterBackground = wasPlaying
+            let currentVid = getStringProperty("vid") ?? "auto"
+            savedVidForBackground = (currentVid == "no" || currentVid.isEmpty) ? "auto" : currentVid
+            let allowAudio = UserDefaults.standard.bool(forKey: "stv.player.backgroundPlay")
+            let teardown = {
+                if !allowAudio || !wasPlaying {
+                    var paused: Int32 = 1
+                    _ = mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &paused)
+                }
+                _ = mpv_set_property_string(handle, "vid", "no")
+            }
+            if DispatchQueue.getSpecific(key: Self.videoQueueKey) != nil { teardown() }
+            else { videoQueue.sync(execute: teardown) }
+        } else {
+            backgroundAudioOnly = false
+            if suspendedForBackground { restoreFromBackgroundIfNeeded() }
+        }
     }
 
     var routeLabel: String {

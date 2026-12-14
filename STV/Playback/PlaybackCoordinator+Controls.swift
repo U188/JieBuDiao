@@ -23,6 +23,7 @@ extension PlaybackCoordinator {
         } else { recoverInterruptedTransport = false }
         wantsPlayback = !value
         transportPaused = value
+        reconcileBackgroundAudioOnly()
         if value {
             pipRestoreGraceUntil = .distantPast
             continuePiP = false

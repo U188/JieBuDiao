@@ -6,6 +6,6 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.4.10" apply false
     id("org.jetbrains.kotlin.jvm") version "2.4.10" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.10" apply false
-    // Embedded CPython for TVBox Python sites; only applied to :app with -Pidj.python=true.
+    // Embedded CPython for TVBox Python sites; normal :app builds include it unless -Pidj.python=false.
     id("com.chaquo.python") version "15.0.1" apply false
 }

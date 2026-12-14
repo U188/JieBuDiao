@@ -171,7 +171,14 @@ class AppController extends ChangeNotifier {
   // Multi-row filter panel (`filterPanel`)
   String? filterPluginId;
   List<FilterRow> filterRows = [];
-  Map<String, String> selectedFilters = {}; // row.type -> option.id
+  Map<String, Set<String>> selectedFilters =
+      {}; // row.type -> selected option IDs
+  int _filterGen = 0;
+  int _filterPanelGen = 0;
+  bool _loadingFilterPanel = false;
+  final Future<dynamic> Function(String, Map<String, dynamic>)?
+  discoverFilterInvoker;
+  final bool _playersInitialized;
   List<MediaItem> filterItems = [];
   int filterOffset = 0;
   String? filterSessionId;
@@ -376,7 +383,9 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  AppController() {
+  AppController({this.discoverFilterInvoker, bool initializePlayers = true})
+      : _playersInitialized = initializePlayers {
+    if (!initializePlayers) return;
     videoPlayer = Player(
       configuration: const PlayerConfiguration(
         title: '戒不掉 Video',
@@ -1132,9 +1141,11 @@ class AppController extends ChangeNotifier {
       s.cancel();
     }
     _subs.clear();
-    videoPlayer.dispose();
-    musicPlayer.dispose();
-    novelAudioPlayer.dispose();
+    if (_playersInitialized) {
+      videoPlayer.dispose();
+      musicPlayer.dispose();
+      novelAudioPlayer.dispose();
+    }
     super.dispose();
   }
 }

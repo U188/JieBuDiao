@@ -91,14 +91,15 @@ private fun PanelStateText(error: String?) {
 @Composable
 private fun DimensionLine(row: HGFilterRow, state: TvDiscoverState, isLast: Boolean) {
     val zone = "discover:dim:${row.type}"
-    val selected = state.filters[row.type]
+    val selected = state.filters[row.type].orEmpty()
+    val multi = com.iduanju.jiebudiao.ui.category.FilterSelection.isMulti(row.selectType, row.type)
     val nav = if (isLast) mapOf(TvKey.Direction.Down to DISCOVER_FILTER_RESET_KEY) else emptyMap()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceMd)) {
         Text(row.name, color = IdjThemeColors.secondary, fontSize = TvDimens.textMeta, modifier = Modifier.width(LABEL_WIDTH))
         TvChipRow(Modifier.weight(1f)) {
-            TvChip(discoverFilterKey(row.type, DISCOVER_ALL_OPTION), "全部", { state.selectFilter(row.type, DISCOVER_ALL_OPTION) }, isSelected = selected == null, zone = zone, nav = nav)
+            TvChip(discoverFilterKey(row.type, null), "全部", { state.selectFilter(row.type, null) }, isSelected = selected.isEmpty(), zone = zone, nav = nav)
             row.items.forEach { option ->
-                TvChip(discoverFilterKey(row.type, option.id), option.name, { state.selectFilter(row.type, option.id) }, isSelected = selected == option.id, zone = zone, nav = nav)
+                TvChip(discoverFilterKey(row.type, option.id), option.name, { state.selectFilter(row.type, option.id) }, isSelected = option.id in selected, zone = zone, nav = nav)
             }
         }
     }
@@ -108,14 +109,17 @@ private fun DimensionLine(row: HGFilterRow, state: TvDiscoverState, isLast: Bool
 @Composable
 private fun SummaryRow(state: TvDiscoverState, rows: List<HGFilterRow>, current: Boolean, onReset: () -> Unit) {
     val c = IdjThemeColors
-    val picks = rows.mapNotNull { row ->
-        state.filters[row.type]?.let { value -> row.items.firstOrNull { it.id == value }?.name ?: value }
+    val picks = rows.flatMap { row ->
+        state.filters[row.type].orEmpty().map { value -> row to (value to (row.items.firstOrNull { it.id == value }?.name ?: value)) }
     }
-    val summary = if (picks.isEmpty()) "全部剧集" else picks.joinToString(" · ")
     Row(Modifier.fillMaxWidth().padding(top = TvDimens.spaceMd), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("已选：", color = c.secondary, fontSize = TvDimens.textMeta)
-            Text(summary, color = c.accent, fontSize = TvDimens.textMeta)
+            if (picks.isEmpty()) Text("全部剧集", color = c.accent, fontSize = TvDimens.textMeta)
+            else picks.forEach { (row, pair) ->
+                val (id, name) = pair
+                TvChip("discover:filter:remove:${row.type}:$id", "$name ×", { state.removeFilter(row.type, id) }, isSelected = true, zone = "discover:summary")
+            }
             if (current && !state.filterLoading && state.filterError == null) {
                 val count = if (state.filterHasMore) "已加载" else "共 "
                 Text(" · $count${state.filterItems.size} 部", color = c.secondary, fontSize = TvDimens.textMeta)

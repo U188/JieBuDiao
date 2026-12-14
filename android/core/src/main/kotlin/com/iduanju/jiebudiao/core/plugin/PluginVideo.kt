@@ -138,11 +138,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                 if (id.isEmpty() || label.isEmpty() || ContentFilter.isBlocked(listOf(label))) null else HGFilterOption(id, label)
             }
             if (type.isEmpty() || items.isEmpty()) return@mapNotNull null
-            val st = when (val raw = r.opt("selectType")) {
-                is Number -> raw.toInt()
-                is String -> if (raw == "single") 2 else 1
-                else -> 2
-            }
+            val st = parseFilterSelectType(r.opt("selectType"))
             HGFilterRow(type, name, st, items)
         }
         return HGPanel(rows)
@@ -533,6 +529,12 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
     }
 
     companion object {
+        internal fun parseFilterSelectType(raw: Any?): Int = when (raw) {
+            is Number -> if (raw.toInt() == 1) 1 else 2
+            is String -> when (raw.lowercase()) { "single" -> 2; "multi" -> 1; else -> 2 }
+            else -> 2
+        }
+
         internal fun parseBlocks(
             raw: Any?,
             media: DomainPolicy,

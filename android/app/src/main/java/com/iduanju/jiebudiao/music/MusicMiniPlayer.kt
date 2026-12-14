@@ -3,6 +3,11 @@ package com.iduanju.jiebudiao.music
 import androidx.lifecycle.viewModelScope
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.core.view.WindowCompat
@@ -15,6 +20,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import com.iduanju.jiebudiao.ui.components.DesignTokens
@@ -134,6 +140,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -167,11 +174,10 @@ fun MusicMiniPlayerBar(modifier: Modifier = Modifier) {
 
     var dragX by remember { mutableFloatStateOf(0f) }
 
-    Row(
+    Column(
         modifier = modifier
             .continuitySharedBounds("music-container-${track.id}")
             .graphicsLayer { translationX = dragX }
-            .height(54.dp)
             .ymDockSurface(CircleShape, shadowElevation = 14.dp)
             .pointerInput(track.id) {
                 detectHorizontalDragGestures(
@@ -185,9 +191,13 @@ fun MusicMiniPlayerBar(modifier: Modifier = Modifier) {
                 }
             }
             .padding(start = 8.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
+        Row(
+            Modifier.fillMaxWidth().height(54.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
         Row(
             Modifier.weight(1f).clickable { player.showFullPlayer = true },
             verticalAlignment = Alignment.CenterVertically,
@@ -219,6 +229,9 @@ fun MusicMiniPlayerBar(modifier: Modifier = Modifier) {
                 Text("${track.artist} · ${track.sourceDisplayLabel}", fontSize = 11.sp, color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        IconButton(onClick = { player.previousTrack() }, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Filled.SkipPrevious, "上一首", tint = YMColors.fg.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+        }
         if (player.isLoading) {
             CircularProgressIndicator(Modifier.size(18.dp), color = YMColors.accent, strokeWidth = 2.dp)
         } else {
@@ -231,6 +244,77 @@ fun MusicMiniPlayerBar(modifier: Modifier = Modifier) {
         }
         IconButton(onClick = { player.nextTrack() }, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Filled.SkipNext, "下一首", tint = YMColors.fg.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+        }
+        SystemMusicVolumeControl()
+        }
+        MiniPlayerSeekBar(player = player, trackId = track.id)
+    }
+}
+
+@Composable
+private fun MiniPlayerSeekBar(player: MusicPlayerController, trackId: String) {
+    var dragging by remember(trackId) { mutableStateOf(false) }
+    var dragValue by remember(trackId) { mutableFloatStateOf(0f) }
+    val duration = player.duration
+    val seekState = miniSeekState(player.currentTime, duration, dragValue.takeIf { dragging })
+    Slider(
+        value = seekState.progress,
+        onValueChange = { if (seekState.enabled) { dragging = true; dragValue = it } },
+        onValueChangeFinished = {
+            if (dragging) miniSeekState(player.currentTime, player.duration, dragValue).seekSeconds?.let(player::seekTo)
+            dragging = false
+        },
+        enabled = seekState.enabled,
+        modifier = Modifier.fillMaxWidth().height(20.dp).padding(horizontal = 16.dp),
+        colors = SliderDefaults.colors(thumbColor = YMColors.accent, activeTrackColor = YMColors.accent),
+    )
+}
+
+/** Reads and writes Android's STREAM_MUSIC volume; independent of player gain and route monitoring. */
+@Composable
+private fun SystemMusicVolumeControl() {
+    val context = LocalContext.current.applicationContext
+    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    var current by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    val maximum = remember(audioManager) { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var expanded by remember { mutableStateOf(false) }
+    DisposableEffect(context, audioManager) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) == AudioManager.STREAM_MUSIC || intent?.action == "android.media.VOLUME_CHANGED_ACTION") {
+                    current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                }
+            }
+        }
+        val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") context.registerReceiver(receiver, filter)
+        current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+    LaunchedEffect(audioManager) {
+        while (true) {
+            current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            delay(500)
+        }
+    }
+    Box {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Filled.GraphicEq, "系统媒体音量", tint = YMColors.secondary, modifier = Modifier.size(19.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            Column(Modifier.width(220.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Text("系统媒体音量  $current / $maximum", fontSize = 12.sp, color = YMColors.fg)
+                Slider(
+                    value = current.toFloat().coerceIn(0f, maximum.toFloat()),
+                    onValueChange = { value ->
+                        val next = value.roundToInt().coerceIn(0, maximum)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                        current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    },
+                    valueRange = 0f..maximum.toFloat(),
+                )
+            }
         }
     }
 }

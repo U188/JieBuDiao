@@ -191,7 +191,7 @@ class TVBoxRuntimeTest {
     }
 
     @Test fun pythonSiteUsesTheRealPackages() {
-        assumeTrue("build without -Pidj.python=true", PyRuntime.INCLUDED)
+        assumeTrue("build with -Pidj.python=false", PyRuntime.INCLUDED)
         main {
             store.importLocal("""
 # -*- coding: utf-8 -*-

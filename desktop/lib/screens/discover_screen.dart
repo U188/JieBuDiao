@@ -364,7 +364,7 @@ class _MultiFilterTab extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               ...ctrl.filterRows.map((row) {
-                                final currentVal = ctrl.selectedFilters[row.type] ?? '';
+                                final currentValues = ctrl.selectedFilters[row.type] ?? const <String>{};
                                 final allOpts = [const FilterOption(id: '', name: '全部'), ...row.items];
                                 return Padding(
                                   padding: const EdgeInsets.only(bottom: 7),
@@ -386,7 +386,9 @@ class _MultiFilterTab extends StatelessWidget {
                                           child: Row(
                                             children: List.generate(allOpts.length, (idx) {
                                               final opt = allOpts[idx];
-                                              final on = currentVal == opt.id;
+                                              final on = opt.id.isEmpty
+                                                  ? currentValues.isEmpty
+                                                  : currentValues.contains(opt.id);
                                               return Padding(
                                                 padding: EdgeInsets.only(right: idx < allOpts.length - 1 ? 6 : 0),
                                                 child: YMControlSurface(
@@ -417,7 +419,7 @@ class _MultiFilterTab extends StatelessWidget {
                                 Row(
                                   children: [
                                     Text(
-                                      '已选 ${ctrl.selectedFilters.length} 项条件',
+                                      '已选 ${ctrl.selectedFilterValueCount} 项条件',
                                       style: TextStyle(color: c.accent, fontSize: 12.5, fontWeight: FontWeight.w700),
                                     ),
                                     const Spacer(),
@@ -427,6 +429,37 @@ class _MultiFilterTab extends StatelessWidget {
                                       onTap: ctrl.resetAllFilters,
                                       child: Text('重置筛选', style: TextStyle(color: c.secondary, fontSize: 12)),
                                     ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final row in ctrl.filterRows)
+                                      for (final optionId in (ctrl.selectedFilters[row.type] ?? const <String>{}))
+                                        YMControlSurface(
+                                          radius: 999,
+                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                          onTap: () => ctrl.selectFilterOption(
+                                            row.type,
+                                            row.type != 'genre' &&
+                                                    AppControllerDiscoverExt.filterSelectType(row.selectType) == 1
+                                                ? optionId
+                                                : '',
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                '${row.name}: ${row.items.where((option) => option.id == optionId).firstOrNull?.name ?? optionId}',
+                                                style: TextStyle(color: c.secondary, fontSize: 11.5),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Icon(Icons.close_rounded, size: 13, color: c.tertiary),
+                                            ],
+                                          ),
+                                        ),
                                   ],
                                 ),
                               ],

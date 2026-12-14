@@ -214,6 +214,57 @@ import MediaPlayer
         XCTAssertTrue(e.isPaused); XCTAssertTrue(co.paused)
     }
 
+    func testBackgroundAudioIntentTracksPreferencePausePiPAndForeground() async throws {
+        let defaults = UserDefaults.standard
+        let oldPreference = defaults.object(forKey: "stv.player.backgroundPlay")
+        defer { defaults.set(oldPreference, forKey: "stv.player.backgroundPlay") }
+        defaults.set(true, forKey: "stv.player.backgroundPlay")
+
+        let e = TestPlayerEngine(); let co = coordinator(e)
+        defer { co.teardown() }
+        co.select(0); try await ready(co, 0)
+        co.didEnterBackground()
+        XCTAssertTrue(co.backgroundAudioOnlyIntent)
+        XCTAssertEqual(e.backgroundAudioCalls.last, true)
+
+        co.setPaused(true)
+        XCTAssertFalse(co.backgroundAudioOnlyIntent, "a user pause exits active audio-only intent")
+        XCTAssertEqual(e.backgroundAudioCalls.last, false)
+        co.setPaused(false)
+        XCTAssertTrue(co.backgroundAudioOnlyIntent, "explicit play in background re-enters audio-only intent")
+
+        co.handlePiPWillStart()
+        XCTAssertFalse(co.backgroundAudioOnlyIntent, "PiP is video playback, not audio-only")
+        XCTAssertEqual(e.backgroundAudioCalls.last, false)
+        co.didBecomeActive()
+        XCTAssertFalse(co.backgroundAudioOnlyIntent, "foreground restores video output")
+        XCTAssertEqual(e.backgroundAudioCalls.last, false)
+    }
+
+    func testBackgroundAudioIntentReconcilesOnPreferenceChangeAndEngineReplacement() async throws {
+        let defaults = UserDefaults.standard
+        let oldPreference = defaults.object(forKey: "stv.player.backgroundPlay")
+        defer { defaults.set(oldPreference, forKey: "stv.player.backgroundPlay") }
+        defaults.set(true, forKey: "stv.player.backgroundPlay")
+
+        let old = TestPlayerEngine(); let co = coordinator(old)
+        defer { co.teardown() }
+        co.select(0); try await ready(co, 0)
+        co.didEnterBackground()
+        XCTAssertTrue(co.backgroundAudioOnlyIntent)
+
+        let replacement = TestPlayerEngine(kind: .mpv)
+        co.switchEngine(to: replacement)
+        XCTAssertEqual(replacement.backgroundAudioCalls.last, true, "replacement engine inherits current background intent immediately")
+        XCTAssertTrue(co.backgroundAudioOnlyIntent)
+
+        defaults.set(false, forKey: "stv.player.backgroundPlay")
+        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+        XCTAssertFalse(co.backgroundAudioOnlyIntent, "disabling the preference while backgrounded clears the desired audio-only state")
+        XCTAssertTrue(co.paused, "disabling background play pauses active audio playback")
+        XCTAssertEqual(replacement.backgroundAudioCalls.last, true, "MPV remains video-torn-down while backgrounded")
+    }
+
     func testLateEndNotificationDoesNotOverrideExplicitPause() async throws {
         let e = TestPlayerEngine(); let co = coordinator(e)
         defer { co.teardown() }
@@ -767,6 +818,84 @@ import MediaPlayer
         XCTAssertTrue(e.hasRenderedFrame, "MPV must report hasRenderedFrame after portrait surface mount")
     }
 
+    func testMPVBackgroundReplacementKeepsVideoTeardownAcrossLoadAndRefit() async throws {
+        let data = try TDLibStreamTests.fixture("player_landscape.mp4")
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("mpv_background_replace_\(UUID().uuidString).mp4")
+        try data.write(to: u)
+        defer { try? FileManager.default.removeItem(at: u) }
+
+        let e = try MPVPlayerEngine()
+        defer { e.stop() }
+        e.setBackgroundAudioOnly(true)
+        XCTAssertTrue(e.suspendedForBackground, "a replacement engine must enter the full background suspended state before load")
+        XCTAssertTrue(e.isBackgroundVideoTrackDisabled, "background teardown must disable the video track")
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        e.surface.frame = host.view.bounds
+        host.view.addSubview(e.surface)
+        host.view.layoutIfNeeded()
+        try await e.load(.file(u), stream: nil, start: nil, title: "Background replacement")
+
+        // Loading mounts the new item and layout emits a refit request. The suspended guard must
+        // keep that request from restoring `vid=auto` while the app is backgrounded.
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(e.suspendedForBackground)
+        XCTAssertTrue(e.isBackgroundVideoTrackDisabled, "load/refit must not restore the video track")
+        XCTAssertFalse(e.hasRenderedFrame, "background replacement must not render a video frame")
+    }
+
+    func testMPVBackgroundPlayAndPauseNeverRestoreVideoUntilForeground() async throws {
+        let defaults = UserDefaults.standard
+        let oldPreference = defaults.object(forKey: "stv.player.backgroundPlay")
+        defaults.set(true, forKey: "stv.player.backgroundPlay")
+        defer { defaults.set(oldPreference, forKey: "stv.player.backgroundPlay") }
+
+        let data = try TDLibStreamTests.fixture("player_landscape.mp4")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mpv_bg_audio_\(UUID().uuidString).mp4")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let engine = try MPVPlayerEngine()
+        defer { engine.stop() }
+        engine.setBackgroundAudioOnly(true)
+        try await engine.load(.file(url), stream: nil, start: nil, title: "Background audio intent")
+
+        engine.play(rate: 1)
+        XCTAssertTrue(engine.suspendedForBackground, "play must not clear video suspension")
+        XCTAssertTrue(engine.isBackgroundVideoTrackDisabled, "explicit background play may resume audio only")
+        XCTAssertFalse(engine.isPaused)
+
+        engine.pause()
+        XCTAssertTrue(engine.isPaused, "a later user pause must win")
+        XCTAssertTrue(engine.isBackgroundVideoTrackDisabled, "pause must not restore video while suspended")
+
+        defaults.set(false, forKey: "stv.player.backgroundPlay")
+        engine.play(rate: 1)
+        XCTAssertTrue(engine.isPaused, "explicit play must respect a disabled background-play preference")
+        XCTAssertTrue(engine.isBackgroundVideoTrackDisabled)
+
+        engine.stop()
+        XCTAssertTrue(engine.suspendedForBackground, "stop must preserve the coordinator's background lifetime")
+        XCTAssertTrue(engine.isBackgroundVideoTrackDisabled)
+        try await engine.load(.file(url), stream: nil, start: nil, title: "Background reload")
+        XCTAssertTrue(engine.isBackgroundVideoTrackDisabled, "stop/load must not recreate a background video output")
+
+        engine.setBackgroundAudioOnly(false)
+        XCTAssertFalse(engine.isBackgroundVideoTrackDisabled, "video returns only after the background-only intent ends")
+        XCTAssertTrue(engine.isPaused, "foreground video restoration must preserve the user's later pause")
+
+        defaults.set(true, forKey: "stv.player.backgroundPlay")
+        engine.setBackgroundAudioOnly(true)
+        engine.play(rate: 1)
+        engine.setBackgroundAudioOnly(false)
+        engine.pause()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(engine.isPaused, "a pause immediately after foreground restore must never be undone by queued work")
+    }
+
     func testAutoModeFallsBackFromAVPlayerToMPVOnWatchdogStallAndTimeout() async throws {
         let data = try TDLibStreamTests.fixture("player_landscape.mp4")
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("auto_mpv_fallback_\(UUID().uuidString).mp4")
@@ -1084,7 +1213,8 @@ import MediaPlayer
 }
 
 @MainActor private final class TestPlayerEngine: PlayerEngine {
-    let kind: PlayerEngineKind = .avplayer
+    let kind: PlayerEngineKind
+    init(kind: PlayerEngineKind = .avplayer) { self.kind = kind }
     var onFailed: ((Error?) -> Void)?
     var onEnded: (() -> Void)?
     var onPlaybackRequested: ((Bool) -> Void)?
@@ -1130,6 +1260,7 @@ import MediaPlayer
     var failLoads = 0
     var loads = 0
     var stopCount = 0
+    var backgroundAudioCalls: [Bool] = []
     var lastStart: Double?
     /// Accept seeks without moving the clock (a core still fetching).
     var holdSeeks = false
@@ -1168,4 +1299,5 @@ import MediaPlayer
         return lastPiP
     }
     func setPiPActive(_ active: Bool) { pictureIsActive = active }
+    func setBackgroundAudioOnly(_ enabled: Bool) { backgroundAudioCalls.append(enabled) }
 }
