@@ -728,8 +728,7 @@ struct JSVideoProvider: SiteProvider {
                       let n = pr["connections"] as? NSNumber else { return 0 }
                 return min(max(n.intValue, 0), 16)
             }()
-            streams.append(HGStream(streamId: "p\(i)", quality: PluginOut.s(st["name"], max: 40).nonEmptyOr(host), url: u, key: key, pluginNetwork: true,
-                                    width: dimWH("width"), height: dimWH("height"),
+            streams.append(HGStream(streamId: "p\(i)", quality: PluginOut.s(st["name"], max: 40).nonEmptyOr(host), url: u, key: key, width: dimWH("width"), height: dimWH("height"), pluginNetwork: true,
                                     kind: kind, headers: h, format: mimeHint, hlsManifest: inlineManifest,
                                     parallelConnections: parallelConns))
         }
