@@ -337,7 +337,7 @@ jobs:
 
           with open(os.environ['GITHUB_ENV'], 'a') as out:
               out.write(f'ANDROID_VERSION={android_version}\nANDROID_CODE={android_code}\n')
-              out.write(f'IOS_VERSION={ios_version}\nIOS_BUILD={ios_build}\n')
+              out.write('IOS_VERSION=\nIOS_BUILD=\n')
               out.write(f'RELEASE_TAG={release_tag}\n')
           PY
       - name: Stage and publish Release
