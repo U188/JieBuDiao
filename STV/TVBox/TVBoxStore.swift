@@ -549,8 +549,11 @@ final class TVBoxStore: ObservableObject {
         let pendingPythonReferences = pendingPythonFiles
         _ = try? await Self.onDisk { Self.cleanPythonFiles(keeping: inMemoryPythonReferences.union(pendingPythonReferences)) }
         if changedLocal {
-            let owners = (oldRepo?.sites.map(\.uid) ?? []) + (oldRepo?.lives.map { "live-" + $0.uid } ?? [])
-                + repo.sites.map(\.uid) + repo.lives.map { "live-" + $0.uid }
+            var owners: [String] = []
+            owners += oldRepo?.sites.map(\.uid) ?? []
+            owners += oldRepo?.lives.map { "live-" + $0.uid } ?? []
+            owners += repo.sites.map(\.uid)
+            owners += repo.lives.map { "live-" + $0.uid }
             _ = try? await Self.onDisk { owners.forEach { Self.engine.clearCache($0) } }
         }
         return .imported(repo)
