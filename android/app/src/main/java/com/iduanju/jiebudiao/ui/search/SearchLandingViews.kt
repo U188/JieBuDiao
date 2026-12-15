@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,7 +31,13 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
@@ -43,6 +51,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -57,8 +68,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -74,6 +88,7 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
@@ -551,6 +566,7 @@ internal fun SearchSourcePickerDialog(
                     }) {
                         Text(name, color = if (sel) c.accent else c.text, fontSize = 14.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
                     }
+                    if (sel) Icon(Icons.Rounded.Check, null, tint = c.ok, modifier = Modifier.size(15.dp))
                     Box(Modifier.pressClick(label = "置顶常用") { onToggleStarred(id) }.padding(horizontal = 6.dp)) {
                         Text("★", color = if (starred) c.accent else c.tertiary, fontSize = 16.sp)
                     }
@@ -757,82 +773,145 @@ if (atMentionCandidates.isNotEmpty()) {
 }
 }
 
+/** 搜索范围下拉的一行：token 与搜索后端的 folder:type:* / folder:<id> / __all__ 一致；__picker__ 打开详细片源选择。 */
+@Immutable
+internal data class SearchScopeEntry(
+    val token: String,
+    val icon: ImageVector,
+    val label: String,
+    val count: Int,
+    val selected: Boolean = false,
+    val opensPicker: Boolean = false,
+)
+
+internal data class SearchScopeSection(val title: String, val rows: List<SearchScopeEntry>)
+
+/** 搜索框内左侧的范围按钮：当前范围标签 + 旋转 caret。 */
 @Composable
-internal fun SearchSourceStrip(
-    sources: List<Pair<String, String>>,
-    source: String,
-    settings: com.iduanju.jiebudiao.data.SettingsStore,
-    onSelectSource: (String) -> Unit,
-    onOpenPicker: () -> Unit,
-) {
-    val iaSettings = settings
-if (sources.size > 1) {
-    val st = iaSettings
-    val pinnedIds = st.pinnedSearchSources
-    val quickSources = remember(sources, pinnedIds, source) {
-        val out = ArrayList<Pair<String, String>>()
-        pinnedIds.forEach { pid -> sources.firstOrNull { it.first == pid }?.let(out::add) }
-        sources.firstOrNull { it.first == source }?.let { cur -> if (out.none { it.first == cur.first }) out.add(0, cur) }
-        for (s in sources) {
-            if (out.size >= 4) break
-            if (out.none { it.first == s.first }) out.add(s)
-        }
-        out
-    }
-    val validFolders = remember(st.homeFolders, sources, st.unlockedFolderIds) {
-        val srcKeys = sources.map { it.first }.toSet()
-        st.homeFolders.filter { (!it.locked || it.id in st.unlockedFolderIds) && it.sourceKeys.any { k -> k in srcKeys } }
-    }
-
+private fun SearchScopeButton(label: String, open: Boolean, caretRotation: Float, onClick: () -> Unit) {
+    val c = IdjThemeColors
     Row(
-        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+        Modifier
+            .pressClick(0.94f, label = "切换搜索范围", onClick = onClick)
+            .clip(RoundedCornerShape(50))
+            .background(c.text.copy(alpha = if (open) 0.09f else 0.05f))
+            .heightIn(min = 32.dp)
+            .padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            item(key = "__all__") {
-                OptionChip("全站并发", source == "__all__", minHeight = 33.dp) {
-                    if (source != "__all__") onSelectSource("__all__")
-                }
-            }
-            items(validFolders, key = { "folder:${it.id}" }) { f ->
-                val tok = "folder:${f.id}"
-                val cnt = sources.count { it.first in f.sourceKeys }
-                OptionChip("${f.name} $cnt", source == tok, minHeight = 33.dp) {
-                    if (source != tok) onSelectSource(tok)
-                }
-            }
-            items(quickSources, key = { it.first }) { (id, name) ->
-                val prefix = if (st.isPinnedSearch(id)) "★ " else ""
-                OptionChip(prefix + name, id == source, minHeight = 33.dp) {
-                    if (id != source) onSelectSource(id)
-                }
-            }
-        }
-
-        OptionChip("指定(${sources.size}) ▾", false, minHeight = 33.dp) { onOpenPicker() }
+        Icon(Icons.Rounded.Layers, null, tint = c.accent, modifier = Modifier.size(14.dp))
+        Text(
+            label,
+            color = c.text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 104.dp),
+        )
+        Icon(
+            Icons.Rounded.KeyboardArrowDown,
+            null,
+            tint = c.secondary,
+            modifier = Modifier.size(15.dp).graphicsLayer { rotationZ = caretRotation },
+        )
     }
 }
+
+/** 紧凑范围下拉浮层：左半宽，三段（内置分类 / 文件夹 / 指定片源），行 = 图标 + 名称 + 数量，选中绿勾。 */
+@Composable
+private fun SearchScopeMenuPanel(sections: List<SearchScopeSection>, onPick: (SearchScopeEntry) -> Unit) {
+    val c = IdjThemeColors
+    val metrics = LocalLayoutMetrics.current
+    val menuWidth = (metrics.widthDp.dp / 2f).coerceAtMost(320.dp)
+    Column(
+        Modifier
+            .width(menuWidth)
+            // The popup must cover the page behind it; the translucent glass fill
+            // otherwise lets poster text show through the scope rows.
+            .background(c.bg, RoundedCornerShape(16.dp))
+            .overlaySurface(RoundedCornerShape(16.dp))
+            .heightIn(max = 340.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 6.dp),
+    ) {
+        var shown = 0
+        sections.forEach { section ->
+            if (section.rows.isEmpty()) return@forEach
+            if (shown > 0) Hairline(Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+            shown++
+            Text(
+                section.title,
+                color = c.tertiary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 3.dp),
+            )
+            section.rows.forEach { entry -> SearchScopeRow(entry) { onPick(entry) } }
+        }
+    }
+}
+
+@Composable
+private fun SearchScopeRow(entry: SearchScopeEntry, onClick: () -> Unit) {
+    val c = IdjThemeColors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressClick(0.97f, label = entry.label, onClick = onClick)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (entry.selected) c.accentSoft else Color.Transparent)
+            .heightIn(min = 42.dp)
+            .padding(start = 10.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Icon(entry.icon, null, tint = if (entry.selected) c.accent else c.secondary, modifier = Modifier.size(17.dp))
+        Text(
+            entry.label,
+            color = if (entry.selected) c.accent else c.text,
+            fontSize = 13.5.sp,
+            fontWeight = if (entry.selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text("${entry.count} 源", color = c.tertiary, fontSize = 11.5.sp)
+        if (entry.selected) Icon(Icons.Rounded.Check, null, tint = c.ok, modifier = Modifier.size(15.dp))
+    }
 }
 
 @Composable
 internal fun SearchTopBarRow(
-    onBack: (() -> Unit)?,
     cancelRevealed: androidx.compose.animation.core.MutableTransitionState<Boolean>,
     reduceMotion: Boolean,
     backdrop: com.iduanju.jiebudiao.ui.components.GlassBackdropState,
     focusRequester: FocusRequester,
-    onClearFocus: () -> Unit,
     query: String,
-    submitted: String,
     sourceCount: Int,
     currentSourceLabel: String,
+    scopeOpen: Boolean,
+    scopeSections: List<SearchScopeSection>,
+    onScopeToggle: () -> Unit,
+    onScopePick: (SearchScopeEntry) -> Unit,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
     onSubmit: () -> Unit,
 ) {
     val c = IdjThemeColors
-    val back = onBack
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val menuShown = remember { MutableTransitionState(false) }
+    LaunchedEffect(scopeOpen) { menuShown.targetState = scopeOpen }
+    val caretRotation by animateFloatAsState(
+        targetValue = if (scopeOpen) 180f else 0f,
+        animationSpec = tween(Motion.QUICK, easing = Motion.ContinuityEase),
+        label = "scopeCaret",
+    )
+    var scopeAnchorH by remember { mutableStateOf(0) }
+    val scopeGapPx = with(density) { 6.dp.roundToPx() }
     Row(
         Modifier
             .fillMaxWidth()
@@ -841,26 +920,7 @@ internal fun SearchTopBarRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (back != null) {
-            AnimatedVisibility(
-                visibleState = cancelRevealed,
-                enter = if (reduceMotion) fadeIn(tween(Motion.REDUCED_FADE))
-                else slideInHorizontally(tween(Motion.MENU_DRAWER, easing = Motion.ContinuityEase)) { -it / 2 } +
-                    Motion.incomingFade(Motion.MENU_DRAWER),
-            ) {
-                GlassIconButton(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    "返回",
-                    backdrop = backdrop,
-                    size = 44.dp,
-                    iconSize = 20.dp,
-                    onClick = {
-                        onClearFocus(); back?.invoke()
-                    },
-                )
-            }
-        }
-
+        // 满宽搜索胶囊：无右侧按钮占位，提交走 IME 搜索键，清空走 ✕ / 系统返回
         Row(
             Modifier
                 .weight(1f)
@@ -870,11 +930,34 @@ internal fun SearchTopBarRow(
                 )
                 .glassSurface(RoundedCornerShape(50), backdrop = backdrop, shadowRadius = 8.dp)
                 .heightIn(min = 44.dp)
-                .padding(start = 14.dp, end = if (query.isEmpty()) 14.dp else 0.dp),
+                .padding(start = 6.dp, end = if (query.isEmpty()) 14.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.Search, null, tint = c.secondary, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
+            // 搜索框内左侧的范围按钮：点击打开紧凑三段下拉（Popup 独立窗口，不挤压下方内容）
+            if (scopeSections.isNotEmpty()) {
+                Box(Modifier.onSizeChanged { scopeAnchorH = it.height }) {
+                    SearchScopeButton(currentSourceLabel, scopeOpen, caretRotation, onScopeToggle)
+                    if (menuShown.currentState || menuShown.targetState) {
+                        Popup(
+                            alignment = Alignment.TopStart,
+                            offset = IntOffset(0, scopeAnchorH + scopeGapPx),
+                            properties = PopupProperties(clippingEnabled = false),
+                        ) {
+                            val origin = remember { TransformOrigin(0f, 0f) }
+                            androidx.compose.animation.AnimatedVisibility(
+                                visibleState = menuShown,
+                                enter = Motion.cornerEnter(origin, reduceMotion),
+                                exit = Motion.cornerExit(origin, reduceMotion),
+                            ) {
+                                SearchScopeMenuPanel(scopeSections, onScopePick)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Icon(Icons.Filled.Search, null, tint = c.secondary, modifier = Modifier.padding(start = 8.dp).size(18.dp))
+            }
+            Spacer(Modifier.width(6.dp))
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) {
                     Text(
@@ -897,20 +980,6 @@ internal fun SearchTopBarRow(
                 )
             }
             if (query.isNotEmpty()) PlainIconButton(Icons.Filled.Cancel, "清除", tint = c.secondary, iconSize = 18.dp) { onClearQuery() }
-        }
-
-        val hasDraftChange = query.trim().isNotEmpty() && query.trim() != submitted
-        AnimatedVisibility(
-            visibleState = cancelRevealed,
-            enter = if (reduceMotion) fadeIn(tween(Motion.REDUCED_FADE))
-            else slideInHorizontally(tween(Motion.MENU_DRAWER, easing = Motion.ContinuityEase)) { it / 2 } +
-                Motion.incomingFade(Motion.MENU_DRAWER),
-        ) {
-            if (submitted.isNotEmpty() && !hasDraftChange) GlassButton("重置", Modifier.heightIn(min = 40.dp), ButtonTone.Glass, ButtonSize.Small) { onClearQuery() }
-            else if (query.trim().isEmpty() && onBack != null) GlassButton("取消", Modifier.heightIn(min = 40.dp), ButtonTone.Glass, ButtonSize.Small) {
-                onClearFocus(); back?.invoke()
-            }
-            else GlassButton("搜索", Modifier.heightIn(min = 40.dp), size = ButtonSize.Small, enabled = query.trim().isNotEmpty()) { onSubmit() }
         }
     }
 }

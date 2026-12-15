@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -188,6 +190,7 @@ private fun selectCatPath(key: String, ancestors: List<CMSCategory>, node: CMSCa
 }
 
 /** 最新/推荐 + category chips, 3-column poster grid with in-memory cache, pull-to-refresh, and paging. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) -> com.iduanju.jiebudiao.core.hongguo.HGPage, onOpen: (String) -> Unit, isPrimary: Boolean = false, showHero: Boolean = false, catTree: List<CMSCategory> = emptyList()) {
     val c = IdjThemeColors
@@ -248,8 +251,8 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
             LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = rootBottomInset() + 56.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (treeMode) item("chips", full, "chips") {
-                    Column {
+                if (treeMode) stickyHeader("chips", "chips") {
+                    Column(Modifier.fillMaxWidth().background(c.bg)) {
                         // Plugin-provided isHome node replaces the synthetic 推荐 chip (same rule as flat mode).
                         val homeNode = catTree.firstOrNull { it.isHome }
                         val tree0 = catTree.filterNot { it.isHome }
@@ -273,10 +276,12 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                             }
                         }
                     }
-                } else if (cats.size > 1) item("chips", full, "chips") {
-                    CategoryChips(cats, safeSel, chips) { i ->
-                        sel = i
-                        FeedGridCache.selectedTab[key] = i
+                } else if (cats.size > 1) stickyHeader("chips", "chips") {
+                    Box(Modifier.fillMaxWidth().background(c.bg)) {
+                        CategoryChips(cats, safeSel, chips) { i ->
+                            sel = i
+                            FeedGridCache.selectedTab[key] = i
+                        }
                     }
                 }
                 val heroVisible = showHero && isHomeCat && items.size >= 5

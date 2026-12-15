@@ -117,6 +117,8 @@ data class HGStream(
     val parallelBlockBytes: Int = 0,
     /** Plugin stream JSON key `preview`: true = preview/incomplete stream; absent or false = complete stream. */
     val preview: Boolean = false,
+    /** Origin for Android trusted Python VOD streams served by an explicit loopback accelerator. */
+    val pythonProxyOrigin: String? = null,
 ) {
     val id: String get() = streamId
 }

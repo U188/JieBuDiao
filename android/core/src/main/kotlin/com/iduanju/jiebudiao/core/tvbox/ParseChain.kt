@@ -99,7 +99,8 @@ interface JarParsers {
     suspend fun mix(key: String, name: String, flag: String, jxs: LinkedHashMap<String, HashMap<String, String>>, url: String): JSONObject?
 }
 
-data class ParsedVideo(val urls: List<Pair<String, String>>, val headers: Map<String, String>, val via: String = "")
+/** [direct] records playerContent provenance; parser and sniff results keep the default false. */
+data class ParsedVideo(val urls: List<Pair<String, String>>, val headers: Map<String, String>, val via: String = "", val direct: Boolean = false)
 
 /** Contract §3 "播放解析": what still has to happen between `playerContent` and a playable address. */
 class ParseChain(
@@ -121,9 +122,9 @@ class ParseChain(
                 run(config.parses.firstOrNull { it.name == name } ?: throw ProviderException.unsupported("配置里没有名为「$name」的解析"), first, ctx)
             }
             r.jx == 1 -> parses(first, ctx)
-            r.parse == 0 -> ParsedVideo(r.urls.map { (n, u) -> n to r.playUrl + u }, r.headers)
+            r.parse == 0 -> ParsedVideo(r.urls.map { (n, u) -> n to r.playUrl + u }, r.headers, direct = true)
             flagged -> parses(first, ctx)
-            r.playUrl.isEmpty() && (TVBoxUrl.isVideo(TVBoxUrl.vod(first).url) || (!r.parseGiven && ownProxy(first))) -> ParsedVideo(r.urls, r.headers)
+            r.playUrl.isEmpty() && (TVBoxUrl.isVideo(TVBoxUrl.vod(first).url) || (!r.parseGiven && ownProxy(first))) -> ParsedVideo(r.urls, r.headers, direct = true)
             else -> sniff(r.playUrl + first, r.headers, ctx)
         }
     }

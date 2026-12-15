@@ -270,7 +270,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (dd.blocks.isEmpty() && dd.nestedItems.isEmpty()) {
                                         PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp,
-                                            onLongClick = { onPlayFromBeginning(activeSid, eps.firstOrNull()?.ep ?: startEp) }) { play(activeSid, startEp) }
+                                            onLongClick = { onPlayFromBeginning(activeSid, startEp) }) { play(activeSid, startEp) }
                                     }
                                     Heart(activeSid, dd, 48.dp)
                                     if (canSwitchSource) SwitchSourceButton(48.dp) { switchSourceOpen = true }
@@ -293,6 +293,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                     onLine = selectLine,
                                     picker = picker,
                                     onPlay = play,
+                                    onPlayFromBeginning = onPlayFromBeginning,
                                     onOpenSeries = onOpenSeries,
                                     onOpenAllEpisodes = { episodeDrawerOpen = true },
                                     playTitle = playTitle,
@@ -325,6 +326,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                             startEp = startEp,
                             canSwitchSource = canSwitchSource,
                             onSwitchSource = { switchSourceOpen = true },
+                            onPlayFromBeginning = onPlayFromBeginning,
                             onPlay = play,
                         )
                         if (dd.nestedItems.isNotEmpty()) {
@@ -454,7 +456,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PrimaryPlayButton(playTitle, resumeFraction, true, Modifier.weight(1f), height = 46.dp,
-                    onLongClick = { onPlayFromBeginning(activeSid, eps.firstOrNull()?.ep ?: startEp) }) { play(activeSid, startEp) }
+                    onLongClick = { onPlayFromBeginning(activeSid, startEp) }) { play(activeSid, startEp) }
                 d?.let { Heart(activeSid, it, 46.dp, floating = true) }
                 if (canSwitchSource) SwitchSourceButton(46.dp, floating = true) { switchSourceOpen = true }
             }

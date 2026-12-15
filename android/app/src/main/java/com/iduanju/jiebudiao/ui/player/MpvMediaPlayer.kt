@@ -18,18 +18,74 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import com.edde746.mpv.EndFileReason
 import com.edde746.mpv.GpuVoPolicy
 import com.edde746.mpv.MediaCodecQuery
+import com.edde746.mpv.MpvError
 import com.edde746.mpv.MpvEvent
 import com.edde746.mpv.MpvPlayer
 import com.edde746.mpv.PropertyChange
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
+
+internal fun mpvHeaderFields(headers: Map<String, String>): String =
+    headers.entries.joinToString(",") { "${it.key}: ${it.value}".replace(",", "\\,") }
+
+/** Main replaces the output. The worker retires the returned wrapper after any in-flight attach. */
+internal class MpvOutput<T : Any> {
+    @Volatile var current: T? = null
+        private set
+    private var owned = false
+    fun replace(next: T?, takeOwnership: Boolean = false): T? {
+        val previous = current
+        if (previous === next) return null
+        val retire = previous.takeIf { owned }
+        current = next
+        owned = takeOwnership
+        return retire
+    }
+}
+
+/** Keeps native's currently held Surface alive across failed or superseded attaches. */
+internal class MpvSurfaceBindings<T : Any> {
+    var bound: T? = null
+        private set
+    private val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<T, Boolean>())
+    private val retired = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<T, Boolean>())
+    fun own(surface: T?) { if (surface != null) owned.add(surface) }
+    fun retire(surface: T?) { if (surface != null && owned.contains(surface)) retired.add(surface) }
+    fun attached(surface: T?): List<T> {
+        bound = surface
+        val released = retired.filter { it !== surface }
+        retired.removeAll(released.toSet())
+        owned.removeAll(released.toSet())
+        return released
+    }
+    fun close(): List<T> = owned.toList().also { owned.clear(); retired.clear(); bound = null }
+    fun discardUnbound(surface: T?): Boolean {
+        if (surface == null || surface === bound) return false
+        retired.remove(surface)
+        return owned.remove(surface)
+    }
+}
+
+/** The same one-shot action is queued as a timeout and consumed on surface arrival. */
+internal class MpvPendingLoad(private val generation: Long, private val start: () -> Unit) {
+    private var consumed = false
+    fun runIfCurrent(current: Long) {
+        if (consumed || generation != current) return
+        consumed = true
+        start()
+    }
+}
 
 /**
  * libmpv (GPL-3.0) behind the media3 Player interface, so PlayerView / seek bar / gestures / PlayerSession listeners
@@ -37,16 +93,26 @@ import java.util.concurrent.Executors
  */
 @OptIn(UnstableApi::class)
 class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMainLooper()), MpvPlayer.Listener {
+    internal var onFatalError: ((PlaybackException) -> Unit)? = null
     private val worker = HandlerThread("mpv-player").apply { start() }
     private val h = Handler(worker.looper)
     private val main = Handler(Looper.getMainLooper())
     private var mpv: MpvPlayer? = null
-    private var generation = 0L
-    @Volatile private var surface: Surface? = null
+    private var attachGeneration = 0L // worker only
+    private val surfaceBindings = MpvSurfaceBindings<Surface>()
+    @Volatile private var surfaceGeneration = 0L
+    private val output = MpvOutput<Surface>()
+    private var videoOutput: Any? = null
     private var textureView: TextureView? = null
-    private var released = false
+    @Volatile private var released = false
+    @Volatile private var activeLoadGeneration = 0L
+    private var sourceId: Long? = null // native loadfile result, worker only
+    private var dispatchedGeneration = 0L
+    private var failureGeneration = 0L
+    private var consecutivePollFailures = 0
+    private var pollTask: Runnable? = null
 
-    // snapshot written on the mpv worker, read on main
+    // Polls collect native values on the worker, then publish on main only for the current load.
     @Volatile private var loaded = false
     @Volatile private var playWhenReady = true
     @Volatile private var posMs = 0L
@@ -121,8 +187,33 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
             .build()
     }
 
+    private fun current(gen: Long) = !released && loaded && activeLoadGeneration == gen
+
+    // Worker only. State and the single error notification are published together on main.
+    private fun failLoad(gen: Long, message: String, cause: Throwable?, code: Int = PlaybackException.ERROR_CODE_IO_UNSPECIFIED) {
+        if (!current(gen)) return
+        if (failureGeneration == gen) return
+        failureGeneration = gen
+        cancelLoadWork()
+        runCatching { mpv?.command("stop") }
+        main.post {
+            if (!current(gen)) return@post
+            loaded = false
+            textureView?.alpha = 1f
+            invalidateState()
+            if (!released && gen == activeLoadGeneration) onFatalError?.invoke(PlaybackException(message, cause, code))
+        }
+    }
+
     /** loadfile waiting for the first surface; touched only on the mpv worker thread. */
-    private var pendingLoad: (() -> Unit)? = null
+    private var pendingLoad: Runnable? = null
+
+    private fun cancelLoadWork() {
+        pendingLoad?.let(h::removeCallbacks); pendingLoad = null
+        pollTask?.let(h::removeCallbacks); pollTask = null
+        dispatchedGeneration = 0L; sourceId = null
+        runCatching { proxy?.close() }; proxy = null
+    }
 
     /** Replaces setMediaSource for the MPV route. */
     fun prewarm() {
@@ -134,43 +225,65 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
     }
 
     fun load(url: String, headers: Map<String, String>, startMs: Long, lan: Boolean = true, hls: Boolean = false, live: Boolean = false, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, resumeBufferKind: ResumeBufferKind = ResumeBufferKind.LongVideo, endpointPluginId: String? = null) {
+        if (released) return
+        val loadGen = ++activeLoadGeneration
+        loaded = true; durMs = C.TIME_UNSET; posAt = 0L
+        waitingCache = false; seeking = false; seekTargetMs = -1L; eof = false
+        width = 0; height = 0; par = 1f; freshFrames = 0; newFrame = false; firstFrameSent = false
+        tracks = Tracks.EMPTY; videoCodec = null; audioCodec = null; audioChannels = 0; dvProfile = 0
+        videoTransfer = null; videoPrimaries = null; outputPrimaries = null; outputGamma = null; fps = 0f; hwdecCurrent = null
         this.resumeBufferKind = resumeBufferKind
-        loaded = true; eof = false; width = 0; height = 0; posMs = startMs.coerceAtLeast(0L); firstFrameSent = false
+        posMs = startMs.coerceAtLeast(0L)
         loadStartedAtMs = android.os.SystemClock.elapsedRealtime()
         // StartupLog-clock twin of loadStartedAtMs, captured at the same instant: trace durations are measured
         // on StartupLog.now()'s clock, and subtracting across clocks (elapsedRealtime vs nanoTime) is garbage.
         val loadStartNow = StartupLog.now()
-        seeking = false; seekTargetMs = -1L
+        val startupGen = StartupLog.generation()
         cacheStartMs = startMs.coerceAtLeast(0L); cacheEndMs = cacheStartMs
         // Hide any stale buffer from the previous session until the first correctly-sized frame arrives.
-        main.post { textureView?.alpha = 0f }
+        textureView?.alpha = 0f
         h.post {
-            val p = mpv ?: create().also { mpv = it }
-            proxy?.close(); proxy = null
-            // Attributed plugin streams always ride the proxy (even single-
-            // connection) with their plugin id, so every upstream fetch and
-            // redirect hop passes EndpointStreamGuard; mpv must never dial a
-            // plugin address itself. If the proxy cannot serve it (HLS/live
-            // playlist, or proxy start failed) the load is refused rather than
-            // falling back to an unchecked direct loadfile — PlayerSession
-            // routes attributed HLS to ExoPlayer before reaching here.
-            val px = if (MpvHttpProxy.useProxy(url, hls, live, parallelConnections, endpointPluginId)) runCatching { MpvHttpProxy(url, headers, if (endpointPluginId != null) false else lan, parallelConnections, parallelBlockBytes, cacheKey, startupConnections, bitrateBps, parallelCeiling, endpointPluginId) }
-                .onFailure { Log.w(TAG, "proxy start failed", it) }.getOrNull() else null
+            if (!current(loadGen)) return@post
+            cancelLoadWork()
+            consecutivePollFailures = 0
+            failureGeneration = 0L
+            lastTrackRead = 0L
+            val p = runCatching { mpv ?: create().also { mpv = it } }.getOrElse {
+                failLoad(loadGen, "MPV initialization failed", it, PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK); return@post
+            }
+            if (!current(loadGen)) return@post
+            // Keep attributed HTTP requests and redirects on PlayerHttp, even with a single connection.
+            val px = if (MpvHttpProxy.useProxy(url, hls, live, parallelConnections, endpointPluginId) || endpointPluginId != null) runCatching {
+                MpvHttpProxy(url, headers, if (endpointPluginId != null) false else lan, parallelConnections, parallelBlockBytes, cacheKey, startupConnections, bitrateBps, parallelCeiling, endpointPluginId) { instance, error ->
+                    h.post {
+                        if (current(loadGen) && dispatchedGeneration == loadGen && proxy === instance && failureGeneration != loadGen) {
+                            failLoad(loadGen, "MPV upstream request failed", error,
+                                if (error is MpvHttpStatusException) PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS else PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+                        }
+                    }
+                }
+            }.getOrElse { e ->
+                Log.w(TAG, "proxy start failed", e)
+                if (endpointPluginId != null) { failLoad(loadGen, "Guarded plugin proxy failed to start", e); return@post }
+                null
+            } else null
             proxy = px
-            if (px == null && !MpvHttpProxy.directAllowed(url, hls, live, endpointPluginId)) {
+            if (!current(loadGen)) return@post
+            if (px == null && !MpvHttpProxy.directAllowed(url, hls, live, endpointPluginId, File(EpisodeCache.folder))) {
                 Log.w(TAG, "refusing unchecked direct load for attributed plugin stream hls=$hls live=$live")
-                loaded = false
-                main.post { invalidateState() }
+                failLoad(loadGen, "Guarded plugin proxy unavailable", null)
                 return@post
             }
-            @Suppress("NAME_SHADOWING") val url = px?.url ?: url
-            @Suppress("NAME_SHADOWING") val headers = if (px != null) emptyMap() else headers
-            surface?.let { presize(p); p.attachSurfaces(it, null, ++generation, 0L); p.setProperty("vid", "auto") }
-            if (headers.isNotEmpty()) p.setProperty("http-header-fields", headers.entries.joinToString(",") { "${it.key}: ${it.value}".replace(",", "\\,") })
-            p.setProperty("start", if (startMs > 0) "%.3f".format(startMs / 1000.0) else "none")
-            p.setProperty("pause", !playWhenReady)
-            val startupGen = StartupLog.generation()
-            val go: () -> Unit = {
+            val surface = output.current
+            val nativeHeaders = if (px != null) emptyMap() else headers
+            runCatching {
+                // Empty clears credentials on a reused player, including the loopback proxy route.
+                p.setProperty("http-header-fields", mpvHeaderFields(nativeHeaders))
+                p.setProperty("start", if (startMs > 0) "%.3f".format(startMs / 1000.0) else "none")
+                p.setProperty("pause", !playWhenReady)
+                if (surface != null && surface === output.current) attachSurface(p, surface)
+            }.onFailure { failLoad(loadGen, "MPV load setup failed", it); return@post }
+            val go = MpvPendingLoad(loadGen) {
                 // Buffer settings are (re)issued right before loadfile, not only at create():
                 // the mpv instance is prewarm-reused, so values read at create() may be stale
                 // by the time a load actually happens. See applyBufferSettings for the
@@ -184,15 +297,27 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
                     // probeMs stays "-" on this route: direct mpv exposes no length-probe hook.
                     StartupLog.recordOpen(startupGen, StartupLog.now() - loadStartNow)
                 }
-                p.command("loadfile", url)
-                Log.i(TAG, "load startMs=$startMs headers=${headers.keys} surface=${surface != null}")
+                if (current(loadGen)) {
+                    sourceId = p.command("loadfile", px?.url ?: url)
+                        ?: throw IOException("MPV loadfile returned no source id")
+                    dispatchedGeneration = loadGen
+                    Log.i(TAG, "load startMs=$startMs headers=${nativeHeaders.keys} surface=${output.current != null}")
+                }
             }
-            h.removeCallbacks(::poll)
-            h.postDelayed(::poll, POLL_MS)
-            if (surface != null) go() else {
+            val dispatch = Runnable {
+                if (!current(loadGen)) return@Runnable
+                pendingLoad = null
+                runCatching { go.runIfCurrent(activeLoadGeneration) }
+                    .onFailure { failLoad(loadGen, "MPV load command failed", it) }
+                if (dispatchedGeneration == loadGen) {
+                    pollTask = Runnable { poll(loadGen) }
+                    h.postDelayed(pollTask!!, POLL_MS)
+                }
+            }
+            if (surface != null && surface === output.current) dispatch.run() else {
                 // Without a surface the decoder initialises against NULL and only recovers on a later vid reinit (~15 s).
-                pendingLoad = go
-                h.postDelayed({ pendingLoad?.let { pendingLoad = null; Log.w(TAG, "no surface after 1.5s, loading anyway"); it() } }, 1_500)
+                pendingLoad = dispatch
+                h.postDelayed(dispatch, 1_500)
             }
         }
         invalidateState()
@@ -274,64 +399,87 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         return p
     }
 
-    private fun poll() {
+    private fun poll(gen: Long) {
         val p = mpv ?: return
-        runCatching {
-            p.getDouble("time-pos")?.let { if (!seeking) { posMs = (it * 1000).toLong(); posAt = android.os.SystemClock.elapsedRealtime() } }
-            if (seeking && android.os.SystemClock.elapsedRealtime() - seekStartedAtMs > SEEK_TIMEOUT_MS) {
-                Log.w(TAG, "seek timeout targetMs=$seekTargetMs posMs=$posMs")
-                seeking = false; seekTargetMs = -1L
-            }
-            p.getDouble("duration")?.let { durMs = (it * 1000).toLong() }
+        if (!current(gen) || dispatchedGeneration != gen) return
+        try {
+            val position = p.getDouble("time-pos")
+            val duration = p.getDouble("duration")
             // demuxer-cache-time is an absolute end timestamp; duration alone is not necessarily forward of pos.
-            cacheEndMs = ((p.getDouble("demuxer-cache-time") ?: livePos() / 1000.0) * 1000.0).toLong().coerceAtLeast(0L)
-            cacheStartMs = livePos().coerceAtMost(cacheEndMs)
-            waitingCache = p.getFlag("paused-for-cache") == true
-            eof = p.getFlag("eof-reached") == true
+            val cacheTime = p.getDouble("demuxer-cache-time")
+            val pausedForCache = p.getFlag("paused-for-cache") == true
+            val ended = p.getFlag("eof-reached") == true
             val nowElapsed = android.os.SystemClock.elapsedRealtime()
             if (nowElapsed - lastDiagAtMs >= DIAG_INTERVAL_MS) {
                 lastDiagAtMs = nowElapsed
                 Log.i(TAG, "diag speed=$speed ao=${p.getString("current-ao") ?: "?"} " +
-                    "cacheSpeed=${p.getInt("cache-speed") ?: -1}Bps pausedForCache=$waitingCache " +
+                    "cacheSpeed=${p.getInt("cache-speed") ?: -1}Bps pausedForCache=$pausedForCache " +
                     "drop=${p.getInt("frame-drop-count") ?: -1}/${p.getInt("decoder-frame-drop-count") ?: -1} " +
                     "posMs=${livePos()} cacheEndMs=$cacheEndMs seek=$seeking")
             }
             val w = p.getInt("video-params/w") ?: 0; val hh = p.getInt("video-params/h") ?: 0
-            if (w > 0 && hh > 0) {
-                width = w; height = hh
-                val dw = p.getInt("dwidth") ?: w; val dh = p.getInt("dheight") ?: hh
-                par = if (dw > 0 && dh > 0) (dw.toFloat() / dh) / (w.toFloat() / hh) else 1f
-            }
-            videoTransfer = p.getString("video-params/transfer") ?: p.getString("video-params/gamma")
-            videoPrimaries = p.getString("video-params/primaries")
-            outputPrimaries = p.getString("video-out-params/primaries")
-            outputGamma = p.getString("video-out-params/gamma")
-            fps = (p.getDouble("estimated-vf-fps") ?: p.getDouble("container-fps") ?: 0.0).toFloat()
-            hwdecCurrent = p.getString("hwdec-current")
-            p.getInt("video-params/dolby-vision-profile")?.takeIf { it in 4..10 }?.let { dvProfile = it }
+            val dw = p.getInt("dwidth") ?: w; val dh = p.getInt("dheight") ?: hh
+            val transfer = p.getString("video-params/transfer") ?: p.getString("video-params/gamma")
+            val primaries = p.getString("video-params/primaries")
+            val outPrimaries = p.getString("video-out-params/primaries")
+            val gamma = p.getString("video-out-params/gamma")
+            val rate = (p.getDouble("estimated-vf-fps") ?: p.getDouble("container-fps") ?: 0.0).toFloat()
+            val decoder = p.getString("hwdec-current")
+            val profile = p.getInt("video-params/dolby-vision-profile")?.takeIf { it in 4..10 }
             val now = System.currentTimeMillis()
-            if (now - lastTrackRead >= 1_000) {
+            val trackInfo = if (now - lastTrackRead >= 1_000) {
                 lastTrackRead = now
-                tracks = readTracks(p)
                 readSelectedTrackInfo(p)
+            } else null
+            consecutivePollFailures = 0
+            main.post {
+                if (!current(gen)) return@post
+                if (!seeking && position != null) {
+                    posMs = (position * 1000).toLong(); posAt = nowElapsed
+                } else if (seeking && nowElapsed - seekStartedAtMs > SEEK_TIMEOUT_MS) {
+                    Log.w(TAG, "seek timeout targetMs=$seekTargetMs posMs=$posMs")
+                    seeking = false; seekTargetMs = -1L
+                }
+                duration?.let { durMs = (it * 1000).toLong() }
+                cacheEndMs = (cacheTime?.let { (it * 1000).toLong() } ?: livePos()).coerceAtLeast(0L)
+                cacheStartMs = livePos().coerceAtMost(cacheEndMs)
+                waitingCache = pausedForCache; eof = ended
+                if (w > 0 && hh > 0) {
+                    width = w; height = hh
+                    par = if (dw > 0 && dh > 0) (dw.toFloat() / dh) / (w.toFloat() / hh) else 1f
+                }
+                videoTransfer = transfer; videoPrimaries = primaries; outputPrimaries = outPrimaries; outputGamma = gamma
+                fps = rate; hwdecCurrent = decoder
+                profile?.let { dvProfile = it }
+                trackInfo?.let {
+                    tracks = it.tracks; videoCodec = it.video; audioCodec = it.audio
+                    dvProfile = it.profile; audioChannels = it.channels
+                }
+                publishFrame()
             }
+        } catch (e: Exception) {
+            // Native diagnostic properties and optional track metadata are best effort.
+            // Only failures from the polling cycle itself accumulate toward a load failure.
+            consecutivePollFailures++
+            Log.d(TAG, "poll failed count=$consecutivePollFailures: ${e.message}")
+            if (consecutivePollFailures >= POLL_FAILURE_LIMIT) failLoad(gen, "MPV status polling failed", e)
         }
-        main.post {
-            if (released) return@post
-            if (!firstFrameSent && width > 0 && aspectSettled()) {
-                textureView?.alpha = 1f
-                // SimpleBasePlayer turns a one-shot newlyRenderedFirstFrame into Listener.onRenderedFirstFrame.
-                Log.i(TAG, "first-frame elapsedMs=${(android.os.SystemClock.elapsedRealtime() - loadStartedAtMs).coerceAtLeast(0L)} startMs=$posMs")
-                firstFrameSent = true; newFrame = true; invalidateState(); newFrame = false
-            } else invalidateState()
-        }
-        h.postDelayed(::poll, POLL_MS)
+        if (current(gen)) pollTask?.let { h.postDelayed(it, POLL_MS) }
     }
 
+    private fun publishFrame() {
+        if (!firstFrameSent && width > 0 && aspectSettled()) {
+            textureView?.alpha = 1f
+            // SimpleBasePlayer turns a one-shot newlyRenderedFirstFrame into Listener.onRenderedFirstFrame.
+            Log.i(TAG, "first-frame elapsedMs=${(android.os.SystemClock.elapsedRealtime() - loadStartedAtMs).coerceAtLeast(0L)} startMs=$posMs")
+            firstFrameSent = true; newFrame = true; invalidateState(); newFrame = false
+        } else invalidateState()
+    }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         this.playWhenReady = playWhenReady
-        h.post { mpv?.setProperty("pause", !playWhenReady) }
+        val gen = activeLoadGeneration
+        h.post { if (current(gen)) runCatching { mpv?.setProperty("pause", !playWhenReady) } }
         return Futures.immediateVoidFuture()
     }
 
@@ -341,9 +489,14 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         seekTargetMs = target
         seekStartedAtMs = android.os.SystemClock.elapsedRealtime()
         Log.i(TAG, "seek request targetMs=$target fromMs=${livePos()}")
+        val gen = activeLoadGeneration
         h.post {
+            if (!current(gen)) return@post
             runCatching { mpv?.command("seek", "%.3f".format(target / 1000.0), "absolute+keyframes") }
-                .onFailure { seeking = false; seekTargetMs = -1L; Log.w(TAG, "seek failed", it); invalidateState() }
+                .onFailure {
+                    Log.w(TAG, "seek failed", it)
+                    main.post { if (current(gen)) { seeking = false; seekTargetMs = -1L; invalidateState() } }
+                }
         }
         return Futures.immediateVoidFuture()
     }
@@ -361,6 +514,7 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
 
     @Volatile private var pendingSpeed = 1f
     private val applySpeedRunnable = Runnable {
+        if (released || !loaded) return@Runnable
         runCatching { mpv?.setProperty("speed", pendingSpeed.toDouble()) }
             .onFailure { Log.w(TAG, "speed apply failed", it) }
     }
@@ -388,7 +542,9 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         return if (groups.isEmpty()) Tracks.EMPTY else Tracks(groups)
     }
 
-    private fun readSelectedTrackInfo(p: MpvPlayer) {
+    private class TrackInfo(val tracks: Tracks, val video: String?, val audio: String?, val channels: Int, val profile: Int)
+
+    private fun readSelectedTrackInfo(p: MpvPlayer): TrackInfo {
         val n = p.getInt("track-list/count") ?: 0
         var vc: String? = null
         var ac: String? = null
@@ -405,10 +561,7 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
                 "audio" -> { ac = p.getString(pre + "codec"); channels = p.getInt(pre + "demux-channel-count") ?: 0 }
             }
         }
-        videoCodec = vc
-        dvProfile = profile
-        audioCodec = ac
-        audioChannels = channels
+        return TrackInfo(readTracks(p), vc, ac, channels, profile)
     }
 
     fun techTags(quality: String?): TechTags {
@@ -446,12 +599,14 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         val aid = idFor(C.TRACK_TYPE_AUDIO)
         val textOff = C.TRACK_TYPE_TEXT in trackSelectionParameters.disabledTrackTypes
         val sid = if (textOff) "no" else idFor(C.TRACK_TYPE_TEXT)
+        val gen = activeLoadGeneration
         h.post {
+            if (!current(gen)) return@post
             val p = mpv ?: return@post
             aid?.let { p.setProperty("aid", it) }
             sid?.let { p.setProperty("sid", it) }
-            tracks = readTracks(p)
-            main.post { if (!released) invalidateState() }
+            val updated = readTracks(p)
+            main.post { if (current(gen)) { tracks = updated; invalidateState() } }
         }
         return Futures.immediateVoidFuture()
     }
@@ -459,18 +614,30 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
     override fun handlePrepare(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     override fun handleStop(): ListenableFuture<*> {
+        val gen = ++activeLoadGeneration
         loaded = false
-        h.post { mpv?.command("stop") }
+        textureView?.alpha = 1f
+        h.post {
+            if (released || gen != activeLoadGeneration) return@post
+            cancelLoadWork()
+            runCatching { mpv?.command("stop") }
+        }
         return Futures.immediateVoidFuture()
     }
 
     override fun handleRelease(): ListenableFuture<*> {
         released = true
+        onFatalError = null
         detachTexture()
-        h.removeCallbacksAndMessages(null)
-        val p = mpv; mpv = null
-        val px = proxy; proxy = null
-        h.post { runCatching { p?.close() }; runCatching { px?.close() }; worker.quitSafely() }
+        videoOutput = null
+        output.replace(null)
+        // Let previously queued surface retirements drain before closing the worker.
+        h.post {
+            cancelLoadWork()
+            runCatching { mpv?.close() }; mpv = null
+            surfaceBindings.close().forEach { it.release() }
+            worker.quitSafely()
+        }
         return Futures.immediateVoidFuture()
     }
 
@@ -482,6 +649,8 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
     // ── video output ─────────────────────────────────────────────────────────────────────────────────────
 
     override fun handleSetVideoOutput(videoOutput: Any): ListenableFuture<*> {
+        this.videoOutput = videoOutput
+        if (videoOutput !is TextureView) detachTexture()
         when (videoOutput) {
             is TextureView -> attachTexture(videoOutput)
             is SurfaceView -> setSurface(videoOutput.holder.surface)
@@ -492,7 +661,9 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
     }
 
     override fun handleClearVideoOutput(videoOutput: Any?): ListenableFuture<*> {
-        if (videoOutput == null || videoOutput === textureView) detachTexture()
+        if (videoOutput != null && videoOutput !== this.videoOutput) return Futures.immediateVoidFuture()
+        this.videoOutput = null
+        detachTexture()
         setSurface(null)
         return Futures.immediateVoidFuture()
     }
@@ -520,57 +691,132 @@ class MpvMediaPlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMain
         if (w <= 0 || hh <= 0) return
         if (w != surfW || hh != surfH) freshFrames = 0
         surfW = w; surfH = hh
-        h.post { runCatching { mpv?.setProperty("android-surface-size", "${w}x$hh") } }
+        val gen = surfaceGeneration
+        h.post { if (!released && gen == surfaceGeneration) mpv?.let(::presize) }
     }
 
     private val textureListener = object : TextureView.SurfaceTextureListener {
-        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, hh: Int) { surfaceSize(w, hh); setSurface(Surface(st)) }
-        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, hh: Int) = surfaceSize(w, hh)
-        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { setSurface(null); return true }
-        override fun onSurfaceTextureUpdated(st: SurfaceTexture) { freshFrames++ }
+        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, hh: Int) {
+            if (textureView?.surfaceTexture !== st) return
+            surfaceSize(w, hh)
+            setSurface(Surface(st), owned = true)
+        }
+        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, hh: Int) {
+            if (textureView?.surfaceTexture === st) surfaceSize(w, hh)
+        }
+        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+            if (textureView?.surfaceTexture === st) setSurface(null)
+            return true
+        }
+        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+            if (textureView?.surfaceTexture === st) freshFrames++
+        }
     }
 
     private fun attachTexture(tv: TextureView) {
         if (tv === textureView) return
         detachTexture()
         textureView = tv
-        if (!firstFrameSent) tv.alpha = 0f
+        if (loaded && !firstFrameSent) tv.alpha = 0f
         tv.surfaceTextureListener = textureListener
-        tv.surfaceTexture?.let { surfaceSize(tv.width, tv.height); setSurface(Surface(it)) }
+        val st = tv.surfaceTexture
+        if (st != null) textureListener.onSurfaceTextureAvailable(st, tv.width, tv.height) else setSurface(null)
     }
 
     private fun detachTexture() {
-        textureView?.let { if (it.surfaceTextureListener === textureListener) it.surfaceTextureListener = null }
+        textureView?.let {
+            if (it.surfaceTextureListener === textureListener) {
+                it.surfaceTextureListener = null
+                it.alpha = 1f
+            }
+        }
         textureView = null
+        surfW = 0; surfH = 0; freshFrames = 0
     }
 
-    private fun setSurface(s: Surface?) {
-        val old = surface
-        surface = s
-        val gen = ++generation
-        h.post {
-            val p = mpv ?: return@post
-            runCatching { if (s != null) { presize(p); p.attachSurfaces(s, null, gen, 0L) } else p.setProperty("vid", "no") }
-                .onFailure { Log.w(TAG, "surface attach failed", it) }
-            if (s != null) p.setProperty("vid", "auto")
-            if (s != null) pendingLoad?.let { pendingLoad = null; it() }
-            if (old != null && old !== s) old.release()
+    private fun attachSurface(p: MpvPlayer, s: Surface) {
+        presize(p)
+        p.attachSurfaces(s, null, ++attachGeneration, 0L)
+        val retired = surfaceBindings.attached(s)
+        retired.forEach { it.release() }
+        p.setProperty("vid", "auto")
+    }
+
+    private fun setSurface(s: Surface?, owned: Boolean = false) {
+        if (released) {
+            if (owned) s?.release()
+            return
         }
+        val gen = ++surfaceGeneration
+        val oldOwned = output.replace(s, owned)
+        if (owned) surfaceBindings.own(s)
+        if (oldOwned != null) surfaceBindings.retire(oldOwned)
+        freshFrames = 0
+        h.post {
+            if (released || gen != surfaceGeneration) { releaseIfUnbound(oldOwned); return@post }
+            val p = mpv
+            if (p == null) { releaseIfUnbound(oldOwned); return@post }
+            if (s == null) {
+                runCatching { p.setProperty("vid", "no") }
+                    .onFailure { Log.w(TAG, "disable video output failed", it) }
+                // mpv has no detach operation; vid=no only disables rendering. Keep the
+                // last successfully attached Surface alive until another attach or close.
+                releaseIfUnbound(oldOwned)
+            }
+            else try {
+                attachSurface(p, s)
+                if (!released && gen == surfaceGeneration) pendingLoad?.let { h.removeCallbacks(it); it.run() }
+            } catch (e: Exception) {
+                Log.w(TAG, "surface attach failed", e)
+            }
+            releaseIfUnbound(oldOwned)
+        }
+    }
+
+    private fun releaseIfUnbound(surface: Surface?) {
+        if (surfaceBindings.discardUnbound(surface)) surface?.release()
     }
 
     // ── mpv callbacks (mpv thread) ──────────────────────────────────────────────────────────────────────
 
     override fun onPropertyChange(change: PropertyChange) {}
     override fun onEvent(event: MpvEvent) {
-        when {
-            event is MpvEvent.PlaybackRestart -> { seeking = false; seekTargetMs = -1L }
-            event is MpvEvent.LogMessage -> { val l = event.toString(); if (l.contains("error", true)) Log.i(TAG, "mpv $l") }
+        if (event is MpvEvent.LogMessage || released) return
+        val gen = activeLoadGeneration
+        // Serialize with loadfile so even a synchronous native error sees the returned source ID.
+        h.post {
+            if (!current(gen) || dispatchedGeneration != gen) return@post
+            if (sourceId == null || event.sourceId == null || sourceId != event.sourceId) return@post
+            when (event) {
+                is MpvEvent.StartFile -> Unit
+                // loadfile returns before the old file's properties have been replaced.
+                is MpvEvent.FileLoaded -> if (pollTask == null) {
+                    pollTask = Runnable { poll(gen) }
+                    poll(gen)
+                }
+                is MpvEvent.PlaybackRestart -> main.post {
+                    if (current(gen)) { seeking = false; seekTargetMs = -1L }
+                }
+                is MpvEvent.EndFile -> if (event.reason == EndFileReason.Error) {
+                    val code = when (event.error) {
+                        MpvError.UnknownFormat -> PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                        MpvError.AoInitFailed -> PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
+                        // Output initialization alone gives no evidence of a decoder or GPU effect failure.
+                        MpvError.VoInitFailed -> PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK
+                        MpvError.LoadingFailed -> PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                        else -> PlaybackException.ERROR_CODE_UNSPECIFIED
+                    }
+                    failLoad(gen, "MPV playback failed (${event.error})", null, code)
+                }
+                else -> Unit
+            }
         }
     }
 
     companion object {
         const val TAG = "IDJ-MPV"
         private const val POLL_MS = 250L
+        private const val POLL_FAILURE_LIMIT = 3
         private const val DIAG_INTERVAL_MS = 1_000L
         private const val SPEED_COALESCE_MS = 24L
         private const val SEEK_TIMEOUT_MS = 15_000L

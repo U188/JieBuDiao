@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.core.tvbox
 
 import com.iduanju.jiebudiao.core.hongguo.HGEpisode
 import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
+import com.iduanju.jiebudiao.core.hongguo.HGResolvedVideo
 import com.iduanju.jiebudiao.core.util.Bytes
 import com.iduanju.jiebudiao.core.util.ProviderException
 import kotlinx.coroutines.CancellationException
@@ -184,6 +185,85 @@ class TVBoxEngineTest {
         assertEquals("x", engine.home(u).toList().last().value.categories.single().id)
         val v = engine.resolve(HGEpisode(1, TVBoxId.episode(u, "x", 0, 0), media = """{"f":"f","id":"5"}"""))
         assertEquals("JS5", URL(v.url!!).readText())
+    }
+
+    @Test fun trustedPythonDirectLoopbackAcceleratorGetsOnlyScopedPlaybackOrigin() = runBlocking<Unit> {
+        routes["/p.py"] = { MockResponse().setBody("# fake") }
+        routes["/parse"] = { json("""{"parse":0,"url":"http://127.0.0.1:18767/live.m3u8"}""") }
+        var response: JSONObject? = null
+        val loaded = AtomicInteger()
+        val python = object : PyEngine {
+            override fun load(key: String, source: String, ext: String, siteKey: String, url: String, host: ScriptHost) { loaded.incrementAndGet() }
+            override fun unload(key: String) {}
+            override fun call(key: String, method: String, argsJson: String): String {
+                val args = JSONArray(argsJson)
+                if (method != "playerContent") return "{}"
+                response?.let { return it.toString() }
+                val id = args.optString(1)
+                val result = when (id) {
+                    "direct" -> JSONObject().put("parse", 0).put("url", "http://127.0.0.1:18765/live.m3u8")
+                    "automatic" -> JSONObject().put("url", "http://127.0.0.1:18766/live.m3u8")
+                    "sniffer" -> JSONObject().put("parse", 1).put("url", "https://page.example/watch")
+                    "parser" -> JSONObject().put("playUrl", "json:${at("/parse")}?url=").put("url", "http://page.example/watch")
+                    "playurl" -> JSONObject().put("parse", 0).put("playUrl", "https://jx.example/?url=").put("url", "http://127.0.0.1:18768/live.m3u8")
+                    "relative" -> JSONObject().put("parse", 0).put("playUrl", "https://127.0.0.1:18768/").put("url", "live.m3u8|User-Agent=Py")
+                    "bridge" -> JSONObject().put("parse", 0).put("url", "http://127.0.0.1:9979/live.m3u8")
+                    "privileged" -> JSONObject().put("parse", 0).put("url", "http://127.0.0.1:80/live.m3u8")
+                    "userinfo" -> JSONObject().put("parse", 0).put("url", "http://user@127.0.0.1:18769/live.m3u8")
+                    "own" -> JSONObject().put("parse", 0).put("url", "http://127.0.0.1:${engine.proxyPort}/proxy?do=py")
+                    else -> JSONObject().put("parse", 0).put("url", "proxy://do=py")
+                }
+                return result.toString()
+            }
+        }
+        engine.shutdown()
+        engine = TVBoxEngine(net, TVBoxPlatform({ GraalJsEngine() }, python, jar, { r -> sniffed += r; SniffResult("http://127.0.0.1:18767/live.m3u8", mapOf("Referer" to r.url)) }, { javaClass.getResource("/tvbox/js/$it")?.readText() }, object : ScriptStorage { override fun get(ns: String, k: String): String? = null; override fun set(ns: String, k: String, v: String) {}; override fun delete(ns: String, k: String) {} }), cache, tmp.newFolder("py-scripts"), tmp.newFolder("py-epg"))
+        val uid = use("""{"sites":[{"key":"p","name":"Py","type":3,"api":"${at("/p.py")}"}],"parses":[{"name":"web","type":0,"url":"https://jx.example/?url="}]}""")["p"]!!
+        suspend fun resolve(id: String): HGResolvedVideo = engine.resolve(HGEpisode(1, TVBoxId.episode(uid, id, 0, 0), media = """{"f":"f","id":"$id"}"""))
+        val direct = resolve("direct").streams.single()
+        assertEquals("http://127.0.0.1:18765/live.m3u8", direct.url)
+        assertEquals("http://127.0.0.1:18765", direct.pythonProxyOrigin)
+        assertFalse(direct.lan)
+        assertEquals("http://127.0.0.1:18766", resolve("automatic").streams.single().pythonProxyOrigin)
+        val relative = resolve("relative").streams.single()
+        assertEquals("https://127.0.0.1:18768/live.m3u8", relative.url)
+        assertEquals("https://127.0.0.1:18768", relative.pythonProxyOrigin)
+        assertEquals("Py", relative.headers["User-Agent"])
+        assertNull(resolve("playurl").streams.single().pythonProxyOrigin)
+        val beforeParser = seen.size
+        assertThrows("parser", ProviderException::class.java) { runBlocking { resolve("parser") } }
+        assertTrue("configured JSON parser should have been reached", seen.drop(beforeParser).any { it.requestUrl?.encodedPath == "/parse" })
+        for (id in listOf("sniffer", "bridge", "privileged", "userinfo"))
+            assertThrows(id, ProviderException::class.java) { runBlocking { resolve(id) } }
+        assertNull(resolve("own").streams.single().pythonProxyOrigin)
+        val mappedOwnProxy = resolve("other").streams.single()
+        assertNull(mappedOwnProxy.pythonProxyOrigin)
+        assertTrue(mappedOwnProxy.url.startsWith("http://127.0.0.1:${engine.runningPort}/proxy?do=py&siteKey=p"))
+
+        for (url in listOf("http://localhost:18765/x", "http://127.0.0.2:18765/x", "http://[::1]:18765/x", "http://0.0.0.0:18765/x", "http://127.0.0.1/x", "http://127.0.0.1:65536/x", "http://127.0.0.1:18765\\x", "http://127.0.0.1:18\t765/x", "http://127.0.0.1:18765@localhost:18765/x", "http://192.168.1.2:18765/x", "rtsp://127.0.0.1:18765/x")) {
+            response = JSONObject().put("parse", 0).put("url", url)
+            assertThrows(url, ProviderException::class.java) { runBlocking { resolve("bad") } }
+        }
+        response = JSONObject().put("parse", 0).put("url", "http://127.0.0.1:18765/x")
+            .put("subs", JSONArray().put(JSONObject().put("url", "http://127.0.0.1:18765/sub.srt")))
+            .put("danmaku", "http://127.0.0.1:18765/d.xml")
+        assertTrue(resolve("direct").streams.single().subtitles.isEmpty())
+        assertNull(resolve("direct").danmaku)
+        assertThrows(IOException::class.java) { engine.http(engine.repo("r")!!).check("http://127.0.0.1:18765/x".toHttpUrl()) }
+        assertThrows(IOException::class.java) { engine.http(engine.repo("r")!!).check("http://192.168.1.2:18765/x".toHttpUrl()) }
+
+        // A T4 response is never granted Python's stream scope, even when the config is trusted.
+        routes["/t4-py"] = { json("""{"parse":0,"url":"http://127.0.0.1:18765/x"}""") }
+        val t4 = use("""{"sites":[{"key":"t","type":4,"api":"${at("/t4-py")}"}]}""")["t"]!!
+        assertThrows(ProviderException::class.java) { runBlocking { engine.resolve(HGEpisode(1, TVBoxId.episode(t4, "x", 0, 0), media = """{"id":"x"}""")) } }
+
+        val untrusted = (TVBoxConfig.parse("""{"sites":[{"key":"p","name":"Py","type":3,"api":"${at("/p.py")}"}]}""", "") as ParsedConfig.Config).config
+        engine.setRepos(listOf(RepoRuntime("untrusted", "仓", untrusted, false, false)), "untrusted")
+        val untrustedUid = TVBoxConfig.siteUid("untrusted", "p")
+        val before = loaded.get()
+        assertTrue(assertThrows(ProviderException::class.java) { runBlocking { engine.resolve(HGEpisode(1, TVBoxId.episode(untrustedUid, "direct", 0, 0), media = """{"id":"direct"}""")) } }.message!!.contains("尚未信任"))
+        assertEquals(before, loaded.get())
+        assertEquals("https://page.example/watch", sniffed.single().url)
     }
 
     @Test fun importedFilesReachScriptsThroughTheLoopbackServer() = runBlocking<Unit> {

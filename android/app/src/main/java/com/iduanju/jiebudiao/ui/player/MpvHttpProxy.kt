@@ -7,6 +7,7 @@ import androidx.media3.datasource.DataSpec
 import okhttp3.Request
 import java.io.BufferedReader
 import java.io.IOException
+import java.io.File
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -17,6 +18,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal class MpvHttpStatusException(val statusCode: Int, cause: Throwable) : IOException("upstream HTTP $statusCode", cause)
 
 /**
  * Loopback proxy for the MPV route: mpv talks plain HTTP/1.1 to 127.0.0.1, we fetch upstream with the same OkHttp
@@ -43,9 +47,9 @@ internal class MpvHttpProxy(
     // EpisodeCache.open), deriving the historic ceiling from [parallelConnections].
     parallelCeiling: Int = 0,
     // Plugin attribution of the Playable (Playable.endpointPluginId, via
-    // PlayerSession -> MpvMediaPlayer.load): carried through to PlayerHttp;
-    // playback is fully allowed, so it no longer gates any upstream fetch.
+    // PlayerSession -> MpvMediaPlayer.load): use PlayerHttp's plugin redirect handling for every request.
     endpointPluginId: String? = null,
+    private val onUpstreamFailure: (MpvHttpProxy, IOException) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val headers = PlayerHttp.safe(headers)
     private val ceiling = resolveCeiling(parallelConnections, parallelCeiling)
@@ -61,6 +65,7 @@ internal class MpvHttpProxy(
     // seeks probing/fetching at full ceiling against the new target.
     private val inFlight = MpvInFlightRegistry()
     @Volatile private var closed = false
+    private val failureReported = AtomicBoolean(false)
 
     /** Startup trace of the load attempt that created this proxy (constructed inside MpvMediaPlayer.load's post). */
     private val startupGen = StartupLog.generation()
@@ -109,7 +114,7 @@ internal class MpvHttpProxy(
             if (i > 0 && h.substring(0, i).trim().equals("range", true)) range = h.substring(i + 1).trim()
         }
         if (method == "HEAD" || parallelConnections <= 1) {
-            serveDirect(method, range, out)
+            serveDirect(method, range, out, s)
         } else {
             serveRange(range, out, s)
         }
@@ -119,7 +124,7 @@ internal class MpvHttpProxy(
     private fun serveRange(range: String?, out: java.io.OutputStream, socket: Socket) {
         val requestStarted = android.os.SystemClock.elapsedRealtime()
         val parsed = parseRange(range) ?: if (range == null) Range(0L, C.LENGTH_UNSET.toLong()) else {
-            serveDirect("GET", range, out); return
+                serveDirect("GET", range, out, socket); return
         }
         // Register at request arrival, BEFORE the length probe: eviction
         // order must be arrival order, not probe-completion order. An old
@@ -144,7 +149,7 @@ internal class MpvHttpProxy(
             // entry/socket when this request ends.
             if (knownLength == null) {
                 inFlight.unregister(entry)
-                serveDirect("GET", range, out)
+                serveDirect("GET", range, out, socket)
                 return
             }
             val source = ParallelRangeDataSource(
@@ -191,8 +196,12 @@ internal class MpvHttpProxy(
                 // already landed, serve nothing (socket is closed too).
                 if (entry.isClosed) return
                 if (parsed.start >= knownLength) {
-                    out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$knownLength\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
-                    out.flush()
+                    try {
+                        out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$knownLength\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.flush()
+                    } catch (writeError: IOException) {
+                        throw DownstreamWriteException(writeError)
+                    }
                     return
                 }
                 throw e
@@ -217,7 +226,11 @@ internal class MpvHttpProxy(
                 if (total > 0L && end >= start) append("Content-Range: bytes $start-$end/$total\r\n")
                 append("Accept-Ranges: bytes\r\nConnection: close\r\n\r\n")
             }
-            out.write(h.toByteArray(Charsets.ISO_8859_1)); out.flush()
+            try {
+                out.write(h.toByteArray(Charsets.ISO_8859_1)); out.flush()
+            } catch (writeError: IOException) {
+                throw DownstreamWriteException(writeError)
+            }
             StartupLog.markHttpOpen(startupGen)
             var firstByteMs = -1L
             var sentBytes = 0L
@@ -225,26 +238,38 @@ internal class MpvHttpProxy(
                 val buffer = ByteArray(64 * 1024)
                 var remain = length
                 while (remain > 0L) {
-                    val n = source.read(buffer, 0, minOf(buffer.size.toLong(), remain).toInt())
+                    val n = try { source.read(buffer, 0, minOf(buffer.size.toLong(), remain).toInt()) }
+                    catch (e: IOException) { throw e }
                     if (n < 0) break
                     if (n == 0) continue
                     if (firstByteMs < 0L) firstByteMs = android.os.SystemClock.elapsedRealtime() - requestStarted
-                    out.write(buffer, 0, n); remain -= n
+                    try { out.write(buffer, 0, n) } catch (e: IOException) { throw DownstreamWriteException(e) }
+                    remain -= n
                     sentBytes += n
                 }
+                if (remain > 0L && !entry.isClosed) throw IOException("upstream ended early: missing $remain bytes")
             } else {
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
-                    val n = source.read(buffer, 0, buffer.size)
+                    val n = try { source.read(buffer, 0, buffer.size) }
+                    catch (e: IOException) { throw e }
                     if (n < 0) break
                     if (n > 0) {
                         if (firstByteMs < 0L) firstByteMs = android.os.SystemClock.elapsedRealtime() - requestStarted
-                        out.write(buffer, 0, n); sentBytes += n
+                        try { out.write(buffer, 0, n) } catch (e: IOException) { throw DownstreamWriteException(e) }
+                        sentBytes += n
                     }
                 }
             }
-            out.flush()
+            try {
+                out.flush()
+            } catch (writeError: IOException) {
+                throw DownstreamWriteException(writeError)
+            }
             Log.i(TAG, "range start=${parsed.start} length=$length probeMs=$probeMs openMs=$openMs firstByteMs=$firstByteMs sent=$sentBytes elapsedMs=${android.os.SystemClock.elapsedRealtime() - requestStarted}")
+        } catch (e: IOException) {
+            if (e !is DownstreamWriteException && !entry.isClosed && !socket.isClosed && !closed) reportUpstreamFailure(upstreamFailure(e))
+            throw e
         } finally {
             // Every exit (done, 416, probe/direct fallback, open/read/write
             // failure, eviction, proxy close) unregisters; entry.close() is
@@ -253,6 +278,24 @@ internal class MpvHttpProxy(
             entry.close()
         }
     }
+
+    private fun reportUpstreamFailure(error: IOException) {
+        // Range reads run in parallel for a single MPV load. Do not treat each
+        // socket arrival as a new request generation: that would suppress every
+        // failure except the last concurrently arriving range.
+        if (!closed && failureReported.compareAndSet(false, true)) {
+            onUpstreamFailure(this, error)
+        }
+    }
+
+    private fun upstreamFailure(error: IOException): IOException {
+        val status = generateSequence<Throwable>(error) { it.cause }
+            .mapNotNull { Regex("(?:upstream )?HTTP (\\d{3})").find(it.message.orEmpty())?.groupValues?.get(1)?.toIntOrNull() }
+            .firstOrNull()
+        return status?.let { MpvHttpStatusException(it, error) } ?: error
+    }
+
+    private class DownstreamWriteException(cause: IOException) : IOException("downstream client disconnected", cause)
 
     /**
      * Length probe whose wait this request can abandon: the probe itself
@@ -306,28 +349,53 @@ internal class MpvHttpProxy(
         }
     }
 
-    private fun serveDirect(method: String, range: String?, out: java.io.OutputStream) {
+    private fun serveDirect(method: String, range: String?, out: java.io.OutputStream, socket: Socket) {
         val started = StartupLog.now()
         val req = Request.Builder().url(target).apply {
             headers.forEach { (k, v) -> header(k, v) }
             range?.let { header("Range", it) }
             if (method == "HEAD") head()
         }.build()
-        client.newCall(req).execute().use { resp ->
+        val response = try {
+            client.newCall(req).execute()
+        } catch (e: IOException) {
+            if (method == "GET" && !closed && !socket.isClosed) reportUpstreamFailure(upstreamFailure(e))
+            throw e
+        }
+        response.use { resp ->
             StartupLog.recordOpen(startupGen, StartupLog.now() - started)
             StartupLog.recordHttpByGen(startupGen, resp.code)
             // HEAD has no body, but its Content-Length describes the GET representation.
             val bodyLength = resp.header("Content-Length")?.toLongOrNull()
                 ?: if (method == "HEAD") -1L else resp.body?.contentLength() ?: -1L
+            if (method == "GET" && resp.code in 400..599 && resp.code != 416) {
+                reportUpstreamFailure(MpvHttpStatusException(resp.code, IOException("upstream HTTP ${resp.code}")))
+            }
             val sb = StringBuilder("HTTP/1.1 ${resp.code} ${resp.message.ifBlank { "OK" }}\r\n")
             for (name in listOf("Content-Type", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag")) {
                 resp.header(name)?.let { sb.append(name).append(": ").append(it).append("\r\n") }
             }
             if (bodyLength >= 0) sb.append("Content-Length: ").append(bodyLength).append("\r\n")
             sb.append("Connection: close\r\n\r\n")
-            out.write(sb.toString().toByteArray(Charsets.ISO_8859_1)); out.flush()
-            if (method != "HEAD") resp.body?.byteStream()?.use { it.copyTo(out, 64 * 1024) }
-            out.flush()
+            try {
+                out.write(sb.toString().toByteArray(Charsets.ISO_8859_1)); out.flush()
+                if (method != "HEAD") resp.body?.byteStream()?.use { upstream ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = try { upstream.read(buffer) }
+                        catch (e: IOException) { reportUpstreamFailure(upstreamFailure(e)); throw e }
+                        if (n < 0) break
+                        try { out.write(buffer, 0, n) } catch (e: IOException) { throw DownstreamWriteException(e) }
+                    }
+                }
+                out.flush()
+            } catch (e: DownstreamWriteException) {
+                throw e
+            } catch (e: IOException) {
+                // Header/body reads are upstream; only socket writes indicate the
+                // consumer went away. The per-write catches above wrap those.
+                throw e
+            }
         }
     }
 
@@ -369,20 +437,23 @@ internal class MpvHttpProxy(
         fun eligible(url: String, hls: Boolean, live: Boolean): Boolean =
             !hls && !live && (url.startsWith("http://", true) || url.startsWith("https://", true))
 
-        /**
-         * Whether this load must ride the proxy: parallel Range fetching only.
-         * Attributed plugin streams are fully allowed, so a single-connection
-         * plugin stream may load directly in mpv like any other stream.
-         */
+        /** Progressive plugin streams always use the guarded proxy; non-plugin streams proxy for parallel ranges. */
         fun useProxy(url: String, hls: Boolean, live: Boolean, parallelConnections: Int, endpointPluginId: String?): Boolean =
-            eligible(url, hls, live) && parallelConnections > 1
+            eligible(url, hls, live) && (endpointPluginId != null || parallelConnections > 1)
 
         /**
-         * Whether mpv may loadfile [url] directly (no proxy). Playback paths are
-         * fully allowed (private/undeclared/non-standard-port/http included), so
-         * an attributed plugin stream is never refused direct loading either.
+         * Only a local progressive cache file can skip PlayerHttp for an attributed stream.
+         * Plugin playlists and live streams belong on Exo even if routed here by mistake.
          */
-        fun directAllowed(url: String, hls: Boolean, live: Boolean, endpointPluginId: String?): Boolean = true
+        fun pluginDirectAllowed(uri: String, folder: File): Boolean {
+            if (!uri.startsWith("/") || uri.startsWith("//")) return false
+            val file = runCatching { File(uri).canonicalFile }.getOrNull() ?: return false
+            val root = runCatching { folder.canonicalFile }.getOrNull() ?: return false
+            return file.isFile && file.path.startsWith(root.path + File.separator)
+        }
+
+        fun directAllowed(url: String, hls: Boolean, live: Boolean, endpointPluginId: String?, pluginFolder: File? = null): Boolean =
+            endpointPluginId == null || (!hls && !live && pluginFolder?.let { pluginDirectAllowed(url, it) } == true)
 
         /**
          * The proxy's adaptive ceiling (also the range-client capacity and the

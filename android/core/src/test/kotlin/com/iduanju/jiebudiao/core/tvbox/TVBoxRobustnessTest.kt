@@ -325,7 +325,10 @@ class TVBoxRobustnessTest {
         val uid = e.use(text)["t"]!!
         for (bad in listOf("http://192.168.1.1/reboot.m3u8", "http://[fe80::1]/x.mp4", "rtsp://10.0.0.8/live", "udp://@239.0.0.1:1234", "http://nas.local/a.mp4")) {
             list.set("""["$bad"]""")
-            assertEquals(bad, TVBoxEngine.LAN_REFUSED, assertThrows(bad, ProviderException::class.java) { cms(uid, e, "1") }.message)
+            val host = TVBoxUrl.host(bad)
+            val addresses = if (host.endsWith(".local")) "" else host
+            assertEquals(bad, "${TVBoxEngine.LAN_REFUSED}（host=$host addrs=[$addresses]）",
+                assertThrows(bad, ProviderException::class.java) { cms(uid, e, "1") }.message)
         }
         for (bad in listOf("http://127.0.0.1:1/x.m3u8", "http://localhost:8080/x.mp4", "file:///data/data/app/x.mp4", "content://x/y", "/data/x.mp4")) { list.set("""["$bad"]"""); assertThrows(bad, ProviderException::class.java) { cms(uid, e, "1") } }
         list.set("""["内网","http://192.168.1.1/a.mp4","公网","https://v.example/a.mp4"]""")

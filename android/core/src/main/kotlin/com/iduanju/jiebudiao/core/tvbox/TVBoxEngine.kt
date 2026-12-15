@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -327,7 +328,10 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         val subs = r.subs.map { it.copy(url = fix(it.url)) }.filter { refusal(ref.repo, it.url, jar) == null }
         var refused: ProviderException? = null
         val streams = parsed.urls.mapIndexedNotNull { i, (name, u) ->
-            try { stream(ref.repo, "tvb$i", name.ifEmpty { if (parsed.urls.size > 1) "画质 ${i + 1}" else parsed.via.ifEmpty { flag } }, TVBoxUrl.vod(fix(u)), ref.site.headers + parsed.headers, subs, r.format, jar) } catch (e: ProviderException) { refused = e; null }
+            val source = TVBoxUrl.vod(u)
+            val s = TVBoxUrl.vod(fix(u))
+            val origin = if (ref.site.kind == SiteKind.Py && ref.repo.trusted && parsed.direct && s.url == source.url) pythonProxyOrigin(source.url) else null
+            try { stream(ref.repo, "tvb$i", name.ifEmpty { if (parsed.urls.size > 1) "画质 ${i + 1}" else parsed.via.ifEmpty { flag } }, s, ref.site.headers + parsed.headers, subs, r.format, jar, origin) } catch (e: ProviderException) { refused = e; null }
         }
         val first = streams.firstOrNull() ?: throw refused ?: ProviderException.upstream(r.message.ifEmpty { "没有可播放的地址" })
         return HGResolvedVideo(vid, url = first.url, streams = streams, danmaku = r.danmaku.ifEmpty { null }?.let(fix)?.takeIf { refusal(ref.repo, it, jar) == null })
@@ -372,17 +376,29 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         return if (blockedDetail != null) ProviderException.unsupported("$LAN_REFUSED（$blockedDetail）") else null
     }
 
-    private fun stream(repo: RepoRuntime, id: String, name: String, s: TVBoxUrl.Stream, headers: Map<String, String>, subs: List<HGSubtitle>, format: String, jar: Boolean = false): HGStream? {
+    private fun stream(repo: RepoRuntime, id: String, name: String, s: TVBoxUrl.Stream, headers: Map<String, String>, subs: List<HGSubtitle>, format: String, jar: Boolean = false, pythonProxyOrigin: String? = null): HGStream? {
         if (s.url.isEmpty()) return null
         val host = TVBoxUrl.host(s.url)
         val ruled = repo.config.headers.filter { host == it.host || host.endsWith("." + it.host) }.fold(emptyMap<String, String>()) { m, r -> m + r.headers }
         TVBoxUrl.p2p(s.url)?.let { throw ProviderException.unsupported("$it 链接需要 P2P 内核，暂不支持") }
-        refusal(repo, s.url, jar)?.let { throw it }
+        refusal(repo, s.url, jar)?.takeUnless { pythonProxyOrigin != null && TVBoxNet.isLoopback(host) }?.let { throw it }
         val l = s.url.lowercase()
         val path = l.substringBefore('?').substringBefore('#')
         val hls = format.contains("mpegurl", true) || (format.isEmpty() && (path.endsWith(".m3u8") || l.contains(".m3u8")))
         return HGStream(id, name.ifEmpty { null } ?: s.label.ifEmpty { null }, s.url, kind = if (hls) HGStreamKind.hls else HGStreamKind.mp4Clear,
-            headers = headers + s.headers + ruled, subtitles = subs, format = format.ifEmpty { if (hls) "application/x-mpegURL" else if (path.endsWith(".mpd")) "application/dash+xml" else if (path.endsWith(".flv")) "video/x-flv" else if (path.endsWith(".mkv")) "video/x-matroska" else null }, lan = repo.allowPrivate || jar && TVBoxNet.isLoopback(host))
+            headers = headers + s.headers + ruled, subtitles = subs, format = format.ifEmpty { if (hls) "application/x-mpegURL" else if (path.endsWith(".mpd")) "application/dash+xml" else if (path.endsWith(".flv")) "video/x-flv" else if (path.endsWith(".mkv")) "video/x-matroska" else null }, lan = repo.allowPrivate || jar && TVBoxNet.isLoopback(host), pythonProxyOrigin = pythonProxyOrigin)
+    }
+
+    /** A Python playerContent supplied origin may bypass the loopback refusal only for explicit, non-reserved ports. */
+    private fun pythonProxyOrigin(raw: String): String? {
+        if (raw.any { it <= ' ' || it == '\\' || it == '\u007f' }) return null
+        val match = Regex("(?i)^(https?)://([^/?#]+)").find(raw) ?: return null
+        val authority = match.groupValues[2]
+        val authorityMatch = Regex("^127\\.0\\.0\\.1:([0-9]{1,5})$").matchEntire(authority) ?: return null
+        val parsed = raw.toHttpUrlOrNull() ?: return null
+        val port = authorityMatch.groupValues[1].toIntOrNull() ?: return null
+        if (parsed.host != "127.0.0.1" || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() || parsed.port != port || port !in 1024..65535 || port == 9979 || port == runningPort) return null
+        return "${parsed.scheme}://127.0.0.1:$port"
     }
 
     /** Round trip of a site's cheapest call, in milliseconds. */

@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** A resolved video queue whose owner manages chapter loading and the player lifetime. */
 class VideoQueueSession(val player: ExoPlayer, val detail: HGSeriesDetail, val index: Int,
@@ -139,6 +140,20 @@ internal object MpvRoutePolicy {
     fun canSwitchEngine(toMpv: Boolean, experimentalOptIn: Boolean): Boolean = !toMpv || experimentalOptIn
     fun canRoute(isMpvPinned: Boolean, experimentalOptIn: Boolean, isAuto: Boolean = false): Boolean =
         (isMpvPinned || isAuto) && experimentalOptIn
+
+    fun pluginCanUseMpv(uri: String, kind: MediaKind?, hls: Boolean, kindUnknown: Boolean, folder: File): Boolean {
+        if (hls || kindUnknown || (kind != null && kind != MediaKind.Progressive)) return false
+        val f = runCatching { File(uri).canonicalFile }.getOrNull() ?: return false
+        val root = runCatching { folder.canonicalFile }.getOrNull() ?: return false
+        return f.isFile && f.path.startsWith(root.path + File.separator)
+    }
+
+    fun isPluginMpvCompatible(endpointPluginId: String?, uri: String, kind: MediaKind?, hls: Boolean,
+                              kindUnknown: Boolean, folder: File): Boolean =
+        endpointPluginId == null || (isHttp(uri) && !hls && !kindUnknown && kind == MediaKind.Progressive) ||
+            (uri.startsWith("/") && pluginCanUseMpv(uri, kind, hls, kindUnknown, folder))
+
+    private fun isHttp(uri: String) = uri.startsWith("http://", true) || uri.startsWith("https://", true)
 }
 
 internal data class RecoveryIdentity(
@@ -636,7 +651,7 @@ class PlayerSession internal constructor(
         scope.launch(Dispatchers.IO) { EpisodeCache.index() }
         completedJob = scope.launch {
             EpisodeCache.completed.collect { vid ->
-                if (vid == episode?.vid && mediaReady) EpisodeCache.peek(vid)?.takeIf { it.uri.startsWith("/") }?.let { seekExtractor.setSource(it.uri, it.headers, it.hls) }
+                if (vid == episode?.vid && mediaReady) EpisodeCache.peek(vid)?.takeIf { it.uri.startsWith("/") && it.pythonProxyOrigin == null }?.let { seekExtractor.setSource(it.uri, it.headers, it.hls) }
             }
         }
     }
@@ -1046,7 +1061,7 @@ class PlayerSession internal constructor(
         val manager = preloadManager ?: return null to false
         if (!preloadEligible(p)) return null to false
         val stored = preloadByIndex[epIndex]?.takeIf { it.first == ep.vid }?.second
-            ?.takeIf { (it.localConfiguration?.tag as? Playable)?.let { tag -> tag.uri == p.uri && tag.quality == p.quality } == true }
+            ?.takeIf { (it.localConfiguration?.tag as? Playable)?.let { tag -> tag.uri == p.uri && tag.quality == p.quality && tag.pythonProxyOrigin == p.pythonProxyOrigin } == true }
         val hit = PreloadPolicy.isPreloadHit(stored != null, preloadWarmStates[ep.vid] ?: WarmState.None)
         return manager.getMediaSource(stored ?: PlayerSources.mediaItem(p)) to hit
     }
@@ -1082,7 +1097,8 @@ class PlayerSession internal constructor(
         loadedAt = System.currentTimeMillis()
         // C4: the playing episode's cache key is eviction-protected while it plays (Exo branch).
         MediaHeadCache.setActiveKey(p.cacheKey)
-        if (!p.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(p.uri, p.headers, p.hls || channelList, p.endpointPluginId)
+        if (p.pythonProxyOrigin == null && !p.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(p.uri, p.headers, p.hls || channelList, p.endpointPluginId)
+        else if (p.pythonProxyOrigin != null) seekExtractor.setSource(null)
         p.note?.let { android.util.Log.i("IDJ", "hls: $it") }
         CencStore.focus(p.uri.takeIf { it.startsWith("$CENC_SCHEME://") }?.removePrefix("$CENC_SCHEME://"))
         val (preloaded, preloadHit) = preloadedSource(ep, p)
@@ -1127,10 +1143,11 @@ class PlayerSession internal constructor(
             channelList -> "channel-list"
             fixture -> "fixture"
             p.uri.startsWith("$CENC_SCHEME://") -> "cenc-drm"
+            p.pythonProxyOrigin != null -> "python-proxy-guarded-exo"
             // Attributed plugin HLS: the MPV proxy cannot serve playlists and
             // mpv fetching sub-playlists/segments/keys itself would skip the
             // per-hop endpoint guard, so plugin HLS stays on guarded ExoPlayer.
-            p.endpointPluginId != null && (p.hls || p.kind == MediaKind.Hls) -> "plugin-hls-guarded-exo"
+            p.endpointPluginId != null && !MpvRoutePolicy.isPluginMpvCompatible(p.endpointPluginId, p.uri, p.kind, p.hls, p.kindUnknown, File(EpisodeCache.folder)) -> "plugin-stream-guarded-exo"
             playbackEngine == PlaybackEngine.EXO -> "session-pinned-exo"
             else -> null
         }
@@ -1146,13 +1163,17 @@ class PlayerSession internal constructor(
             return false
         }
         return try {
-        if (BuildConfig.DEBUG && mpvLane(p, startAt)) return true
+        if (BuildConfig.DEBUG && p.endpointPluginId == null && mpvLane(p, startAt)) return true
         playable = p
         quality = p.quality
         status = ""
         loadedAt = System.currentTimeMillis()
         player.pause()
         val m = mpvPlayer ?: MpvMediaPlayer.acquire(ctx).also { mpvPlayer = it }
+        val sessionGen = startupGen
+        m.onFatalError = { error ->
+            if (!released && mpvPlayer === m && startupGen == sessionGen && mediaReady) onFailed(error)
+        }
         m.addListener(listener)
         android.util.Log.i("IDJ-MPV", "route quality=${p.quality} startAt=$startAt")
         m.playWhenReady = inForeground()
@@ -1218,6 +1239,14 @@ class PlayerSession internal constructor(
             hint = "CENC 解密流暂不支持 MPV，请继续使用 EXO"
             return
         }
+        if (p.pythonProxyOrigin != null) {
+            hint = "Python 代理流需要 EXO 的同源请求保护"
+            return
+        }
+        if (p.live || (p.endpointPluginId != null && !MpvRoutePolicy.isPluginMpvCompatible(p.endpointPluginId, p.uri, p.kind, p.hls, p.kindUnknown, File(EpisodeCache.folder)))) {
+            hint = "当前片源不支持 MPV，请继续使用 EXO"
+            return
+        }
         if (!MpvMediaPlayer.eligible(experimentalOptIn = IdjApp.instance.settings.experimentalMpv)) {
             hint = "当前设备不支持 MPV（需要 Android 7.0 或更高版本）"
             return
@@ -1226,12 +1255,14 @@ class PlayerSession internal constructor(
         android.util.Log.i("IDJ-ENGINE", "manual switch EXO->MPV ep=${ep.vid} at=$at")
         play(ep, p, at)
         if (mpvPlayer != null) hint = "已锁定 MPV；不支持的片源会提示手动切回 EXO"
+        else playbackEngine = PlaybackEngine.EXO
     }
 
     /** Back to Exo (next play goes through Exo, or the session ends): one player at a time. */
     private fun dropMpv() {
         val m = mpvPlayer ?: return
         mpvPlayer = null
+        m.onFatalError = null
         m.removeListener(listener)
         m.release()
     }
@@ -1570,7 +1601,13 @@ class PlayerSession internal constructor(
         if (live && e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             active.seekToDefaultPosition(); active.prepare(); return
         }
-        val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+        val http = generateSequence<Throwable>(e) { it.cause }.mapNotNull {
+            when (it) {
+                is HttpDataSource.InvalidResponseCodeException -> it.responseCode
+                is MpvHttpStatusException -> it.statusCode
+                else -> null
+            }
+        }.firstOrNull()
         // Capture the failing engine before any recovery releases or switches it.
         val failedOnMpv = usingMpv
         val exoError = generateSequence<Throwable>(e) { it.cause }

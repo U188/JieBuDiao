@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
@@ -57,6 +58,7 @@ import androidx.lifecycle.viewModelScope
 /** ui-redesign 01–03 (iOS CategoryView twin): 榜单 = segmented 剧种 + chips + top-3 posters + ranked rows;
  *  筛选找片 = card panel that collapses into a sticky glass strip. */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = null) {
     val c = IdjThemeColors
     val ia = IdjApp.instance
@@ -346,8 +348,8 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                         }
                     }
                 } else {
-                    item("rankhead", full, "rankhead") {
-                        Column {
+                    stickyHeader(key = "rankhead", contentType = "rankhead") {
+                        Column(Modifier.fillMaxWidth().background(c.bg)) {
                             if (rankGroups.isNotEmpty()) {
                                 SegmentedTabs(rankGroups, if (selectedGroup in rankGroups) selectedGroup else rankGroups.first(), { it }, { g ->
                                     selectedGroup = g

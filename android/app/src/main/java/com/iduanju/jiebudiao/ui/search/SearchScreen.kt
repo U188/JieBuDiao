@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -24,12 +26,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
@@ -128,6 +133,7 @@ fun SearchScreen(
     var source by vm.source // "__all__" | "folder:<id>" | "plugin:<id>" | "cms:<key>"
     var groupSameTitle by vm.groupSameTitle
     var showSourcePicker by remember { mutableStateOf(false) }
+    var scopeMenuOpen by remember { mutableStateOf(false) }
     var pickedGroup by remember { mutableStateOf<SearchResultGrouper.Group?>(null) }
     val sourceLabelById = remember(sources) { sources.toMap() }
     LaunchedEffect(Unit) {
@@ -153,6 +159,42 @@ fun SearchScreen(
         }
         else -> sources.firstOrNull { it.first == source }?.second ?: sources.firstOrNull()?.second ?: "片源"
     }
+
+    // 搜索范围下拉数据：内置分类 / 文件夹 / 指定片源；token 与 loadMore 的 folder:type:* / folder:<id> 语义一致
+    val scopeSections: List<SearchScopeSection> = if (sources.isEmpty()) emptyList() else {
+        val srcKeys = sources.map { it.first }.toSet()
+        val validFolders = ia.settings.homeFolders.filter {
+            (!it.locked || it.id in ia.settings.unlockedFolderIds) && it.sourceKeys.any { k -> k in srcKeys }
+        }
+        val visiblePlugins = ia.plugins.visible(ia.cms.adultUnlocked)
+        buildList {
+            add(SearchScopeSection("内置分类", buildList {
+                add(SearchScopeEntry("__all__", Icons.Rounded.Layers, "全站并发", sources.size, selected = source == "__all__"))
+                listOf(
+                    com.iduanju.jiebudiao.ui.home.HomeTypeGroup.SHORTDRAMA to Icons.Outlined.Bolt,
+                    com.iduanju.jiebudiao.ui.home.HomeTypeGroup.LIVE to Icons.Outlined.LiveTv,
+                ).forEach { (group, icon) ->
+                    val n = visiblePlugins.count { it.type == group.type }
+                    if (n > 0) {
+                        val token = "folder:type:${group.type}"
+                        add(SearchScopeEntry(token, icon, group.label, n, selected = source == token))
+                    }
+                }
+            }))
+            if (validFolders.isNotEmpty()) {
+                add(SearchScopeSection("文件夹", validFolders.map { f ->
+                    val token = "folder:${f.id}"
+                    SearchScopeEntry(token, Icons.Outlined.Folder, f.name, sources.count { it.first in f.sourceKeys }, selected = source == token)
+                }))
+            }
+            add(SearchScopeSection("指定片源", listOf(
+                // 当前正处在某个具体片源（plugin:/cms:）时，该行显示选中绿勾；再次点击仍打开选择器换源
+                SearchScopeEntry("__picker__", Icons.Outlined.Apps, "指定片源", sources.size,
+                    opensPicker = true, selected = sources.any { it.first == source }),
+            )))
+        }
+    }
+
     val atMentionCandidates = remember(query, sources) {
         val trimmed = query.trimStart()
         if (trimmed.startsWith("@") && !trimmed.contains(" ")) {
@@ -335,7 +377,12 @@ fun SearchScreen(
     }
 
     LaunchedEffect(sources, initialSource) {
-        val validSpecial = source == "__all__" || (source.startsWith("folder:") && ia.settings.homeFolders.any { "folder:${it.id}" == source })
+        // folder:type:<group>（短剧/直播等大类）也是合法范围：只要该类型仍有可见插件，不能因 sources 变化被重置
+        val typeGroupOk = source.startsWith("folder:type:") &&
+            com.iduanju.jiebudiao.ui.home.HomeTypeGroup.ofType(source.removePrefix("folder:").removePrefix("type:"))
+                ?.let { g -> ia.plugins.visible(ia.cms.adultUnlocked).any { it.type == g.type } } == true
+        val validSpecial = source == "__all__" ||
+            (source.startsWith("folder:") && (typeGroupOk || ia.settings.homeFolders.any { "folder:${it.id}" == source }))
         if (sources.isNotEmpty() && !validSpecial && sources.none { it.first == source }) {
             source = initialSource.takeIf { s -> s.isNotEmpty() && sources.any { it.first == s } }
                 ?: if (sources.size > 1) "__all__" else sources.first().first
@@ -404,6 +451,8 @@ fun SearchScreen(
     BackHandler(enabled = submitted.isNotEmpty()) {
         clearQuery()
     }
+    // 范围下拉打开时，系统返回先收起下拉（后注册的 enabled BackHandler 优先）
+    BackHandler(enabled = scopeMenuOpen) { scopeMenuOpen = false }
 
     val bgColor = c.bg
     val reduceMotion = LocalReduceMotion.current
@@ -545,7 +594,16 @@ fun SearchScreen(
                 }),
         )
 
-        // Unified Top Header: Search Input Capsule + Multi-Source Selector Strip
+        // 范围下拉打开时：下拉本体是 Popup 独立窗口；这层透明拦截浮层外的点击并收起
+        if (scopeMenuOpen) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(remember { MutableInteractionSource() }, indication = null) { scopeMenuOpen = false }
+            )
+        }
+
+        // Unified Top Header: Search Input Capsule + Scope Dropdown (strip replaced by in-capsule scope button)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -553,34 +611,31 @@ fun SearchScreen(
                 .onSizeChanged { topBarH = with(density) { it.height.toDp() } },
         ) {
             SearchTopBarRow(
-                onBack = onBack,
                 cancelRevealed = cancelRevealed,
                 reduceMotion = reduceMotion,
                 backdrop = searchBackdrop,
                 focusRequester = focusRequester,
-                onClearFocus = { focusManager.clearFocus(); keyboard?.hide() },
                 query = query,
-                submitted = submitted,
                 sourceCount = sources.size,
                 currentSourceLabel = currentSourceLabel,
+                scopeOpen = scopeMenuOpen,
+                scopeSections = scopeSections,
+                onScopeToggle = { scopeMenuOpen = !scopeMenuOpen },
+                onScopePick = { entry ->
+                    scopeMenuOpen = false
+                    if (entry.opensPicker) {
+                        showSourcePicker = true
+                    } else if (!entry.selected) {
+                        source = entry.token; cursor = null; items.clear()
+                        if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(query)
+                    }
+                },
                 onQueryChange = { it -> query = it; if (it.isEmpty() && submitted.isNotEmpty()) clearQuery() },
                 onClearQuery = { clearQuery() },
                 onSubmit = { submit() },
             )
 
-
             SearchAtMentionRow(atMentionCandidates) { id -> source = id; query = "" }
-
-            SearchSourceStrip(
-                sources = sources,
-                source = source,
-                settings = ia.settings,
-                onSelectSource = { id ->
-                    source = id; cursor = null; items.clear()
-                    if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(query)
-                },
-                onOpenPicker = { showSourcePicker = true },
-            )
 
             if (showSourcePicker) {
                 SearchSourcePickerDialog(

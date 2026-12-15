@@ -477,10 +477,12 @@ fun DanmakuOverlay(
     playing: Boolean = true,
     onStatus: (String) -> Unit,
 ) {
-    var raw by remember(vid) { mutableStateOf<List<HGDanmaku>>(emptyList()) }
+    // Episode ids can repeat across seasons. Include the owning series and
+    // source address so auto-next never reuses the previous season's bullets.
+    var raw by remember(seriesId, vid, externalUrl, externalEndpointPluginId) { mutableStateOf<List<HGDanmaku>>(emptyList()) }
     LaunchedEffect(seriesId, vid, externalUrl, externalEndpointPluginId) {
+        raw = emptyList()
         if (vid.isEmpty() || (externalUrl == null && !seriesId.all { it.isDigit() } && !PluginVideo.isPlugin(seriesId))) {
-            raw = emptyList()
             return@LaunchedEffect
         }
         onStatus("弹幕加载中…")

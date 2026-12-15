@@ -438,7 +438,7 @@ internal fun TabletPortraitHero(
                 ) {
                     if (d.blocks.isEmpty() && d.nestedItems.isEmpty()) {
                         PrimaryPlayButton(playTitle, resumeFraction, d.episodes.isNotEmpty(), Modifier.weight(1f), height = 50.dp,
-                            onLongClick = { onPlayFromBeginning(sid, d.episodes.firstOrNull()?.ep ?: startEp) }) { onPlay(sid, startEp) }
+                            onLongClick = { onPlayFromBeginning(sid, startEp) }) { onPlay(sid, startEp) }
                     }
                     Heart(sid, d, 50.dp)
                     if (canSwitchSource) SwitchSourceButton(50.dp, onClick = onSwitchSource)

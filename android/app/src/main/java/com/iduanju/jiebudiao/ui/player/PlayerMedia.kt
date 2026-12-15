@@ -67,21 +67,23 @@ internal fun redirectHeaders(headers: Map<String, String>, sameOrigin: Boolean):
     if (sameOrigin) headers else headers.filterKeys { !isCredentialRedirectHeader(it) }
 
 /**
- * Redirect follower for an attributed plugin stream: playback/download paths are
+ * Redirect follower for an ordinary attributed plugin stream: playback/download paths are
  * fully allowed — userinfo, localhost / `.local` / `.lan`, private IPs,
  * undeclared domains, unauthorized endpoints, non-standard ports and plain http
  * never refuse a request or redirect hop (playback body, HLS sub-resources,
  * subtitles, Range blocks, cache write-through, warm downloads, MPV proxy).
  * MPV/libmpv native redirect header propagation is not verified here; keep it as a runtime-validation risk.
  * Only the http/https scheme is retained; hops are followed manually so
- * credentials do not cross to a different host.
+ * credentials do not cross to a different host. With a Python origin, check
+ * every request before connecting, including each manually resolved hop.
  */
-private class PluginStreamRedirects : okhttp3.Interceptor {
+private class StreamRedirects(private val pythonOrigin: PythonProxyOrigin? = null) : okhttp3.Interceptor {
     override fun intercept(chain: okhttp3.Interceptor.Chain): Response {
         var request = chain.request()
         var hops = 0
         while (true) {
             val url = request.url
+            if (pythonOrigin != null && !pythonOrigin.matches(url)) throw IOException("Python proxy request outside its registered origin")
             if (url.scheme != "https" && url.scheme != "http") {
                 throw IOException("不支持的媒体协议：${url.scheme}://${url.host}:${url.port}")
             }
@@ -107,6 +109,24 @@ private class PluginStreamRedirects : okhttp3.Interceptor {
     }
 }
 
+/** Python proxies are one registered local origin. Every redirect hop stays on it. */
+internal data class PythonProxyOrigin(val scheme: String, val host: String, val port: Int) {
+    fun matches(url: HttpUrl): Boolean = scheme == url.scheme && host == url.host && port == url.port && url.username.isEmpty() && url.password.isEmpty()
+
+    companion object {
+        private val authority = Regex("(?i)^https?://127\\.0\\.0\\.1:([0-9]{1,5})(?:[/?#]|$)")
+
+        fun parse(value: String): PythonProxyOrigin? {
+            if (value.any { it <= ' ' || it == '\\' || it == '\u007f' }) return null
+            val explicitPort = authority.find(value)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+            val url = value.toHttpUrlOrNull() ?: return null
+            if (url.host != "127.0.0.1" || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+            if (explicitPort !in 1024..65535 || explicitPort == 9979 || url.port != explicitPort) return null
+            return PythonProxyOrigin(url.scheme, url.host, url.port)
+        }
+    }
+}
+
 /** One HTTP client for everything the player fetches (playlists, media, keys, subtitles), so connections are reused. */
 internal object PlayerHttp {
     private val direct = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
@@ -123,6 +143,11 @@ internal object PlayerHttp {
     private val guardedSystem by lazy { guarded(system, TVBoxMediaProxyGuard) }
     val client: OkHttpClient get() = if (HGNet.playerUsesSystemProxy) system else direct
     /**
+     * [pythonProxyOrigin] takes priority over attribution: a direct client whose
+     * every request and manual redirect stays on the registered origin. This
+     * also scopes HLS playlists, segments, keys and subtitles to that origin;
+     * external CDN resources in a Python proxy playlist are refused.
+     *
      * [lan] = false: never into the local network (TVBox configs without that permission).
      * [endpointPluginId] set: an attributed plugin stream (every plugin stream) —
      * fully allowed whatever [lan] says, on the plain direct/system base with no
@@ -133,12 +158,13 @@ internal object PlayerHttp {
      * explicitly via [endpointPluginId] from the plugin vid (EpisodeCache /
      * MpvHttpProxy); it is never inferred from the target address.
      */
-    fun client(lan: Boolean, targetUrl: String? = null, endpointPluginId: String? = null): OkHttpClient {
-        if (endpointPluginId != null) {
-            val base = if (HGNet.playerUsesSystemProxy) system else direct
+    fun client(lan: Boolean, targetUrl: String? = null, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): OkHttpClient {
+        if (pythonProxyOrigin != null || endpointPluginId != null) {
+            val pythonOrigin = pythonProxyOrigin?.let { PythonProxyOrigin.parse(it) ?: throw IOException("Invalid Python proxy origin") }
+            val base = if (pythonOrigin != null) direct else client
             return base.newBuilder()
                 .followRedirects(false).followSslRedirects(false)
-                .addInterceptor(PluginStreamRedirects())
+                .addInterceptor(StreamRedirects(pythonOrigin))
                 .build()
         }
         val baseClient = if (lan) client else if (HGNet.playerUsesSystemProxy) guardedSystem else guardedDirect
@@ -158,21 +184,21 @@ internal object PlayerHttp {
      * a throttled CDN. [ceiling] <= 0 = unset, keeping the historic undeclared capacity of 8.
      * The MPV proxy shares this client and the same sizing.
      */
-    fun rangeClient(lan: Boolean, targetUrl: String?, ceiling: Int, endpointPluginId: String? = null): OkHttpClient {
+    fun rangeClient(lan: Boolean, targetUrl: String?, ceiling: Int, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): OkHttpClient {
         val count = if (ceiling > 0) ceiling.coerceIn(1, AdaptiveConnections.MAX_CONNECTIONS)
             else AdaptiveConnections.UNDECLARED_CEILING
         val dispatcher = Dispatcher().apply {
             maxRequests = maxOf(64, count)
             maxRequestsPerHost = count
         }
-        return client(lan, targetUrl, endpointPluginId).newBuilder()
+        return client(lan, targetUrl, endpointPluginId, pythonProxyOrigin).newBuilder()
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(count, 3, TimeUnit.MINUTES))
             .build()
     }
     /** Same pool with a short overall limit (sniffing). */
-    fun quick(lan: Boolean, ms: Long, targetUrl: String? = null, endpointPluginId: String? = null): OkHttpClient =
-        client(lan, targetUrl, endpointPluginId).newBuilder().callTimeout(ms, TimeUnit.MILLISECONDS).build()
+    fun quick(lan: Boolean, ms: Long, targetUrl: String? = null, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): OkHttpClient =
+        client(lan, targetUrl, endpointPluginId, pythonProxyOrigin).newBuilder().callTimeout(ms, TimeUnit.MILLISECONDS).build()
 
     /**
      * A playlist and nothing else: many addresses only mention `m3u8`, and what answers may be the whole film or a stream that
@@ -254,8 +280,8 @@ internal object MediaKinds {
     }
 
     /** One small request within [ms]: content type, final address after redirects, then the first bytes. [onHttp] receives the final answer's status code (including 4xx/5xx). */
-    fun sniff(url: String, headers: Map<String, String>, lan: Boolean, ms: Long, onHttp: (Int) -> Unit = {}, endpointPluginId: String? = null): MediaKind {
-        val client = PlayerHttp.quick(lan, ms, url, endpointPluginId)
+    fun sniff(url: String, headers: Map<String, String>, lan: Boolean, ms: Long, onHttp: (Int) -> Unit = {}, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): MediaKind {
+        val client = PlayerHttp.quick(lan, ms, url, endpointPluginId, pythonProxyOrigin)
         val until = System.nanoTime() + ms * 1_000_000
         fun request(ranged: Boolean) = Request.Builder().url(url)
             .apply { if (ranged) header("Range", "bytes=0-1023") }
@@ -435,14 +461,14 @@ internal object MediaHeadCache {
      * factory playback reads with ([PlaybackCacheKeys.keyFactory]), so warm and play share
      * one key; segment warms pass null and keep default URI keys.
      */
-    suspend fun warm(context: Context, url: String, headers: Map<String, String>, bytes: Long, cacheKey: String? = null, lan: Boolean = true, endpointPluginId: String? = null): Boolean {
+    suspend fun warm(context: Context, url: String, headers: Map<String, String>, bytes: Long, cacheKey: String? = null, lan: Boolean = true, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): Boolean {
         if (!url.startsWith("http", true)) return false
         // Manifests are never written through: a cached playlist replays expired
         // segment signatures (see PlaybackCacheKeys.isManifestRequest).
         if (PlaybackCacheKeys.isManifestUri(url)) return false
         val c = get() ?: return false
         val spec = DataSpec.Builder().setUri(url).apply { if (bytes > 0) setPosition(0).setLength(bytes) }.build()
-        val source = CacheDataSource.Factory().setCache(c).setCacheKeyFactory(PlaybackCacheKeys.keyFactory(url, cacheKey)).setUpstreamDataSourceFactory(PlayerSources.http(headers, lan, url, endpointPluginId)).createDataSource()
+        val source = CacheDataSource.Factory().setCache(c).setCacheKeyFactory(PlaybackCacheKeys.keyFactory(url, cacheKey)).setUpstreamDataSourceFactory(PlayerSources.http(headers, lan, url, endpointPluginId, pythonProxyOrigin)).createDataSource()
         return try {
             runInterruptible(Dispatchers.IO) { CacheWriter(source, spec, null, null).cache() }
             true
@@ -452,21 +478,22 @@ internal object MediaHeadCache {
 }
 
 internal object PlayerSources {
-    fun http(headers: Map<String, String>, lan: Boolean = true, targetUrl: String? = null, endpointPluginId: String? = null): DataSource.Factory {
+    fun http(headers: Map<String, String>, lan: Boolean = true, targetUrl: String? = null, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): DataSource.Factory {
         val safe = PlayerHttp.safe(headers)
         // OkHttp (HTTP/2) like iOS URLSession: some CDNs behind Cloudflare 403 HttpURLConnection (HTTP/1.1 only).
-        return OkHttpDataSource.Factory(PlayerHttp.client(lan, targetUrl, endpointPluginId))
+        return OkHttpDataSource.Factory(PlayerHttp.client(lan, targetUrl, endpointPluginId, pythonProxyOrigin))
             .setUserAgent(safe.entries.firstOrNull { it.key.equals("user-agent", true) }?.value ?: MacCMS.UA)
             .setDefaultRequestProperties(safe.filterKeys { !it.equals("user-agent", true) })
     }
 
-    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, endpointPluginId: String? = null): DataSource.Factory {
-        val http = http(headers, lan, targetUrl, endpointPluginId)
+    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): DataSource.Factory {
+        val http = http(headers, lan, targetUrl, endpointPluginId, pythonProxyOrigin)
         val local = DefaultDataSource.Factory(context, http)
         return DataSource.Factory {
             RoutingDataSource(
-                files = { lan || runCatching { File(it.path.orEmpty()).canonicalPath.startsWith(EpisodeCache.folder) }.getOrDefault(false) },
+                files = { (pythonProxyOrigin == null && lan) || runCatching { File(it.path.orEmpty()).canonicalPath.startsWith(EpisodeCache.folder) }.getOrDefault(false) },
                 local = { local.createDataSource() },
+                pythonProxy = pythonProxyOrigin != null,
                 http = {
                     // 渐进式文件并行分块拉取（C1 默认启用，EpisodeCache 已算有效值；不支持 Range 时数据源内部回落普通 HTTP）。
                     // The Playable's ceiling (from the raw declaration) sizes both the
@@ -479,7 +506,7 @@ internal object PlayerSources {
                         else AdaptiveConnections.ceilingFor(parallelConnections)
                     val upstream: DataSource.Factory = if (parallelConnections > 1 && !live) {
                         ParallelRangeDataSource.Factory(
-                            PlayerHttp.rangeClient(lan, targetUrl, ceiling, endpointPluginId), PlayerHttp.safe(headers),
+                            PlayerHttp.rangeClient(lan, targetUrl, ceiling, endpointPluginId, pythonProxyOrigin), PlayerHttp.safe(headers),
                             parallelConnections, parallelBlockBytes, http, cacheKey = cacheKey,
                             // D2/D3: the Playable's startup connection tier and stream
                             // bitrate ride into every range source this factory builds.
@@ -538,7 +565,7 @@ internal object PlayerSources {
         // Belt and braces with EpisodeCache: only a progressive main resource may carry
         // the episode key into the cache, and manifest requests bypass the cache
         // entirely (see isManifestRequest).
-        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling, p.endpointPluginId), extractors)
+        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling, p.endpointPluginId, p.pythonProxyOrigin), extractors)
             .setLoadErrorHandlingPolicy(errorPolicy).createMediaSource(mediaItem(p))
     }
 
@@ -605,7 +632,7 @@ internal class ManifestBypassingDataSource(
  * Picks the delegate by scheme when a request is opened (local playlist, network segment, decrypting stream …). [files]: which
  * local addresses may be read (a playlist of an unknown source may name any).
  */
-private class RoutingDataSource(private val files: (Uri) -> Boolean, private val local: () -> DataSource, private val http: () -> DataSource) : DataSource {
+private class RoutingDataSource(private val files: (Uri) -> Boolean, private val local: () -> DataSource, private val pythonProxy: Boolean = false, private val http: () -> DataSource) : DataSource {
     private val listeners = ArrayList<TransferListener>(2)
     private var current: DataSource? = null
     /** Startup generation this source was created for, so a late open cannot land on the next episode's trace. */
@@ -617,6 +644,10 @@ private class RoutingDataSource(private val files: (Uri) -> Boolean, private val
         val openStart = StartupLog.now()
         val scheme = dataSpec.uri.scheme?.lowercase()
         try {
+            // DefaultDataSource also supports transports (e.g. UDP) outside OkHttp.
+            if (pythonProxy && scheme != "http" && scheme != "https" && scheme != "file" && scheme != null) {
+                throw IOException("Python 代理流不支持该媒体协议")
+            }
             val source = when (scheme) {
                 CENC_SCHEME -> CencDataSource()
                 com.iduanju.jiebudiao.core.tg.TDFileRef.SCHEME -> com.iduanju.jiebudiao.tg.TDLibDataSource()

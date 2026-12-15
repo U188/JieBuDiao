@@ -92,7 +92,7 @@ internal fun DetailBody(
         ) {
             if (d.blocks.isEmpty() && d.nestedItems.isEmpty()) {
                 PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp,
-                    onLongClick = { onPlayFromBeginning(sid, eps.firstOrNull()?.ep ?: startEp) }) { onPlay(sid, startEp) }
+                    onLongClick = { onPlayFromBeginning(sid, startEp) }) { onPlay(sid, startEp) }
             }
             Heart(sid, d, 48.dp)
             if (canSwitchSource) SwitchSourceButton(48.dp, onClick = onSwitchSource)

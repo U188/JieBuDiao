@@ -169,6 +169,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
 }
 
 /** Native editorial home layout for plugins: SegmentedTabs + PosterHero + ContinueRow + BoardShelf + optional 剧星榜. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, onOpen: (String) -> Unit) {
     val feed: HomeFeedState = viewModel()
@@ -251,7 +252,11 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
         }
     }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {
-            if (tabs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
+            if (tabs.size > 1) stickyHeader("tabs", "tabs") {
+                Box(Modifier.fillMaxWidth().background(IdjThemeColors.bg)) {
+                    subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp))
+                }
+            }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
             if (isPrimary && watching.isNotEmpty()) item("watching", "watching") {
                 Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
