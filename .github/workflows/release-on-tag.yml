@@ -21,7 +21,6 @@ permissions:
 
 jobs:
   ios:
-    if: false
     name: build unsigned iOS IPA
     runs-on: macos-15
     timeout-minutes: 90
@@ -114,7 +113,6 @@ jobs:
           if-no-files-found: error
 
   desktop-macos:
-    if: false
     name: build PC macOS DMG
     runs-on: macos-15
     timeout-minutes: 60
@@ -130,6 +128,19 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Verify desktop version matches release tag
+        env:
+          PUSHED_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="$(printf '%s' "$PUSHED_TAG" | sed -E 's/^v([0-9]+(\.[0-9]+)*(b[0-9]+)?)(-.+)?$/\1/')"
+          pubspec_version="$(sed -nE 's/^version:[[:space:]]*([^+[:space:]]+)(\+.*)?$/\1/p' desktop/pubspec.yaml)"
+          test -n "$tag_version" && test -n "$pubspec_version"
+          if [ "$pubspec_version" != "$tag_version" ]; then
+            echo "ERROR: desktop pubspec version ${pubspec_version} does not match tag version ${tag_version}; refusing to publish mismatched desktop artifacts." >&2
+            exit 1
+          fi
       - name: Run Rust & Flutter desktop checks
         shell: bash
         run: |
@@ -151,7 +162,6 @@ jobs:
           if-no-files-found: error
 
   desktop-macos-intel:
-    if: false
     name: build PC macOS DMG (Intel x86_64)
     runs-on: macos-15-intel
     timeout-minutes: 60
@@ -167,6 +177,19 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Verify desktop version matches release tag
+        env:
+          PUSHED_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="$(printf '%s' "$PUSHED_TAG" | sed -E 's/^v([0-9]+(\.[0-9]+)*(b[0-9]+)?)(-.+)?$/\1/')"
+          pubspec_version="$(sed -nE 's/^version:[[:space:]]*([^+[:space:]]+)(\+.*)?$/\1/p' desktop/pubspec.yaml)"
+          test -n "$tag_version" && test -n "$pubspec_version"
+          if [ "$pubspec_version" != "$tag_version" ]; then
+            echo "ERROR: desktop pubspec version ${pubspec_version} does not match tag version ${tag_version}; refusing to publish mismatched desktop artifacts." >&2
+            exit 1
+          fi
       - name: Assert runner is Intel x86_64
         shell: bash
         run: |
@@ -207,7 +230,6 @@ jobs:
           if-no-files-found: error
 
   desktop-windows:
-    if: false
     name: build PC Windows x64 ZIP
     runs-on: windows-latest
     timeout-minutes: 60
@@ -252,6 +274,22 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Verify desktop version matches release tag
+        env:
+          PUSHED_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: pwsh
+        run: |
+          if ($env:PUSHED_TAG -notmatch '^v(?<version>\d+(?:\.\d+)*(?:b\d+)?)(?:-.+)?$') {
+            throw "Unexpected release tag format: $env:PUSHED_TAG"
+          }
+          $tagVersion = $Matches.version
+          $pubspec = Get-Content desktop/pubspec.yaml -Raw
+          if ($pubspec -notmatch '(?m)^version:\s*(?<version>[^+\s]+)(?:\+[^\s]+)?\s*$') {
+            throw 'Could not read desktop version from desktop/pubspec.yaml'
+          }
+          if ($Matches.version -cne $tagVersion) {
+            throw "Desktop pubspec version $($Matches.version) does not match tag version $tagVersion; refusing to publish mismatched desktop artifacts."
+          }
       - name: Build Windows release installer EXE and portable ZIP
         env:
           PUSHED_TAG: ${{ inputs.tag || github.ref_name }}
@@ -272,7 +310,7 @@ jobs:
 
   publish:
     name: verify and publish GitHub Release
-    needs: [apk]
+    needs: [ios, apk, desktop-macos, desktop-macos-intel, desktop-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -284,10 +322,33 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Install Android build tools
+        run: sdkmanager "build-tools;35.0.0"
       - uses: actions/download-artifact@v4
         with:
           name: android-apk
-          path: dist/incoming-android
+          path: dist/incoming/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-unsigned
+          path: dist/incoming/ios
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-macos
+          path: dist/incoming/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-macos-intel
+          path: dist/incoming/macos-intel
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows
+          path: dist/incoming/windows
       - name: Verify APK signature and manifest
         env:
           HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
@@ -296,12 +357,19 @@ jobs:
         run: |
           set -euo pipefail
           TOOLS=$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$TOOLS/apksigner" verify --verbose --print-certs dist/incoming-android/app-release.apk > apk-signature.txt
+          mapfile -t APK_FILES < <(find dist/incoming/android -maxdepth 1 -type f -name '*.apk' -print)
+          if [ "${#APK_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one APK, found ${#APK_FILES[@]}" >&2
+            printf '%s\n' "${APK_FILES[@]}" >&2
+            exit 1
+          fi
+          APK="${APK_FILES[0]}"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > apk-signature.txt
           if [ "$HAS_KEYSTORE" = "true" ]; then
             [[ "$EXPECTED_CERT_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
             grep -Fqi "$EXPECTED_CERT_SHA256" apk-signature.txt
           fi
-          "$TOOLS/aapt" dump badging dist/incoming-android/app-release.apk > apk-manifest.txt
+          "$TOOLS/aapt" dump badging "$APK" > apk-manifest.txt
       - name: Verify packages, stage release assets, and compute checksums
         shell: bash
         run: |
@@ -311,11 +379,29 @@ jobs:
           pushed_tag = os.environ['PUSHED_TAG'].strip()
           assert re.fullmatch(r'v[0-9][0-9A-Za-z._-]{0,60}', pushed_tag), f'Unexpected tag: {pushed_tag}'
           assert not pushed_tag.endswith('-android'), 'Trigger tag must not end with -android'
+          assert not pushed_tag.endswith('-ios'), 'Trigger tag must not end with -ios'
+
+          tag_match = re.fullmatch(r'v(\d+(?:\.\d+)*(?:b\d+)?)(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?', pushed_tag)
+          assert tag_match, f'Tag must contain a version and optional release suffix: {pushed_tag}'
+          tag_version = tag_match.group(1)
+          artifact_version = pushed_tag[1:]
 
           badging = pathlib.Path('apk-manifest.txt').read_text()
-          m = re.search(r"package: name='com.iduanju.jiebudiao' versionCode='(\d+)' versionName='([\d.]+)-android'", badging)
+          m = re.search(r"package: name='com.iduanju.jiebudiao' versionCode='(\d+)' versionName='(\d+(?:\.\d+)*(?:b\d+)?)-android'", badging)
           assert m, f'Unexpected APK package/version: {badging[:300]}'
           android_code, android_version = m.groups()
+          assert android_version == tag_version, f'APK version {android_version} does not match tag version {tag_version}'
+
+          ios_candidates = list(pathlib.Path('dist/incoming/ios').glob('*.ipa'))
+          assert len(ios_candidates) == 1, f'Expected one IPA, found: {ios_candidates}'
+          with zipfile.ZipFile(ios_candidates[0]) as ipa:
+              plist_names = [n for n in ipa.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Info.plist', n)]
+              assert len(plist_names) == 1, f'Expected one app Info.plist in IPA, found: {plist_names}'
+              info = plistlib.loads(ipa.read(plist_names[0]))
+          ios_version = str(info.get('CFBundleShortVersionString', ''))
+          ios_build = str(info.get('CFBundleVersion', ''))
+          assert ios_version == tag_version, f'IPA short version {ios_version} does not match tag version {tag_version}'
+          assert info.get('CFBundleIdentifier') == 'com.iduanju.jiebudiao', f"Unexpected IPA bundle identifier: {info.get('CFBundleIdentifier')}"
 
           suffix_match = re.match(r'^v\d+(?:\.\d+)*(?:b\d+)?-([a-zA-Z0-9][a-zA-Z0-9._-]*)$', pushed_tag)
           suffix = suffix_match.group(1) if suffix_match else ''
@@ -325,11 +411,28 @@ jobs:
           release_dir = pathlib.Path('dist/release')
           release_dir.mkdir(parents=True, exist_ok=True)
 
-          apk_src = pathlib.Path('dist/incoming-android/app-release.apk')
-          apk = apk_src.rename(release_dir / f'JieBuDiao-{android_version}{suffix_dash}-android.apk')
+          apk_srcs = list(pathlib.Path('dist/incoming/android').glob('*.apk'))
+          assert len(apk_srcs) == 1, f'Expected one APK, found: {apk_srcs}'
+          apk = apk_srcs[0].rename(release_dir / f'JieBuDiao-{android_version}{suffix_dash}-android.apk')
+          ipa = ios_candidates[0].rename(release_dir / f'JieBuDiao-{ios_version}{suffix_dash}-ios-unsigned.ipa')
+
+          def stage_one(directory, pattern, expected_name, label):
+              candidates = list(pathlib.Path(directory).glob(pattern))
+              assert len(candidates) == 1, f'Expected one {label}, found: {candidates}'
+              source = candidates[0]
+              assert source.name == expected_name, f'{label} filename/version mismatch: expected {expected_name}, got {source.name}'
+              target = release_dir / source.name
+              source.rename(target)
+              return target
+
+          mac_arm = stage_one('dist/incoming/macos', '*.dmg', f'iDuanJu-{artifact_version}-macos-arm64.dmg', 'Apple Silicon DMG')
+          mac_intel = stage_one('dist/incoming/macos-intel', '*.dmg', f'iDuanJu-{artifact_version}-macos-x86_64.dmg', 'Intel DMG')
+          windows_zip = stage_one('dist/incoming/windows', '*.zip', f'iDuanJu-{artifact_version}-windows-x64.zip', 'Windows portable ZIP')
+          windows_exe = stage_one('dist/incoming/windows', '*-setup.exe', f'iDuanJu-{artifact_version}-windows-x64-setup.exe', 'Windows installer')
 
           sums = []
-          for package in (apk,):
+          packages = (apk, ipa, mac_arm, mac_intel, windows_zip, windows_exe)
+          for package in packages:
               digest = hashlib.sha256(package.read_bytes()).hexdigest()
               sums.append(f'{digest}  {package.name}\n')
               print(f'Verified {package.name}: SHA256 {digest}')
@@ -337,7 +440,7 @@ jobs:
 
           with open(os.environ['GITHUB_ENV'], 'a') as out:
               out.write(f'ANDROID_VERSION={android_version}\nANDROID_CODE={android_code}\n')
-              out.write('IOS_VERSION=\nIOS_BUILD=\n')
+              out.write(f'IOS_VERSION={ios_version}\nIOS_BUILD={ios_build}\n')
               out.write(f'RELEASE_TAG={release_tag}\n')
           PY
       - name: Stage and publish Release
@@ -347,51 +450,89 @@ jobs:
           BUILD_SHA=$(git rev-parse HEAD)
           RUN_URL="https://github.com/$GH_REPO/actions/runs/${GITHUB_RUN_ID}"
 
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Release $RELEASE_TAG already exists; refusing to overwrite." >&2
+          release_check=$(mktemp)
+          release_check_error=$(mktemp)
+          trap 'rm -f "$release_check" "$release_check_error"' EXIT
+          gh_exit=0
+          gh api --include "repos/$GH_REPO/releases/tags/$RELEASE_TAG" >"$release_check" 2>"$release_check_error" || gh_exit=$?
+          release_http_status=$(awk '/^HTTP\/[0-9.]+[[:space:]]+[0-9]{3}/ { status = $2 } END { if (status != "") print status }' "$release_check")
+          if [[ "$release_http_status" == "404" && "$gh_exit" -ne 0 ]]; then
+            # Only a confirmed 404 from a failed lookup means the tag has no release yet.
+            :
+          elif [[ "$release_http_status" =~ ^2[0-9][0-9]$ ]]; then
+            echo "Release $RELEASE_TAG already exists; refusing to overwrite (HTTP status: $release_http_status)." >&2
+            exit 1
+          else
+            echo "ERROR: Could not determine whether release $RELEASE_TAG exists (HTTP status: ${release_http_status:-none}, gh exit: $gh_exit); refusing to publish." >&2
+            cat "$release_check_error" >&2
+            cat "$release_check" >&2
             exit 1
           fi
 
           NOTES_SRC=""
           if [ -f "docs/releases/${PUSHED_TAG}.md" ]; then
             NOTES_SRC="docs/releases/${PUSHED_TAG}.md"
+          elif [ -f "docs/releases/v${ANDROID_VERSION}-release.md" ]; then
+            NOTES_SRC="docs/releases/v${ANDROID_VERSION}-release.md"
           elif [ -f "docs/releases/v${IOS_VERSION}.md" ]; then
             NOTES_SRC="docs/releases/v${IOS_VERSION}.md"
           fi
 
-          title="戒不掉 ${ANDROID_VERSION} (Android · ${RELEASE_TAG})"
+          title="戒不掉 ${ANDROID_VERSION} (Android / iOS / macOS / Windows · ${RELEASE_TAG})"
           install=$(printf '%s\n%s' \
-            "- **Android**：包内版本为 ${ANDROID_VERSION}-android（versionCode ${ANDROID_CODE}）。使用统一分发证书签名，可直接覆盖同签名旧版。" \
-            '- **旧版 Android 更新提示**：≤1.0.25 的应用内更新只认 *-android tag，无法发现本 release；请手动下载 APK 安装一次，之后应用内更新恢复正常。')
+            "- **Android**：${ANDROID_VERSION}-android（versionCode ${ANDROID_CODE}），下载 Android APK。" \
+            "- **iOS**：${IOS_VERSION}（build ${IOS_BUILD}），提供 unsigned IPA；需要自行签名后安装。" \
+            '- **macOS Apple Silicon**：下载名称包含 `macos-arm64` 的 DMG。' \
+            '- **macOS Intel**：下载名称包含 `macos-x86_64` 的 DMG。' \
+            '- **Windows**：下载 `windows-x64-setup.exe` 安装，或 `windows-x64.zip` 使用便携版。' \
+            '- SHA-256 checksums for all assets are in `SHA256SUMS.txt`.')
 
           if [ -n "$NOTES_SRC" ]; then
             cp -- "$NOTES_SRC" release-notes.md
-            printf '\n---\n%s\n\n请选择 Assets 中的 Android APK，不要下载 Source code。SHA-256 见附件。\n构建源码：%s\n自动构建：%s\n' "$install" "$BUILD_SHA" "$RUN_URL" >> release-notes.md
+            printf '\n---\n%s\n\n请从 Assets 下载对应平台文件，不要下载 Source code。\n构建源码：%s\n自动构建：%s\n' "$install" "$BUILD_SHA" "$RUN_URL" >> release-notes.md
           else
             cat > release-notes.md <<EOF
           $title
 
           $install
 
-          请选择 Assets 中的 Android APK，不要下载 Source code。SHA-256 见附件。
+          请从 Assets 下载对应平台文件，不要下载 Source code。
           构建源码：$BUILD_SHA
           自动构建：$RUN_URL
           EOF
           fi
 
           gh release create "$RELEASE_TAG" dist/release/* --target "$BUILD_SHA" --title "$title" --notes-file release-notes.md --draft
-          gh release view "$RELEASE_TAG" --json assets > release-assets.json
+          gh release view "$RELEASE_TAG" --json assets,isDraft > release-assets.json
+          mkdir -p dist/uploaded
+          gh release download "$RELEASE_TAG" --dir dist/uploaded
           python3 - <<'PY'
           import hashlib, json, pathlib
-          assets = {a['name']: a for a in json.load(open('release-assets.json'))['assets']}
+          release = json.load(open('release-assets.json'))
+          assert release['isDraft'], 'Release unexpectedly became public before asset verification'
+          assets = {a['name']: a for a in release['assets']}
           files = sorted(pathlib.Path('dist/release').iterdir())
           assert set(assets) == {file.name for file in files}, f'Asset mismatch: {sorted(assets)} vs {[file.name for file in files]}'
+          checksums = {}
+          for line in (pathlib.Path('dist/release/SHA256SUMS.txt')).read_text().splitlines():
+              digest, name = line.split('  ', 1)
+              checksums[name] = digest
+          expected = {f.name for f in files if f.name != 'SHA256SUMS.txt'}
+          assert set(checksums) == expected, f'Checksum manifest mismatch: {sorted(checksums)} vs {sorted(expected)}'
           for file in files:
               asset = assets[file.name]
               assert asset['size'] == file.stat().st_size
+              local_digest = hashlib.sha256(file.read_bytes()).hexdigest()
+              uploaded = pathlib.Path('dist/uploaded') / file.name
+              assert uploaded.is_file(), f'Missing uploaded asset file: {file.name}'
+              assert uploaded.stat().st_size == file.stat().st_size, f'Uploaded size mismatch: {file.name}'
+              uploaded_digest = hashlib.sha256(uploaded.read_bytes()).hexdigest()
+              assert uploaded_digest == local_digest, f'Uploaded checksum mismatch: {file.name}'
+              if file.name != 'SHA256SUMS.txt':
+                  assert checksums[file.name] == local_digest, f'SHA256SUMS mismatch: {file.name}'
               digest = asset.get('digest')
               if digest:
-                  assert digest == 'sha256:' + hashlib.sha256(file.read_bytes()).hexdigest()
+                  assert digest == 'sha256:' + local_digest
           PY
 
           # Publish only after the upload and digests verify. A beta tag
