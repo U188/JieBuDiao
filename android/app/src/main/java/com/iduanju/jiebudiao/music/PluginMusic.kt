@@ -18,7 +18,9 @@ class PluginMusic(private val pluginId: String) {
     private val pluginName: String
         get() = plugins.manifest(pluginId)?.name ?: pluginId
 
-    private fun inst() = plugins.video(pluginId).inst
+    private fun inst() = plugins.video(pluginId.also { id ->
+        check(plugins.musicPlugins().any { it.id == id }) { "音乐插件未安装或已停用" }
+    }).inst
 
     /**
      * Plugin covers never reach Coil as bare URLs: wrap them in an idjimg ref

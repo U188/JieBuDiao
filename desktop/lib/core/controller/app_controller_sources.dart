@@ -938,6 +938,7 @@ extension AppControllerSourcesExt on AppController {
 
   Future<void> refreshSnapshot() async {
     if (core == null) return;
+    final previousAccounts = pluginAccountFingerprint(accountProfiles);
     final data = await core!.invoke('library.snapshot') as Map<String, dynamic>;
     plugins = ((data['plugins'] as List?) ?? const [])
         .map((e) => InstalledPlugin.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -971,6 +972,14 @@ extension AppControllerSourcesExt on AppController {
     } else {
       accountProfiles = {};
     }
+    // Account snapshots belong to a verified identity, and may not survive an
+    // account switch, logout, plugin removal, clear-data, or backup restore.
+    if (previousAccounts != pluginAccountFingerprint(accountProfiles)) {
+      musicCloudPlaylists = [];
+      musicHubLoaded = false;
+    }
+    final activeAccountPlugins = plugins.where((p) => p.enabled && accountProfiles.containsKey(p.id)).map((p) => p.id).toSet();
+    musicCloudPlaylists = musicCloudPlaylists.where((p) => activeAccountPlugins.contains(p.pluginId)).toList();
     if (data['settings'] is Map) {
       settings = AppSettings.fromJson(Map<String, dynamic>.from(data['settings'] as Map));
     }

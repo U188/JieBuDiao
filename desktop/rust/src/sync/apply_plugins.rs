@@ -176,6 +176,8 @@ pub fn merge_remote_cookies(store: &LibraryStore, portable: &Value) {
             });
             cookies.push(incoming);
         }
-        save_plugin_cookies(&dir, &cookies, true);
+        if let Err(error) = save_plugin_cookies(&dir, &cookies, true) {
+            eprintln!("云端插件 Cookie 持久化失败（插件 {}，目录 {}）：{}", id, dir.display(), error);
+        }
     }
 }

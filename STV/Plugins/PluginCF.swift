@@ -15,6 +15,9 @@ import SwiftUI
     private var inflight: [String: Task<Bool, Never>] = [:]
     private var failedAt: [String: Date] = [:]
     private var reapTasks: [String: Task<Void, Never>] = [:]
+    // Before iOS 17 WebKit has no persistent store identifier API. Keep a
+    // nonpersistent store per plugin for this process; the plugin Jar persists cookies.
+    private static var compatibilityStores: [String: WKWebsiteDataStore] = [:]
 
     static func storeID(_ pluginID: String) -> UUID {
         var b = Array(Insecure.MD5.hash(data: Data(("stv.plugin.webstore." + pluginID).utf8)))
@@ -28,7 +31,8 @@ import SwiftUI
         if #available(iOS 17.0, *) {
             cfg.websiteDataStore = WKWebsiteDataStore(forIdentifier: storeID(pluginID))
         } else {
-            cfg.websiteDataStore = .default()
+            if compatibilityStores[pluginID] == nil { compatibilityStores[pluginID] = .nonPersistent() }
+            cfg.websiteDataStore = compatibilityStores[pluginID]!
         }
         let v = UIDevice.current.systemVersion.split(separator: ".").prefix(2).joined(separator: ".")
         cfg.applicationNameForUserAgent = "Version/\(v) Mobile/15E148 Safari/604.1"
@@ -37,8 +41,9 @@ import SwiftUI
 
     /// Deletes the plugin's WebKit data store (on uninstall / 清除数据).
     static func removeStore(_ pluginID: String) async {
-        shared.webs[pluginID]?.removeFromSuperview()
-        shared.webs[pluginID] = nil
+        shared.inflight.removeValue(forKey: pluginID)?.cancel()
+        shared.reapNow(pluginID)
+        compatibilityStores.removeValue(forKey: pluginID)
         if #available(iOS 17.0, *) {
             try? await WKWebsiteDataStore.remove(forIdentifier: storeID(pluginID))
         }
@@ -56,7 +61,17 @@ import SwiftUI
             sem.signal()
         }
         guard sem.wait(timeout: .now() + timeout + 8) == .success, box.ok else { return false }
-        let mine = box.cookies
+        let rules = PluginStore.snapshot(id)?.manifest.effectiveCookieDomains ?? []
+        let mine = box.cookies.filter { cookie in
+            let rawDomain = cookie.domain.lowercased()
+            let host = rawDomain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard !host.isEmpty else { return false }
+            let isDomainCookie = rawDomain.hasPrefix(".")
+            return rules.contains { rawRule in
+                guard let rule = DomainRule(rawRule), rule.matches(host) else { return false }
+                return !isDomainCookie || rule.wildcard
+            }
+        }
         ctx.net.jar.add(mine)
         if let ua = box.ua, !ua.isEmpty {
             ctx.learnedUA = ua
@@ -174,13 +189,25 @@ struct PluginVerifySheet: View {
     let pluginID: String
     let url: URL
     var allowOAuthRedirects: Bool = false
+    var instructions: String?
+    var dismissOnDone: Bool = true
     var onDone: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            PluginWebView(pluginID: pluginID, url: url, allowOAuthRedirects: allowOAuthRedirects)
-                .ignoresSafeArea(edges: .bottom)
+            VStack(spacing: 0) {
+                if let text = instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    Text(text)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                }
+                PluginWebView(pluginID: pluginID, url: url, allowOAuthRedirects: allowOAuthRedirects)
+                    .ignoresSafeArea(edges: .bottom)
+            }
                 .navigationTitle(url.host ?? "验证")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -188,7 +215,8 @@ struct PluginVerifySheet: View {
                         Button("完成") {
                             Task {
                                 await PluginStore.shared.importWebCookies(pluginID)
-                                onDone(); dismiss()
+                                onDone()
+                                if dismissOnDone { dismiss() }
                             }
                         }
                     }
@@ -210,54 +238,40 @@ struct PluginWebView: UIViewRepresentable {
     }
     func makeUIView(context: Context) -> WKWebView {
         let w = WKWebView(frame: .zero, configuration: PluginCF.configuration(pluginID))
-        // Plugin APIs are PC-web APIs: a mobile UA makes some sites branch to an
-        // H5 login and hand out mobile cookies the PC endpoints reject (e.g.
-        // Douyu `/member/login` → `m_*` on `.m.douyu.com` instead of PC `acf_*`).
-        // Same desktop-UA treatment as the music web login. The hidden CF-solve
-        // WebView keeps its own UA — clearance cookies are UA-bound.
-        w.customUserAgent = MusicWebLoginGuard.desktopUserAgent
+        w.customUserAgent = PluginStore.snapshot(pluginID)?.manifest.loginUserAgent
         w.navigationDelegate = context.coordinator
         w.uiDelegate = context.coordinator
-        w.load(URLRequest(url: url))
+        Task { @MainActor in
+            let store = w.configuration.websiteDataStore.httpCookieStore
+            // Reconcile with the authoritative Jar before the first navigation.
+            for cookie in await store.allCookies() { await store.deleteCookie(cookie) }
+            for cookie in PluginRuntime.jar(pluginID).all { await store.setCookie(cookie) }
+            w.load(URLRequest(url: url))
+        }
         return w
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let policy: DomainPolicy
         let allowOAuthRedirects: Bool
-        private static let oauthSuffixes = [
-            "qq.com", "weixin.qq.com", "wechat.com", "163.com", "126.net",
-            "douyin.com", "bytedance.com", "snssdk.com", "kugou.com", "kuwo.cn",
-            "bilibili.com", "weibo.com", "alipay.com", "geetest.com", "captcha.gtimg.com"
-        ]
-        private static let oauthPrefixes = ["passport.", "login.", "oauth.", "sso.", "graph.", "open.", "xui.", "ssl."]
-        private static let appSchemes: Set<String> = ["weixin", "wtloginmqq", "mqq", "mqqapi", "qqmusic", "orpheus", "snssdk1128", "bilibili"]
 
         init(policy: DomainPolicy, allowOAuthRedirects: Bool) {
             self.policy = policy
             self.allowOAuthRedirects = allowOAuthRedirects
         }
 
-        private func isOAuthHost(_ host: String) -> Bool {
-            let h = host.lowercased()
-            if Self.oauthSuffixes.contains(where: { h == $0 || h.hasSuffix(".\($0)") }) { return true }
-            return Self.oauthPrefixes.contains(where: { h.hasPrefix($0) })
-        }
-
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard let u = action.request.url else { return .allow }
             let scheme = (u.scheme ?? "").lowercased()
             if scheme != "http" && scheme != "https" {
-                if allowOAuthRedirects && Self.appSchemes.contains(scheme) {
+                let authSchemes: Set<String> = ["weixin", "wtloginmqq", "mqq", "mqqapi", "qqmusic", "orpheus", "snssdk1128", "bilibili"]
+                if allowOAuthRedirects && authSchemes.contains(scheme) {
                     await MainActor.run { UIApplication.shared.open(u) }
                 }
                 return scheme == "about" ? .allow : .cancel
             }
-            guard let host = u.host else { return .allow }
-            if allowOAuthRedirects && MusicWebLoginGuard.shouldBlock(url: u) { return .cancel }
             if action.targetFrame?.isMainFrame == false { return .allow }
             if PluginNet.isValidPluginURL(u) { return .allow }
-            if allowOAuthRedirects && isOAuthHost(host) { return .allow }
             return .cancel
         }
 

@@ -1026,7 +1026,8 @@ impl CoreEngine {
             }
             "plugin.account_profile" => {
                 let pid = str_p("pluginId");
-                self.run_account_profile(&pid).await
+                let fresh = p.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+                self.run_account_profile(&pid, fresh).await
             }
             "plugin.account_sync" => {
                 let pid = str_p("pluginId");

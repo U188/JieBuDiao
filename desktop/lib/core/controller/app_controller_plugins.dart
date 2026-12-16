@@ -16,8 +16,8 @@ extension AppControllerPluginsExt on AppController {
       'token': session.token,
       'extra': session.extra,
     }) as Map<String, dynamic>;
-    if (res['status'] == 'confirmed') {
-      await refreshSnapshot();
+    await refreshSnapshot();
+    if (res['status'] == 'confirmed' && isVerifiedPluginAccount(res)) {
       unawaited(syncAccount(session.pluginId));
       musicHubLoaded = false;
     }
@@ -30,13 +30,17 @@ extension AppControllerPluginsExt on AppController {
     required String cookies,
   }) async {
     if (core == null) throw const RpcException('E_INTERNAL', '核心引擎未就绪');
+    final plugin = plugins.where((p) => p.id == pluginId).firstOrNull;
+    if (plugin == null || !plugin.supportsVerifiedCookieLogin) {
+      return {'ok': false, 'loggedIn': false, 'message': '插件必须声明 accountProfile，并提供 cookieDomains 或 permissions.http 才能导入登录 Cookie'};
+    }
     final res = await core!.invoke('plugin.import_cookies', {
       'pluginId': pluginId,
       'url': url,
       'cookies': cookies,
     }) as Map<String, dynamic>;
     await refreshSnapshot();
-    if (res['loggedIn'] == true) {
+    if (isVerifiedPluginAccount(res)) {
       musicHubLoaded = false;
       unawaited(syncAccount(pluginId));
     }
@@ -46,7 +50,7 @@ extension AppControllerPluginsExt on AppController {
   Future<void> refreshAccountProfile(String pluginId) async {
     if (core == null) return;
     try {
-      await core!.invoke('plugin.account_profile', {'pluginId': pluginId});
+      await core!.invoke('plugin.account_profile', {'pluginId': pluginId, 'fresh': false});
       await refreshSnapshot();
     } catch (e) {
       showToast('刷新账号资料失败：$e');
@@ -717,6 +721,8 @@ extension AppControllerPluginsExt on AppController {
   Future<void> removePlugin(String id) async {
     if (core == null) return;
     await core!.invoke('plugin.remove', {'id': id});
+    musicCloudPlaylists = musicCloudPlaylists.where((p) => p.pluginId != id).toList();
+    if (plugins.any((p) => p.id == id && p.type == 'music')) musicHubLoaded = false;
     if (activeSourceId == id) {
       activeSourceId = null;
       homeItems = [];
@@ -735,6 +741,8 @@ extension AppControllerPluginsExt on AppController {
     for (final id in list) {
       try {
         await core!.invoke('plugin.remove', {'id': id});
+        musicCloudPlaylists = musicCloudPlaylists.where((p) => p.pluginId != id).toList();
+        musicHubLoaded = false;
         if (activeSourceId == id) {
           activeSourceId = null;
           homeItems = [];

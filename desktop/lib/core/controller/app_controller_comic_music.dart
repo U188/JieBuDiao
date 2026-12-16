@@ -225,9 +225,13 @@ extension AppControllerComicMusicExt on AppController {
     if (core == null) return;
     if (loadingMusicHub) return;
     if (musicHubLoaded && !force) return;
-    if (unifiedMusicSources.where((s) => s.enabled).isEmpty) return;
+    if (unifiedMusicSources.where((s) => s.enabled).isEmpty) {
+      musicCloudPlaylists = [];
+      return;
+    }
 
     loadingMusicHub = true;
+    final accountFingerprint = pluginAccountFingerprint(accountProfiles);
     notifyListeners();
     try {
       final results = await Future.wait([
@@ -260,11 +264,13 @@ extension AppControllerComicMusicExt on AppController {
           .map((e) => MusicTrack.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
       musicFmLabel = (fmMap['sourceLabel'] ?? '私人 FM').toString();
-      musicCloudPlaylists = ((cloudMap['playlists'] as List?) ?? const [])
+      final activeAccountPlugins = plugins.where((p) => p.enabled && accountProfiles.containsKey(p.id)).map((p) => p.id).toSet();
+      musicCloudPlaylists = accountFingerprint == pluginAccountFingerprint(accountProfiles) ? ((cloudMap['playlists'] as List?) ?? const [])
           .map(
             (e) => MusicPlaylist.fromJson(Map<String, dynamic>.from(e as Map)),
           )
-          .toList();
+          .where((p) => activeAccountPlugins.contains(p.pluginId))
+          .toList() : [];
       musicHubLoaded = true;
     } catch (e) {
       showToast('加载音乐广场失败：$e');

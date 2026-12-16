@@ -230,6 +230,7 @@ class PluginHost(
                         .put("domain", c.domain)
                         .put("path", c.path)
                         .put("secure", c.secure)
+                        .put("hostOnly", c.hostOnly)
                         .put("expiresMs", c.expiresAt))
                 }
             }
@@ -237,8 +238,9 @@ class PluginHost(
         return arr
     }
 
-    fun importCookiesJson(arr: JSONArray) {
+    fun importCookiesJson(arr: JSONArray): Int {
         val now = System.currentTimeMillis()
+        var imported = 0
         synchronized(cookies) {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -247,16 +249,22 @@ class PluginHost(
                 val domain = o.optString("domain"); if (domain.isEmpty()) continue
                 val exp = o.optLong("expiresMs", now + 30L * 24 * 3600_000L)
                 if (exp <= now) continue
-                val b = Cookie.Builder().name(name).value(value).domain(domain.trimStart('.'))
-                    .path(o.optString("path", "/").ifEmpty { "/" }).expiresAt(exp)
-                if (o.optBoolean("secure", false)) b.secure()
-                val built = runCatching { b.build() }.getOrNull() ?: continue
+                val domainHost = domain.trimStart('.')
+                val built = runCatching {
+                    val b = Cookie.Builder().name(name).value(value)
+                        .path(o.optString("path", "/").ifEmpty { "/" }).expiresAt(exp)
+                    if (o.optBoolean("hostOnly", false)) b.hostOnlyDomain(domainHost) else b.domain(domainHost)
+                    if (o.optBoolean("secure", false)) b.secure()
+                    b.build()
+                }.getOrNull() ?: continue
                 val l = cookies.getOrPut(built.domain.lowercase()) { ArrayList() }
                 l.removeAll { it.name == built.name && it.path == built.path }
                 l.add(built)
+                imported++
             }
             persistCookiesLocked()
         }
+        return imported
     }
 
     /** Import cookies (e.g. from Android WebView CookieManager) into this plugin's jar after user verification/login. */
@@ -621,7 +629,7 @@ class PluginHost(
                         headers["User-Agent"] = learnedUA ?: DEFAULT_UA
                         continue
                     }
-                    throw PluginException("E_CF_REQUIRED", "已取消站点验证")
+                    throw PluginException("E_CF_REQUIRED", "站点验证未完成或当前登录容器不可安全使用")
                 }
             }
             val o = JSONObject().put("status", status).put("url", url.toString()).put("headers", JSONObject(hdrs))

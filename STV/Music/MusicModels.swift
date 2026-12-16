@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 
+func retainCloudPlaylistsForAccounts(_ items: [MusicPlaylist], accountIDs: Set<String>) -> [MusicPlaylist] {
+    items.filter { guard let owner = $0.pluginId, !owner.isEmpty else { return false }; return accountIDs.contains(owner) }
+}
+
 enum MusicSourceKind: String, Codable, CaseIterable, Identifiable, Hashable {
     case netease
     case qq
@@ -47,7 +51,13 @@ enum MusicSourceKind: String, Codable, CaseIterable, Identifiable, Hashable {
     }
 
     var isOnlineDefault: Bool {
-        self == .netease || self == .qq || self == .kugou || self == .qishui
+        self == .netease || self == .qq || self == .kugou
+    }
+
+    /// Compatibility namespace for saved native platform IDs; independent of installed plugins.
+    var legacyMusicPluginID: String? {
+        guard !isOnlineDefault, !isNAS, self != .plugin, self != .itunes else { return nil }
+        return "com.iduanju.music.\(rawValue)"
     }
 
     /// Maps an installed external music plugin ID to its native login/provider kind.
@@ -56,7 +66,6 @@ enum MusicSourceKind: String, Codable, CaseIterable, Identifiable, Hashable {
         if lower == "com.iduanju.music.netease" || lower.contains("netease") || lower.contains("163") { return .netease }
         if lower == "com.iduanju.music.qq" || lower.hasSuffix(".qq") || lower.contains("qqmusic") { return .qq }
         if lower == "com.iduanju.music.kugou" || lower.contains("kugou") { return .kugou }
-        if lower == "com.iduanju.music.qishui" || lower.contains("qishui") || lower.contains("luna") { return .qishui }
         return nil
     }
 }
@@ -108,7 +117,7 @@ enum MusicAudioQuality: String, Codable, CaseIterable, Identifiable, Hashable {
         case .netease: return [.hires, .lossless, .exhigh, .standard]
         case .qq: return [.lossless, .exhigh, .standard]
         case .kugou: return [.lossless, .exhigh, .standard]
-        case .qishui: return [.lossless, .exhigh, .standard]
+        case .qishui: return [.hires, .lossless, .exhigh, .standard]
         case .navidrome, .emby, .fnos: return [.hires]
         case .plugin: return [.hires, .lossless, .exhigh, .standard]
         case .itunes: return [.exhigh]
@@ -137,11 +146,7 @@ enum MusicAudioQuality: String, Codable, CaseIterable, Identifiable, Hashable {
             case .standard: "标准 128k MP3"
             }
         case .qishui:
-            switch self {
-            case .hires, .lossless: "优先无损 / 最高 AAC 256k"
-            case .exhigh: "极高 AAC ~256k (highest)"
-            case .standard: "标准 AAC 128k / 64k"
-            }
+            label
         case .navidrome, .emby, .fnos:
             "原始文件直通（不转码）"
         case .plugin:
@@ -173,11 +178,7 @@ enum MusicAudioQuality: String, Codable, CaseIterable, Identifiable, Hashable {
             case .standard: "MP3 128 kbps · 省流量"
             }
         case .qishui:
-            switch self {
-            case .hires, .lossless: "汽水网页/直连流最高多为 AAC 256k M4A，仅曲目带无损流时输出 FLAC"
-            case .exhigh: "M4A AAC ~256 kbps · 44.1 kHz（汽水最高直连档）"
-            case .standard: "M4A AAC 128k / 64k · 省流"
-            }
+            detail
         case .navidrome, .emby, .fnos:
             "按个人曲库原始格式（FLAC / ALAC / WAV / MP3）直接解码"
         case .plugin:
@@ -207,6 +208,13 @@ struct MusicTrack: Identifiable, Codable, Hashable {
     var albumId: String? = nil
     var lxPlatform: String? = nil
     var mfRawItemJSON: String? = nil
+
+    var routedToInstalledPlugin: MusicTrack {
+        guard pluginId?.isEmpty != false, let pid = source.legacyMusicPluginID else { return self }
+        var copy = self
+        copy.pluginId = pid
+        return copy
+    }
 
     var primaryArtistName: String {
         artist.components(separatedBy: "/").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? artist
@@ -448,7 +456,7 @@ struct YueqianKeep: Equatable {
 
 enum MusicLyricsParser {
     private static let tagRegex = try? NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]"#)
-    /// Qishui / Douyin / Kugou KRC line header: `[startMs,durationMs]<wStart,wDur,0>word...`
+    /// KRC line header: `[startMs,durationMs]<wStart,wDur,0>word...`
     private static let krcLineRegex = try? NSRegularExpression(pattern: #"^\[(\d+),(\d+)\](.*)$"#)
     private static let krcWordTagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#)
 
@@ -628,6 +636,7 @@ final class MusicStore: ObservableObject {
     @Published private(set) var favorites: [MusicTrack] = []
     @Published private(set) var playlists: [MusicPlaylist] = []
     @Published private(set) var cloudPlaylists: [MusicPlaylist] = []
+    private var cloudPlaylistGeneration: UInt64 = 0
     @Published private(set) var syncingCloudPlaylists: Bool = false
     @Published private(set) var recents: [MusicTrack] = []
     @Published var sourcePrefs: [MusicSourcePref] = []
@@ -688,6 +697,7 @@ final class MusicStore: ObservableObject {
     }
 
     func isTrackLoggedIn(_ track: MusicTrack) -> Bool {
+        let track = track.routedToInstalledPlugin
         if let pid = track.pluginId, !pid.isEmpty {
             return PluginAccountManager.shared.isLoggedIn(pid)
         }
@@ -881,25 +891,40 @@ final class MusicStore: ObservableObject {
         save(cloudPlaylists, key: Self.cloudPlaylistsKey)
     }
 
+    func invalidateCloudPlaylists(pluginID: String) {
+        cloudPlaylistGeneration &+= 1
+        let next = cloudPlaylists.filter { $0.pluginId == pluginID ? false : !($0.pluginId ?? "").isEmpty }
+        guard next.count != cloudPlaylists.count else { return }
+        cloudPlaylists = next
+        save(cloudPlaylists, key: Self.cloudPlaylistsKey)
+    }
+
     @discardableResult
     func syncCloudPlaylists() async -> Int {
         let loggedInPlugins = PluginStore.musicPlugins(capability: "accountPlaylists")
             .filter { PluginAccountManager.shared.isLoggedIn($0.id) }
-        guard !loggedInPlugins.isEmpty else {
-            if !cloudPlaylists.isEmpty {
-                cloudPlaylists = []
+        let activeIDs = Set(loggedInPlugins.map(\.id))
+        if !activeIDs.isEmpty {
+            let retained = retainCloudPlaylistsForAccounts(cloudPlaylists, accountIDs: activeIDs)
+            if retained.count != cloudPlaylists.count {
+                cloudPlaylists = retained
                 save(cloudPlaylists, key: Self.cloudPlaylistsKey)
             }
+        }
+        guard !loggedInPlugins.isEmpty else {
             return 0
         }
         if syncingCloudPlaylists { return cloudPlaylists.count }
         syncingCloudPlaylists = true
+        let generation = cloudPlaylistGeneration
+        let accountFingerprint = loginFingerprint
         defer { syncingCloudPlaylists = false }
         var fetched: [MusicPlaylist] = []
         for rec in loggedInPlugins {
             let list = await JSMusicProvider(pluginID: rec.id).accountPlaylists()
             fetched.append(contentsOf: list)
         }
+        guard generation == cloudPlaylistGeneration, accountFingerprint == loginFingerprint else { return cloudPlaylists.count }
         if !fetched.isEmpty {
             let existingTracks = Dictionary(uniqueKeysWithValues: cloudPlaylists.map { ($0.id, $0.tracks) })
             cloudPlaylists = fetched.map { pl in
@@ -912,6 +937,10 @@ final class MusicStore: ObservableObject {
             save(cloudPlaylists, key: Self.cloudPlaylistsKey)
         }
         return cloudPlaylists.count
+    }
+
+    func setCloudPlaylistSnapshotForTest(_ items: [MusicPlaylist]) {
+        cloudPlaylists = items
     }
 
     func saveNAS(_ config: MusicNASConfig) {

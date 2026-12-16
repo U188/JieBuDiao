@@ -259,7 +259,7 @@ fn plugin_cookies_carry_expires_ms() {
         secure: true,
         expires_ms: Some(4_102_444_800_000),
     };
-    save_plugin_cookies(&t.store.plugin_dir("p1"), &[cookie], true);
+    save_plugin_cookies(&t.store.plugin_dir("p1"), &[cookie], true).expect("写入测试 Cookie");
     let round = sync_round(&mut t.store, Some(&first.upload), Some(&first.base));
     let ck = &round.upload["portable"]["pluginBundles"][0]["cookies"][0];
     assert_eq!(

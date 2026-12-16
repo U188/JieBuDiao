@@ -1,5 +1,31 @@
 import 'dart:convert';
 
+/// QR confirmation only completes login after a fresh plugin profile verifies identity.
+bool isVerifiedPluginAccount(dynamic result) {
+  if (result is! Map) return false;
+  dynamic profile = result;
+  final nested = result['profile'];
+  if (nested is Map) {
+    // QR polling wraps accountProfile as {profile: {loggedIn, profile}},
+    // while cookie import returns {loggedIn, profile: {id, nickname}}.
+    if (result['loggedIn'] == false) return false;
+    profile = nested;
+    if (nested['loggedIn'] == false) return false;
+    if (nested['profile'] is Map) profile = nested['profile'];
+  }
+  if (profile is! Map) return false;
+  if (profile['loggedIn'] == true && profile['profile'] is Map) profile = profile['profile'];
+  return ['id', 'nickname'].any((key) {
+    final value = profile[key];
+    return (value is String || value is num) && value.toString().trim().isNotEmpty;
+  });
+}
+
+String pluginAccountFingerprint(Map<String, PluginAccountProfile> profiles) {
+  final ids = profiles.keys.toList()..sort();
+  return jsonEncode(ids.map((id) => [id, profiles[id]!.id, profiles[id]!.nickname]).toList());
+}
+
 final RegExp _kSignedCoverQueryRe = RegExp(
   r'(?:^|[?&])(?:x-signature|signature|sig|sign|auth_key)=',
   caseSensitive: false,
@@ -80,6 +106,9 @@ class InstalledPlugin {
   final bool enabled;
   final bool allowsLogin;
   final String? loginUrl;
+  final String? loginUserAgent;
+  final String? loginInstructions;
+  final List<String> cookieDomains;
   final List<String> capabilities;
   final List<String> httpDomains;
   final List<String> mediaDomains;
@@ -103,6 +132,9 @@ class InstalledPlugin {
     required this.enabled,
     this.allowsLogin = false,
     this.loginUrl,
+    this.loginUserAgent,
+    this.loginInstructions,
+    this.cookieDomains = const [],
     required this.capabilities,
     required this.httpDomains,
     this.mediaDomains = const [],
@@ -118,6 +150,10 @@ class InstalledPlugin {
 
   bool hasCap(String cap) => capabilities.contains(cap);
   bool get supportsQrLogin => allowsLogin && hasCap('authQrStart') && hasCap('authQrPoll');
+  /// `cookieDomains` is optional; the manifest contract falls back to the
+  /// informational HTTP domains when it is omitted.
+  bool get supportsVerifiedCookieLogin =>
+      allowsLogin && hasCap('accountProfile') && (cookieDomains.isNotEmpty || httpDomains.isNotEmpty);
   String? get resolvedLoginUrl {
     final direct = loginUrl?.trim();
     if (direct != null && direct.isNotEmpty) return direct;
@@ -162,6 +198,9 @@ class InstalledPlugin {
       enabled: j['enabled'] != false,
       allowsLogin: perms['login'] == true,
       loginUrl: m['loginUrl']?.toString(),
+      loginUserAgent: m['loginUserAgent']?.toString(),
+      loginInstructions: m['loginInstructions']?.toString(),
+      cookieDomains: ((m['cookieDomains'] as List?) ?? const []).map((e) => e.toString()).toList(),
       capabilities: ((m['capabilities'] as List?) ?? const []).map((e) => e.toString()).toList(),
       httpDomains: ((perms['http'] as List?) ?? const []).map((e) => e.toString()).toList(),
       mediaDomains: ((perms['media'] as List?) ?? const []).map((e) => e.toString()).toList(),

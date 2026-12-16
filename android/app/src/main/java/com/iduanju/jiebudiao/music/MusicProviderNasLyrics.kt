@@ -40,6 +40,7 @@ suspend fun MusicProviderHub.fetchLyrics(
     lrclibEnabled: Boolean,
     cookies: Map<MusicSourceKind, String>,
 ): List<MusicLyricLine> = withContext(Dispatchers.IO) {
+    val track = track.routedToInstalledPlugin()
     track.pluginId?.let { pid ->
         val own = if (pid.startsWith("mf:")) {
             com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.plugin(pid)?.let { mf ->

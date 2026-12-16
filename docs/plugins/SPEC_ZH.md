@@ -34,6 +34,9 @@ manga18fx/
 | `permissions.login` | | `true` = 支持通用账号登录与云同步（独立 Cookie Jar 持久化、可选二维码登录或独立浏览器 `loginUrl` 登录） |
 | `permissions.cookieShare` | | 可选：同体系 Cookie 转发 `[{ "from": "a.com", "to": ["api.b.com"], "names": ["sessionid"] }]`；须声明 `permissions.login: true`。`from`/`to` 不再要求写进 `permissions.http`，转发不因域名未声明、明文 http、非标准端口或 IP/私网地址被拦截（见 §2.1）；JS 不可读取原始 Cookie |
 | `loginUrl` | | 可选：网页登录入口；用于无二维码接口时的通用 WebView 登录或作为扫码登录兜底。不做地址拦截：明文 http、非标准端口、IP/私网地址、userinfo 或未声明域名均放行，不要求写进 `permissions.http`（见 §2.1） |
+| `loginUserAgent` | | 可选：通用网页登录容器使用的 UA；缺省由平台提供。宿主不得按站点 ID 推断 UA |
+| `loginInstructions` | | 可选：通用登录容器向用户显示的操作说明；缺省使用平台通用文案 |
+| `cookieDomains` | | 可选：网页登录完成后从 WebView 捕获并双向同步到该插件 Jar 的域名声明；缺省兼容使用 `permissions.http`，宿主不得按站点 ID 猜测 Cookie 域 |
 | `capabilities` | ✓ | 实现了哪些函数。video/shortdrama 至少 `detail`+`play`；comic 至少 `detail`+`pages`；novel 至少 `detail`+`chapters`+`content`（见 §6.6） |
 | `homeGroup` | | 顶栏自动组声明：字符串 key 或 `{key, label?}`，如 `{"key":"live","label":"直播"}`、`{"key":"uhd","label":"4K"}`。首次安装时宿主按 key 把同组插件收进同一顶栏文件夹（同 key 只有一个组，组名以宿主注册表或首个声明的 label 为准）；更新改键时迁移，用户手动移出/解散后记住不再自动加入。不写这个字段的插件行为与旧版完全一致（平铺/Android 按类型折叠/手动建组）。key 归一化为小写，只许 `[a-z0-9_-]`、≤32 字符，非法值按未声明处理、不拒绝安装 |
 | `settings` | | 让用户填的配置项，如镜像地址、API key：`[{ "key": "mirror", "name": "镜像", "type": "text\|select\|secret", "default": "..." }]`。`secret` 类型脚本只拿到句柄，见安全说明 |

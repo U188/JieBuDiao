@@ -248,6 +248,7 @@ extension MusicProviderHub {
         autoFallback: Bool,
         preferredQuality: MusicAudioQuality = .hires
     ) async -> ResolvedAudio? {
+        let track = track.routedToInstalledPlugin
         if let cachedFile {
             let ext = cachedFile.pathExtension.lowercased()
             let isCachedLossless = (ext == "flac" || ext == "wav")
@@ -389,6 +390,7 @@ extension MusicProviderHub {
         enabledSources: [MusicSourceKind],
         nasConfigs: [MusicNASConfig]
     ) async -> [MusicAlternative] {
+        let track = track.routedToInstalledPlugin
         let q = "\(track.title) \(track.primaryArtistName)"
         let (lxSources, prefQ) = await MainActor.run {
             (LXMusicSourceStore.shared.snapshotForResolver().sources, MusicStore.shared.settings.preferredQuality)
@@ -515,6 +517,7 @@ extension MusicProviderHub {
         nasConfigs: [MusicNASConfig],
         requireFull: Bool = false
     ) async -> ResolvedAudio? {
+        let track = track.routedToInstalledPlugin
         let q = "\(track.title) \(track.primaryArtistName)"
         let (lxSources, prefQ) = await MainActor.run {
             (LXMusicSourceStore.shared.snapshotForResolver().sources, MusicStore.shared.settings.preferredQuality)
@@ -576,6 +579,10 @@ extension MusicProviderHub {
         cookies: [MusicSourceKind: String],
         preferredQuality: MusicAudioQuality = .hires
     ) async -> ResolvedAudio? {
+        let track = track.routedToInstalledPlugin
+        if let pid = track.pluginId, let rec = PluginStore.snapshot(pid), rec.enabled, rec.manifest.type == .music {
+            return await JSMusicProvider(pluginID: pid).play(track: track, quality: preferredQuality)
+        }
         switch track.source {
         case .netease:
             let tiers: [(String, String)] = switch preferredQuality {
@@ -630,8 +637,6 @@ extension MusicProviderHub {
                 return await resolveKugouStream(hash: track.extraHash ?? track.sourceId, cookie: cookie, preferredQuality: preferredQuality, expectedDurationSec: track.durationSec)
             }
             return nil
-        case .qishui:
-            return await resolveQishuiStream(trackId: track.sourceId, cookie: cookies[.qishui], preferredQuality: preferredQuality, expectedDurationSec: track.durationSec)
         default:
             return nil
         }
@@ -872,6 +877,7 @@ extension MusicProviderHub {
     // MARK: - Synced Lyrics (Installed Music Plugin -> LX JS -> LRCLIB -> Cross-Plugin Match)
 
     func fetchLyrics(for track: MusicTrack, lrclibEnabled: Bool) async -> [MusicLyricLine] {
+        let track = track.routedToInstalledPlugin
         // 1) Track's own music plugin (idj1 or MusicFree)
         if let pid = track.pluginId, !pid.isEmpty {
             if pid.hasPrefix("mf:"), let mf = MusicFreePluginStore.pluginSync(forPluginID: pid) {

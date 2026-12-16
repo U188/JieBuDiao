@@ -426,10 +426,10 @@ object MusicProviderHub {
                 cookies[MusicSourceKind.KUGOU]?.trim()?.takeIf { it.isNotEmpty() }?.let { ck ->
                     async<Pair<Int, List<MusicPlaylist>>> { 2 to runCatching { fetchKugouUserPlaylists(ck) }.getOrDefault(emptyList()) }
                 },
-                cookies[MusicSourceKind.QISHUI]?.trim()?.takeIf { it.isNotEmpty() }?.let { ck ->
-                    async<Pair<Int, List<MusicPlaylist>>> { 3 to runCatching { fetchQishuiUserPlaylists(ck) }.getOrDefault(emptyList()) }
-                },
-            )
+            ) + com.iduanju.jiebudiao.IdjApp.instance.let { ia ->
+                ia.plugins.musicPlugins("accountPlaylists").filter { ia.pluginAccounts.isLoggedIn(it.id) }
+                    .mapIndexed { index, rec -> async { (index + 3) to PluginMusic(rec.id).accountPlaylists() } }
+            }
             jobs.map { it.await() }.sortedBy { it.first }.flatMap { it.second }
         }
     }
@@ -514,25 +514,6 @@ object MusicProviderHub {
         }
     }
 
-    internal fun fetchQishuiUserPlaylists(cookie: String): List<MusicPlaylist> {
-        val json = postJson(
-            "https://beta-luna.douyin.com/luna/me/playlists",
-            """{"count":50}""",
-            mapOf("User-Agent" to "Luna/19.1.0 Android", "Cookie" to cookie),
-        ) ?: return emptyList()
-        val arr = json.optJSONArray("playlists") ?: json.optJSONArray("user_playlists") ?: return emptyList()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val it = arr.optJSONObject(i) ?: continue
-                val rid = it.optString("id").trim().takeIf { s -> s.isNotEmpty() } ?: continue
-                val name = it.optString("title").ifBlank { it.optString("name") }.trim().takeIf { s -> s.isNotEmpty() } ?: continue
-                val pic = qishuiCoverUrl(it.optJSONObject("url_cover"))
-                val cnt = it.optInt("count_tracks", it.optInt("track_count", 0))
-                add(MusicPlaylist("cloud:qishui:$rid", name, "汽水音乐 · 云端歌单 · $cnt 首", pic, emptyList(), sourceId = MusicSourceKind.QISHUI.id, remoteId = rid, trackCountHint = cnt))
-            }
-        }
-    }
-
     suspend fun fetchRemotePlaylistTracks(
         source: MusicSourceKind,
         remoteId: String,
@@ -541,41 +522,15 @@ object MusicProviderHub {
     ): List<MusicTrack> = withContext(Dispatchers.IO) {
         val rid = remoteId.trim()
         if (rid.isEmpty()) return@withContext emptyList()
-        if (!pluginId.isNullOrBlank()) {
-            if (pluginId.startsWith("mf:")) {
-                val mf = com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.plugin(pluginId) ?: return@withContext emptyList()
+        val owner = pluginId?.takeIf { it.isNotBlank() } ?: source.legacyMusicPluginId
+        if (owner != null) {
+            if (owner.startsWith("mf:")) {
+                val mf = com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.plugin(owner) ?: return@withContext emptyList()
                 return@withContext MusicFreeRuntime.fetchPlaylistTracks(mf, rid)
             }
-            return@withContext PluginMusic(pluginId).playlistDetail(rid)
-        }
-        for (rec in com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins("playlistDetail")) {
-            val tracks = PluginMusic(rec.id).playlistDetail(rid)
-            if (tracks.isNotEmpty()) return@withContext tracks
+            return@withContext PluginMusic(owner).playlistDetail(rid)
         }
         emptyList()
-    }
-
-    internal fun fetchQishuiPlaylistTracks(pid: String, cookie: String?): List<MusicTrack> {
-        val hdrs = buildMap {
-            put("User-Agent", "Luna/19.1.0 Android")
-            if (!cookie.isNullOrBlank()) put("Cookie", cookie)
-        }
-        val detail = postJson(
-            "https://beta-luna.douyin.com/luna/playlist/detail",
-            JSONObject().apply { put("playlist_id", pid); put("count", 60) }.toString(),
-            hdrs,
-        ) ?: return emptyList()
-        val mres = detail.optJSONArray("media_resources") ?: return emptyList()
-        return buildList {
-            for (k in 0 until mres.length()) {
-                val item = mres.optJSONObject(k) ?: continue
-                val ent = item.optJSONObject("entity")
-                val tr = ent?.optJSONObject("track_wrapper")?.optJSONObject("track")
-                    ?: ent?.optJSONObject("track")
-                    ?: item.optJSONObject("track")
-                tr?.let { parseQishuiTrack(it) }?.let { add(it) }
-            }
-        }
     }
 
     internal fun fetchNetEasePlaylistTracks(id: String, cookie: String?): List<MusicTrack> {
@@ -1095,6 +1050,7 @@ object MusicProviderHub {
         autoFallback: Boolean,
         preferredQuality: MusicAudioQuality = MusicAudioQuality.HIRES,
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
+        val track = track.routedToInstalledPlugin()
         if (!cachedFilePath.isNullOrBlank()) {
             val cachedFile = java.io.File(cachedFilePath)
             val ext = cachedFile.extension.lowercase(Locale.ROOT)
@@ -1234,6 +1190,7 @@ object MusicProviderHub {
         cookies: Map<MusicSourceKind, String>,
         requireFull: Boolean = false,
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
+        val track = track.routedToInstalledPlugin()
         val ia = com.iduanju.jiebudiao.IdjApp.instance
         val prefQ = ia.musicStore.settings.preferredQuality
         val (lxSources, _) = runCatching { ia.lxMusicStore.snapshotForResolver() }
@@ -1395,105 +1352,6 @@ object MusicProviderHub {
     internal const val QQ_QIMEI_PUB_B64 =
         "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDEIxgwoutfwoJxcGQeedgP7FG9qaIuS0qzfR8gWkrkTZKM2iWHn2ajQpBRZjMSoSf6+KJGvar2ORhBfpDXyVtZCKpqLQ+FLkpncClKVIrBwv6PHyUvuCb0rIarmgDnzkfQAqVufEtR64iazGDKatvJ9y6B9NMbHddGSAUmRTCrHQIDAQAB"
     @Volatile internal var cachedQimei36: Pair<String, Long>? = null
-
-
-    class QishuiQRSession(
-        val token: String,
-        val imageBase64: String?,
-        val qrText: String,
-        val initialCookie: String,
-        val deviceId: String = qishuiDeviceProfile().first,
-        val installId: String = qishuiDeviceProfile().second,
-        val msToken: String = randomQishuiMsToken(),
-        val verifyPortraitId: String = "${java.util.UUID.randomUUID().toString().lowercase(java.util.Locale.ROOT)}.login",
-        val isFrontier: Boolean = false,
-    ) {
-        private val lock = Any()
-        private val cookieJar: LinkedHashMap<String, String> = parseCookiePairs(initialCookie)
-        private var cooldownUntilMs: Long = 0L
-        private var lastResult: QishuiQRPoll? = null
-
-        fun mergeCookies(pairs: Map<String, String>) {
-            if (pairs.isEmpty()) return
-            synchronized(lock) {
-                for ((k, v) in pairs) {
-                    if (k.isNotBlank() && v.isNotBlank()) cookieJar[k] = v
-                }
-            }
-        }
-
-        fun mergeSetCookies(headers: List<String>) {
-            if (headers.isEmpty()) return
-            val skipAttrs = setOf("path", "domain", "expires", "max-age", "samesite", "secure", "httponly")
-            synchronized(lock) {
-                for (sc in headers) {
-                    val p = sc.substringBefore(';').trim()
-                    val idx = p.indexOf('=')
-                    if (idx > 0) {
-                        val k = p.substring(0, idx).trim()
-                        val v = p.substring(idx + 1).trim()
-                        if (k.isNotEmpty() && v.isNotEmpty() && k.lowercase(java.util.Locale.ROOT) !in skipAttrs) {
-                            cookieJar[k] = v
-                        }
-                    }
-                }
-            }
-        }
-
-        fun snapshotCookies(): LinkedHashMap<String, String> = synchronized(lock) { LinkedHashMap(cookieJar) }
-
-        fun currentCookieHeader(): String = synchronized(lock) {
-            cookieJar.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        }
-
-        fun csrfToken(): String? = synchronized(lock) { cookieJar["passport_csrf_token"] }
-
-        fun activeCooldownResult(nowMs: Long = System.currentTimeMillis()): QishuiQRPoll? = synchronized(lock) {
-            if (nowMs < cooldownUntilMs) lastResult ?: QishuiQRPoll.Waiting else null
-        }
-
-        fun markCooldown(durationMs: Long, fallback: QishuiQRPoll = QishuiQRPoll.Waiting, nowMs: Long = System.currentTimeMillis()): QishuiQRPoll = synchronized(lock) {
-            cooldownUntilMs = nowMs + durationMs
-            if (lastResult == null) lastResult = fallback
-            lastResult ?: fallback
-        }
-
-        fun recordResult(result: QishuiQRPoll) {
-            synchronized(lock) { lastResult = result }
-        }
-    }
-
-    sealed class QishuiQRPoll {
-        data object Waiting : QishuiQRPoll()
-        data object Scanned : QishuiQRPoll()
-        data object Expired : QishuiQRPoll()
-        data object Refused : QishuiQRPoll()
-        data class Authorized(val cookie: String, val nickname: String?, val avatarURL: String?) : QishuiQRPoll()
-        data class NeedWebFallback(val message: String) : QishuiQRPoll()
-        data class Failed(val message: String) : QishuiQRPoll()
-    }
-
-    sealed class QishuiQRParsedEvent {
-        data object Waiting : QishuiQRParsedEvent()
-        data object Scanned : QishuiQRParsedEvent()
-        data object Expired : QishuiQRParsedEvent()
-        data object Refused : QishuiQRParsedEvent()
-        data object RateLimited : QishuiQRParsedEvent()
-        data class SecondVerifyRequired(val description: String) : QishuiQRParsedEvent()
-        data class Confirmed(val extraCookies: Map<String, String>, val redirectUrl: String) : QishuiQRParsedEvent()
-        data class Failed(val message: String) : QishuiQRParsedEvent()
-    }
-
-    @Volatile internal var cachedQishuiDiscoverTracks: List<MusicTrack> = emptyList()
-
-
-    internal data class QishuiSEOResult(
-        val audioUrl: String?,
-        val qualityLabel: String,
-        val isPreview: Boolean,
-        val streamDurationSec: Double,
-        val lyric: String?,
-    )
 
 
     internal const val NAS_PAGE_SIZE = 200

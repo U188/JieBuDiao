@@ -41,7 +41,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Universal login dialog for ANY idj1 plugin declaring `permissions.login: true`.
- * Supports pure-HTTP QR login (`authQrStart` / `authQrPoll`) and isolated WebView login (`loginUrl`).
+ * Supports plugin QR login and manually imported cookies verified by accountProfile.
+ * Embedded web login is unavailable until the platform container can isolate plugin sessions.
  */
 @Composable
 fun PluginLoginDialog(
@@ -55,24 +56,7 @@ fun PluginLoginDialog(
     val accounts = ia.pluginAccounts
     val scope = rememberCoroutineScope()
     val pluginName = remember(pluginId) { ia.plugins.manifest(pluginId)?.name ?: "插件" }
-    val musicKind = remember(pluginId) {
-        val m = ia.plugins.manifest(pluginId)
-        if (m?.type == com.iduanju.jiebudiao.core.plugin.PluginType.music) com.iduanju.jiebudiao.music.MusicSourceKind.fromPluginId(pluginId) else null
-    }
-    if (musicKind != null) {
-        com.iduanju.jiebudiao.music.MusicSourceLoginDialog(
-            pluginId = pluginId,
-            kind = musicKind,
-            onDismiss = onDismiss,
-            onSuccess = { msg ->
-                onLoggedIn(msg)
-                onDismiss()
-            },
-        )
-        return
-    }
     val supportsQr = remember(pluginId) { accounts.supportsQrLogin(pluginId) }
-    val webUrl = remember(pluginId) { accounts.loginUrl(pluginId) }
 
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var statusText by remember { mutableStateOf("正在获取登录二维码…") }
@@ -83,37 +67,6 @@ fun PluginLoginDialog(
     var useManualCookie by remember { mutableStateOf(!supportsQr) }
     var manualCookie by remember { mutableStateOf("") }
     var savingCookie by remember { mutableStateOf(false) }
-
-    fun launchWebLogin() {
-        val url = webUrl ?: return
-        val extraUrls = ia.plugins.authorizedCookieProbeUrls(pluginId)
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                SiteVerifyHost.requestUserVerificationBlocking(
-                    title = "$pluginName 登录",
-                    url = url,
-                    extraCookieUrls = extraUrls,
-                    onSyncedPerUrl = { perUrl, ua ->
-                        ia.plugins.importWebCookies(pluginId, url, "", ua, perUrlCookies = perUrl)
-                    },
-                ) { rawCookies, ua ->
-                    ia.plugins.importWebCookies(pluginId, url, rawCookies, ua)
-                }
-            }
-            if (ok) {
-                val prof = accounts.refreshProfile(pluginId, pullAfter = true)
-                if (prof != null) {
-                    onLoggedIn(prof.nickname)
-                    onDismiss()
-                } else {
-                    GlassToast.show("未检测到有效登录态，请确认在网页完成登录后再点击「完成」")
-                    if (!supportsQr) onDismiss()
-                }
-            } else if (!supportsQr) {
-                onDismiss()
-            }
-        }
-    }
 
     fun submitManualCookie() {
         val raw = manualCookie.trim()
@@ -126,13 +79,14 @@ fun PluginLoginDialog(
                 errorText = "未解析出有效 Cookie，请检查格式"
                 return@launch
             }
-            val prof = accounts.refreshProfile(pluginId, pullAfter = true)
-            if (prof == null) {
-                accounts.setFallbackProfile(pluginId, "$pluginName（已导入会话）", subtitle = "已导入 $count 条 Cookie")
-            }
+            val prof = accounts.refreshProfile(pluginId, pullAfter = true, fresh = true)
             savingCookie = false
-            onLoggedIn(prof?.nickname ?: pluginName)
-            onDismiss()
+            if (prof != null) {
+                onLoggedIn(prof.nickname)
+                onDismiss()
+            } else {
+                errorText = "Cookie 已保存，但插件未确认有效账号信息"
+            }
         }
     }
 
@@ -161,10 +115,15 @@ fun PluginLoginDialog(
                 is PluginQrStatus.Waiting -> statusText = "请扫码并在手机上确认登录"
                 is PluginQrStatus.Scanned -> statusText = "已扫码，请在手机上点击确认…"
                 is PluginQrStatus.Confirmed -> {
-                    statusText = "登录成功，正在同步账号信息…"
-                    val prof = accounts.refreshProfile(pluginId, pullAfter = true)
-                    onLoggedIn(prof?.nickname ?: pluginName)
-                    onDismiss()
+                    statusText = "扫码已确认，正在验证账号信息…"
+                    val prof = accounts.refreshProfile(pluginId, pullAfter = true, fresh = true)
+                    if (prof != null) {
+                        onLoggedIn(prof.nickname)
+                        onDismiss()
+                        return@LaunchedEffect
+                    }
+                    errorText = "扫码已确认，但插件未返回有效账号信息"
+                    statusText = "请确认登录状态后重试"
                     return@LaunchedEffect
                 }
                 is PluginQrStatus.Expired -> {
@@ -192,7 +151,8 @@ fun PluginLoginDialog(
         ) {
             Text("$pluginName 登录", color = c.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (useManualCookie) "粘贴浏览器 Cookie 或打开网页登录" else "使用对应官方 App 扫码确认",
+                ia.plugins.manifest(pluginId)?.loginInstructions
+                    ?: if (useManualCookie) "粘贴浏览器登录后的 Cookie" else "使用对应官方 App 扫码确认",
                 color = c.secondary,
                 fontSize = 13.sp,
             )
@@ -215,9 +175,6 @@ fun PluginLoginDialog(
                         enabled = !savingCookie && manualCookie.isNotBlank(),
                         onClick = { submitManualCookie() },
                     )
-                    if (webUrl != null) {
-                        GlassButton("打开网页登录", tone = ButtonTone.Glass, size = ButtonSize.Small) { launchWebLogin() }
-                    }
                     GlassButton("关闭", tone = ButtonTone.Glass, size = ButtonSize.Small, onClick = onDismiss)
                 }
                 if (supportsQr) {
@@ -270,9 +227,6 @@ fun PluginLoginDialog(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (webUrl != null) {
-                        GlassTextButton("改用网页登录", color = c.accent, fontSize = 13.sp) { launchWebLogin() }
-                    }
                     GlassTextButton("手动导入 Cookie", color = c.secondary, fontSize = 13.sp) {
                         errorText = null
                         useManualCookie = true
@@ -281,7 +235,7 @@ fun PluginLoginDialog(
             }
 
             Text(
-                "登录会话仅保存在本插件独立容器内，用于云端历史与收藏同步。",
+                "会话保存在本插件 Cookie Jar；嵌入式网页登录暂不可用，可使用扫码或手动导入。",
                 color = c.tertiary,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,

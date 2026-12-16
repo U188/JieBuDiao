@@ -114,6 +114,9 @@ struct PluginManifest: Codable, Hashable {
     var entry: String
     var icon: String?
     var loginUrl: String?
+    var loginUserAgent: String?
+    var loginInstructions: String?
+    var cookieDomains: [String]?
     var permissions: Permissions
     var capabilities: [String]
     var settings: [Setting]?
@@ -127,6 +130,11 @@ struct PluginManifest: Codable, Hashable {
     var allowsStorage: Bool { permissions.storage ?? false }
     var allowsLogin: Bool { permissions.login ?? false }
     var cookieShareRules: [Permissions.CookieShareRule] { permissions.cookieShare ?? [] }
+    /// Empty `cookieDomains` has the same compatibility meaning as omission.
+    var effectiveCookieDomains: [String] {
+        let declared = cookieDomains ?? []
+        return declared.isEmpty ? httpDomains : declared
+    }
 
     /// Normalized `homeGroup` key (trimmed lowercase, `[a-z0-9_-]`, ≤32 chars); nil when absent/invalid.
     var homeGroupKey: String? { homeGroup.flatMap { Self.normalizeHomeGroupKey($0.key) } }
@@ -172,12 +180,13 @@ struct PluginManifest: Codable, Hashable {
             p.append("域名格式不对：\(d)（只允许 example.com 或 *.example.com）")
         }
         if let lu = loginUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !lu.isEmpty {
-            if let u = URL(string: lu), PluginNet.isValidPluginURL(u) {
+            if let u = URL(string: lu), ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.host != nil {
                 // URL is syntactically valid; network address declarations are informational.
             } else {
                 p.append("loginUrl 必须是合法的 http(s) 地址")
             }
         }
+        for d in cookieDomains ?? [] where DomainRule(d) == nil { p.append("cookieDomains 域名格式不对：\(d)") }
         if !cookieShareRules.isEmpty {
             if !allowsLogin { p.append("声明 cookieShare 时必须同时声明 permissions.login: true") }
             for rule in cookieShareRules {

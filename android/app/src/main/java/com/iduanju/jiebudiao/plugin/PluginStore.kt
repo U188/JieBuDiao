@@ -352,7 +352,7 @@ class PluginStore(private val ctx: Context,
 
     fun authorizedCookieProbeUrls(id: String): List<String> {
         val m = manifest(id)
-        val rules: List<String> = m?.httpDomains.orEmpty() + extraDomains(id)
+        val rules: List<String> = (m?.cookieDomains.orEmpty().ifEmpty { m?.httpDomains.orEmpty() }) + extraDomains(id)
         return buildList {
             for (d in rules) {
                 val trimmed = d.trim().lowercase()
@@ -378,69 +378,68 @@ class PluginStore(private val ctx: Context,
         rawCookies: String,
         ua: String = "",
         perUrlCookies: Map<String, String> = emptyMap(),
-    ) {
-        val v = runCatching { video(id) }.getOrNull() ?: return
-        val host = v.inst.host
-        if (perUrlCookies.isNotEmpty()) {
-            for ((u, raw) in perUrlCookies) {
-                if (host.allowed(u) && raw.isNotBlank()) {
-                    host.importCookies(u, raw)
+    ): Boolean {
+        // Android's framework WebView CookieManager is shared across WebViews. There is no
+        // plugin-specific profile here, so importing its cookies would falsely claim isolation.
+        // Keep this entry point fail-closed; manual host-only imports use importManualCookies.
+        val imported = PluginCookieImportPolicy.importSharedWebViewCookies {
+            val host = runCatching { video(id).inst.host }.getOrNull()
+            if (host != null) {
+                if (perUrlCookies.isNotEmpty()) {
+                    for ((cookieUrl, raw) in perUrlCookies) {
+                        if (host.allowed(cookieUrl) && raw.isNotBlank()) host.importCookies(cookieUrl, raw)
+                    }
+                } else if (host.allowed(url) && rawCookies.isNotBlank()) {
+                    host.importCookies(url, rawCookies)
                 }
+                if (ua.isNotBlank()) host.learnedUA = ua
             }
-        } else {
-            host.importCookies(url, rawCookies)
         }
-        if (ua.isNotBlank()) host.learnedUA = ua
-        log(id, "已从登录/验证页同步 Cookie")
+        if (!imported) log(id, "无法导入共享 WebView Cookie：Android 尚未提供插件级 WebView 隔离")
+        else log(id, "已从插件隔离登录页同步 Cookie")
+        return imported
     }
 
     /**
-     * Parses raw `k1=v1; k2=v2` header text or Cookie-Editor JSON array and writes cookies into the
-     * plugin's isolated cookie jar across all authorized HTTP domains.
+     * Parses raw `k1=v1; k2=v2` header text or Cookie-Editor JSON array and writes host-only cookies
+     * into the plugin jar only when each cookie domain matches declared `cookieDomains` (or the
+     * legacy `httpDomains` fallback).
      */
     fun importManualCookies(id: String, rawCookie: String): Int {
         val trimmed = rawCookie.trim()
         if (trimmed.isEmpty()) return 0
+        val manifest = manifest(id) ?: return 0
+        if (!manifest.login || !manifest.capabilities.contains("accountProfile")) return 0
         val v = runCatching { video(id) }.getOrNull() ?: return 0
         val m = v.m
         val hosts = linkedSetOf<String>()
-        m.loginUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { lu ->
-            runCatching { java.net.URI(lu).host?.lowercase() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { hosts += it }
-        }
-        for (d in m.httpDomains + extraDomains(id)) {
+        val declaredCookieDomains = m.cookieDomains.ifEmpty { m.httpDomains }
+        for (d in declaredCookieDomains + extraDomains(id)) {
             val clean = d.trim().lowercase().removePrefix("*.").trimStart('.')
             if (clean.isNotEmpty()) hosts += clean
         }
-        for (rule in m.cookieShare) {
-            val from = rule.from.trim().lowercase().removePrefix("*.").trimStart('.')
-            if (from.isNotEmpty()) hosts += from
-            for (t in rule.to) {
-                val tc = t.trim().lowercase().removePrefix("*.").trimStart('.')
-                if (tc.isNotEmpty()) hosts += tc
-            }
-        }
         if (hosts.isEmpty()) return 0
-
+        val declaredRules = declaredCookieDomains + extraDomains(id)
+        fun declaredDomain(raw: String): Boolean = PluginCookieImportPolicy.allowsHostCookie(declaredRules, raw)
+        val loginHost = m.loginUrl?.let { runCatching { java.net.URI(it).host?.lowercase() }.getOrNull() }
+            ?.takeIf(::declaredDomain)
+        val rawCookieTarget = loginHost ?: hosts.firstOrNull() ?: return 0
         if (trimmed.startsWith("[")) {
             val arr = runCatching { org.json.JSONArray(trimmed) }.getOrNull()
             if (arr != null && arr.length() > 0) {
-                v.inst.host.importCookiesJson(arr)
-                val pairs = buildString {
-                    for (i in 0 until arr.length()) {
-                        val o = arr.optJSONObject(i) ?: continue
-                        val k = o.optString("name").trim()
-                        val vl = o.optString("value").trim()
-                        if (k.isNotEmpty()) {
-                            if (isNotEmpty()) append("; ")
-                            append("$k=$vl")
+                val filtered = PluginCookieImportPolicy.filterCookieEditorCookies(
+                    input = arr,
+                    fallbackHost = rawCookieTarget,
+                    allowsDomain = ::declaredDomain,
+                    allowsWildcardDomain = { host ->
+                        declaredRules.any { rule ->
+                            DomainRule.parse(rule)?.let { parsed -> parsed.wildcard && parsed.matches(host) } == true
                         }
-                    }
-                }
-                if (pairs.isNotEmpty()) {
-                    for (h in hosts) v.inst.host.importCookies("https://$h/", pairs)
-                }
-                log(id, "已手动导入 ${arr.length()} 条登录 Cookie")
-                return arr.length()
+                    },
+                )
+                val imported = v.inst.host.importCookiesJson(filtered)
+                log(id, "已手动导入 $imported 条登录 Cookie")
+                return imported
             }
         }
 
@@ -456,10 +455,8 @@ class PluginStore(private val ctx: Context,
         }
         if (pairs.isEmpty()) return 0
         val header = pairs.joinToString("; ")
-        for (h in hosts) {
-            v.inst.host.importCookies("https://$h/", header)
-        }
-        log(id, "已导入 ${pairs.size} 条登录 Cookie（覆盖 ${hosts.size} 个授权域）")
+        v.inst.host.importCookies("https://$rawCookieTarget/", header)
+        log(id, "已导入 ${pairs.size} 条登录 Cookie（域：$rawCookieTarget）")
         return pairs.size
     }
 
@@ -549,9 +546,10 @@ class PluginStore(private val ctx: Context,
         val host = settingsStore.hostFor(b.manifest, File(root, id), initialExtra) { log(id, it) }.apply {
             onVerifyRequired = { url ->
                 val probeUrls = authorizedCookieProbeUrls(id)
-                com.iduanju.jiebudiao.ui.components.SiteVerifyHost.requestUserVerificationBlocking(
+                val completed = com.iduanju.jiebudiao.ui.components.SiteVerifyHost.requestUserVerificationBlocking(
                     title = b.manifest.name,
                     url = url,
+                    pluginId = id,
                     extraCookieUrls = probeUrls,
                     onSyncedPerUrl = { perUrl, _ ->
                         for ((u, raw) in perUrl) {
@@ -562,6 +560,8 @@ class PluginStore(private val ctx: Context,
                     importCookies(url, rawCookies)
                     if (ua.isNotBlank()) learnedUA = ua
                 }
+                if (!completed) log(id, "站点验证/网页登录不可用：共享 WebView Cookie 无法安全导入")
+                completed
             }
         }
         val v = PluginVideo(PluginInstance(b, host, ::QuickJSEngine), extraDomains = initialExtra)

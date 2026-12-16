@@ -259,7 +259,7 @@ mod tests {
                 "adult": false,
                 "minAppVersion": "1.5",
                 "entry": "main.js",
-                "permissions": { "http": ["example.com"], "storage": true },
+                "permissions": { "http": ["example.test"], "storage": true },
                 "capabilities": ["home", "detail", "play", "search"]
             },
             "files": {
@@ -284,7 +284,7 @@ mod tests {
                         };
                       },
                       async play() {
-                        return { streams: [{ name: '1080P', url: 'https://example.com/v.mp4', format: 'mp4' }] };
+                        return { streams: [{ name: '1080P', url: 'https://example.test/v.mp4', format: 'mp4' }] };
                       }
                     };
                 "#
@@ -313,7 +313,7 @@ mod tests {
         );
         assert!(play.ok, "play failed: {:?}", play.error);
         let play_data = play.data.unwrap();
-        assert_eq!(play_data["streams"][0]["url"], "https://example.com/v.mp4");
+        assert_eq!(play_data["streams"][0]["url"], "https://example.test/v.mp4");
         let proxied = play_data["streams"][0]["proxiedUrl"].as_str().unwrap_or("");
         assert!(
             proxied.starts_with("http://127.0.0.1:"),
@@ -373,7 +373,7 @@ mod tests {
                 "adult": false,
                 "minAppVersion": "1.6.50",
                 "entry": "main.js",
-                "permissions": { "http": ["books.example.com"], "media": ["cdn.example.com"] },
+                "permissions": { "http": ["books.example.test"], "media": ["cdn.example.test"] },
                 "capabilities": ["home", "category", "search", "detail", "chapters", "content", "reviews", "paragraphComments", "audioPlay", "accountBookshelf", "accountSetBookshelf", "accountReportNovelProgress"]
             },
             "files": {
@@ -433,8 +433,8 @@ mod tests {
                       async accountReportNovelProgress(a) { return { ok: true, message: '第' + (a.chapterIndex + 1) + '章已同步' }; },
                       async audioPlay(a) {
                         return {
-                          url: 'https://cdn.example.com/tts/' + a.chapterId + '.m4a',
-                          headers: { 'Referer': 'https://books.example.com/' },
+                          url: 'https://cdn.example.test/tts/' + a.chapterId + '.m4a',
+                          headers: { 'Referer': 'https://books.example.test/' },
                           format: 'm4a', durationMs: 123000,
                           tones: [{ id: 't1', name: '男声' }, { id: 't2', name: '女声' }]
                         };
@@ -577,11 +577,11 @@ mod tests {
         );
         assert!(audio.ok, "novel.audio failed: {:?}", audio.error);
         let audio = audio.data.unwrap();
-        assert_eq!(audio["url"], "https://cdn.example.com/tts/c1.m4a");
+        assert_eq!(audio["url"], "https://cdn.example.test/tts/c1.m4a");
         assert_eq!(audio["format"], "m4a");
         assert_eq!(audio["durationMs"], json!(123000));
         assert_eq!(audio["tones"].as_array().unwrap().len(), 2);
-        assert_eq!(audio["headers"]["Referer"], "https://books.example.com/");
+        assert_eq!(audio["headers"]["Referer"], "https://books.example.test/");
 
         let report = eng.invoke(
             "novel.report_progress",
@@ -750,7 +750,7 @@ mod tests {
             &tmp,
             "https://y.qq.com/portal/profile.html",
             "Cookie: uin=12345; qm_keyst=Q_H_L_abc",
-            &["y.qq.com".into(), "u.y.qq.com".into()],
+            &["*.qq.com".into()],
         )
         .unwrap();
         assert_eq!(n, 2);
@@ -765,7 +765,13 @@ mod tests {
         // JSON array export from Cookie-Editor
         let json_ck =
             r#"[{"name":"MUSIC_U","value":"token_163","domain":".music.163.com","path":"/","secure":true}]"#;
-        let n2 = plugin_runtime::import_raw_cookies(&tmp, "https://music.163.com/", json_ck, &[]).unwrap();
+        let n2 = plugin_runtime::import_raw_cookies(
+            &tmp,
+            "https://music.163.com/",
+            json_ck,
+            &["*.music.163.com".into()],
+        )
+        .unwrap();
         assert_eq!(n2, 1);
         let jar2 = plugin_runtime::load_plugin_cookies(&tmp);
         let wy_url = url::Url::parse("https://interface.music.163.com/api/v1").unwrap();
@@ -774,6 +780,68 @@ mod tests {
             hdr2.contains("MUSIC_U=token_163"),
             "expected 163 cookie match: {hdr2}"
         );
+
+        let exact_parent = plugin_runtime::import_raw_cookies(
+            &tmp,
+            "https://music.163.com/",
+            json_ck,
+            &["music.163.com".into()],
+        )
+        .unwrap_err();
+        assert!(exact_parent.contains("没有 Cookie 属于插件声明的 Cookie 域范围"));
+
+        // Malformed array JSON must not be interpreted as a raw Cookie header.
+        let malformed = plugin_runtime::import_raw_cookies(
+            &tmp,
+            "https://music.163.com/",
+            "[{\"name\":\"sid\", broken]",
+            &["music.163.com".into()],
+        )
+        .unwrap_err();
+        assert!(malformed.contains("Cookie JSON 格式无效"));
+
+        // Present but invalid or expired expiry values are skipped; only a missing field defaults.
+        let expiry_json = format!(
+            r#"[
+                {{"name":"expired","value":"x","domain":"music.163.com","expirationDate":1}},
+                {{"name":"invalid","value":"x","domain":"music.163.com","expirationDate":"tomorrow"}},
+                {{"name":"null_expiry","value":"x","domain":"music.163.com","expires":null}},
+                {{"name":"defaulted","value":"x","domain":"music.163.com"}}
+            ]"#
+        );
+        let n3 = plugin_runtime::import_raw_cookies(
+            &tmp,
+            "https://music.163.com/",
+            &expiry_json,
+            &["music.163.com".into()],
+        )
+        .unwrap();
+        assert_eq!(n3, 1);
+        let jar3 = plugin_runtime::load_plugin_cookies(&tmp);
+        assert!(jar3.iter().any(|c| c.name == "defaulted"));
+        assert!(!jar3.iter().any(|c| matches!(c.name.as_str(), "expired" | "invalid" | "null_expiry")));
+
+        // Make the temporary output path a directory to force a stable write failure.
+        let failed_dir = tmp.join("save_failure");
+        std::fs::create_dir_all(failed_dir.join("cookies.json.tmp")).unwrap();
+        let save_error = plugin_runtime::import_raw_cookies(
+            &failed_dir,
+            "https://music.163.com/",
+            r#"[{"name":"cannot_save","value":"x","domain":"music.163.com"}]"#,
+            &["music.163.com".into()],
+        )
+        .unwrap_err();
+        assert!(save_error.contains("写入 Cookie 失败"));
+
+        let unrelated = r#"[{"name":"sid","value":"bad","domain":"unrelated.example"}]"#;
+        let rejected = plugin_runtime::import_raw_cookies(
+            &tmp,
+            "https://music.163.com/",
+            unrelated,
+            &["music.163.com".into()],
+        )
+        .unwrap_err();
+        assert!(rejected.contains("声明的 Cookie 域"));
 
         let _ = std::fs::remove_dir_all(tmp);
     }
@@ -931,7 +999,7 @@ mod tests {
                 "adult": false,
                 "minAppVersion": "1.0.0",
                 "entry": "main.js",
-                "permissions": { "http": ["example.com"], "media": ["example.com"] },
+                "permissions": { "http": ["example.test"], "media": ["example.test"] },
                 "capabilities": ["home", "detail", "play"]
             },
             "files": {
@@ -943,7 +1011,7 @@ mod tests {
                             { id: 'home', name: '首页', isHome: true },
                             { id: 'hot', name: '热门' }
                           ],
-                          items: [{ id: 'p1', title: '测试图文', cover: 'https://example.com/c.jpg' }]
+                          items: [{ id: 'p1', title: '测试图文', cover: 'https://example.test/c.jpg' }]
                         };
                       },
                       async detail({ id }) {
@@ -952,7 +1020,7 @@ mod tests {
                             title: '专题合集',
                             mode: 'list',
                             items: [
-                              { id: 'p1', title: '子条目一', cover: 'https://example.com/c.jpg' },
+                              { id: 'p1', title: '子条目一', cover: 'https://example.test/c.jpg' },
                               { id: 'p1', title: '子条目一重复' },
                               { id: 'p2', title: '子条目二' }
                             ]
@@ -960,13 +1028,13 @@ mod tests {
                         }
                         return {
                           title: '测试图文',
-                          cover: 'https://example.com/c.jpg',
+                          cover: 'https://example.test/c.jpg',
                           blocks: [
                             { type: 'text', text: '章节小标题', style: 'heading' },
                             { type: 'text', text: '第一段\n第二行' },
-                            { type: 'image', url: 'https://example.com/1.jpg', caption: '图1' },
+                            { type: 'image', url: 'https://example.test/1.jpg', caption: '图1' },
                             { type: 'image', url: 'https://unlisted.invalid/x.jpg' },
-                            { type: 'video', url: 'https://example.com/v.m3u8', format: 'hls', poster: 'https://example.com/p.jpg', caption: '视频1' },
+                            { type: 'video', url: 'https://example.test/v.m3u8', format: 'hls', poster: 'https://example.test/p.jpg', caption: '视频1' },
                             { type: 'video', url: 'http://127.0.0.1/local.mp4' }
                           ]
                         };

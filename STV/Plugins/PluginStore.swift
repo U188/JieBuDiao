@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import Combine
 import CryptoKit
 
@@ -308,6 +309,17 @@ final class PluginStore: ObservableObject {
 
     func setLearnedUA(_ id: String, _ ua: String) { mutate(id) { $0.learnedUA = ua } }
 
+    private func cookieDomain(_ rawDomain: String, isAllowedBy rules: [String]) -> Bool {
+        let domain = rawDomain.lowercased()
+        let isDomainCookie = domain.hasPrefix(".")
+        let host = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !host.isEmpty else { return false }
+        return rules.contains { rawRule in
+            guard let rule = DomainRule(rawRule), rule.matches(host) else { return false }
+            return !isDomainCookie || rule.wildcard
+        }
+    }
+
     func cacheCategories(_ id: String, _ cats: [PluginCategory]) {
         guard plugin(id)?.cachedCategories != cats else { return }
         mutate(id) { $0.cachedCategories = cats }
@@ -336,11 +348,20 @@ final class PluginStore: ObservableObject {
     func importWebCookies(_ id: String) async {
         guard let rec = plugin(id) else { return }
         let store = PluginCF.configuration(id).websiteDataStore
-        let cookies = await store.httpCookieStore.allCookies().filter { c in
-            let d = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            return !d.isEmpty
+        let rules = rec.manifest.effectiveCookieDomains
+        func allowsCookieDomain(_ domain: String) -> Bool {
+            cookieDomain(domain, isAllowedBy: rules)
         }
-        PluginRuntime.jar(id).add(cookies)
+        let cookies = await store.httpCookieStore.allCookies().filter { c in
+            allowsCookieDomain(c.domain)
+        }
+        // WebKit may delete or rotate cookies. Replace the declared-domain
+        // snapshot rather than retaining stale tokens from the previous session.
+        let jar = PluginRuntime.jar(id)
+        let retained = jar.all.filter { c in
+            !allowsCookieDomain(c.domain)
+        }
+        jar.replaceAll(retained + cookies)
         PluginLog.add(id, "从验证页同步 \(cookies.count) 个 cookie")
     }
 
@@ -349,6 +370,8 @@ final class PluginStore: ObservableObject {
     @discardableResult
     func importManualCookies(_ id: String, rawCookie: String) -> Int {
         guard let rec = plugin(id) else { return 0 }
+        guard rec.manifest.allowsLogin else { return 0 }
+        guard rec.manifest.capabilities.contains("accountProfile") else { return 0 }
         let trimmed = rawCookie.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return 0 }
         let expires = Date().addingTimeInterval(365 * 24 * 3600)
@@ -370,28 +393,53 @@ final class PluginStore: ObservableObject {
                 if seenDomains.insert(dotParent).inserted { targetDomains.append(dotParent) }
             }
         }
-        if let lu = rec.manifest.loginUrl, let host = URL(string: lu)?.host { addDomain(host) }
-        for d in rec.manifest.httpDomains + rec.extraDomains { addDomain(d) }
-        for rule in rec.manifest.cookieShareRules {
-            addDomain(rule.from)
-            for t in rule.to { addDomain(t) }
-        }
+        for d in rec.manifest.effectiveCookieDomains + rec.extraDomains { addDomain(d) }
         guard !targetDomains.isEmpty else { return 0 }
+        let cookieRules = rec.manifest.effectiveCookieDomains
+        let loginHost = rec.manifest.loginUrl.flatMap { URL(string: $0)?.host?.lowercased() }
+        let targetDomain = loginHost.flatMap { host in
+            cookieRules.contains { DomainRule($0)?.matches(host) == true } ? host : nil
+        } ?? cookieRules.compactMap { rawRule -> String? in
+            guard let rule = DomainRule(rawRule) else { return nil }
+            return rule.suffix
+        }.first
+        guard let targetDomain else { return 0 }
 
         var built: [HTTPCookie] = []
         if trimmed.hasPrefix("["),
            let data = trimmed.data(using: .utf8),
            let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            let now = Date().timeIntervalSince1970
             for item in arr {
                 let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let value = (item["value"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { continue }
+                let expiryValue = item["expirationDate"] ?? item["expires"] ?? item["expiresMs"]
+                let cookieExpiry: Date
+                if let expiryValue {
+                    guard let number = expiryValue as? NSNumber else { continue }
+                    guard CFGetTypeID(number) != CFBooleanGetTypeID() else { continue }
+                    let rawExpiry = number.doubleValue
+                    guard rawExpiry.isFinite else { continue }
+                    let expirySeconds = rawExpiry < 1e12 ? rawExpiry : rawExpiry / 1000
+                    guard expirySeconds.isFinite, expirySeconds > now, expirySeconds <= 253_402_300_799 else { continue }
+                    let parsedExpiry = Date(timeIntervalSince1970: expirySeconds)
+                    guard parsedExpiry.timeIntervalSince1970.isFinite else { continue }
+                    cookieExpiry = parsedExpiry
+                } else {
+                    cookieExpiry = expires
+                }
                 let itemDomain = (item["domain"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let domainsToWrite = itemDomain.isEmpty ? targetDomains : [itemDomain] + targetDomains
+                let domainsToWrite: [String]
+                if itemDomain.isEmpty {
+                    domainsToWrite = [targetDomain]
+                } else {
+                    domainsToWrite = cookieDomain(itemDomain, isAllowedBy: cookieRules) ? [itemDomain] : []
+                }
                 let path = (item["path"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "/"
                 for dom in Set(domainsToWrite) {
                     if let c = HTTPCookie(properties: [
-                        .name: name, .value: value, .domain: dom, .path: path, .expires: expires,
+                        .name: name, .value: value, .domain: dom, .path: path, .expires: cookieExpiry,
                     ]) { built.append(c) }
                 }
             }
@@ -411,11 +459,9 @@ final class PluginStore: ObservableObject {
                 pairs.append((k, v))
             }
             for (k, v) in pairs {
-                for dom in targetDomains {
-                    if let c = HTTPCookie(properties: [
-                        .name: k, .value: v, .domain: dom, .path: "/", .expires: expires,
-                    ]) { built.append(c) }
-                }
+                if let c = HTTPCookie(properties: [
+                    .name: k, .value: v, .domain: targetDomain, .path: "/", .expires: expires,
+                ]) { built.append(c) }
             }
         }
         guard !built.isEmpty else { return 0 }

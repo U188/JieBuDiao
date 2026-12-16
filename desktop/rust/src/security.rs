@@ -339,12 +339,13 @@ pub fn validate_manifest(m: &PluginManifest, files: &HashMap<String, String>) ->
     }
     if let Some(ref login_url) = m.login_url {
         match Url::parse(login_url.trim()) {
-            Ok(u) if u.scheme() == "https" && u.host_str().is_some() => {
-                if !DomainPolicy::new(&m.permissions.http).allows_url(u.as_str()) {
-                    errs.push(format!("loginUrl 域名未在 permissions.http 中声明：{}", u.host_str().unwrap_or_default()));
-                }
-            }
-            _ => errs.push("loginUrl 必须是合法的 https 地址".to_string()),
+            Ok(u) if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() => {}
+            _ => errs.push("loginUrl 必须是合法的 http(s) 地址".to_string()),
+        }
+    }
+    for domain in &m.cookie_domains {
+        if DomainRule::parse(domain).is_none() {
+            errs.push(format!("cookieDomains 域名格式无效：{}", domain));
         }
     }
     if let Some(ref rules) = m.permissions.cookie_share {
@@ -352,13 +353,13 @@ pub fn validate_manifest(m: &PluginManifest, files: &HashMap<String, String>) ->
             errs.push("声明 cookieShare 时必须同时声明 permissions.login: true".to_string());
         }
         for rule in rules {
-            if DomainRule::parse(&rule.from).is_none() || !m.permissions.http.iter().any(|d| d.eq_ignore_ascii_case(&rule.from)) {
-                errs.push(format!("cookieShare.from 必须在 permissions.http 白名单内：{}", rule.from));
+            if DomainRule::parse(&rule.from).is_none() {
+                errs.push(format!("cookieShare.from 域名格式无效：{}", rule.from));
             }
             if rule.to.is_empty() { errs.push("cookieShare.to 不能为空".to_string()); }
             for target in &rule.to {
-                if DomainRule::parse(target).is_none() || !m.permissions.http.iter().any(|d| d.eq_ignore_ascii_case(target)) {
-                    errs.push(format!("cookieShare.to 必须在 permissions.http 白名单内：{}", target));
+                if DomainRule::parse(target).is_none() {
+                    errs.push(format!("cookieShare.to 域名格式无效：{}", target));
                 }
             }
             if rule.names.is_empty() || rule.names.len() > 30 || rule.names.iter().any(|n| n.trim().is_empty() || n.contains('*') || n.contains(' ') || n.contains(';')) {

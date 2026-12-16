@@ -59,7 +59,6 @@ actor MusicProviderHub {
     var dailyRecCache: (key: String, fetchedAt: Date, result: DailyRecResult)?
     var cachedNetEaseAnonCookie: (cookie: String, fetchedAt: Date)?
     var cachedQimei36: String?
-    var cachedQishuiDiscoverTracks: [MusicTrack] = []
 
     /// Fetches daily recommendations from installed `type: "music"` plugins (or blends installed plugin charts).
     func fetchDailyRecommendations(
@@ -405,7 +404,7 @@ actor MusicProviderHub {
         }
     }
 
-    /// Syncs cloud playlists across all logged-in accounts (NetEase, QQ Music, Kugou, Qishui) directly without proxy.
+    /// Retains native non-plugin accounts; external accounts use accountPlaylists.
     func fetchUserCloudPlaylists(cookies: [MusicSourceKind: String]) async -> [MusicPlaylist] {
         await withTaskGroup(of: (Int, [MusicPlaylist]).self) { group in
             if let ck = cookies[.netease], !ck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -417,8 +416,12 @@ actor MusicProviderHub {
             if let ck = cookies[.kugou], !ck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 group.addTask { (2, await self.fetchKugouUserPlaylists(cookie: ck)) }
             }
-            if let ck = cookies[.qishui], !ck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                group.addTask { (3, await self.fetchQishuiUserPlaylists(cookie: ck)) }
+            let accounts = await MainActor.run {
+                PluginStore.musicPlugins(capability: "accountPlaylists")
+                    .filter { PluginAccountManager.shared.isLoggedIn($0.id) }
+            }
+            for (index, rec) in accounts.enumerated() {
+                group.addTask { (index + 3, await JSMusicProvider(pluginID: rec.id).accountPlaylists()) }
             }
             var buckets: [(Int, [MusicPlaylist])] = []
             for await pair in group { buckets.append(pair) }
@@ -576,50 +579,15 @@ actor MusicProviderHub {
         }
     }
 
-    func fetchQishuiUserPlaylists(cookie: String) async -> [MusicPlaylist] {
-        guard let url = URL(string: "https://beta-luna.douyin.com/luna/me/playlists") else { return [] }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.httpBody = Data("{\"count\":50}".utf8)
-        req.setValue("Luna/19.1.0 Android", forHTTPHeaderField: "User-Agent")
-        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.setValue(cookie, forHTTPHeaderField: "Cookie")
-        guard let (data, resp) = try? await session.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
-        let rawList = (root["playlists"] as? [[String: Any]]) ?? (root["user_playlists"] as? [[String: Any]]) ?? []
-        return rawList.compactMap { pl in
-            guard let idVal = pl["id"] else { return nil }
-            let rid = String(describing: idVal)
-            let name = (pl["title"] as? String ?? pl["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !rid.isEmpty, !name.isEmpty else { return nil }
-            let pic = Self.qishuiCoverURL(from: pl["url_cover"])
-            let cnt = pl["count_tracks"] as? Int ?? pl["track_count"] as? Int ?? 0
-            return MusicPlaylist(
-                id: "cloud:qishui:\(rid)",
-                name: name,
-                subtitle: "汽水音乐 · 云端歌单 · \(cnt) 首",
-                coverURL: pic,
-                source: .qishui,
-                remoteId: rid,
-                trackCountHint: cnt
-            )
-        }
-    }
-
     /// Fetches full tracklist for any remote/cloud/recommended playlist via installed `type: "music"` plugins.
     func fetchRemotePlaylistTracks(source: MusicSourceKind, remoteId: String, cookie: String?, pluginId: String? = nil) async -> [MusicTrack] {
         let rid = remoteId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rid.isEmpty else { return [] }
-        if let pid = pluginId, !pid.isEmpty {
+        if let pid = pluginId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? source.legacyMusicPluginID {
             if pid.hasPrefix("mf:"), let mf = MusicFreePluginStore.pluginSync(forPluginID: pid) {
                 return await MusicFreeRuntime.fetchPlaylistTracks(cfg: mf, sheetPayload: rid)
             }
             return await JSMusicProvider(pluginID: pid).playlistDetail(id: rid)
-        }
-        for rec in PluginStore.musicPlugins(capability: "playlistDetail") {
-            let tracks = await JSMusicProvider(pluginID: rec.id).playlistDetail(id: rid)
-            if !tracks.isEmpty { return tracks }
         }
         return []
     }

@@ -4,7 +4,11 @@ part of '../detail_actor_screens.dart';
 class ActorProfileScreen extends StatefulWidget {
   final AppController ctrl;
   final ActorProfileResult? initialProfile;
-  const ActorProfileScreen({super.key, required this.ctrl, this.initialProfile});
+  const ActorProfileScreen({
+    super.key,
+    required this.ctrl,
+    this.initialProfile,
+  });
 
   @override
   State<ActorProfileScreen> createState() => _ActorProfileScreenState();
@@ -59,17 +63,30 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.arrow_back_rounded, size: 16, color: c.text),
+                                Icon(
+                                  Icons.arrow_back_rounded,
+                                  size: 16,
+                                  color: c.text,
+                                ),
                                 const SizedBox(width: 6),
                                 Text(
                                   '返回',
-                                  style: TextStyle(color: c.text, fontSize: 13, fontWeight: FontWeight.w600),
+                                  style: TextStyle(
+                                    color: c.text,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ],
                             ),
                           ),
                           const SizedBox(width: 12),
-                          if (ctrl.loadingActor) const YMCrayonWave(active: true, width: 20, height: 10),
+                          if (ctrl.loadingActor)
+                            const YMCrayonWave(
+                              active: true,
+                              width: 20,
+                              height: 10,
+                            ),
                         ],
                       ),
                       const SizedBox(height: 24),
@@ -81,14 +98,18 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                             height: 108,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              border: Border.all(color: c.accent.withValues(alpha: 0.7), width: 2.5),
+                              border: Border.all(
+                                color: c.accent.withValues(alpha: 0.7),
+                                width: 2.5,
+                              ),
                             ),
                             child: ClipOval(
                               child: actor.avatar.isNotEmpty
                                   ? Image.network(
                                       actor.avatar,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => _AvatarInitial(actor.name),
+                                      errorBuilder: (_, _, _) =>
+                                          _AvatarInitial(actor.name),
                                     )
                                   : _AvatarInitial(actor.name),
                             ),
@@ -100,13 +121,21 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                               children: [
                                 Text(
                                   actor.name,
-                                  style: TextStyle(color: c.text, fontSize: 28, fontWeight: FontWeight.w800),
+                                  style: TextStyle(
+                                    color: c.text,
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
                                 if (actor.role.isNotEmpty) ...[
                                   const SizedBox(height: 4),
                                   Text(
                                     actor.role,
-                                    style: TextStyle(color: c.accent, fontSize: 13.5, fontWeight: FontWeight.w600),
+                                    style: TextStyle(
+                                      color: c.accent,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ],
                                 if (ctrl.loadingActor && actor.intro.isEmpty)
@@ -114,12 +143,18 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                                 else if (actor.intro.isNotEmpty) ...[
                                   const SizedBox(height: 10),
                                   ConstrainedBox(
-                                    constraints: const BoxConstraints(maxWidth: 720),
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 720,
+                                    ),
                                     child: Text(
                                       actor.intro,
                                       maxLines: 4,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: c.secondary, fontSize: 13.5, height: 1.65),
+                                      style: TextStyle(
+                                        color: c.secondary,
+                                        fontSize: 13.5,
+                                        height: 1.65,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -130,15 +165,24 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                                       radius: 999,
                                       focused: true,
                                       height: 34,
-                                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                      ),
                                       onTap: () {
                                         ctrl.closeOverlays();
-                                        ctrl.openSearch(actor.name, pluginId: actor.pluginId);
+                                        ctrl.openSearch(
+                                          actor.name,
+                                          pluginId: actor.pluginId,
+                                        );
                                       },
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(Icons.search_rounded, size: 15, color: c.accent),
+                                          Icon(
+                                            Icons.search_rounded,
+                                            size: 15,
+                                            color: c.accent,
+                                          ),
                                           const SizedBox(width: 6),
                                           Text(
                                             '搜索全站作品',
@@ -166,10 +210,16 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                           height: 86,
                           arrowTopOffset: 14,
                           child: Row(
-                            children: List.generate(profile.related.length, (i) {
+                            children: List.generate(profile.related.length, (
+                              i,
+                            ) {
                               final r = profile.related[i];
                               return Padding(
-                                padding: EdgeInsets.only(right: i < profile.related.length - 1 ? 14 : 0),
+                                padding: EdgeInsets.only(
+                                  right: i < profile.related.length - 1
+                                      ? 14
+                                      : 0,
+                                ),
                                 child: MouseRegion(
                                   cursor: SystemMouseCursors.click,
                                   child: Builder(
@@ -181,7 +231,11 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                                           avatarUrl: r.avatar,
                                           name: r.name,
                                         );
-                                        ctrl.openActorProfile(r.pluginId, r.id, fallbackName: r.name);
+                                        ctrl.openActorProfile(
+                                          r.pluginId,
+                                          r.id,
+                                          fallbackName: r.name,
+                                        );
                                       },
                                       child: SizedBox(
                                         width: 68,
@@ -194,20 +248,33 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                                                       width: 52,
                                                       height: 52,
                                                       fit: BoxFit.cover,
-                                                      errorBuilder: (_, _, _) => SizedBox(
-                                                        width: 52,
-                                                        height: 52,
-                                                        child: _AvatarInitial(r.name),
-                                                      ),
+                                                      errorBuilder: (_, _, _) =>
+                                                          SizedBox(
+                                                            width: 52,
+                                                            height: 52,
+                                                            child:
+                                                                _AvatarInitial(
+                                                                  r.name,
+                                                                ),
+                                                          ),
                                                     )
-                                                  : SizedBox(width: 52, height: 52, child: _AvatarInitial(r.name)),
+                                                  : SizedBox(
+                                                      width: 52,
+                                                      height: 52,
+                                                      child: _AvatarInitial(
+                                                        r.name,
+                                                      ),
+                                                    ),
                                             ),
                                             const SizedBox(height: 5),
                                             Text(
                                               r.name,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(color: c.text, fontSize: 11.5),
+                                              style: TextStyle(
+                                                color: c.text,
+                                                fontSize: 11.5,
+                                              ),
                                             ),
                                           ],
                                         ),
@@ -221,7 +288,10 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                         ),
                       ],
                       const SizedBox(height: 26),
-                      YMDoodleSectionHeader(title: '参演作品', note: '${profile.total} 部'),
+                      YMDoodleSectionHeader(
+                        title: '参演作品',
+                        note: '${profile.total} 部',
+                      ),
                     ],
                   ),
                 ),
@@ -245,8 +315,12 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                       child: Row(
                         children: [
                           Icon(
-                            ctrl.actorError != null ? Icons.error_outline : Icons.movie_filter_outlined,
-                            color: ctrl.actorError != null ? c.danger : c.secondary,
+                            ctrl.actorError != null
+                                ? Icons.error_outline
+                                : Icons.movie_filter_outlined,
+                            color: ctrl.actorError != null
+                                ? c.danger
+                                : c.secondary,
                             size: 20,
                           ),
                           const SizedBox(width: 12),
@@ -255,20 +329,30 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                               ctrl.actorError != null
                                   ? '加载演员资料失败：${ctrl.actorError}'
                                   : '当前片源暂未收录「${actor.name}」的参演作品列表',
-                              style: TextStyle(color: c.secondary, fontSize: 13.5),
+                              style: TextStyle(
+                                color: c.secondary,
+                                fontSize: 13.5,
+                              ),
                             ),
                           ),
                           YMControlSurface(
                             radius: 999,
                             focused: true,
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
                             onTap: () {
                               ctrl.closeOverlays();
                               ctrl.openSearch(actor.name);
                             },
                             child: Text(
                               '全站搜索「${actor.name}」',
-                              style: TextStyle(color: c.accent, fontSize: 12.5, fontWeight: FontWeight.w700),
+                              style: TextStyle(
+                                color: c.accent,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],
@@ -281,7 +365,10 @@ class _ActorProfileScreenState extends State<ActorProfileScreen> {
                   padding: const EdgeInsets.fromLTRB(92, 0, 36, 96),
                   sliver: SliverGrid(
                     delegate: SliverChildBuilderDelegate(
-                      (_, i) => MediaPosterCard(item: profile.works[i], onTap: () => ctrl.openDetail(profile.works[i])),
+                      (_, i) => MediaPosterCard(
+                        item: profile.works[i],
+                        onTap: () => ctrl.openDetail(profile.works[i]),
+                      ),
                       childCount: profile.works.length,
                     ),
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -325,7 +412,9 @@ class QrLoginDialog extends StatefulWidget {
 
 class _QrLoginDialogState extends State<QrLoginDialog> {
   late bool _supportsQr;
+  late bool _supportsVerifiedCookies;
   String? _loginUrl;
+  String? _loginInstructions;
   int _mode = 0; // 0: 扫码登录, 1: 浏览器 + Cookie 登录
   QrLoginSession? _session;
   String _statusText = '正在生成登录二维码…';
@@ -341,10 +430,14 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
   @override
   void initState() {
     super.initState();
-    final pl = widget.ctrl.plugins.where((p) => p.id == widget.pluginId).firstOrNull;
+    final pl = widget.ctrl.plugins
+        .where((p) => p.id == widget.pluginId)
+        .firstOrNull;
     _supportsQr = widget.supportsQr ?? (pl?.supportsQrLogin ?? false);
+    _supportsVerifiedCookies = pl?.supportsVerifiedCookieLogin ?? false;
     _loginUrl = widget.loginUrl ?? pl?.resolvedLoginUrl;
-    _mode = _supportsQr ? 0 : 1;
+    _loginInstructions = pl?.loginInstructions?.trim();
+    _mode = _supportsQr || !_supportsVerifiedCookies ? 0 : 1;
     if (_supportsQr) {
       _start();
     }
@@ -388,8 +481,15 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
         setState(() => _statusText = '已扫码，请在手机上点击确认登录');
       } else if (st == 'confirmed') {
         _pollTimer?.cancel();
+        if (!isVerifiedPluginAccount(res)) {
+          setState(() => _error = '扫码已确认，但插件未确认有效账号身份');
+          return;
+        }
         widget.ctrl.showToast('${widget.pluginName} 登录成功，正在同步云端数据');
         Navigator.of(context).pop(true);
+      } else if (st == 'failed') {
+        _pollTimer?.cancel();
+        setState(() => _error = (res['message'] ?? '插件未确认有效账号身份').toString());
       } else if (st == 'expired') {
         _pollTimer?.cancel();
         setState(() {
@@ -414,18 +514,28 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
       _cookieStatus = null;
     });
     try {
-      final res = await widget.ctrl.importPluginCookies(widget.pluginId, url: _loginUrl ?? '', cookies: raw);
+      final res = await widget.ctrl.importPluginCookies(
+        widget.pluginId,
+        url: _loginUrl ?? '',
+        cookies: raw,
+      );
       if (!mounted) return;
-      if (res['loggedIn'] == true) {
-        final nick = (res['profile'] is Map ? res['profile']['nickname'] : null)?.toString() ?? '';
+      if (isVerifiedPluginAccount(res)) {
+        final nick =
+            (res['profile'] is Map ? res['profile']['nickname'] : null)
+                ?.toString() ??
+            '';
         widget.ctrl.showToast(
-          nick.isNotEmpty ? '${widget.pluginName} 登录成功：$nick' : '${widget.pluginName} Cookie 已导入并登录',
+          nick.isNotEmpty
+              ? '${widget.pluginName} 登录成功：$nick'
+              : '${widget.pluginName} Cookie 已导入并登录',
         );
         Navigator.of(context).pop(true);
       } else {
         setState(() {
           _cookieError = true;
-          _cookieStatus = (res['message'] ?? '未识别到有效登录状态，请确认粘贴了登录后的完整 Cookie').toString();
+          _cookieStatus = (res['message'] ?? '未识别到有效登录状态，请确认粘贴了登录后的完整 Cookie')
+              .toString();
         });
       }
     } catch (e) {
@@ -460,24 +570,38 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
             children: [
               Row(
                 children: [
-                  Icon(_mode == 0 ? Icons.qr_code_scanner_rounded : Icons.cookie_outlined, color: c.accent, size: 20),
+                  Icon(
+                    _mode == 0
+                        ? Icons.qr_code_scanner_rounded
+                        : Icons.cookie_outlined,
+                    color: c.accent,
+                    size: 20,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       '${widget.pluginName} 账号登录',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: c.text, fontSize: 17, fontWeight: FontWeight.w800),
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.of(context).pop(false),
-                    icon: Icon(Icons.close_rounded, color: c.secondary, size: 20),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      color: c.secondary,
+                      size: 20,
+                    ),
                   ),
                 ],
               ),
-              if (_supportsQr) ...[
+              if (_supportsQr && _supportsVerifiedCookies) ...[
                 const SizedBox(height: 12),
                 YMSegmentedTabs(
                   labels: const ['App 扫码登录', '浏览器 / Cookie 登录'],
@@ -495,7 +619,10 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
                     width: 220,
                     height: 220,
                     padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                     alignment: Alignment.center,
                     child: _error != null
                         ? Text(
@@ -505,7 +632,10 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
                           )
                         : (_session == null || _loadingQr)
                         ? const YMQrCodeSkeleton()
-                        : Opacity(opacity: _expired ? 0.25 : 1.0, child: _buildQrWidget(_session!)),
+                        : Opacity(
+                            opacity: _expired ? 0.25 : 1.0,
+                            child: _buildQrWidget(_session!),
+                          ),
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -532,12 +662,14 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
                     ),
                   ],
                 ),
-              ] else ...[
+              ] else if (_supportsVerifiedCookies) ...[
                 Text(
-                  _supportsQr
-                      ? '如果扫码受限或更习惯网页登录，可直接在系统浏览器登录后复制 Cookie 粘贴到下方：'
-                      : '该插件使用网页会话鉴权（如 QQ / 酷狗 / 网页账号）：先在系统浏览器完成登录，再复制 Cookie 粘贴到下方即可同步账号与云歌单。',
-                  style: TextStyle(color: c.secondary, fontSize: 12.5, height: 1.55),
+                  '${_loginInstructions?.isNotEmpty == true ? _loginInstructions : '使用浏览器完成插件登录后，复制 Cookie 粘贴到下方；只有 accountProfile 返回有效身份时才会建立登录状态。'}\n网页登录会在系统浏览器中完成，浏览器 Cookie 不会与本应用共享，请登录后手动复制 Cookie。',
+                  style: TextStyle(
+                    color: c.secondary,
+                    fontSize: 12.5,
+                    height: 1.55,
+                  ),
                 ),
                 if (_loginUrl != null && _loginUrl!.isNotEmpty) ...[
                   const SizedBox(height: 12),
@@ -561,7 +693,10 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
                           _loginUrl!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: IdjFonts.monoStyle(color: c.tertiary, fontSize: 11),
+                          style: IdjFonts.monoStyle(
+                            color: c.tertiary,
+                            fontSize: 11,
+                          ),
                         ),
                       ),
                     ],
@@ -575,12 +710,19 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: c.hairline),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
                   child: TextField(
                     controller: _cookieCtrl,
                     maxLines: null,
                     expands: true,
-                    style: IdjFonts.monoStyle(color: c.text, fontSize: 12, height: 1.4),
+                    style: IdjFonts.monoStyle(
+                      color: c.text,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
                     decoration: InputDecoration(
                       border: InputBorder.none,
                       hintText: '粘贴 Cookie（支持 F12 请求头 key1=val1; key2=val2 或 Cookie-Editor 导出的 JSON 数组）…',
@@ -635,7 +777,12 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
       } catch (_) {}
     }
     if (s.qrUrl != null && s.qrUrl!.isNotEmpty) {
-      return QrImageView(data: s.qrUrl!, version: QrVersions.auto, size: 192, backgroundColor: Colors.white);
+      return QrImageView(
+        data: s.qrUrl!,
+        version: QrVersions.auto,
+        size: 192,
+        backgroundColor: Colors.white,
+      );
     }
     return const Text('无有效二维码', style: TextStyle(color: Colors.black54));
   }
@@ -646,7 +793,11 @@ class _SwitchSourceCandidate {
   final MediaItem item;
   final int tier;
 
-  const _SwitchSourceCandidate({required this.sourceName, required this.item, required this.tier});
+  const _SwitchSourceCandidate({
+    required this.sourceName,
+    required this.item,
+    required this.tier,
+  });
 }
 
 class _SwitchSourceDialog extends StatefulWidget {
@@ -675,8 +826,11 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
     if (targetNorm.isEmpty) return 2;
     final candNorm = SearchResultGrouper.normalizeTitle(itemTitle);
     if (candNorm == targetNorm) return 0;
-    final minLen = candNorm.length < targetNorm.length ? candNorm.length : targetNorm.length;
-    if (minLen >= 2 && (candNorm.contains(targetNorm) || targetNorm.contains(candNorm))) {
+    final minLen = candNorm.length < targetNorm.length
+        ? candNorm.length
+        : targetNorm.length;
+    if (minLen >= 2 &&
+        (candNorm.contains(targetNorm) || targetNorm.contains(candNorm))) {
       return 1;
     }
     return 2;
@@ -707,16 +861,26 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
         try {
           final r =
               await ctrl.core!
-                      .invoke('plugin.search', {'keyword': q, 'pluginId': srcId, 'page': 1})
+                      .invoke('plugin.search', {
+                        'keyword': q,
+                        'pluginId': srcId,
+                        'page': 1,
+                      })
                       .timeout(const Duration(seconds: 12))
                   as Map<String, dynamic>;
           final items = ((r['items'] as List?) ?? const [])
-              .map((e) => MediaItem.fromJson(Map<String, dynamic>.from(e as Map)))
+              .map(
+                (e) => MediaItem.fromJson(Map<String, dynamic>.from(e as Map)),
+              )
               .toList();
           for (final it in items) {
             if (it.sid != widget.detail.sid && seen.add(it.sid)) {
               collected.add(
-                _SwitchSourceCandidate(sourceName: srcLabel, item: it, tier: _matchTier(it.title, targetNorm)),
+                _SwitchSourceCandidate(
+                  sourceName: srcLabel,
+                  item: it,
+                  tier: _matchTier(it.title, targetNorm),
+                ),
               );
             }
           }
@@ -725,12 +889,16 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
         final sorted = List<_SwitchSourceCandidate>.from(collected)
           ..sort((a, b) {
             if (a.tier != b.tier) return a.tier.compareTo(b.tier);
-            return (b.item.episodeCount ?? 0).compareTo(a.item.episodeCount ?? 0);
+            return (b.item.episodeCount ?? 0).compareTo(
+              a.item.episodeCount ?? 0,
+            );
           });
         final exactOrSub = sorted.where((x) => x.tier <= 1).toList();
         setState(() {
           _searchedCount += 1;
-          _candidates = (exactOrSub.isNotEmpty ? exactOrSub : sorted).take(24).toList();
+          _candidates = (exactOrSub.isNotEmpty ? exactOrSub : sorted)
+              .take(24)
+              .toList();
         });
       }),
     );
@@ -768,7 +936,11 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                       children: [
                         Text(
                           '换源',
-                          style: TextStyle(color: c.text, fontSize: 17, fontWeight: FontWeight.w800),
+                          style: TextStyle(
+                            color: c.text,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                         Text(
                           _loading
@@ -781,7 +953,11 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                   ),
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(Icons.close_rounded, color: c.secondary, size: 18),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      color: c.secondary,
+                      size: 18,
+                    ),
                     tooltip: '关闭',
                   ),
                 ],
@@ -795,11 +971,18 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const YMCrayonWave(active: true, width: 28, height: 14),
+                              const YMCrayonWave(
+                                active: true,
+                                width: 28,
+                                height: 14,
+                              ),
                               const SizedBox(height: 12),
                               Text(
                                 '正在并发搜索「${widget.detail.title}」…',
-                                style: TextStyle(color: c.secondary, fontSize: 13),
+                                style: TextStyle(
+                                  color: c.secondary,
+                                  fontSize: 13,
+                                ),
                               ),
                             ],
                           ),
@@ -824,10 +1007,13 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                           final cand = _candidates[idx];
                           final item = cand.item;
                           final candEps = item.episodeCount ?? 0;
-                          final extraEps = (curEps > 0 && candEps > curEps) ? (candEps - curEps) : 0;
+                          final extraEps = (curEps > 0 && candEps > curEps)
+                              ? (candEps - curEps)
+                              : 0;
                           final metaParts = <String>[
                             if (candEps > 0) '共 $candEps 集',
-                            if (item.remarks.trim().isNotEmpty) item.remarks.trim(),
+                            if (item.remarks.trim().isNotEmpty)
+                              item.remarks.trim(),
                           ];
                           return InkWell(
                             borderRadius: BorderRadius.circular(14),
@@ -840,7 +1026,10 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                               decoration: BoxDecoration(
                                 color: c.surface,
                                 borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: c.hairline, width: 0.7),
+                                border: Border.all(
+                                  color: c.hairline,
+                                  width: 0.7,
+                                ),
                               ),
                               child: Row(
                                 children: [
@@ -853,7 +1042,8 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                                           ? Image.network(
                                               item.cover,
                                               fit: BoxFit.cover,
-                                              errorBuilder: (_, _, _) => Container(color: c.bg),
+                                              errorBuilder: (_, _, _) =>
+                                                  Container(color: c.bg),
                                             )
                                           : Container(color: c.bg),
                                     ),
@@ -861,15 +1051,23 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Row(
                                           children: [
                                             Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 2,
+                                                  ),
                                               decoration: BoxDecoration(
-                                                color: c.accent.withValues(alpha: 0.16),
-                                                borderRadius: BorderRadius.circular(999),
+                                                color: c.accent.withValues(
+                                                  alpha: 0.16,
+                                                ),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
                                               ),
                                               child: Text(
                                                 cand.sourceName,
@@ -883,10 +1081,17 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                                             if (extraEps > 0) ...[
                                               const SizedBox(width: 6),
                                               Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 7,
+                                                      vertical: 2,
+                                                    ),
                                                 decoration: BoxDecoration(
                                                   color: c.accent,
-                                                  borderRadius: BorderRadius.circular(999),
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                        999,
+                                                      ),
                                                 ),
                                                 child: Text(
                                                   '多 $extraEps 集',
@@ -915,7 +1120,11 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                                           item.title,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(color: c.text, fontSize: 14.5, fontWeight: FontWeight.w700),
+                                          style: TextStyle(
+                                            color: c.text,
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                         ),
                                         if (metaParts.isNotEmpty) ...[
                                           const SizedBox(height: 3),
@@ -923,13 +1132,20 @@ class _SwitchSourceDialogState extends State<_SwitchSourceDialog> {
                                             metaParts.join(' · '),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(color: c.secondary, fontSize: 12),
+                                            style: TextStyle(
+                                              color: c.secondary,
+                                              fontSize: 12,
+                                            ),
                                           ),
                                         ],
                                       ],
                                     ),
                                   ),
-                                  Icon(Icons.chevron_right_rounded, color: c.tertiary, size: 18),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: c.tertiary,
+                                    size: 18,
+                                  ),
                                 ],
                               ),
                             ),

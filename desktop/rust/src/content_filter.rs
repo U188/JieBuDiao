@@ -33,6 +33,24 @@ impl Rules {
             .collect();
         Rules { cjk_lower, latin }
     }
+
+    fn is_blocked<S: AsRef<str>>(&self, texts: &[S]) -> bool {
+        for t in texts {
+            let t = t.as_ref();
+            if t.is_empty() {
+                continue;
+            }
+            let s = t.replace(['-', '_'], " ");
+            let lower = s.to_lowercase();
+            if self.cjk_lower.iter().any(|w| lower.contains(w.as_str())) {
+                return true;
+            }
+            if self.latin.iter().any(|re| latin_hit(re, &s)) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 static RULES: Lazy<RwLock<Rules>> = Lazy::new(|| RwLock::new(Rules::new(&default_cjk(), &default_latin())));
@@ -62,22 +80,7 @@ fn latin_hit(re: &Regex, s: &str) -> bool {
 }
 
 pub fn is_blocked<S: AsRef<str>>(texts: &[S]) -> bool {
-    let r = RULES.read();
-    for t in texts {
-        let t = t.as_ref();
-        if t.is_empty() {
-            continue;
-        }
-        let s = t.replace(['-', '_'], " ");
-        let lower = s.to_lowercase();
-        if r.cjk_lower.iter().any(|w| lower.contains(w.as_str())) {
-            return true;
-        }
-        if r.latin.iter().any(|re| latin_hit(re, &s)) {
-            return true;
-        }
-    }
-    false
+    RULES.read().is_blocked(texts)
 }
 
 /// 去首尾空白、去空项、忽略大小写去重，保留首次出现的写法与顺序。
@@ -106,39 +109,32 @@ pub fn parse(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parking_lot::Mutex;
 
-    // 规则是全局的，测试串行执行
-    static LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
-    fn reset() { update(&default_cjk(), &default_latin()); }
     fn v(x: &[&str]) -> Vec<String> { x.iter().map(|s| s.to_string()).collect() }
 
     #[test]
     fn shipped_defaults_still_block_minors() {
-        let _g = LOCK.lock(); reset();
-        assert!(is_blocked(&["Loli Collection"]));
-        assert!(is_blocked(&["萝莉"]));
-        assert!(!is_blocked(&["Secret Class"]));
+        let rules = Rules::new(&default_cjk(), &default_latin());
+        assert!(rules.is_blocked(&["Loli Collection"]));
+        assert!(rules.is_blocked(&["萝莉"]));
+        assert!(!rules.is_blocked(&["Secret Class"]));
     }
 
     #[test]
     fn user_words_apply_immediately_and_can_be_removed() {
-        let _g = LOCK.lock();
-        update(&v(&["自定义中文词"]), &v(&["customword"]));
-        assert!(is_blocked(&["这是自定义中文词标题"]));
-        assert!(is_blocked(&["a customword b"]));
-        reset();
-        assert!(!is_blocked(&["这是自定义中文词标题"]));
-        assert!(!is_blocked(&["a customword b"]));
-        assert!(is_blocked(&["萝莉"]));
+        let mut rules = Rules::new(&v(&["自定义中文词"]), &v(&["customword"]));
+        assert!(rules.is_blocked(&["这是自定义中文词标题"]));
+        assert!(rules.is_blocked(&["a customword b"]));
+        rules = Rules::new(&default_cjk(), &default_latin());
+        assert!(!rules.is_blocked(&["这是自定义中文词标题"]));
+        assert!(!rules.is_blocked(&["a customword b"]));
+        assert!(rules.is_blocked(&["萝莉"]));
     }
 
     #[test]
     fn empty_lists_do_not_match_everything() {
-        let _g = LOCK.lock();
-        update(&[], &[]);
-        assert!(!is_blocked(&["任何标题 / Anything"]));
-        reset();
+        let rules = Rules::new(&[], &[]);
+        assert!(!rules.is_blocked(&["任何标题 / Anything"]));
     }
 
     #[test]
@@ -149,18 +145,16 @@ mod tests {
 
     #[test]
     fn latin_matches_whole_words_only() {
-        let _g = LOCK.lock();
-        update(&[], &v(&["jk"]));
-        assert!(is_blocked(&["JK 制服少女"]));
-        assert!(!is_blocked(&["jkl"]));
-        reset();
+        let rules = Rules::new(&[], &v(&["jk"]));
+        assert!(rules.is_blocked(&["JK 制服少女"]));
+        assert!(!rules.is_blocked(&["jkl"]));
     }
 
     #[test]
     fn longer_word_not_shadowed_by_prefix() {
-        let _g = LOCK.lock(); reset();
-        assert!(is_blocked(&["hot teens"]));
-        assert!(is_blocked(&["school-girl_story"]));
-        assert!(!is_blocked(&["canteen"]));
+        let rules = Rules::new(&default_cjk(), &default_latin());
+        assert!(rules.is_blocked(&["hot teens"]));
+        assert!(rules.is_blocked(&["school-girl_story"]));
+        assert!(!rules.is_blocked(&["canteen"]));
     }
 }

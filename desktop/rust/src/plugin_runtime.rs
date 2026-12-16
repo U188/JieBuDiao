@@ -76,7 +76,7 @@ pub fn load_plugin_cookies(dir: &Path) -> Vec<StoredCookie> {
         .unwrap_or_default()
 }
 
-pub fn save_plugin_cookies(dir: &Path, cookies: &[StoredCookie], persist_session: bool) {
+pub fn save_plugin_cookies(dir: &Path, cookies: &[StoredCookie], persist_session: bool) -> Result<(), String> {
     let now = chrono::Utc::now().timestamp_millis();
     let kept: Vec<&StoredCookie> = cookies
         .iter()
@@ -88,13 +88,11 @@ pub fn save_plugin_cookies(dir: &Path, cookies: &[StoredCookie], persist_session
             }
         })
         .collect();
-    if let Ok(bytes) = serde_json::to_vec_pretty(&kept) {
-        let p = dir.join("cookies.json");
-        let tmp = dir.join("cookies.json.tmp");
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, &p);
-        }
-    }
+    let bytes = serde_json::to_vec_pretty(&kept).map_err(|e| format!("序列化 Cookie 失败：{}", e))?;
+    let p = dir.join("cookies.json");
+    let tmp = dir.join("cookies.json.tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("写入 Cookie 失败：{}", e))?;
+    std::fs::rename(&tmp, &p).map_err(|e| format!("保存 Cookie 失败：{}", e))
 }
 
 pub fn clear_plugin_cookies(dir: &Path) {
@@ -122,6 +120,21 @@ fn parent_cookie_domain(host: &str) -> Option<String> {
     Some(format!(".{}", root))
 }
 
+/// A cookie imported from a browser must stay within the manifest's declared
+/// cookie domains. An empty rule list means that no cookie import scope was
+/// declared and therefore rejects every host.
+fn cookie_domain_allowed(domain: &str, rules: &[String]) -> bool {
+    let host = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let is_domain_cookie = domain.trim().starts_with('.');
+    rules
+        .iter()
+        .filter_map(|rule| DomainRule::parse(rule))
+        .any(|rule| rule.matches(&host) && (!is_domain_cookie || rule.wildcard))
+}
+
 /// Imports cookies pasted by the user (either raw `Cookie:` header / `k=v; k2=v2` lines,
 /// or a JSON array exported by browser Cookie-Editor/EditThisCookie) into this plugin's jar.
 pub fn import_raw_cookies(
@@ -145,6 +158,10 @@ pub fn import_raw_cookies(
         })
         .ok_or_else(|| "无法确定目标域名".to_string())?;
 
+    if !cookie_domain_allowed(&default_host, extra_domains) {
+        return Err("目标域名不在插件声明的 Cookie 域范围内".into());
+    }
+
     let now = chrono::Utc::now().timestamp_millis();
     let default_exp = now + 30 * 24 * 3600 * 1000;
     let mut jar = load_plugin_cookies(dir);
@@ -158,9 +175,10 @@ pub fn import_raw_cookies(
 
     // 1) Support JSON array export (Cookie-Editor / EditThisCookie)
     if trimmed.starts_with('[') {
-        if let Ok(arr) = serde_json::from_str::<Vec<Value>>(trimmed) {
-            for item in arr {
-                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let arr = serde_json::from_str::<Vec<Value>>(trimmed)
+            .map_err(|e| format!("Cookie JSON 格式无效：{}", e))?;
+        for item in arr {
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
                 let value = item.get("value").and_then(|v| v.as_str()).unwrap_or("").trim();
                 if !is_valid_cookie_name(name) {
                     continue;
@@ -171,6 +189,9 @@ pub fn import_raw_cookies(
                     .map(|s| s.trim().to_ascii_lowercase())
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| default_host.clone());
+                if !cookie_domain_allowed(&dom, extra_domains) {
+                    continue;
+                }
                 let path = item
                     .get("path")
                     .and_then(|v| v.as_str())
@@ -178,19 +199,24 @@ pub fn import_raw_cookies(
                     .unwrap_or("/")
                     .to_string();
                 let secure = item.get("secure").and_then(|v| v.as_bool()).unwrap_or(false);
-                let exp = item
-                    .get("expirationDate")
-                    .or_else(|| item.get("expires"))
-                    .and_then(|v| v.as_f64())
-                    .map(|sec| {
-                        if sec > 1e12 {
-                            sec as i64
-                        } else {
-                            (sec * 1000.0) as i64
-                        }
-                    })
-                    .filter(|&ms| ms > now)
-                    .or(Some(default_exp));
+                let expiry = item.get("expirationDate").or_else(|| item.get("expires"));
+                let exp = if let Some(expiry) = expiry {
+                    let Some(value) = expiry.as_f64().filter(|value| value.is_finite()) else {
+                        continue;
+                    };
+                    let ms = if value > 1e12 { value } else { value * 1000.0 };
+                    // f64 cannot represent i64::MAX exactly; 2^63 is the first invalid upper bound.
+                    if ms < -9_223_372_036_854_775_808.0 || ms >= 9_223_372_036_854_775_808.0 {
+                        continue;
+                    }
+                    let ms = ms as i64;
+                    if ms <= now {
+                        continue;
+                    }
+                    Some(ms)
+                } else {
+                    Some(default_exp)
+                };
                 upsert(
                     &mut jar,
                     &mut added,
@@ -203,12 +229,12 @@ pub fn import_raw_cookies(
                         expires_ms: exp,
                     },
                 );
-            }
-            if added > 0 {
-                save_plugin_cookies(dir, &jar, true);
-                return Ok(added);
-            }
         }
+        if added > 0 {
+            save_plugin_cookies(dir, &jar, true)?;
+            return Ok(added);
+        }
+        return Err("没有 Cookie 属于插件声明的 Cookie 域范围".into());
     }
 
     // 2) Raw Cookie header (`Cookie: a=1; b=2` or newline-separated `k=v`)
@@ -216,7 +242,8 @@ pub fn import_raw_cookies(
         .strip_prefix("Cookie:")
         .or_else(|| trimmed.strip_prefix("cookie:"))
         .unwrap_or(trimmed);
-    let parent_dom = parent_cookie_domain(&default_host);
+    let parent_dom = parent_cookie_domain(&default_host)
+        .filter(|domain| cookie_domain_allowed(domain, extra_domains));
     for seg in cleaned.split(|c| c == ';' || c == '\n' || c == '\r') {
         let part = seg.trim();
         let Some((k, v)) = part.split_once('=') else {
@@ -252,7 +279,7 @@ pub fn import_raw_cookies(
     if added == 0 {
         return Err("未能从粘贴内容中识别到有效的 key=value Cookie".into());
     }
-    save_plugin_cookies(dir, &jar, true);
+    save_plugin_cookies(dir, &jar, true)?;
     Ok(added)
 }
 
@@ -872,7 +899,8 @@ impl HostBridgeState {
             secure: parsed.scheme() == "https",
             expires_ms: Some(expires_ms),
         });
-        save_plugin_cookies(&self.storage_dir, &self.cookies, true);
+        save_plugin_cookies(&self.storage_dir, &self.cookies, true)
+            .map_err(|e| ("E_STORAGE".into(), e))?;
         Ok(())
     }
 
@@ -998,6 +1026,7 @@ impl HostBridgeState {
             .unwrap_or_default();
         let persist_session = self.plugin.manifest.permissions.login.unwrap_or(false);
         let plugin_id = self.plugin.id.clone();
+        let log_plugin_id = plugin_id.clone();
         let sink = self.log_sink.clone();
         let client = if direct {
             self.direct_client.clone()
@@ -1184,7 +1213,16 @@ impl HostBridgeState {
         });
         if cookies_dirty {
             self.cookies = updated_cookies;
-            save_plugin_cookies(&storage_dir, &self.cookies, persist_session);
+            // The HTTP response has already completed successfully; cookie persistence is
+            // best-effort so a filesystem error does not discard that response. Keep the
+            // failure visible to diagnose a lost session rather than silently dropping it.
+            if let Err(error) = save_plugin_cookies(&storage_dir, &self.cookies, persist_session) {
+                (self.log_sink)(
+                    &log_plugin_id,
+                    "WARN",
+                    &format!("HTTP 响应 Cookie 持久化失败：{}", error),
+                );
+            }
         }
         res
     }

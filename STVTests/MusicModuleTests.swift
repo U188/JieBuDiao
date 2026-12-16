@@ -3,6 +3,16 @@ import XCTest
 
 final class MusicModuleTests: XCTestCase {
 
+    func testCloudPlaylistSnapshotsAreScopedToCurrentlyAuthenticatedPluginAccounts() {
+        let items = [
+            MusicPlaylist(id: "cloud:plugin:a:1", name: "A", subtitle: "", remoteId: "1", pluginId: "com.example.a"),
+            MusicPlaylist(id: "cloud:plugin:b:1", name: "B", subtitle: "", remoteId: "1", pluginId: "com.example.b"),
+            MusicPlaylist(id: "cloud:legacy:1", name: "Legacy", subtitle: "", remoteId: "1"),
+        ]
+        XCTAssertEqual(retainCloudPlaylistsForAccounts(items, accountIDs: ["com.example.b"]).map(\.id), ["cloud:plugin:b:1"])
+        XCTAssertTrue(retainCloudPlaylistsForAccounts(items, accountIDs: []).isEmpty)
+    }
+
     // MARK: - AppAudioArbiter Smart Resume Policy
 
     func testSmartResumeWithinThresholdAutoResumes() {
@@ -416,98 +426,6 @@ final class MusicModuleTests: XCTestCase {
         XCTAssertTrue(engine.miniBarDismissed)
     }
 
-    // MARK: - Anti-H5 Desktop WebView Guard & Native Phone / Kugou QR Auth
-
-    func testMusicWebLoginGuardBlocksAppSchemesAndAllowsDesktopAuth() {
-        let blocked = [
-            "orpheus://login",
-            "qqmusic://qq.com/ui/openUrl",
-            "kugou://start.weixin",
-            "weixin://dl/business/",
-            "mqqapi://forward/url",
-            "wtloginmqq://ptlogin/qlogin",
-            "intent://music.163.com#Intent;scheme=orpheus;end",
-            "itms-apps://itunes.apple.com/app/id590338362",
-            "https://music.163.com/m/applink?param=abc",
-            "https://a.app.qq.com/o/simple.jsp?pkgname=com.tencent.qqmusic",
-            "https://y.qq.com/m/down/index.html",
-            "https://durl.kugou.com/download",
-            "https://m.kugou.com/",
-            "douyin://luna/open",
-            "snssdk1128://aweme",
-            "qishui://open",
-            "luna://open",
-            "https://lf-luna.douyin.com/download"
-        ]
-        for raw in blocked {
-            let url = URL(string: raw)!
-            XCTAssertTrue(MusicWebLoginGuard.shouldBlock(url: url), "Should block app jump / H5 redirect URL: \(raw)")
-        }
-
-        let allowed = [
-            "https://music.163.com/#/login",
-            "https://y.qq.com/",
-            "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609",
-            "https://graph.qq.com/oauth2.0/authorize",
-            "https://open.weixin.qq.com/connect/qrconnect",
-            "https://www.kugou.com/",
-            "https://login-user.kugou.com/v2/qrcode",
-            "https://music.douyin.com/",
-            "about:blank"
-        ]
-        for raw in allowed {
-            let url = URL(string: raw)!
-            XCTAssertFalse(MusicWebLoginGuard.shouldBlock(url: url), "Should allow legitimate desktop auth URL: \(raw)")
-        }
-
-        XCTAssertFalse(MusicWebLoginGuard.desktopUserAgent.contains("iPhone"))
-        XCTAssertFalse(MusicWebLoginGuard.desktopUserAgent.contains("Mobile"))
-        XCTAssertFalse(MusicWebLoginGuard.desktopLoginURL(for: .netease).absoluteString.contains("/m/"))
-        XCTAssertFalse(MusicWebLoginGuard.desktopLoginURL(for: .kugou).absoluteString.contains("m.kugou.com"))
-        XCTAssertEqual(MusicWebLoginGuard.desktopLoginURL(for: .qishui).host, "music.douyin.com")
-        XCTAssertTrue(MusicWebLoginGuard.matchesLoggedInCookies(["sessionid": "abc123"], for: .qishui))
-        XCTAssertFalse(MusicWebLoginGuard.matchesLoggedInCookies(["foo": "bar"], for: .qishui))
-    }
-
-    func testNetEasePhoneNormalizationEAPIEncryptionAndCookieMatching() {
-        let n1 = MusicProviderHub.normalizePhone("+86 138-0013-8000", countryCode: "+86")
-        XCTAssertEqual(n1.phone, "13800138000")
-        XCTAssertEqual(n1.ctcode, "86")
-
-        let n2 = MusicProviderHub.normalizePhone("13912345678", countryCode: "")
-        XCTAssertEqual(n2.phone, "13912345678")
-        XCTAssertEqual(n2.ctcode, "86")
-
-        let enc = MusicProviderHub.eapiEncrypt(apiPath: "/api/login/cellphone", payload: ["phone": "13800138000", "countrycode": "86"])
-        XCTAssertNotNil(enc)
-        XCTAssertTrue((enc?.count ?? 0) >= 32 && (enc?.count ?? 1) % 32 == 0, "AES-128-ECB hex output must be 16-byte block aligned")
-
-        XCTAssertTrue(MusicWebLoginGuard.matchesLoggedInCookies(["MUSIC_U": "abc"], for: .netease))
-        XCTAssertFalse(MusicWebLoginGuard.matchesLoggedInCookies(["NMTID": "abc"], for: .netease))
-        XCTAssertTrue(MusicWebLoginGuard.matchesLoggedInCookies(["qm_keyst": "Q_H_L_123"], for: .qq))
-        XCTAssertTrue(MusicWebLoginGuard.matchesLoggedInCookies(["uin": "o123", "skey": "@xyz"], for: .qq))
-        XCTAssertFalse(MusicWebLoginGuard.matchesLoggedInCookies(["uin": "o123"], for: .qq))
-        XCTAssertTrue(MusicWebLoginGuard.matchesLoggedInCookies(["KugooID": "12345"], for: .kugou))
-    }
-
-    func testLiveKugouQRCreateAndNetEaseEAPIDirectWithoutProxy() async {
-        let kg = await MusicProviderHub.shared.createKugouQR()
-        XCTAssertNotNil(kg, "Kugou serverless QR should succeed directly without proxy")
-        XCTAssertFalse(kg?.key.isEmpty ?? true)
-        XCTAssertNotNil(kg?.imageData)
-
-        // Verify NetEase EAPI login rejects dummy invalid captcha cleanly (business error 503, NOT network failure or -460)
-        let neRes = await MusicProviderHub.shared.loginNetEaseByPhone(phone: "10000000000", countryCode: "86", captcha: "0000")
-        switch neRes {
-        case .failed(let msg):
-            XCTAssertFalse(msg.isEmpty)
-        case .requiresWebOrQR(let msg):
-            XCTAssertFalse(msg.isEmpty)
-        case .authorized:
-            XCTFail("Dummy invalid phone/captcha must never authorize")
-        }
-    }
-
     func testQQMusicSigningAndLiveQRAndSMSDirectWithoutProxy() async {
         // 1. Verify hash33 handles long 128-char qrsig without overflow and matches 31-bit mask.
         let longSig = String(repeating: "a67a2d9f", count: 16)
@@ -548,7 +466,7 @@ final class MusicModuleTests: XCTestCase {
         }
     }
 
-    func testKugouCryptoNetEaseAnonQQQimeiAndQishuiDirectWithoutProxy() async {
+    func testKugouCryptoNetEaseAnonQQQimeiDirectWithoutProxy() async {
         // 1. Kugou AES-256-CBC round-trip + Raw Textbook RSA-1024 crypto checks
         let enc = MusicProviderHub.kugouAesEncrypt(["mobile": "13800138000", "code": "000000"])
         XCTAssertNotNil(enc)
@@ -569,9 +487,7 @@ final class MusicModuleTests: XCTestCase {
         async let kgWX = MusicProviderHub.shared.createKugouWeChatQR()
         async let neAnon = MusicProviderHub.shared.ensureNetEaseAnonCookie()
         async let qqQimei = MusicProviderHub.shared.ensureQQQimei()
-        async let qsCharts = MusicProviderHub.shared.fetchQishuiCharts()
-        async let qsQR = MusicProviderHub.shared.createQishuiQR()
-        let (kgPhoneRes, kgWXRes, neAnonRes, qqQimeiRes, qsChartsRes, qsQRRes) = await (kgPhone, kgWX, neAnon, qqQimei, qsCharts, qsQR)
+        let (kgPhoneRes, kgWXRes, neAnonRes, qqQimeiRes) = await (kgPhone, kgWX, neAnon, qqQimei)
 
         switch kgPhoneRes {
         case .failed(let msg):
@@ -587,28 +503,6 @@ final class MusicModuleTests: XCTestCase {
         XCTAssertTrue(neAnonRes?.contains("MUSIC_A=") ?? false)
         XCTAssertFalse(qqQimeiRes.isEmpty, "QQ Music QIMEI36 fingerprint should succeed directly")
         XCTAssertGreaterThanOrEqual(qqQimeiRes.count, 16)
-
-        XCTAssertFalse(qsChartsRes.isEmpty, "Qishui discover charts should return playlists directly without login")
-        let firstTrack = qsChartsRes.first?.tracks.first
-        XCTAssertNotNil(firstTrack, "Qishui chart should contain tracks")
-        XCTAssertTrue(firstTrack?.coverURL.contains("~c5_500x500.jpeg") ?? false, "Qishui cover URL must include image resize suffix")
-        if let tid = firstTrack?.sourceId {
-            let resolved = await MusicProviderHub.shared.resolveQishuiStream(trackId: tid, cookie: nil)
-            XCTAssertNotNil(resolved, "Qishui SEO direct playback should resolve a stream URL without login")
-            XCTAssertEqual(resolved?.url.scheme, "https")
-        }
-        XCTAssertNotNil(qsQRRes, "Qishui QR should succeed directly without proxy")
-        XCTAssertFalse(qsQRRes?.token.isEmpty ?? true)
-        XCTAssertNil(qsQRRes?.imageData, "Qishui QR must render scan_login URL locally instead of Passport's 404 sdk-next PNG")
-        XCTAssertTrue(qsQRRes?.qrText.hasPrefix("https://bff-pc.qishui.com/light/invoke/scan_login?token=") ?? false, "Qishui QR text must point to light/invoke/scan_login")
-        if let qsQRRes {
-            let qsPoll = await MusicProviderHub.shared.pollQishuiQR(session: qsQRRes)
-            if case .waiting = qsPoll {
-                // Fresh QR must poll as .waiting
-            } else {
-                XCTFail("Expected fresh Qishui QR poll to return .waiting, got \(qsPoll)")
-            }
-        }
 
         // 3. NetEase PC EAPI QR session must include chainId tied to its random deviceId and poll 801 waiting
         let neQR = await MusicProviderHub.shared.createNetEaseQRSession()
@@ -672,7 +566,7 @@ final class MusicModuleTests: XCTestCase {
 
     func testDailyRecommendationsDifferFromHotChart() async {
         async let hotCharts = MusicProviderHub.shared.fetchCharts(for: .netease, forceRefresh: false)
-        async let daily = MusicProviderHub.shared.fetchDailyRecommendations(cookies: [:], enabledSources: [.netease, .qq, .kugou, .qishui], forceRefresh: true)
+        async let daily = MusicProviderHub.shared.fetchDailyRecommendations(cookies: [:], enabledSources: [.netease, .qq, .kugou], forceRefresh: true)
         let (charts, dailyRes) = await (hotCharts, daily)
         if PluginStore.musicPlugins().isEmpty {
             XCTAssertTrue(charts.isEmpty, "Pure shell with 0 music plugins must not leak built-in charts")
@@ -688,8 +582,7 @@ final class MusicModuleTests: XCTestCase {
         }
     }
 
-    func testQishuiKRCAndQQEntitiesAndMultiPlatformNativeLyricsDirectWithoutProxy() async {
-        // 1. Qishui / Douyin KRC word-timed syntax `[startMs,durMs]<wStart,wDur,0>word` must parse cleanly
+    func testKRCAndQQEntitiesAndMultiPlatformLyrics() async {
         let krcSample = """
         [16580,15260]<0,1920,0>You <1920,750,0>ain&apos;t <2670,650,0>been <3320,4210,0>blue
         [31840,8540]<0,2180,0>You <2180,1750,0>ain&apos;t <3930,410,0>been <4340,3400,0>blue &amp; gold
@@ -704,19 +597,15 @@ final class MusicModuleTests: XCTestCase {
         // Pure shell check: zero built-in music sources when no music plugins are installed
         if PluginStore.musicPlugins().isEmpty {
             let emptyKg = await MusicProviderHub.shared.fetchCharts(for: .kugou, forceRefresh: false)
-            let emptyQs = await MusicProviderHub.shared.fetchCharts(for: .qishui, forceRefresh: false)
             XCTAssertTrue(emptyKg.isEmpty, "Pure shell must not return built-in Kugou charts")
-            XCTAssertTrue(emptyQs.isEmpty, "Pure shell must not return built-in Qishui charts")
             return
         }
         guard ProcessInfo.processInfo.environment["STV_LIVE_MUSIC"] == "1" else { return }
 
-        // 2. Live direct no-proxy synced lyrics across QQ Music, Kugou, and Qishui
         let qqTrack = MusicTrack(id: "qq:0039MnYb0qxYhV", source: .qq, sourceId: "0039MnYb0qxYhV", title: "晴天", artist: "周杰伦", album: "叶惠美", coverURL: "", durationSec: 269, qualityLabel: "HQ", entitlement: .full)
         async let qqLyrics = MusicProviderHub.shared.fetchLyrics(for: qqTrack, lrclibEnabled: false)
         async let kgCharts = MusicProviderHub.shared.fetchCharts(for: .kugou, forceRefresh: false)
-        async let qsCharts = MusicProviderHub.shared.fetchCharts(for: .qishui, forceRefresh: false)
-        let (qqLrc, kgList, qsList) = await (qqLyrics, kgCharts, qsCharts)
+        let (qqLrc, kgList) = await (qqLyrics, kgCharts)
         XCTAssertGreaterThan(qqLrc.count, 10, "QQ Music native synced lyrics must return parsed LRC lines")
 
         if let kgTrack = kgList.first?.tracks.first {
@@ -726,10 +615,6 @@ final class MusicModuleTests: XCTestCase {
             XCTFail("Expected Kugou chart to contain tracks")
         }
 
-        let qsVocalTrack = MusicTrack(id: "qishui:6826684108123408385", source: .qishui, sourceId: "6826684108123408385", title: "Mood Indigo", artist: "Nina Simone", album: "", coverURL: "", durationSec: 240, qualityLabel: "汽水直连", entitlement: .full)
-        let qsLrc = await MusicProviderHub.shared.fetchLyrics(for: qsVocalTrack, lrclibEnabled: false)
-        XCTAssertGreaterThan(qsLrc.count, 3, "Qishui KRC synced lyrics must parse into MusicLyricLines for \(qsVocalTrack.title)")
-        XCTAssertFalse(qsList.isEmpty, "Expected Qishui chart to contain playlists")
     }
 
     func testRecommendedPlaylistsRemoteDetailAndCloudPlaylistCodableDirectWithoutProxy() async throws {
@@ -741,7 +626,7 @@ final class MusicModuleTests: XCTestCase {
 
         // Pure shell check: zero built-in playlists or charts when no music plugins are installed
         if PluginStore.musicPlugins().isEmpty {
-            let emptyRec = await MusicProviderHub.shared.fetchRecommendedPlaylists(cookies: [:], enabledSources: [.netease, .qq, .qishui], forceRefresh: true)
+            let emptyRec = await MusicProviderHub.shared.fetchRecommendedPlaylists(cookies: [:], enabledSources: [.netease, .qq], forceRefresh: true)
             let emptyCharts = await MusicProviderHub.shared.fetchCharts(for: nil, enabledSources: [.netease], forceRefresh: false)
             XCTAssertTrue(emptyRec.playlists.isEmpty, "Pure shell with 0 music plugins must not leak built-in recommended playlists")
             XCTAssertTrue(emptyCharts.isEmpty, "Pure shell with 0 music plugins must not leak built-in charts")
@@ -749,8 +634,7 @@ final class MusicModuleTests: XCTestCase {
         }
         guard ProcessInfo.processInfo.environment["STV_LIVE_MUSIC"] == "1" else { return }
 
-        // 2. Live direct zero-proxy recommended playlists across NetEase, QQ, Qishui
-        let rec = await MusicProviderHub.shared.fetchRecommendedPlaylists(cookies: [:], enabledSources: [.netease, .qq, .qishui], forceRefresh: true)
+        let rec = await MusicProviderHub.shared.fetchRecommendedPlaylists(cookies: [:], enabledSources: [.netease, .qq], forceRefresh: true)
         XCTAssertGreaterThanOrEqual(rec.playlists.count, 4, "Discover recommended playlists must return multi-source curated playlists")
 
         // 3. Live direct zero-proxy remote playlist detail on NetEase (must hydrate >10 tracks via trackIds + v3/song/detail) & QQ (musicu.fcg)
@@ -939,61 +823,14 @@ final class MusicModuleTests: XCTestCase {
         XCTAssertLessThan(elapsed, 4.0, "Bulk 3,000-source parse + import + batch disable + delete + clear must finish quickly (took \(elapsed)s)")
     }
 
-    // MARK: - Qishui Accurate Preview Detection, Real Bitrate Selection & Per-Platform Quality + Yimeng EQ DSP
-
-    func testQishuiPreviewDetectionAndRealBitrateSelection() async {
-        let previewVM: [String: Any] = [
-            "video_id": "v_preview_123",
-            "video_duration": 30.001,
-            "video_list": [
-                ["main_url": "https://cdn.example.com/med.m4a", "video_meta": ["quality": "medium", "vtype": "m4a", "codec_type": "aac", "real_bitrate": 65940, "audio_sample_rate": "44100"]],
-                ["main_url": "https://cdn.example.com/high.m4a", "video_meta": ["quality": "highest", "vtype": "m4a", "codec_type": "aac", "real_bitrate": 258021, "audio_sample_rate": "44100"]],
-                ["main_url": "https://cdn.example.com/mid.m4a", "video_meta": ["quality": "higher", "vtype": "m4a", "codec_type": "aac", "real_bitrate": 129937, "audio_sample_rate": "44100"]]
-            ]
-        ]
-
-        let highPicked = MusicProviderHub.parseQishuiVideoModel(previewVM, previewVid: "v_preview_123", fullDurationSec: 199.7, preferredQuality: .hires)
-        XCTAssertNotNil(highPicked)
-        XCTAssertTrue(highPicked?.isPreview == true, "Matching previewVid + 30s stream on 199s song must be flagged as preview")
-        XCTAssertEqual(highPicked?.url, "https://cdn.example.com/high.m4a", "Must pick highest bitrate instead of v[0] medium 64k")
-        XCTAssertTrue(highPicked?.qualityLabel.contains("258k") == true && highPicked?.qualityLabel.contains("30s试听") == true, "Got: \(highPicked?.qualityLabel ?? "nil")")
-
-        let stdPicked = MusicProviderHub.parseQishuiVideoModel(previewVM, previewVid: "v_preview_123", fullDurationSec: 199.7, preferredQuality: .standard)
-        XCTAssertEqual(stdPicked?.url, "https://cdn.example.com/mid.m4a", "Standard quality should pick higher 128k tier")
-        XCTAssertTrue(stdPicked?.isPreview == true)
-
-        let fullVM: [String: Any] = [
-            "video_id": "v_full_999",
-            "video_duration": 267.314,
-            "video_list": [
-                ["main_url": "https://cdn.example.com/med.m4a", "video_meta": ["quality": "medium", "vtype": "m4a", "codec_type": "aac", "real_bitrate": 65405, "audio_sample_rate": "44100"]],
-                ["main_url": "https://cdn.example.com/high.m4a", "video_meta": ["quality": "highest", "vtype": "m4a", "codec_type": "aac", "real_bitrate": 257418, "audio_sample_rate": "44100"]]
-            ]
-        ]
-        let fullPicked = MusicProviderHub.parseQishuiVideoModel(fullVM, previewVid: "v_preview_other", fullDurationSec: 267.3, preferredQuality: .exhigh)
-        XCTAssertEqual(fullPicked?.isPreview, false)
-        XCTAssertEqual(fullPicked?.qualityLabel, "AAC 257k")
-
-        // Live Qishui check: full track vs 30s preview track
-        async let liveFull = MusicProviderHub.shared.resolveQishuiStream(trackId: "7089913034272933890", cookie: nil, preferredQuality: .hires, expectedDurationSec: 267.0)
-        async let livePrev = MusicProviderHub.shared.resolveQishuiStream(trackId: "6715018485514110978", cookie: nil, preferredQuality: .hires, expectedDurationSec: 199.7)
-        let (fRes, pRes) = await (liveFull, livePrev)
-        if let fRes {
-            XCTAssertEqual(fRes.entitlement, .full, "Full Qishui track 7089913034272933890 must resolve as .full, got \(fRes.qualityLabel)")
-            XCTAssertTrue(fRes.qualityLabel.contains("25") || fRes.qualityLabel.contains("AAC") || fRes.qualityLabel.contains("FLAC"), "Got \(fRes.qualityLabel)")
-        }
-        if let pRes {
-            XCTAssertEqual(pRes.entitlement, .preview, "30s Qishui audition track 6715018485514110978 must NEVER be mislabeled .full! got \(pRes.qualityLabel)")
-            XCTAssertTrue(pRes.qualityLabel.contains("试听"), "Preview Qishui badge must show 试听, got \(pRes.qualityLabel)")
-        }
-    }
+    // MARK: - Quality preferences & Yimeng EQ DSP
 
     func testPerPlatformQualityTiersAndYimengEQDSP() {
         // Per-platform distinct quality tiers & copy
         XCTAssertEqual(MusicAudioQuality.supportedQualities(for: .netease), [.hires, .lossless, .exhigh, .standard])
-        XCTAssertFalse(MusicAudioQuality.supportedQualities(for: .qishui).contains(.hires))
-        XCTAssertTrue(MusicAudioQuality.exhigh.platformDetail(for: .qishui).contains("256"))
-        XCTAssertNotEqual(MusicAudioQuality.exhigh.platformDetail(for: .netease), MusicAudioQuality.exhigh.platformDetail(for: .qishui))
+        XCTAssertEqual(MusicAudioQuality.supportedQualities(for: .plugin), [.hires, .lossless, .exhigh, .standard])
+        XCTAssertEqual(MusicAudioQuality.exhigh.platformDetail(for: .plugin), MusicAudioQuality.exhigh.detail)
+        XCTAssertNotEqual(MusicAudioQuality.exhigh.platformDetail(for: .netease), MusicAudioQuality.exhigh.platformDetail(for: .plugin))
         XCTAssertEqual(MusicAudioQuality.supportedQualities(for: .navidrome), [.hires])
 
         // Yimeng EQ presets + auto-headroom + RBJ 12-biquad DSP coefficients
@@ -1268,114 +1105,4 @@ final class MusicModuleTests: XCTestCase {
         }
     }
 
-    // MARK: - Qishui QR Login Protocol & Status State Machine
-
-    func testQishuiQRPollStatusParsingAndCookieHarvesting() {
-        // Status "2" must be treated as scanned, NOT expired.
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["status": "2", "error_code": 0]]),
-            .scanned
-        )
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["status": 2, "error_code": 0]]),
-            .scanned
-        )
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["status": "scanned", "error_code": 0]]),
-            .scanned
-        )
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["status": "new", "error_code": 0]]),
-            .waiting
-        )
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["status": "expired", "error_code": 0]]),
-            .expired
-        )
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["status": "new", "error_code": 2]]),
-            .expired
-        )
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["status": "new", "error_code": 7, "description": "访问太频繁"]]),
-            .rateLimited
-        )
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["error_code": 2046, "description": "需要二次验证"]]),
-            .secondVerifyRequired("需要二次验证")
-        )
-        XCTAssertEqual(
-            MusicProviderHub.parseQishuiQRPollPayload(root: ["data": ["status": "refused", "error_code": 0]]),
-            .refused
-        )
-
-        // Confirmed event harvests cookies & redirect_url
-        let confirmed = MusicProviderHub.parseQishuiQRPollPayload(root: [
-            "data": [
-                "status": "confirmed",
-                "error_code": 0,
-                "sessionid_ss": "ss_abc123",
-                "redirect_url": "https://api.qishui.com/passport/web/redirect/"
-            ]
-        ])
-        XCTAssertEqual(
-            confirmed,
-            .confirmed(extraCookies: ["sessionid_ss": "ss_abc123"], redirectURL: "https://api.qishui.com/passport/web/redirect/")
-        )
-
-        // Login state validation requires real auth cookies (not just passport_csrf_token)
-        XCTAssertFalse(MusicProviderHub.hasQishuiLoginCookie(["passport_csrf_token": "tok"]))
-        XCTAssertTrue(MusicProviderHub.hasQishuiLoginCookie(["sessionid_ss": "ss_abc123"]))
-        XCTAssertTrue(MusicProviderHub.hasQishuiLoginCookie(["sid_tt": "sid_1"]))
-    }
-
-    func testQishuiQRSessionCookieAccumulationCooldownAndParams() {
-        let profile = MusicProviderHub.qishuiDeviceProfile()
-        XCTAssertEqual(profile.deviceId.count, 16)
-        XCTAssertEqual(profile.installId.count, 15)
-        XCTAssertNotEqual(profile.deviceId.first, "0")
-        XCTAssertNotEqual(profile.installId.first, "0")
-
-        let msToken = MusicProviderHub.randomQishuiMsToken()
-        XCTAssertEqual(msToken.count, 120)
-        XCTAssertTrue(msToken.hasSuffix("=="))
-
-        let session = MusicProviderHub.QishuiQRSession(
-            token: "tok_test",
-            imageData: nil,
-            qrText: "https://bff-pc.qishui.com/ucenter_web/app/sdk-next?token=tok_test&uc_sdk=scan-auth",
-            initialCookie: "passport_csrf_token=csrf1; Path=/; HttpOnly"
-        )
-        XCTAssertEqual(session.csrfToken(), "csrf1")
-        XCTAssertNil(session.snapshotCookies()["Path"])
-
-        session.mergeCookies(["odin_tt": "odin123"])
-        XCTAssertEqual(session.snapshotCookies()["odin_tt"], "odin123")
-        XCTAssertTrue(session.currentCookieHeader().contains("passport_csrf_token=csrf1"))
-        XCTAssertTrue(session.currentCookieHeader().contains("odin_tt=odin123"))
-
-        let now = Date()
-        session.recordResult(.scanned)
-        _ = session.markCooldown(seconds: 5.0, fallback: .waiting, now: now)
-        if case .scanned = session.activeCooldownResult(now: now.addingTimeInterval(2.0)) {
-            // Expected: retains last non-error status during cooldown
-        } else {
-            XCTFail("Expected active cooldown to return last recorded .scanned state")
-        }
-        XCTAssertNil(session.activeCooldownResult(now: now.addingTimeInterval(6.0)))
-
-        // Base64 decoding handles data-URL prefix & missing padding
-        let pngHeader = Data([0x89, 0x50, 0x4E, 0x47])
-        let unpadded = "data:image/png;base64," + pngHeader.base64EncodedString().replacingOccurrences(of: "=", with: "")
-        XCTAssertEqual(MusicProviderHub.decodeQishuiQRImageData(unpadded), pngHeader)
-    }
-
-    func testQishuiRedirectCookieCollectionOnlyAllowsOfficialHttpsHosts() {
-        XCTAssertTrue(MusicProviderHub.isAllowedQishuiRedirectURL("https://api.qishui.com/passport/redirect"))
-        XCTAssertTrue(MusicProviderHub.isAllowedQishuiRedirectURL("https://bff-pc.qishui.com/passport/redirect"))
-        XCTAssertTrue(MusicProviderHub.isAllowedQishuiRedirectURL("https://qishui.com/passport/redirect"))
-        XCTAssertFalse(MusicProviderHub.isAllowedQishuiRedirectURL("http://api.qishui.com/passport/redirect"))
-        XCTAssertFalse(MusicProviderHub.isAllowedQishuiRedirectURL("https://evil.example/passport/redirect"))
-        XCTAssertFalse(MusicProviderHub.isAllowedQishuiRedirectURL("https://qishui.com.evil.example/passport/redirect"))
-    }
 }

@@ -204,13 +204,7 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                                             Text(rec.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
                                             if (prof != null) YMQualityPill("已登录", isLossless = true)
                                         }
-                                        val loginHint = when (MusicSourceKind.fromPluginId(rec.id)) {
-                                            MusicSourceKind.NETEASE -> "手机号 / 邮箱 / 扫码 / 桌面网页 / Cookie"
-                                            MusicSourceKind.QQ -> "QQ与微信扫码 / 手机号 / 桌面网页 / Cookie"
-                                            MusicSourceKind.KUGOU -> "手机号 / 酷狗与微信扫码 / 桌面网页 / Cookie"
-                                            MusicSourceKind.QISHUI -> "抖音扫码 / 桌面网页 / Cookie（免登录也可播）"
-                                            else -> manifest?.description ?: "v${rec.version}"
-                                        }
+                                        val loginHint = manifest?.loginInstructions ?: manifest?.description ?: "v${rec.version}"
                                         Text(
                                             prof?.nickname ?: loginHint,
                                             fontSize = 11.5.sp,
@@ -645,28 +639,15 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
     }
 
     loginPluginId?.let { pid ->
-        val musicKind = MusicSourceKind.fromPluginId(pid)
-        if (musicKind != null) {
-            MusicSourceLoginDialog(
-                pluginId = pid,
-                kind = musicKind,
-                onDismiss = { loginPluginId = null },
-                onSuccess = { msg ->
-                    loginPluginId = null
-                    notify(msg)
-                },
-            )
-        } else {
-            com.iduanju.jiebudiao.ui.profile.PluginLoginDialog(
-                pluginId = pid,
-                onDismiss = { loginPluginId = null },
-                onLoggedIn = {
-                    loginPluginId = null
-                    notify("登录成功")
-                    vm.launch { store.syncCloudPlaylists() }
-                },
-            )
-        }
+        com.iduanju.jiebudiao.ui.profile.PluginLoginDialog(
+            pluginId = pid,
+            onDismiss = { loginPluginId = null },
+            onLoggedIn = {
+                loginPluginId = null
+                notify("登录成功")
+                vm.launch { store.syncCloudPlaylists() }
+            },
+        )
     }
 
     if (showAddNAS) {

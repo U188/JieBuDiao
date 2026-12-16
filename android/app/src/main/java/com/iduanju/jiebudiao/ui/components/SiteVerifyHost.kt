@@ -41,19 +41,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * so the user can complete the verification directly, then syncs the resulting session cookies & UA.
  */
 object SiteVerifyHost {
-    /**
-     * Plugin APIs are PC-web APIs, so the login WebView must present a desktop UA:
-     * several sites branch on UA and hand out a mobile/H5 cookie set to a mobile UA
-     * (e.g. Douyu `/member/login` → H5 `m_*` cookies on `.m.douyu.com`), which the
-     * PC endpoints the plugin calls reject as "未登陆". Same fix the music web
-     * login already applies via `MusicWebLoginGuard.DESKTOP_UA`.
-     */
-    const val DESKTOP_LOGIN_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-
     data class Pending(
         val title: String,
         val url: String,
+        val userAgent: String? = null,
+        val instructions: String? = null,
         val extraCookieUrls: List<String> = emptyList(),
         val finish: (cookies: String?, ua: String?) -> Unit,
         val finishPerUrl: ((perUrlCookies: Map<String, String>) -> Unit)? = null,
@@ -72,10 +64,17 @@ object SiteVerifyHost {
     fun requestUserVerificationBlocking(
         title: String,
         url: String,
+        pluginId: String? = null,
+        userAgent: String? = null,
+        instructions: String? = null,
         extraCookieUrls: List<String> = emptyList(),
         onSyncedPerUrl: ((perUrlCookies: Map<String, String>, ua: String) -> Unit)? = null,
         onSynced: (cookies: String, ua: String) -> Unit,
     ): Boolean {
+        // The framework CookieManager is shared with other sources and cannot
+        // isolate same-domain plugins. Do not import/export plugin credentials
+        // through it until a separate WebView profile/process is available.
+        if (pluginId != null) return false
         if (Looper.myLooper() == Looper.getMainLooper()) return false
         synchronized(lock) {
             val latch = CountDownLatch(1)
@@ -99,6 +98,8 @@ object SiteVerifyHost {
                 pending = Pending(
                     title = title,
                     url = url,
+                    userAgent = userAgent,
+                    instructions = instructions,
                     extraCookieUrls = extraCookieUrls,
                     finish = finishFn,
                     finishPerUrl = { capturedPerUrl = it },
@@ -197,7 +198,7 @@ fun SiteVerifyHostOverlay() {
                 Icon(Icons.Outlined.Shield, null, Modifier.size(18.dp), tint = c.accentWarm)
                 Text(
                     if (isLoginFlow) {
-                        if (pageTitle.isNotEmpty()) "请在下方完成账号登录后，点击右上角「完成」同步会话 · $pageTitle"
+                        req.instructions?.takeIf { it.isNotBlank() } ?: if (pageTitle.isNotEmpty()) "请在下方完成账号登录后，点击右上角「完成」同步会话 · $pageTitle"
                         else "请在下方页面完成账号登录，登录成功后点击右上角「完成」返回"
                     } else {
                         if (pageTitle.isNotEmpty()) "请在下方完成人机验证后点击右上角「完成」 · $pageTitle"
@@ -213,17 +214,24 @@ fun SiteVerifyHostOverlay() {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        val isLoginFlow = req.title.contains("登录")
                         val cm = CookieManager.getInstance()
                         cm.setAcceptCookie(true)
                         cm.setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
-                        // Login flows only (title carries 登录): desktop UA so the site
-                        // issues the PC cookie set the plugin's APIs expect. Verification
-                        // (CF) flows keep the device UA — their clearance is UA-bound.
-                        if (req.title.contains("登录")) settings.userAgentString = SiteVerifyHost.DESKTOP_LOGIN_UA
+                        req.userAgent?.takeIf { it.isNotBlank() }?.let { settings.userAgentString = it }
                         settings.domStorageEnabled = true
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
+                        if (isLoginFlow) {
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                        }
+                        if (isLoginFlow) {
+                            addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                                (view as? WebView)?.let { PluginLoginViewport.fit(it) }
+                            }
+                        }
                         settings.setSupportMultipleWindows(true)
                         settings.javaScriptCanOpenWindowsAutomatically = true
                         webChromeClient = object : WebChromeClient() {
@@ -259,7 +267,7 @@ fun SiteVerifyHostOverlay() {
                                 val uri = request?.url ?: return false
                                 val scheme = uri.scheme?.lowercase().orEmpty()
                                 if (scheme == "http" || scheme == "https" || scheme == "about") return false
-                                // Launch QQ / WeChat / official app deep-links cleanly instead of ERR_UNKNOWN_URL_SCHEME
+                                // Delegate custom schemes to the system.
                                 runCatching {
                                     ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }
@@ -267,6 +275,7 @@ fun SiteVerifyHostOverlay() {
                             }
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 runCatching { CookieManager.getInstance().flush() }
+                                if (isLoginFlow) view?.let { PluginLoginViewport.fit(it) }
                             }
                         }
                         webView = this

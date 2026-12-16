@@ -1,7 +1,6 @@
 package com.iduanju.jiebudiao.plugin
 
 import android.content.Context
-import android.webkit.CookieManager
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateSetOf
 import com.iduanju.jiebudiao.IdjApp
@@ -142,6 +141,7 @@ class PluginAccountManager(ctx: Context) {
         syncing.remove(pluginId)
         synchronized(lastPullAt) { lastPullAt.remove(pluginId); lastPullAt.remove("novel:$pluginId") }
         novelPrefs.edit().remove("cloudShelf.$pluginId").apply()
+        IdjApp.instance.musicStore.invalidateCloudPlaylists(pluginId)
         saveProfiles()
     }
 
@@ -150,19 +150,8 @@ class PluginAccountManager(ctx: Context) {
         lastSyncNote.remove(pluginId)
         synchronized(lastPullAt) { lastPullAt.remove(pluginId); lastPullAt.remove("novel:$pluginId") }
         novelPrefs.edit().remove("cloudShelf.$pluginId").apply()
-        saveProfiles()
-    }
-
-    fun setFallbackProfile(pluginId: String, nickname: String, avatarUrl: String = "", subtitle: String = "已登录") {
-        val clean = nickname.trim()
-        if (clean.isEmpty()) return
-        val existing = profiles[pluginId]
-        profiles[pluginId] = PluginAccountProfile(
-            id = existing?.id.orEmpty(),
-            nickname = clean,
-            avatarUrl = avatarUrl.ifEmpty { existing?.avatarUrl.orEmpty() },
-            subtitle = subtitle,
-        )
+        IdjApp.instance.musicStore.invalidateCloudPlaylists(pluginId)
+        invalidatePluginCaches(pluginId)
         saveProfiles()
     }
 
@@ -211,49 +200,86 @@ class PluginAccountManager(ctx: Context) {
         }
     }
 
-    suspend fun refreshProfile(pluginId: String, pullAfter: Boolean = true): PluginAccountProfile? {
+    suspend fun refreshProfile(
+        pluginId: String,
+        pullAfter: Boolean = true,
+        fresh: Boolean = false,
+    ): PluginAccountProfile? {
         val ia = IdjApp.instance
         val m = ia.plugins.manifest(pluginId) ?: return null
         if (!m.login) return null
-        if (!ia.plugins.hasCapability(pluginId, "accountProfile") && !ia.plugins.hasCapability(pluginId, "account")) {
-            return profiles[pluginId]
+        if (!ia.plugins.hasCapability(pluginId, "accountProfile")) {
+            if (fresh) {
+                withContext(Dispatchers.IO) { ia.plugins.clearCookies(pluginId) }
+                withContext(Dispatchers.Main) { onPluginDataCleared(pluginId) }
+            }
+            return null
         }
         withContext(Dispatchers.Main) { syncing.add(pluginId) }
         try {
             val o = withContext(Dispatchers.IO) {
-                ia.plugins.video(pluginId).callRaw("accountProfile", JSONObject(), 15.0)
+                ia.plugins.video(pluginId).callRaw(
+                    "accountProfile",
+                    JSONObject().put("fresh", fresh),
+                    15.0,
+                )
             }
-            val loggedIn = o.optBoolean("loggedIn", false)
+            val loggedIn = o.opt("loggedIn") == true
             val nick = PluginOut.s(o.opt("nickname") ?: o.opt("name"), 80)
-            if (loggedIn && nick.isNotEmpty()) {
+            val identity = listOf("id", "uid", "userId")
+                .map { PluginOut.s(o.opt(it), 120) }
+                .firstOrNull { it.isNotEmpty() }
+                .orEmpty()
+            if (loggedIn && (identity.isNotEmpty() || nick.isNotEmpty())) {
+                val existing = profiles[pluginId]
+                if (!fresh && identity.isEmpty() && !existing?.id.isNullOrEmpty()) return existing
                 val prof = PluginAccountProfile(
-                    id = PluginOut.s(o.opt("id"), 120),
-                    nickname = nick,
+                    id = identity,
+                    nickname = nick.ifEmpty { identity },
                     avatarUrl = PluginOut.url(o.opt("avatar") ?: o.opt("avatarUrl")),
                     subtitle = PluginOut.s(o.opt("subtitle"), 120),
                 )
                 withContext(Dispatchers.Main) {
                     val prev = profiles[pluginId]
+                    if (prev == null || prev.id != prof.id || (prof.id.isEmpty() && prev.nickname != prof.nickname)) {
+                        ia.musicStore.invalidateCloudPlaylists(pluginId)
+                        synchronized(lastPullAt) { lastPullAt.remove(pluginId) }
+                    }
                     profiles[pluginId] = prof
                     saveProfiles()
                     if (prev == null || prev.id != prof.id) invalidatePluginCaches(pluginId)
                 }
                 if (pullAfter) scope.launch { syncAccount(pluginId, force = false) }
                 return prof
-            } else if (o.has("loggedIn") && !loggedIn) {
+            } else if (o.opt("loggedIn") == false) {
+                withContext(Dispatchers.IO) { ia.plugins.clearCookies(pluginId) }
                 withContext(Dispatchers.Main) {
                     val had = profiles.remove(pluginId) != null
+                    ia.musicStore.invalidateCloudPlaylists(pluginId)
                     saveProfiles()
                     if (had) invalidatePluginCaches(pluginId)
                 }
                 return null
             }
+            if (fresh) {
+                withContext(Dispatchers.IO) { ia.plugins.clearCookies(pluginId) }
+                withContext(Dispatchers.Main) {
+                    val had = profiles.remove(pluginId) != null
+                    ia.musicStore.invalidateCloudPlaylists(pluginId)
+                    saveProfiles()
+                    if (had) invalidatePluginCaches(pluginId)
+                }
+            }
         } catch (e: Exception) {
             ia.plugins.log(pluginId, "账号状态刷新失败：${e.message}")
+            if (fresh) {
+                withContext(Dispatchers.IO) { ia.plugins.clearCookies(pluginId) }
+                withContext(Dispatchers.Main) { onPluginDataCleared(pluginId) }
+            }
         } finally {
             withContext(Dispatchers.Main) { syncing.remove(pluginId) }
         }
-        return profiles[pluginId]
+        return null
     }
 
     suspend fun syncAccount(pluginId: String, force: Boolean = false) {
@@ -653,30 +679,17 @@ class PluginAccountManager(ctx: Context) {
     suspend fun logout(pluginId: String) {
         val ia = IdjApp.instance
         withContext(Dispatchers.IO) {
-            if (ia.plugins.hasCapability(pluginId, "accountLogout") || ia.plugins.hasCapability(pluginId, "account")) {
+            if (ia.plugins.hasCapability(pluginId, "accountLogout")) {
                 runCatching { ia.plugins.video(pluginId).callRaw("accountLogout", JSONObject(), 10.0) }
             }
             ia.plugins.clearCookies(pluginId)
-            val m = ia.plugins.manifest(pluginId)
-            runCatching {
-                val cm = CookieManager.getInstance()
-                for (dom in m?.httpDomains.orEmpty()) {
-                    val host = dom.removePrefix("*.")
-                    val u = "https://$host/"
-                    val existing = cm.getCookie(u) ?: continue
-                    for (part in existing.split(';')) {
-                        val name = part.substringBefore('=').trim()
-                        if (name.isNotEmpty()) cm.setCookie(u, "$name=; Max-Age=0; Path=/")
-                    }
-                }
-                cm.flush()
-            }
         }
         withContext(Dispatchers.Main) {
             profiles.remove(pluginId)
             lastSyncNote.remove(pluginId)
             synchronized(lastPullAt) { lastPullAt.remove(pluginId); lastPullAt.remove("novel:$pluginId") }
             novelPrefs.edit().remove("cloudShelf.$pluginId").apply()
+            ia.musicStore.invalidateCloudPlaylists(pluginId)
             saveProfiles()
             invalidatePluginCaches(pluginId)
         }

@@ -644,12 +644,12 @@ struct PluginDetailView: View {
             }
         }
         .sheet(item: Binding(get: { verify.map(VerifyTarget.init) }, set: { verify = $0?.url })) { t in
-            PluginVerifySheet(pluginID: id, url: t.url, allowOAuthRedirects: p.manifest.allowsLogin) {
+            PluginVerifySheet(pluginID: id, url: t.url, allowOAuthRedirects: p.manifest.allowsLogin, instructions: p.manifest.loginInstructions) {
                 verify = nil
                 Task {
                     await store.importWebCookies(id)
                     if p.manifest.allowsLogin {
-                        if let prof = await accounts.refreshProfile(id, pullAfter: true) {
+                        if let prof = await accounts.refreshProfile(id, pullAfter: true, fresh: true) {
                             message = "已登录：\(prof.nickname)"
                         } else {
                             message = "已同步网页 Cookie，未检测到账号资料（若未登录请重新打开完成登录）"
@@ -740,26 +740,18 @@ struct PluginLoginSheet: View {
     @State private var generation = 0
 
     private var pluginName: String { PluginStore.snapshot(pluginID)?.manifest.name ?? "插件" }
-    private var musicKind: MusicSourceKind? {
-        guard PluginStore.snapshot(pluginID)?.manifest.type == .music else { return nil }
-        return MusicSourceKind.fromPluginID(pluginID)
-    }
     private var supportsQr: Bool { accounts.supportsQrLogin(pluginID) }
     private var webURL: URL? { accounts.loginURL(for: pluginID) }
 
     var body: some View {
         Group {
-            if let kind = musicKind {
-                MusicSourceLoginSheet(pluginID: pluginID, kind: kind) { _ in
-                    onLoggedIn()
-                }
-            } else if useManualCookie {
+            if useManualCookie {
                 manualCookieBody
             } else if useWebView || !supportsQr, let url = webURL {
-                PluginVerifySheet(pluginID: pluginID, url: url, allowOAuthRedirects: true) {
+                PluginVerifySheet(pluginID: pluginID, url: url, allowOAuthRedirects: true, instructions: PluginStore.snapshot(pluginID)?.manifest.loginInstructions, dismissOnDone: false) {
                     Task {
                         await PluginStore.shared.importWebCookies(pluginID)
-                        let prof = await accounts.refreshProfile(pluginID, pullAfter: true)
+                        let prof = await accounts.refreshProfile(pluginID, pullAfter: true, fresh: true)
                         if prof != nil {
                             onLoggedIn()
                             dismiss()
@@ -768,7 +760,6 @@ struct PluginLoginSheet: View {
                             toast = "未检测到有效登录态，请确认网页已完成登录或改用扫码"
                         } else {
                             toast = "已保存网页 Cookie，但未识别到账号资料"
-                            dismiss()
                         }
                     }
                 }
@@ -827,9 +818,10 @@ struct PluginLoginSheet: View {
             toast = "未解析出有效 Cookie，请检查格式"
             return
         }
-        let prof = await accounts.refreshProfile(pluginID, pullAfter: true)
+        let prof = await accounts.refreshProfile(pluginID, pullAfter: true, fresh: true)
         if prof == nil {
-            accounts.setFallbackProfile(pluginID, nickname: "\(pluginName)（已导入会话）", subtitle: "已导入 \(count) 条 Cookie")
+            toast = "Cookie 已保存，但插件未确认有效账号信息"
+            return
         }
         onLoggedIn()
         dismiss()
@@ -953,10 +945,14 @@ struct PluginLoginSheet: View {
                 case .scanned:
                     statusText = "已扫码，请在手机上点击确认…"
                 case .confirmed:
-                    statusText = "登录成功，正在同步账号信息…"
-                    _ = await accounts.refreshProfile(pluginID, pullAfter: true)
-                    onLoggedIn()
-                    dismiss()
+                    statusText = "扫码已确认，正在验证账号信息…"
+                    if await accounts.refreshProfile(pluginID, pullAfter: true, fresh: true) != nil {
+                        onLoggedIn()
+                        dismiss()
+                        return
+                    }
+                    errorText = "扫码已确认，但插件未返回有效账号信息"
+                    statusText = "请确认登录状态后重试"
                     return
                 case .expired:
                     expired = true

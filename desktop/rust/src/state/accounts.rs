@@ -60,8 +60,13 @@ impl CoreEngine {
         let message = str_field(raw.get("message"));
         let mut profile: Value = Value::Null;
         if status == "confirmed" {
-            if let Ok(p) = self.run_account_profile(pid).await {
-                profile = p;
+            if let Ok(p) = self.run_account_profile(pid, true).await {
+                if p.get("loggedIn").and_then(Value::as_bool) == Some(true) {
+                    profile = p;
+                }
+            }
+            if profile.is_null() {
+                return Ok(json!({ "status": "failed", "message": "扫码已确认，但插件未确认有效账号身份", "profile": Value::Null }));
             }
         }
         Ok(json!({
@@ -71,27 +76,90 @@ impl CoreEngine {
         }))
     }
 
-    pub(super) async fn run_account_profile(&self, pid: &str) -> Result<Value, (String, String)> {
-        let (plugin, script, dir) = self.load_plugin_bundle(pid)?;
+    pub(super) async fn run_account_profile(&self, pid: &str, fresh: bool) -> Result<Value, (String, String)> {
+        let (plugin, script, dir) = match self.load_plugin_bundle(pid) {
+            Ok(bundle) => bundle,
+            Err(error) => {
+                if fresh {
+                    clear_plugin_cookies(&self.store.read().plugin_dir(pid));
+                    let mut s = self.store.write();
+                    s.state.account_profiles.remove(pid);
+                    if let Some(pl) = s.state.plugins.iter_mut().find(|p| p.id == pid) {
+                        pl.cached_categories.clear();
+                    }
+                    let _ = s.save();
+                }
+                return Err(error);
+            }
+        };
+        // Login confirmation/import may request a destructive fresh verification;
+        // ordinary background refreshes must keep the last verified identity if
+        // the network or plugin temporarily fails.
+        let existing = {
+            let mut s = self.store.write();
+            let existing = s.state.account_profiles.get(pid).cloned();
+            if fresh {
+                s.state.account_profiles.remove(pid);
+                if let Some(pl) = s.state.plugins.iter_mut().find(|p| p.id == pid) { pl.cached_categories.clear(); }
+                let _ = s.save();
+            }
+            existing
+        };
+        if !plugin.manifest.capabilities.iter().any(|c| c == "accountProfile") {
+            if fresh {
+                clear_plugin_cookies(&self.store.read().plugin_dir(pid));
+                let mut s = self.store.write();
+                s.state.account_profiles.remove(pid);
+                let _ = s.save();
+            }
+            return Ok(json!({ "loggedIn": false, "profile": Value::Null }));
+        }
         let cookie_count = load_plugin_cookies(&dir).len();
-        let existing = self.store.read().state.account_profiles.get(pid).cloned();
-        let raw = invoke_idj1(
+        let raw_result = invoke_idj1(
             plugin.clone(),
             script,
             dir,
             "accountProfile".into(),
-            json!({}),
+            json!({ "fresh": fresh }),
             self.log_sink(),
         )
-        .await?;
-        let logged_in = raw.get("loggedIn").and_then(|v| v.as_bool()).unwrap_or(false);
-        let nick_raw = str_field(raw.get("nickname").or_else(|| raw.get("name")));
-        let nick = if nick_raw.is_empty() && logged_in {
-            format!("{} 用户", plugin.manifest.name)
-        } else {
-            nick_raw
+        .await;
+        let raw = match raw_result {
+            Ok(raw) => raw,
+            Err(error) => {
+                if fresh {
+                    clear_plugin_cookies(&self.store.read().plugin_dir(pid));
+                }
+                return Err(error);
+            }
         };
-        if logged_in && !nick.is_empty() {
+        let Some(logged_in) = raw.get("loggedIn").and_then(|v| v.as_bool()) else {
+            if !fresh {
+                if let Some(existing) = existing {
+                    return Ok(json!({ "loggedIn": true, "profile": existing }));
+                }
+            } else {
+                clear_plugin_cookies(&self.store.read().plugin_dir(pid));
+            }
+            return Ok(json!({ "loggedIn": false, "profile": Value::Null }));
+        };
+        let nick_raw = str_field(raw.get("nickname").or_else(|| raw.get("name")));
+        let identity = str_field(raw.get("id").or_else(|| raw.get("uid")).or_else(|| raw.get("userId")));
+        if logged_in && (!nick_raw.is_empty() || !identity.is_empty()) {
+            if !fresh {
+                if let Some(previous) = existing.as_ref() {
+                    let has_stable_new_identity = !identity.is_empty();
+                    let same_legacy_identity = identity.is_empty()
+                        && previous.id.is_empty()
+                        && !nick_raw.is_empty()
+                        && nick_raw == previous.nickname;
+                    if !has_stable_new_identity && !same_legacy_identity {
+                        return Ok(json!({ "loggedIn": true, "profile": previous }));
+                    }
+                }
+            }
+            let nick = if nick_raw.is_empty() { identity.clone() } else { nick_raw };
+            let existing = existing.filter(|p| p.id == identity && (!identity.is_empty() || p.nickname == nick));
             let av_raw = str_field(
                 raw.get("avatar")
                     .or_else(|| raw.get("avatarUrl"))
@@ -144,7 +212,20 @@ impl CoreEngine {
             }
             return Ok(json!({ "loggedIn": true, "profile": prof }));
         }
+        if logged_in {
+            // A positive but incomplete response cannot verify a new identity,
+            // but it also cannot invalidate an already verified session.
+            if !fresh {
+                if let Some(existing) = existing {
+                    return Ok(json!({ "loggedIn": true, "profile": existing }));
+                }
+            } else {
+                clear_plugin_cookies(&self.store.read().plugin_dir(pid));
+            }
+            return Ok(json!({ "loggedIn": false, "profile": Value::Null }));
+        }
         {
+            clear_plugin_cookies(&self.store.read().plugin_dir(pid));
             let mut s = self.store.write();
             s.state.account_profiles.remove(pid);
             if let Some(pl) = s.state.plugins.iter_mut().find(|p| p.id == pid) { pl.cached_categories.clear(); }
@@ -160,16 +241,37 @@ impl CoreEngine {
         cookies: &str,
     ) -> Result<Value, (String, String)> {
         let (plugin, _script, dir) = self.load_plugin_bundle(pid)?;
+        if !plugin.manifest.permissions.login.unwrap_or(false) {
+            return Ok(json!({
+                "ok": false,
+                "imported": 0,
+                "loggedIn": false,
+                "message": "插件未声明登录权限，不能导入登录 Cookie"
+            }));
+        }
+        let cookie_domains = if plugin.manifest.cookie_domains.is_empty() {
+            &plugin.manifest.permissions.http
+        } else {
+            &plugin.manifest.cookie_domains
+        };
         let target_url = if !url.trim().is_empty() {
             url.trim().to_string()
         } else if let Some(ref lu) = plugin.manifest.login_url {
             lu.clone()
-        } else if let Some(dom) = plugin.manifest.permissions.http.first() {
+        } else if let Some(dom) = cookie_domains.first() {
             format!("https://{}/", dom.trim_start_matches("*."))
         } else {
             String::new()
         };
-        let imported = import_raw_cookies(&dir, &target_url, cookies, &plugin.manifest.permissions.http)
+        if !plugin.manifest.capabilities.iter().any(|c| c == "accountProfile") {
+            return Ok(json!({
+                "ok": false,
+                "imported": 0,
+                "loggedIn": false,
+                "message": "插件未实现 accountProfile，不能确认登录身份；Cookie 未导入"
+            }));
+        }
+        let imported = import_raw_cookies(&dir, &target_url, cookies, cookie_domains)
             .map_err(|e| ("E_PARSE".into(), e))?;
         {
             let mut s = self.store.write();
@@ -181,45 +283,16 @@ impl CoreEngine {
         self.push_log(pid, "OK", &format!("已手动导入 {} 条登录 Cookie", imported));
 
         // Verify login status via plugin's `accountProfile` if supported
-        if plugin.manifest.capabilities.iter().any(|c| c == "accountProfile") {
-            let prof_res = self.run_account_profile(pid).await?;
-            if prof_res.get("loggedIn").and_then(|v| v.as_bool()) == Some(true) {
-                return Ok(json!({
-                    "ok": true,
-                    "imported": imported,
-                    "loggedIn": true,
-                    "profile": prof_res.get("profile").cloned().unwrap_or(Value::Null)
-                }));
-            }
-            return Ok(json!({
-                "ok": true,
-                "imported": imported,
-                "loggedIn": false,
-                "message": "Cookie 已写入，但插件未检测到登录态；请确认复制了完整登录后的 Cookie（含核心会话字段）"
-            }));
-        }
-
-        // Plugin declares permissions.login without accountProfile: create cookie-session profile
-        let prof = PluginAccountProfile {
-            id: String::new(),
-            nickname: format!("{}（已导入会话）", plugin.manifest.name),
-            avatar_url: String::new(),
-            subtitle: format!("已导入 {} 条 Cookie", imported),
-            cookie_count: imported,
-            last_synced_at_ms: Some(chrono::Utc::now().timestamp_millis()),
-            last_sync_note: format!("已导入 {} 条 Cookie", imported),
-            ..Default::default()
-        };
-        {
-            let mut s = self.store.write();
-            s.state.account_profiles.insert(pid.to_string(), prof.clone());
-            let _ = s.save();
+        let prof_res = self.run_account_profile(pid, true).await?;
+        if prof_res.get("loggedIn").and_then(|v| v.as_bool()) == Some(true) {
+            return Ok(json!({ "ok": true, "imported": imported, "loggedIn": true,
+                "profile": prof_res.get("profile").cloned().unwrap_or(Value::Null) }));
         }
         Ok(json!({
             "ok": true,
             "imported": imported,
-            "loggedIn": true,
-            "profile": prof
+            "loggedIn": false,
+            "message": "Cookie 已写入，但插件未确认有效账号身份"
         }))
     }
 
@@ -593,6 +666,7 @@ impl CoreEngine {
     }
 
     pub(super) async fn run_account_logout(&self, pid: &str) -> Result<Value, (String, String)> {
+        let plugin_dir = self.store.read().plugin_dir(pid);
         if let Ok((plugin, script, dir)) = self.load_plugin_bundle(pid) {
             if plugin.manifest.capabilities.iter().any(|c| c == "accountLogout") {
                 let _ = invoke_idj1(
@@ -606,6 +680,10 @@ impl CoreEngine {
                 .await;
             }
             clear_plugin_cookies(&dir);
+        } else {
+            // Cookie cleanup must still happen if the installed bundle is missing
+            // or malformed; otherwise restoring the same plugin ID revives its jar.
+            clear_plugin_cookies(&plugin_dir);
         }
         let mut s = self.store.write();
         s.state.account_profiles.remove(pid);

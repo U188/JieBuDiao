@@ -1,6 +1,6 @@
 # Android 音乐登录修复
 
-汽水音乐插件通过 `PluginLoginDialog` 路由到宿主的 `MusicSourceLoginDialog`。本次修复宿主，不需要重新导入插件。
+汽水音乐插件通过通用的 `PluginLoginDialog` 登录。音乐插件统一使用 idj1 的 `authQrStart` / `authQrPoll`、`accountProfile` 和手动 Cookie 导入能力，不需要重新导入插件。
 
 ## 二维码
 
@@ -12,7 +12,7 @@
 
 `music.douyin.com` 返回 `width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no`。仅设置 `useWideViewPort` / `loadWithOverviewMode` 不足以适配桌面布局。
 
-`MusicLoginViewport` 根据页面实际宽度生成桌面 viewport，允许手势缩放；首次加载或窗口宽度变化后按 WebView 实际宽度适配。viewport 更新会异步布局，因此在 150/500/1000ms 三次有界校正中比较 `visualViewport.width` 与页面宽度，避免过早读取原生缩放比例而重复缩放。监听网页重新写入 viewport，避免单页应用再次锁住缩放，但不持续重置用户手势。界面增加「适应页面」「展开网页 / 收起网页」，网页区域使用剩余高度并适配键盘。离开网页登录时销毁对应 WebView。
+插件账号统一由 `PluginLoginDialog` 承载，使用 manifest 的登录说明与二维码/手动 Cookie 验证；系统浏览器不与应用共享 Cookie，登录后由用户导入，并以 `accountProfile` 确认账号身份。Android 当前不提供插件级隔离网页登录容器；插件网页登录页适配组件已随站点专用音乐登录界面移除。
 
 ## 验证入口
 
@@ -24,6 +24,6 @@ cd android
 
 `MusicLoginTest` 覆盖超过旧容量的链接、长 token、UTF-8 解码一致性，以及接口异常与缺失字段。
 
-`MusicLoginSmokeTest` 在独立测试包中调用实际登录组件，验证官方二维码渲染和刷新、真实网页登录适配、展开模式，以及固定 1440px 页面/动态 viewport 改写/手动放大后复位。适配宽度须连续稳定至少 1.5 秒，不能仅靠某一帧通过。测试不扫码、不输入账号或密码，不替用户确认授权。
+`MusicLoginSmokeTest` 留有历史站点网页登录适配回归记录；当前 UI 已改为通用插件登录弹窗，本测试中旧的 viewport 页面适配场景不再代表当前产品登录流程。
 
 2026-12-04 验证完成：4 项 JVM 回归及 1 项真机插桩测试通过。官方二维码实际内容为 124 字节，刷新后二维码可重新解码为新会话；普通窗口、展开窗口及 1440px 测试页面的可见宽度/内容宽度分别为 0.9997、1.0003、1.0004。完整 APK 与测试 APK 均构建通过，已保留数据覆盖安装到 `com.iduanju.jiebudiao.audiobooktest`（版本代码 116，`1.0.12-android-audiobook-test-r5`）。原版 `com.iduanju.jiebudiao` 的版本与更新时间未变。实际扫码确认及授权后账号同步未由测试执行。

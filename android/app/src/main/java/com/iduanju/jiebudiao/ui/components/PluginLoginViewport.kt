@@ -1,11 +1,11 @@
-package com.iduanju.jiebudiao.music
+package com.iduanju.jiebudiao.ui.components
 
 import android.webkit.WebView
 import org.json.JSONObject
 import java.util.WeakHashMap
 
 /** Fit desktop login pages without CSS transforms (which break fixed dialogs and hit testing). */
-internal object MusicLoginViewport {
+internal object PluginLoginViewport {
     // Main-thread only. A resize/reset supersedes pending work from an earlier fit.
     private val generations = WeakHashMap<WebView, Int>()
 

@@ -128,6 +128,12 @@ pub struct PluginManifest {
     pub icon: Option<String>,
     #[serde(default)]
     pub login_url: Option<String>,
+    #[serde(default)]
+    pub login_user_agent: Option<String>,
+    #[serde(default)]
+    pub login_instructions: Option<String>,
+    #[serde(default)]
+    pub cookie_domains: Vec<String>,
     pub permissions: PluginPermissions,
     #[serde(default)]
     pub capabilities: Vec<String>,

@@ -74,6 +74,13 @@ final class PluginCookieJar: @unchecked Sendable {
     var all: [HTTPCookie] { lock.lock(); defer { lock.unlock() }; return cookies }
     func clear() { lock.lock(); cookies = []; lock.unlock(); persist() }
 
+    func replaceAll(_ replacement: [HTTPCookie]) {
+        lock.lock()
+        cookies = replacement
+        lock.unlock()
+        persist()
+    }
+
     /// Portable JSON snapshot for cross-device backup/restore.
     func exportJSONData() -> Data? {
         let now = Date()

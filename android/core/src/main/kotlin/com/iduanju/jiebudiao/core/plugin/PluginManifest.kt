@@ -78,6 +78,9 @@ data class PluginManifest(
     val endpoints: List<PluginEndpoint> = emptyList(),
     val raw: JSONObject,
 ) {
+    val loginUserAgent: String? get() = raw.optString("loginUserAgent").ifEmpty { null }
+    val loginInstructions: String? get() = raw.optString("loginInstructions").ifEmpty { null }
+    val cookieDomains: List<String> get() = raw.optJSONArray("cookieDomains")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
     val httpDomains get() = http
     val mediaDomains get() = media ?: http
 
@@ -113,6 +116,9 @@ data class PluginManifest(
             } else if (rule.names.any { it.isBlank() || '*' in it || ' ' in it }) {
                 p += "cookieShare.names 不允许空值、空格或通配符 *"
             }
+        }
+        for (domain in cookieDomains) {
+            if (DomainRule.parse(domain) == null) p += "cookieDomains 域名格式不对：$domain"
         }
         if (type == null) p += "type 只能是 video/shortdrama/comic/live/music/novel/audiobook"
         type?.required?.forEach { if (it !in capabilities) p += "type=${type.name} 必须实现 $it" }

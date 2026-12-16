@@ -16,6 +16,9 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 
+internal fun retainCloudPlaylistsForAccounts(items: List<MusicPlaylist>, accountIds: Set<String>): List<MusicPlaylist> =
+    items.filter { !it.pluginId.isNullOrBlank() && it.pluginId in accountIds }
+
 enum class MusicSourceKind(
     val id: String,
     val label: String,
@@ -32,6 +35,14 @@ enum class MusicSourceKind(
     FNOS("fnos", "飞牛音乐", "飞牛音乐 (fnOS)", isNAS = true),
     PLUGIN("plugin", "插件源", "自定义音乐插件");
 
+    val hasNativeProvider: Boolean get() = this == NETEASE || this == QQ || this == KUGOU
+
+    val legacyMusicPluginId: String?
+        get() {
+            if (hasNativeProvider || isNAS || this == PLUGIN || this == ITUNES) return null
+            return "com.iduanju.music.$id"
+        }
+
     companion object {
         fun fromId(raw: String?): MusicSourceKind = entries.firstOrNull { it.id == raw } ?: NETEASE
 
@@ -41,7 +52,6 @@ enum class MusicSourceKind(
                 lower == "com.iduanju.music.netease" || lower.contains("netease") || lower.contains("163") -> NETEASE
                 lower == "com.iduanju.music.qq" || lower.endsWith(".qq") || lower.contains("qqmusic") -> QQ
                 lower == "com.iduanju.music.kugou" || lower.contains("kugou") -> KUGOU
-                lower == "com.iduanju.music.qishui" || lower.contains("qishui") || lower.contains("luna") -> QISHUI
                 else -> null
             }
         }
@@ -83,11 +93,7 @@ enum class MusicAudioQuality(
             EXHIGH -> "高品 320k MP3"
             STANDARD -> "标准 128k MP3"
         }
-        MusicSourceKind.QISHUI -> when (this) {
-            HIRES, LOSSLESS -> "优先无损 / 最高 AAC 256k"
-            EXHIGH -> "极高 AAC ~256k (highest)"
-            STANDARD -> "标准 AAC 128k / 64k"
-        }
+        MusicSourceKind.QISHUI -> label
         MusicSourceKind.NAVIDROME, MusicSourceKind.EMBY, MusicSourceKind.FNOS -> "原始文件直通（不转码）"
         MusicSourceKind.PLUGIN -> label
         MusicSourceKind.ITUNES -> "AAC 256k（30 秒预览）"
@@ -110,11 +116,7 @@ enum class MusicAudioQuality(
             EXHIGH -> "MP3 320 kbps · 平衡听感与流量"
             STANDARD -> "MP3 128 kbps · 省流量"
         }
-        MusicSourceKind.QISHUI -> when (this) {
-            HIRES, LOSSLESS -> "汽水直连最高多为 AAC 256k M4A，仅曲目带无损流时输出 FLAC"
-            EXHIGH -> "M4A AAC ~256 kbps · 44.1 kHz（汽水最高直连档）"
-            STANDARD -> "M4A AAC 128k / 64k · 省流"
-        }
+        MusicSourceKind.QISHUI -> detail
         MusicSourceKind.NAVIDROME, MusicSourceKind.EMBY, MusicSourceKind.FNOS ->
             "按个人曲库原始格式（FLAC / ALAC / WAV / MP3）直接解码"
         MusicSourceKind.PLUGIN -> detail
@@ -127,7 +129,8 @@ enum class MusicAudioQuality(
 
         fun supportedQualities(source: MusicSourceKind): List<MusicAudioQuality> = when (source) {
             MusicSourceKind.NETEASE, MusicSourceKind.PLUGIN -> listOf(HIRES, LOSSLESS, EXHIGH, STANDARD)
-            MusicSourceKind.QQ, MusicSourceKind.KUGOU, MusicSourceKind.QISHUI -> listOf(LOSSLESS, EXHIGH, STANDARD)
+            MusicSourceKind.QQ, MusicSourceKind.KUGOU -> listOf(LOSSLESS, EXHIGH, STANDARD)
+            MusicSourceKind.QISHUI -> listOf(HIRES, LOSSLESS, EXHIGH, STANDARD)
             MusicSourceKind.NAVIDROME, MusicSourceKind.EMBY, MusicSourceKind.FNOS -> listOf(HIRES)
             MusicSourceKind.ITUNES -> listOf(EXHIGH)
         }
@@ -159,6 +162,12 @@ data class MusicTrack(
 
     val pluginId: String?
         get() = extraMeta?.get("pluginId")?.takeIf { it.isNotBlank() }
+
+    fun routedToInstalledPlugin(): MusicTrack {
+        if (pluginId != null) return this
+        val pid = source.legacyMusicPluginId ?: return this
+        return copy(extraMeta = extraMeta.orEmpty() + ("pluginId" to pid))
+    }
 
     val lxPlatform: String?
         get() = extraMeta?.get("lxPlatform")?.takeIf { it.isNotBlank() }
@@ -570,6 +579,7 @@ class MusicStore(private val ctx: Context) {
         private set
     var cloudPlaylists by mutableStateOf<List<MusicPlaylist>>(emptyList())
         private set
+    private var cloudPlaylistGeneration = 0L
     var syncingCloudPlaylists by mutableStateOf(false)
         private set
     var recents by mutableStateOf<List<MusicTrack>>(emptyList())
@@ -639,7 +649,7 @@ class MusicStore(private val ctx: Context) {
         else sourcePrefs.firstOrNull { it.kind == kind }?.customCookie?.trim()?.isNotEmpty() == true
 
     fun isTrackLoggedIn(track: MusicTrack): Boolean {
-        val pid = track.pluginId?.trim().orEmpty()
+        val pid = track.routedToInstalledPlugin().pluginId?.trim().orEmpty()
         if (pid.isNotEmpty()) return com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.isLoggedIn(pid)
         return isSourceLoggedIn(track.source)
     }
@@ -845,33 +855,51 @@ class MusicStore(private val ctx: Context) {
     suspend fun syncCloudPlaylists(): Int {
         val ia = com.iduanju.jiebudiao.IdjApp.instance
         val loggedIn = ia.plugins.musicPlugins("accountPlaylists").filter { ia.pluginAccounts.isLoggedIn(it.id) }
-        if (loggedIn.isEmpty()) {
-            if (cloudPlaylists.isNotEmpty()) {
-                cloudPlaylists = emptyList()
-                save(CLOUD_PLAYLISTS_KEY, cloudPlaylists)
+        val activeIds = loggedIn.mapTo(HashSet()) { it.id }
+        run {
+            val retained = retainCloudPlaylistsForAccounts(cloudPlaylists, activeIds)
+            if (retained.size != cloudPlaylists.size) {
+                cloudPlaylists = retained
+                save(CLOUD_PLAYLISTS_KEY, retained)
             }
+        }
+        if (loggedIn.isEmpty()) {
             return 0
         }
-        if (syncingCloudPlaylists) return cloudPlaylists.size
+        if (syncingCloudPlaylists) return retainCloudPlaylistsForAccounts(cloudPlaylists, activeIds).size
         syncingCloudPlaylists = true
+        val generation = cloudPlaylistGeneration
+        val accountFingerprint = loginFingerprint
         return try {
             val fetched = withContext(Dispatchers.IO) {
                 loggedIn.flatMap { rec -> PluginMusic(rec.id).accountPlaylists() }
             }
-            if (fetched.isNotEmpty()) {
-                val existing = cloudPlaylists.associate { it.id to it.tracks }
-                val merged = fetched.map { pl ->
-                    if (pl.tracks.isEmpty()) {
-                        val cached = existing[pl.id]
-                        if (!cached.isNullOrEmpty()) pl.copy(tracks = cached) else pl
-                    } else pl
-                }
-                cloudPlaylists = merged
-                save(CLOUD_PLAYLISTS_KEY, merged)
+            if (generation != cloudPlaylistGeneration || accountFingerprint != loginFingerprint) return cloudPlaylists.size
+            val existing = cloudPlaylists.associate { it.id to it.tracks }
+            val merged = fetched.map { pl ->
+                if (pl.tracks.isEmpty()) {
+                    val cached = existing[pl.id]
+                    if (!cached.isNullOrEmpty()) pl.copy(tracks = cached) else pl
+                } else pl
             }
+            cloudPlaylists = merged
+            save(CLOUD_PLAYLISTS_KEY, merged)
             cloudPlaylists.size
         } finally {
             syncingCloudPlaylists = false
+        }
+    }
+
+    internal fun setCloudPlaylistSnapshotForTest(items: List<MusicPlaylist>) {
+        cloudPlaylists = items
+    }
+
+    fun invalidateCloudPlaylists(pluginId: String) {
+        cloudPlaylistGeneration++
+        val next = cloudPlaylists.filter { !it.pluginId.isNullOrBlank() && it.pluginId != pluginId }
+        if (next.size != cloudPlaylists.size) {
+            cloudPlaylists = next
+            save(CLOUD_PLAYLISTS_KEY, next)
         }
     }
 

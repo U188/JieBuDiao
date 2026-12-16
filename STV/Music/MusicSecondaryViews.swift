@@ -760,15 +760,9 @@ struct MusicSettingsView: View {
         .dsToast($toast, icon: "checkmark.circle.fill", bottom: player.shouldShowGlobalMiniBar ? 78 : 18)
         .sheet(isPresented: Binding(get: { loginPluginID != nil }, set: { if !$0 { loginPluginID = nil } })) {
             if let pid = loginPluginID {
-                if let kind = MusicSourceKind.fromPluginID(pid) {
-                    MusicSourceLoginSheet(pluginID: pid, kind: kind) { msg in
-                        showToast(msg)
-                    }
-                } else {
-                    PluginLoginSheet(pluginID: pid) {
-                        showToast("登录成功")
-                        Task { _ = await store.syncCloudPlaylists() }
-                    }
+                PluginLoginSheet(pluginID: pid) {
+                    showToast("登录成功")
+                    Task { _ = await store.syncCloudPlaylists() }
                 }
             }
         }
@@ -812,7 +806,6 @@ struct MusicSettingsView: View {
         case .netease: return "手机号 / 邮箱 / 扫码 / 桌面网页 / Cookie"
         case .qq: return "QQ与微信扫码 / 手机号 / 桌面网页 / Cookie"
         case .kugou: return "手机号 / 酷狗与微信扫码 / 桌面网页 / Cookie"
-        case .qishui: return "抖音扫码 / 桌面网页 / Cookie（免登录也可播）"
         default: return "支持内置网页登录与 Cookie 导入"
         }
     }
@@ -1117,4 +1110,3 @@ struct MusicImportMFSheet: View {
         }
     }
 }
-

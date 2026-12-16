@@ -1111,7 +1111,7 @@ impl CoreEngine {
             }
         }
 
-        // 4) Cross-source automatic fallback: prioritize LOGGED-IN music plugins first, then qishui -> netease -> qq -> kugou
+        // 4) Cross-source automatic fallback: prioritize logged-in music plugins first.
         if !title.is_empty() {
             let logged_in_ids: HashSet<String> =
                 self.store.read().state.account_profiles.keys().cloned().collect();
@@ -1119,16 +1119,7 @@ impl CoreEngine {
             others.retain(|p| p.id != plugin_id && !p.id.contains("catalog"));
             others.sort_by_key(|p| {
                 let auth_tier = if logged_in_ids.contains(&p.id) { 0 } else { 1 };
-                let plat_tier = if p.id.contains("qishui") {
-                    0
-                } else if p.id.contains("netease") {
-                    1
-                } else if p.id.contains("qq") {
-                    2
-                } else {
-                    3
-                };
-                (auth_tier, plat_tier)
+                (auth_tier, p.id.clone())
             });
             let kw = if artist.is_empty() || artist == "未知歌手" {
                 title.clone()

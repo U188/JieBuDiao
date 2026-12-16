@@ -848,25 +848,14 @@ final class PluginAccountManager: ObservableObject {
         profiles.removeValue(forKey: pluginID)
         lastSyncNote.removeValue(forKey: pluginID)
         syncing.remove(pluginID)
+        MusicStore.shared.invalidateCloudPlaylists(pluginID: pluginID)
         persistProfiles()
     }
 
     func onPluginDataCleared(_ pluginID: String) {
         profiles.removeValue(forKey: pluginID)
         lastSyncNote.removeValue(forKey: pluginID)
-        persistProfiles()
-    }
-
-    func setFallbackProfile(_ pluginID: String, nickname: String, avatarUrl: String = "", subtitle: String = "已登录") {
-        let cleanNick = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanNick.isEmpty else { return }
-        let existing = profiles[pluginID]
-        profiles[pluginID] = PluginAccountProfile(
-            id: existing?.id ?? "",
-            nickname: cleanNick,
-            avatarUrl: avatarUrl.isEmpty ? (existing?.avatarUrl ?? "") : avatarUrl,
-            subtitle: subtitle
-        )
+        MusicStore.shared.invalidateCloudPlaylists(pluginID: pluginID)
         persistProfiles()
     }
 
@@ -915,26 +904,45 @@ final class PluginAccountManager: ObservableObject {
     }
 
     @discardableResult
-    func refreshProfile(_ pluginID: String, pullAfter: Bool = true) async -> PluginAccountProfile? {
+    func refreshProfile(_ pluginID: String, pullAfter: Bool = true, fresh: Bool = false) async -> PluginAccountProfile? {
         guard let rec = PluginStore.snapshot(pluginID), rec.enabled, rec.manifest.allowsLogin else { return nil }
-        guard PluginRuntime.supportsCapability(pluginID, "accountProfile") || PluginRuntime.supportsCapability(pluginID, "account") else {
-            return profiles[pluginID]
+        guard PluginRuntime.supportsCapability(pluginID, "accountProfile") else {
+            if fresh {
+                PluginRuntime.clearCookies(pluginID)
+                onPluginDataCleared(pluginID)
+            }
+            return nil
         }
         syncing.insert(pluginID)
         defer { syncing.remove(pluginID) }
         do {
-            let o = try await PluginRuntime.call(pluginID, "accountProfile", [:], timeout: 15, countWatchdog: false) as? [String: Any] ?? [:]
+            let o = try await PluginRuntime.call(
+                pluginID,
+                "accountProfile",
+                ["fresh": fresh],
+                timeout: 15,
+                countWatchdog: false
+            ) as? [String: Any] ?? [:]
             let loggedIn = (o["loggedIn"] as? Bool) ?? false
             let nick = PluginOut.s(o["nickname"] ?? o["name"], max: 80)
-            if loggedIn, !nick.isEmpty {
+            let identity = ["id", "uid", "userId"].map { PluginOut.s(o[$0], max: 120) }.first(where: { !$0.isEmpty }) ?? ""
+            if loggedIn && (!identity.isEmpty || !nick.isEmpty) {
+                if !fresh, identity.isEmpty, let previous = profiles[pluginID], !previous.id.isEmpty {
+                    return previous
+                }
                 let rawAvatar = PluginOut.url(o["avatar"] ?? o["avatarUrl"])
                 let avatar = rawAvatar.isEmpty ? "" : PluginMedia.ref(plugin: pluginID, url: rawAvatar)
                 let prof = PluginAccountProfile(
-                    id: PluginOut.s(o["id"], max: 120),
-                    nickname: nick,
+                    id: identity,
+                    nickname: nick.isEmpty ? identity : nick,
                     avatarUrl: avatar,
                     subtitle: PluginOut.s(o["subtitle"], max: 120)
                 )
+                let previous = profiles[pluginID]
+                if previous == nil || previous?.id != prof.id || (prof.id.isEmpty && previous?.nickname != prof.nickname) {
+                    MusicStore.shared.invalidateCloudPlaylists(pluginID: pluginID)
+                    lastPullAt.removeValue(forKey: pluginID)
+                }
                 profiles[pluginID] = prof
                 persistProfiles()
                 if pullAfter {
@@ -942,14 +950,24 @@ final class PluginAccountManager: ObservableObject {
                 }
                 return prof
             } else if o["loggedIn"] as? Bool == false {
+                PluginRuntime.clearCookies(pluginID)
                 profiles.removeValue(forKey: pluginID)
+                MusicStore.shared.invalidateCloudPlaylists(pluginID: pluginID)
                 persistProfiles()
                 return nil
             }
+            if fresh {
+                PluginRuntime.clearCookies(pluginID)
+                onPluginDataCleared(pluginID)
+            }
         } catch {
             PluginLog.add(pluginID, "账号状态刷新失败：\(error.localizedDescription)")
+            if fresh {
+                PluginRuntime.clearCookies(pluginID)
+                onPluginDataCleared(pluginID)
+            }
         }
-        return profiles[pluginID]
+        return nil
     }
 
     func syncAccount(_ pluginID: String, force: Bool = false) async {
@@ -1189,7 +1207,7 @@ final class PluginAccountManager: ObservableObject {
     }
 
     func logout(_ pluginID: String) async {
-        if PluginRuntime.supportsCapability(pluginID, "accountLogout") || PluginRuntime.supportsCapability(pluginID, "account") {
+        if PluginRuntime.supportsCapability(pluginID, "accountLogout") {
             _ = try? await PluginRuntime.call(pluginID, "accountLogout", [:], timeout: 10, countWatchdog: false)
         }
         profiles.removeValue(forKey: pluginID)
@@ -1198,6 +1216,7 @@ final class PluginAccountManager: ObservableObject {
         persistProfiles()
         PluginRuntime.clearCookies(pluginID)
         await PluginCF.removeStore(pluginID)
+        MusicStore.shared.invalidateCloudPlaylists(pluginID: pluginID)
         if PluginStore.snapshot(pluginID)?.manifest.type == .music {
             _ = await MusicStore.shared.syncCloudPlaylists()
         }
@@ -1463,7 +1482,7 @@ struct JSMusicProvider: Sendable {
     }
 
     func play(track: MusicTrack, quality: MusicAudioQuality) async -> MusicProviderHub.ResolvedAudio? {
-        guard PluginStore.snapshot(pluginID) != nil else { return nil }
+        guard let rec = PluginStore.snapshot(pluginID), rec.enabled, rec.manifest.type == .music else { return nil }
         guard let o = try? await PluginRuntime.call(
             pluginID, "play",
             [
