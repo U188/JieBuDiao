@@ -17,11 +17,11 @@ Pornhub / YouPorn / RedTube (mediaDefinitions) were cross-checked against its ex
 
 ## TDLibKit (MIT) / TDLibFramework / TDLib (Boost Software License 1.0)
 - iOS: https://github.com/Swiftgram/TDLibKit 1.5.2-tdlib-1.8.69-6126ecae (SPM dependency, MIT) + https://github.com/tdlib/td 1.8.69 (BSL-1.0), prebuilt by https://github.com/Swiftgram/TDLibFramework
-- Android: `io.github.tdlib-android:core:0.1.4` (Maven Central, CI-prebuilt from https://github.com/tdlib/td 1.8.71, BSL-1.0, `ANDROID_PLATFORM=android-21`, 16KB page aligned; opt out via `-Pidj.tdlib=false`)
+- Android no longer includes TDLib or Telegram public channel web previews.
 - Used only with the user's own api_id / api_hash entered in the app; none are bundled.
 
 ## Telegram web preview / MangaDex / 包子漫画
-- t.me/s public channel preview: own HTML parser (interface reference only, no third-party code).
+- t.me/s public channel preview (iOS / desktop only): own HTML parser (interface reference only, no third-party code).
 - MangaDex public API (api.mangadex.org), used per its API docs; only safe/suggestive content ratings are requested.
 - 包子漫画 mobile pages: own HTML parser (interface reference only).
 

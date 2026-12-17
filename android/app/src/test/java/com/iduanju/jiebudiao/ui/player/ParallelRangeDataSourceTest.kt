@@ -185,35 +185,6 @@ class ParallelRangeDataSourceTest {
         assertEquals(8, AdaptiveConnections.clientCapacityFor(0))
     }
 
-    @Test
-    fun mpvProxyUndeclaredKeepsHistoricCeiling8() {
-        // MPV route regression: EpisodeCache.open stamps an undeclared source with
-        // effective parallelConnections=4 but parallelCeiling=ceilingFor(0)=8, and
-        // PlayerSession -> MpvMediaPlayer.load must pass that ceiling through.
-        // Dropping it made the proxy derive ceilingFor(4)=4, clamping the ceiling,
-        // the range-client capacity, and the startup limit to 4 instead of 8.
-        val ceiling = MpvHttpProxy.resolveCeiling(
-            parallelConnections = 4,
-            parallelCeiling = AdaptiveConnections.ceilingFor(0),
-        )
-        assertEquals(8, ceiling)
-        // Startup tier for the undeclared path (8 at high/unknown bitrate) survives.
-        assertEquals(8, AdaptiveConnections(ceiling = ceiling, startLimit = 8).limit)
-        // A genuinely declared 4 still caps at 4, and declared 6/16/24/48/96 pass
-        // through; an over-large declaration clamps to the 96 maximum.
-        assertEquals(4, MpvHttpProxy.resolveCeiling(4, AdaptiveConnections.ceilingFor(4)))
-        assertEquals(6, MpvHttpProxy.resolveCeiling(6, AdaptiveConnections.ceilingFor(6)))
-        assertEquals(16, MpvHttpProxy.resolveCeiling(16, AdaptiveConnections.ceilingFor(16)))
-        assertEquals(24, MpvHttpProxy.resolveCeiling(24, AdaptiveConnections.ceilingFor(24)))
-        assertEquals(48, MpvHttpProxy.resolveCeiling(48, AdaptiveConnections.ceilingFor(48)))
-        assertEquals(96, MpvHttpProxy.resolveCeiling(96, AdaptiveConnections.ceilingFor(96)))
-        assertEquals(96, MpvHttpProxy.resolveCeiling(10_000, 10_000))
-        // Unset ceiling (Playable built outside EpisodeCache.open) keeps the old
-        // fallback of deriving from the effective count (48 stays 48).
-        assertEquals(6, MpvHttpProxy.resolveCeiling(6, 0))
-        assertEquals(48, MpvHttpProxy.resolveCeiling(48, 0))
-    }
-
     // ── degrade ladder ────────────────────────────────────────────────────────────────────
 
     @Test

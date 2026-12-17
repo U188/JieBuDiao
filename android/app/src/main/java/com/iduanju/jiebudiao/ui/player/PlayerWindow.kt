@@ -222,9 +222,9 @@ internal fun PlayerWindowEffects(
     // Wide colour gamut for SDR→HDR / native HDR. Not COLOR_MODE_HDR: on a TextureView that would dim the Compose
     // overlays and break the getBitmap() ambient readback. SDR→HDR additionally lifts the window backlight (+0.22 over
     // the user's system brightness, clamped to 0.45..1.0) so the shader's inverse tone mapping reads as a real gain.
-    LaunchedEffect(enhance.sdrToHdr, session.nativeHdr, enhance.failed, session.usingMpv) {
+    LaunchedEffect(enhance.sdrToHdr, session.nativeHdr, enhance.failed) {
         val w = activity?.window ?: return@LaunchedEffect
-        applyWindowColorMode(w, !session.usingMpv && !session.dvOnExoSurface && ((enhance.sdrToHdr && !enhance.failed) || session.nativeHdr))
+        applyWindowColorMode(w, !session.dvOnExoSurface && ((enhance.sdrToHdr && !enhance.failed) || session.nativeHdr))
         val boost = enhance.hdrOn
         w.attributes = w.attributes.apply {
             screenBrightness = if (boost) (systemBrightness(ctx) + 0.22f).coerceIn(0.45f, 1.0f) else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE

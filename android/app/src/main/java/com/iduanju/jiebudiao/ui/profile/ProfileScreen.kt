@@ -53,7 +53,7 @@ private class FavoriteItem(val sid: String, val title: String, val cover: String
 
 /**
  * iOS ProfileView: 我的 · 红果账号 · 继续观看 · 我的收藏 (long-press delete + 管理), then grouped link rows —
- * (观看历史 / 剧星榜 / 我的收藏) (Telegram 频道 / 漫画 / 小说 / 下载管理) (数据备份与迁移: WebDAV / 导出 / 恢复)
+ * (观看历史 / 剧星榜 / 我的收藏) (漫画 / 小说 / 下载管理) (数据备份与迁移: WebDAV / 导出 / 恢复)
  * (外观) (片源管理 / 插件 / 开源许可 / 检查更新) (maintenance), footer.
  */
 @Composable
@@ -180,8 +180,6 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val contentGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            LinkRow("Telegram 频道", ProfileIcons.telegram, trailing = "${ia.tg.visible(ia.cms.adultUnlocked).size} 个") { go("home/channels") }
-            RowDivider()
             LinkRow("漫画", ProfileIcons.manga, trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
             RowDivider()
             LinkRow("小说", ProfileIcons.manga, sub = "TXT、阅读书源、搜索与发现") { go("novel") }

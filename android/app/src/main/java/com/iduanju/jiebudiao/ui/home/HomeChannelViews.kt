@@ -133,7 +133,7 @@ internal val HomeChannelSheetOpen = mutableStateOf(false)
 
 /** Sub-tab chosen from the 频道 sheet, per home page label. */
 object HomeSubSel { val map = androidx.compose.runtime.mutableStateMapOf<String, Int>() }
-/** One-shot request from another tab (我的 → Telegram 频道 / 漫画) to show a home source page. */
+/** One-shot request from another tab (我的 → 漫画) to show a home source page. */
 object HomeJump { var label by androidx.compose.runtime.mutableStateOf<String?>(null) }
 
 private enum class HomeChannelBucket(val label: String) {
@@ -697,7 +697,7 @@ private fun ChannelWorkbenchBody(
 
     // Collapsible feature & navigation switches
     val enabledFeatureCount = listOf(
-        settings.showChannelsTab, settings.showMangaTab, settings.showNovelTab,
+        settings.showMangaTab, settings.showNovelTab,
         settings.showMusicTab, settings.showTVBoxTab, settings.enableCMS,
     ).count { it }
     Column(Modifier.fillMaxWidth().dsCard(16.dp)) {
@@ -719,7 +719,7 @@ private fun ChannelWorkbenchBody(
             Text("功能频道与导航开关", color = c.text, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(7.dp))
             Text(
-                "$enabledFeatureCount/6",
+                "$enabledFeatureCount/5",
                 color = c.secondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -731,14 +731,14 @@ private fun ChannelWorkbenchBody(
             Hairline(Modifier.padding(start = 12.dp))
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetTile("频道", settings.showChannelsTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowChannelsTab(!settings.showChannelsTab) }
                     SheetTile("漫画", settings.showMangaTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowMangaTab(!settings.showMangaTab) }
                     SheetTile("底部小说", settings.showNovelTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowNovelTab(!settings.showNovelTab) }
+                    SheetTile("底部音乐", settings.showMusicTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowMusicTab(!settings.showMusicTab) }
                 }
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetTile("底部音乐", settings.showMusicTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowMusicTab(!settings.showMusicTab) }
                     SheetTile("底部 TVBox", settings.showTVBoxTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowTVBoxTab(!settings.showTVBoxTab) }
                     SheetTile("苹果 CMS", settings.enableCMS, Modifier.weight(1f).fillMaxHeight()) { settings.updateEnableCMS(!settings.enableCMS) }
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -955,7 +955,7 @@ private fun SheetTile(text: String, on: Boolean, modifier: Modifier, onClick: ()
     }
 }
 
-/** Mixed Top-Bar supporting standalone tabs + Telegram-style Folder tabs + long-press context menus. */
+/** Mixed Top-Bar supporting standalone tabs + Folder tabs + long-press context menus. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ChannelBar(
@@ -1080,11 +1080,6 @@ internal fun ChannelBar(
                                 }
                                 HorizontalDivider()
                                 when (entry.page.target) {
-                                    HomeSource.channels -> DropdownMenuItem(
-                                        text = { Text("关闭「频道」入口", color = c.danger) },
-                                        leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
-                                        onClick = { menuToken = null; settings.updateShowChannelsTab(false); onToast("已关闭「频道」入口") },
-                                    )
                                     HomeSource.manga -> DropdownMenuItem(
                                         text = { Text("关闭「漫画」入口", color = c.danger) },
                                         leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },

@@ -440,7 +440,7 @@ object EpisodeCache {
         val sniffMs = if (sniffed) StartupLog.now() - sniffStart else 0L
         StartupLog.recordSniff(vid, sniffMs, sniffed, kind.name)
         // C1 default-enable + C4 stable cache key, computed once here so every downstream
-        // consumer (Exo sources, MPV proxy, warm-up) inherits the same effective values.
+        // consumer (Exo sources and warm-up) inherits the same effective values.
         val (effConnections, effBlockBytes) = ParallelRangePolicy.effective(kind, live, s.parallelConnections, s.parallelBlockBytes, s.sizeBytes)
         // The ceiling rides along as the third effective value: it must come from the
         // raw declaration, not effConnections — ceilingFor(4) would read the undeclared

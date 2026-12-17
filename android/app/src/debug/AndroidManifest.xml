@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application>
-        <!-- Debug-only MPV lane (spike): started by PlayerSession when debug.idj.mpvlane=1 -->
-        <activity android:name="com.iduanju.jiebudiao.debug.MpvLaneActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <!-- Debug-only end-to-end probe (not in release): am broadcast -n com.iduanju.jiebudiao/.debug.E2EReceiver -->
         <receiver android:name="com.iduanju.jiebudiao.debug.E2EReceiver" android:exported="true" />
         <!-- Debug-only PixelCopy window snapshot for emulators whose screencap is blank: am broadcast -n <applicationId>/com.iduanju.jiebudiao.debug.QaSnapshotReceiver -->

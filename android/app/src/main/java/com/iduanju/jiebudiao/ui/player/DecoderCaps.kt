@@ -120,16 +120,6 @@ object DecoderCaps {
         @Synchronized fun clear() = failures.clear()
     }
 
-    /** Auto-routing hint, with session-local MPV decoder failures taking precedence over codec heuristics. */
-    internal fun shouldAutoRouteMpv(
-        stream: HGStream,
-        source: String,
-        exoDecodeFailures: DecodeFailureMemory,
-        mpvDecodeFailures: DecodeFailureMemory,
-        preferExo: Boolean = false,
-    ): Boolean = !preferExo && !mpvDecodeFailures.contains(stream, source) &&
-        (prefersMpv(stream) || exoDecodeFailures.contains(stream, source))
-
     /**
      * Enable Jellyfin FFmpeg extension renderers as fallback (`EXTENSION_RENDERER_MODE_ON`) so hardware
      * codecs still handle HEVC / HDR10 / Dolby Vision while FFmpeg transparently decodes DTS, TrueHD,
@@ -194,21 +184,6 @@ object DecoderCaps {
             value.startsWith("av1") || value.startsWith("av01") -> "video/av01"
             else -> null
         }
-    }
-
-    /** Conservative Auto hints; dimensions/capability checks remain authoritative for known codecs. */
-    fun prefersMpv(s: HGStream): Boolean {
-        val codec = s.codec.lowercase(Locale.US)
-        val format = s.format.orEmpty().lowercase(Locale.US)
-        val identity = "$codec $format ${s.url.substringBefore('?')}"
-        val dvProfile = Regex("(?:dvhe|dvh1)[._-](\\d{2})(?:[._-]|\\b)", RegexOption.IGNORE_CASE)
-            .find(identity)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        if (dvProfile == 7) return true
-        if (codec.startsWith("vp9") || codec.startsWith("vp09")) return true
-        if ((codec.startsWith("av1") || codec.startsWith("av01")) && !canPlay(s)) return true
-        // DTS/TrueHD stay on Exo's FFmpeg extension; do not infer its codec support from
-        // an audio label or route every high-resolution stream to MPV.
-        return false
     }
 
     /**

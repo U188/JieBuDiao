@@ -35,8 +35,8 @@ internal class ParallelRangeDataSource(
     private val knownLength: Long? = null,
     private val lengthProbeAttempted: Boolean = false,
     private val cacheKey: String? = null,
-    // D2/D3 passthroughs (defaults keep the MPV direct construction and older Factory
-    // call sites compiling unchanged): [startLimit] is the startup connection count
+    // D2/D3 passthroughs (defaults keep older Factory call sites unchanged):
+    // [startLimit] is the startup connection count
     // (Playable.startupConnections; 0 = unset, AdaptiveConnections falls back to its
     // default start), [bitrateBps] is the stream bitrate published on the throughput
     // probe beside the measured aggregate (0 = unknown).
@@ -139,11 +139,10 @@ internal class ParallelRangeDataSource(
     private var failure: Throwable? = null
     @Volatile private var closed = false
     /**
-     * Set only by [closeTerminally] (the MPV proxy's single-use sources):
+     * Set only by [closeTerminally] for single-use sources:
      * unlike a normal [close] — after which ExoPlayer may reopen this same
      * instance on seek — a terminally closed source can never be revived by
-     * a racing [open] that checked its registry entry before eviction/close
-     * landed. Guarded by [lock] on write, volatile for lock-free checks.
+     * a racing [open]. Guarded by [lock] on write, volatile for lock-free checks.
      */
     @Volatile private var terminallyClosed = false
     /** Distinguishes late network completions from a subsequent open() on this same instance. */
@@ -233,11 +232,9 @@ internal class ParallelRangeDataSource(
             activeWorkers = 0
             // The reset moment anchors AdaptiveConnections' startup evaluation window
             // and the sustained meter's window age alike. Batch H: this reset is
-            // unconditional on every open, and both seek-reopen paths funnel
-            // through here — Exo reopens its loader's data source (same or fresh
-            // instance via the Factory) and an MPV seek reopens the loopback URL,
-            // which builds a fresh source per request in MpvHttpProxy and opens
-            // it here. Either way limit returns to initialLimit (= startLimit,
+            // unconditional on every open: Exo reopens its loader's data source
+            // (same or fresh instance via the Factory) here after a seek.
+            // The limit returns to initialLimit (= startLimit,
             // i.e. StartupBitratePolicy's startupLimit: ceiling when the bitrate
             // is unknown or >= 2 Mbps, min(4, ceiling) when low), the EMA clears
             // (never carried across opens), resetAtMs refreshes so the 8 s
@@ -285,7 +282,7 @@ internal class ParallelRangeDataSource(
                 Thread(r, "parallel-range").apply { isDaemon = true }
             }
         }
-        // The MPV loopback proxy can share its already completed length probe with this source.
+        // A caller can share its already completed length probe with this source.
         // Without this hint every seek incurred an avoidable second bytes=0-0 request.
         val probedTotal = knownLength?.takeIf { it > 0L }
             ?: (if (lengthProbeAttempted) null else probeTotal())
@@ -807,10 +804,9 @@ internal class ParallelRangeDataSource(
     override fun close() = closeInternal(terminal = false)
 
     /**
-     * Terminal close for single-use sources (one per MPV proxy request):
+     * Terminal close for single-use sources:
      * like [close], plus [open] can never revive this instance afterwards.
-     * The proxy registry closes entries through this, so an eviction /
-     * shutdown racing the serving thread's isClosed-check-then-open cannot
+     * A shutdown racing another thread's open cannot
      * resurrect a superseded seek's source at full ceiling — the open either
      * already happened (and this close truly closes it) or throws.
      */
@@ -1445,7 +1441,7 @@ internal class StallException(message: String = "range fetch stalled") : IOExcep
  * Request bound: one fetch phase issues at most maxAttempts + MAX_STALL_RESTARTS_PER_BLOCK
  * + 1 fetches (each fetch is one upstream request on a cache miss, zero on a hit), so
  * restarts cannot silently amplify request counts on any entry path that funnels through
- * fetchOnce — demand reads, degraded retries and MPV proxy opens alike.
+ * fetchOnce — demand reads and degraded retries alike.
  */
 internal class StallRestartPolicy {
     var consecutiveStalls: Int = 0

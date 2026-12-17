@@ -12,14 +12,12 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
-import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
-import kotlin.io.path.createTempDirectory
 
 /**
  * Ordinary plugin playback/download paths are fully allowed: the per-hop gate passes private
@@ -156,35 +154,6 @@ class EndpointGuardTest {
         } finally {
             HGNet.playerUsesSystemProxy = previous
         }
-    }
-
-    @Test
-    fun mpvPluginProgressiveAlwaysUsesProxyAndCannotFallBackDirect() {
-        val pid = "com.example.p"
-        val folder = createTempDirectory("endpoint-mpv").toFile()
-        val cached = File(folder, "ep.mp4").apply { writeText("x") }
-        try {
-        // Single-connection progressive plugin streams still use serveDirect through the guarded proxy.
-        assertTrue(MpvHttpProxy.useProxy("http://cdn.example.com:8080/movie.mp4", hls = false, live = false, parallelConnections = 1, endpointPluginId = pid))
-        assertTrue(MpvHttpProxy.useProxy("http://192.168.1.1:8080/movie.mp4", hls = false, live = false, parallelConnections = 0, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.directAllowed("http://cdn.example.com:8080/movie.mp4", hls = false, live = false, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.directAllowed("http://192.168.1.1:8080/movie.mp4", hls = false, live = false, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.directAllowed("https://cdn.example.com/movie.mp4", hls = false, live = false, endpointPluginId = pid))
-        // Plugin HLS/live stay on EXO because the proxy cannot serve playlists.
-        assertFalse(MpvHttpProxy.useProxy("https://cdn.example.com/list.m3u8", hls = true, live = false, parallelConnections = 8, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.useProxy("https://cdn.example.com/live.flv", hls = false, live = true, parallelConnections = 8, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.directAllowed("https://cdn.example.com/list.m3u8", hls = true, live = false, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.directAllowed("/data/cache/hg-play/ep.m3u8", hls = true, live = false, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.directAllowed("https://cdn.example.com/live.flv", hls = false, live = true, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.directAllowed("/etc/passwd", hls = false, live = false, endpointPluginId = pid, pluginFolder = folder))
-        assertFalse(MpvHttpProxy.directAllowed(File(folder.parentFile, "outside.mp4").path, hls = false, live = false, endpointPluginId = pid, pluginFolder = folder))
-        assertTrue(MpvHttpProxy.directAllowed(cached.path, hls = false, live = false, endpointPluginId = pid, pluginFolder = folder))
-        // Parallel Range still rides the proxy, plugin or not.
-        assertTrue(MpvHttpProxy.useProxy("http://cdn.example.com:8080/movie.mp4", hls = false, live = false, parallelConnections = 4, endpointPluginId = pid))
-        assertFalse(MpvHttpProxy.useProxy("http://cdn.example.com:8080/movie.mp4", hls = false, live = false, parallelConnections = 1, endpointPluginId = null))
-        assertTrue(MpvHttpProxy.useProxy("http://cdn.example.com:8080/movie.mp4", hls = false, live = false, parallelConnections = 4, endpointPluginId = null))
-        assertTrue(MpvHttpProxy.directAllowed("http://cdn.example.com:8080/movie.mp4", hls = false, live = false, endpointPluginId = null))
-        } finally { folder.deleteRecursively() }
     }
 
     @Test

@@ -71,8 +71,7 @@ internal fun redirectHeaders(headers: Map<String, String>, sameOrigin: Boolean):
  * fully allowed — userinfo, localhost / `.local` / `.lan`, private IPs,
  * undeclared domains, unauthorized endpoints, non-standard ports and plain http
  * never refuse a request or redirect hop (playback body, HLS sub-resources,
- * subtitles, Range blocks, cache write-through, warm downloads, MPV proxy).
- * MPV/libmpv native redirect header propagation is not verified here; keep it as a runtime-validation risk.
+ * subtitles, Range blocks, cache write-through, warm downloads).
  * Only the http/https scheme is retained; hops are followed manually so
  * credentials do not cross to a different host. With a Python origin, check
  * every request before connecting, including each manually resolved hop.
@@ -155,8 +154,8 @@ internal object PlayerHttp {
      * guards stay untouched for the non-plugin no-LAN path below), plus
      * manual redirect following per request/hop (scheme only), with OkHttp
      * auto-redirects off so hops keep credential hygiene. Attribution arrives
-     * explicitly via [endpointPluginId] from the plugin vid (EpisodeCache /
-     * MpvHttpProxy); it is never inferred from the target address.
+     * explicitly via [endpointPluginId] from the plugin vid in EpisodeCache;
+     * it is never inferred from the target address.
      */
     fun client(lan: Boolean, targetUrl: String? = null, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): OkHttpClient {
         if (pythonProxyOrigin != null || endpointPluginId != null) {
@@ -182,7 +181,6 @@ internal object PlayerHttp {
      * 6 for a declared 6), not the initial count:
      * sizing to the start count would clamp AdaptiveConnections there even after it grows on
      * a throttled CDN. [ceiling] <= 0 = unset, keeping the historic undeclared capacity of 8.
-     * The MPV proxy shares this client and the same sizing.
      */
     fun rangeClient(lan: Boolean, targetUrl: String?, ceiling: Int, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): OkHttpClient {
         val count = if (ceiling > 0) ceiling.coerceIn(1, AdaptiveConnections.MAX_CONNECTIONS)
@@ -244,7 +242,6 @@ internal object MediaKinds {
     /** From the source's hint, the scheme and the path; null = only the response can tell. */
     fun guess(url: String, format: String? = null, kind: HGStreamKind? = null): MediaKind? {
         val scheme = url.substringBefore("://", "").lowercase()
-        if (scheme == com.iduanju.jiebudiao.core.tg.TDFileRef.SCHEME) return MediaKind.Progressive
         if (scheme == "rtsp") return MediaKind.Rtsp
         if (scheme.startsWith("rtmp") || scheme == "udp" || scheme == "rtp") return MediaKind.Progressive
         if (kind == HGStreamKind.hls) return MediaKind.Hls
@@ -650,7 +647,7 @@ private class RoutingDataSource(private val files: (Uri) -> Boolean, private val
             }
             val source = when (scheme) {
                 CENC_SCHEME -> CencDataSource()
-                com.iduanju.jiebudiao.core.tg.TDFileRef.SCHEME -> com.iduanju.jiebudiao.tg.TDLibDataSource()
+                "tdfile" -> throw IOException("公开频道媒体播放功能已移除")
                 "http", "https" -> http()
                 null, "file", "content", "asset", "rawresource", "android.resource" -> if (files(dataSpec.uri)) local() else throw IOException("不支持的播放地址")
                 else -> local()

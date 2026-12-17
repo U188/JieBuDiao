@@ -86,33 +86,6 @@ data class TechTags(val res: String? = null, val range: String? = null, val code
             return TechTags(res, if (v != null) range else null, codec, audio, fps, dvProfile)
         }
 
-        /** Best-effort MPV metadata; unlike Exo, MPV may expose only transfer/primaries and the codec name. */
-        fun fromMpv(quality: String?, width: Int, height: Int, codec: String?, transfer: String?, audioCodec: String?, audioChannels: Int, fps: Float): TechTags {
-            val c = codec.orEmpty()
-            val dv = c.startsWith("dv", true) || c.startsWith("dav1", true)
-            val profile = if (dv) dolbyProfileOf(c) else 0
-            val transferName = transfer.orEmpty().lowercase()
-            val range = when {
-                dv -> if (profile in 4..10) "DV P$profile" else "Dolby Vision"
-                "hlg" in transferName -> "HLG"
-                "pq" in transferName || "2084" in transferName -> "HDR10"
-                transferName.isNotBlank() -> "SDR"
-                else -> null
-            }
-            val videoCodec = when {
-                c.contains("hevc", true) || c.contains("h265", true) || c.startsWith("dvhe", true) -> "HEVC"
-                c.contains("avc", true) || c.contains("h264", true) -> "H.264"
-                c.contains("av1", true) || c.startsWith("dav1", true) -> "AV1"
-                c.contains("vp9", true) -> "VP9"
-                c.isBlank() -> null
-                else -> c.uppercase()
-            }
-            val res = quality?.takeIf { resolutionLabel.matches(it) }?.uppercase()
-                ?: minOf(width, height).takeIf { it > 0 }?.let { "${it}P" }
-            val audio = audioName(audioCodec)?.let { if (audioChannels > 0) "$it ${audioChannels}.0" else it }
-            return TechTags(res, range, videoCodec, audio, fps.takeIf { it >= 48 }?.toInt(), profile)
-        }
-
         fun audioName(mime: String?): String? = when {
             mime == null -> null
             "mp4a" in mime -> "AAC"
@@ -133,8 +106,7 @@ data class TechTags(val res: String? = null, val range: String? = null, val code
  * stages (AI 超分, SDR→HDR) or a native HDR range. Tapping opens the enhancement panel.
  */
 @Composable
-internal fun StatusBadges(t: TechTags, enhanceOn: Boolean, hdrOn: Boolean, nativeRange: String?, enabled: Boolean, onClick: () -> Unit,
-    mpv: Boolean = false, onEngineClick: (() -> Unit)? = null) {
+internal fun StatusBadges(t: TechTags, enhanceOn: Boolean, hdrOn: Boolean, nativeRange: String?, enabled: Boolean, onClick: () -> Unit) {
     val items = buildList {
         t.res?.let { add(it to false) }
         t.codec?.let { add(it to false) }
@@ -145,20 +117,9 @@ internal fun StatusBadges(t: TechTags, enhanceOn: Boolean, hdrOn: Boolean, nativ
         }
         if (enhanceOn && nativeRange == null) add("AI 超分" to true)
     }
-    if (items.isEmpty() && onEngineClick == null) return
+    if (items.isEmpty()) return
     val pc = IdjDarkColors
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onEngineClick != null) {
-            val label = if (mpv) "MPV" else "EXO"
-            Box(Modifier.heightIn(min = 19.dp).clip(RoundedCornerShape(6.dp))
-                .background(if (mpv) pc.accent.copy(0.22f) else Color.White.copy(0.14f))
-                .border(0.6.dp, if (mpv) pc.accent.copy(0.62f) else Color.White.copy(0.14f), RoundedCornerShape(6.dp))
-                .pressClick(0.94f, enabled = enabled, label = "切换播放器，当前 $label", onClick = onEngineClick)
-                .padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
-                Text(label, color = if (mpv) pc.accent else Color.White.copy(0.9f), fontSize = 10.sp, lineHeight = 12.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp, maxLines = 1, softWrap = false)
-            }
-        }
         items.forEach { (label, accent) ->
             Box(Modifier.heightIn(min = 19.dp).clip(RoundedCornerShape(6.dp))
                 .background(if (accent) pc.accent.copy(0.22f) else Color.White.copy(0.14f))
@@ -174,9 +135,8 @@ internal fun StatusBadges(t: TechTags, enhanceOn: Boolean, hdrOn: Boolean, nativ
 
 /** 更多 → 技术信息: one muted line (iOS PlayerTechStrip). */
 @Composable
-internal fun TechStrip(t: TechTags, modifier: Modifier = Modifier, mpv: Boolean = false, decoder: String? = null) {
-    val text = (listOfNotNull(t.res, t.range, t.codec, t.audio, t.fps?.let { "$it fps" }) +
-        if (mpv) listOf("MPV", decoder?.takeIf { it.isNotBlank() }) else emptyList()).joinToString(" · ")
+internal fun TechStrip(t: TechTags, modifier: Modifier = Modifier) {
+    val text = listOfNotNull(t.res, t.range, t.codec, t.audio, t.fps?.let { "$it fps" }).joinToString(" · ")
     if (text.isEmpty()) return
     Text("$text · Media3", modifier.graphicsLayer { alpha = 0.72f }, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1,
         style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(0.6f), blurRadius = 4f)))
@@ -197,12 +157,9 @@ internal class EnhanceState(private val ctx: Context, private val session: Playe
     val effect = VideoEnhanceEffect(level, sdrToHdr)
     private val installer = VideoEnhancer(session.player, effect)
 
-    /** libmpv renders straight to the surface; the Media3 effect pipeline does not apply. */
-    val onMpv: Boolean get() = session.active !== session.player
-    val enhanceOn: Boolean get() = level > 0 && !failed && !onMpv
-    /** MPV owns HDR/DV output itself; the Exo SDR→HDR shader must not override it. */
-    val hdrOn: Boolean get() = sdrToHdr && !failed && !session.nativeHdr && !onMpv
-    private val wanted: Boolean get() = !failed && !onMpv && (level > 0 || (sdrToHdr && !session.nativeHdr))
+    val enhanceOn: Boolean get() = level > 0 && !failed
+    val hdrOn: Boolean get() = sdrToHdr && !failed && !session.nativeHdr
+    private val wanted: Boolean get() = !failed && (level > 0 || (sdrToHdr && !session.nativeHdr))
 
     fun sync(activity: android.app.Activity?) {
         effect.level = if (failed) 0 else level
@@ -210,7 +167,7 @@ internal class EnhanceState(private val ctx: Context, private val session: Playe
         syncWindowAndFallback(activity, textureView, effect, session.nativeHdr, session.dvOnExoSurface)
     }
 
-    fun install() { if (!onMpv) installer.install(wanted, session.live) }
+    fun install() { installer.install(wanted, session.live) }
 
     fun onFailure(): Boolean {
         if (failed) return false
@@ -227,7 +184,6 @@ internal class EnhanceState(private val ctx: Context, private val session: Playe
     }
 
     fun applyLevel(value: Int) {
-        if (onMpv) { session.hint = "MPV 播放器下暂不支持画质增强"; return }
         if (value > 0 && failed) { session.hint = "当前设备不支持 GPU 画质增强"; return }
         level = value
         PlayerPrefs.setEnhanceLevel(ctx, value)
@@ -236,7 +192,6 @@ internal class EnhanceState(private val ctx: Context, private val session: Playe
 
     fun applyHdr(on: Boolean) {
         when {
-            onMpv -> session.hint = "MPV 下 HDR/DV 由 MPV 管理，HDR 切换不可用"
             session.nativeHdr -> session.hint = "当前片源已是原生 ${session.tags.range}"
             on && failed -> session.hint = "当前设备不支持 GPU 画质增强"
             else -> {

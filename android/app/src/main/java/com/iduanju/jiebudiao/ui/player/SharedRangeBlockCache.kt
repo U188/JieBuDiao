@@ -17,7 +17,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Bounded process-wide LRU cache for exact ranges, shared by demand reads and MPV warm-up.
+ * Bounded process-wide LRU cache for exact ranges, shared by demand reads and warm-up.
  *
  * Memory keys are unified on the episode cache key when one is supplied (C4): [Key.key] is
  * `cacheKey ?: url`, so a refreshed signed URL for the same episode still hits the blocks and
@@ -35,7 +35,7 @@ internal object SharedRangeBlockCache {
 
     private const val MAX_CACHE_BYTES = 16L * 1024 * 1024
     // Only warm the first startup block. A sequential 4 MiB speculative download can hold the
-    // single warmer for many RTTs, compete with mpv's opening reads, and warm work already passed
+    // single warmer for many RTTs, compete with opening reads, and warm work already passed
     // after an immediate seek. The demand reader expands the cache along its actual read window.
     private const val WARM_BYTES = 64L * 1024
     private const val STARTUP_CHUNK_END = 16L * 1024 * 1024
@@ -552,7 +552,7 @@ internal object SharedRangeBlockCache {
         }
     }
 
-    /** Reuse the object length across MPV's repeated local-proxy opens after a seek. */
+    /** Reuse the object length across repeated source opens after a seek. */
     fun probeLength(client: OkHttpClient, url: String, headers: Map<String, String>, cacheKey: String? = null): Long? {
         val probeStart = StartupLog.now()
         val startupGen = StartupLog.generation()
@@ -606,7 +606,7 @@ internal object SharedRangeBlockCache {
         lengths[LengthKey(memoryKey(url, cacheKey), headerHash(headers))]?.headers.orEmpty()
     }
 
-    /** Best-effort async first-block warm-up; it never blocks proxy creation or MPV load. */
+    /** Best-effort async first-block warm-up; it never blocks media loading. */
     fun warm(client: OkHttpClient, url: String, headers: Map<String, String>, blockBytes: Int, cacheKey: String? = null) {
         val executor = synchronized(lock) {
             if (warmer.isShutdown) warmer = newWarmer()

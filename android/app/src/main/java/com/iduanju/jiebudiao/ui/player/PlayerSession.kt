@@ -43,7 +43,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** A resolved video queue whose owner manages chapter loading and the player lifetime. */
 class VideoQueueSession(val player: ExoPlayer, val detail: HGSeriesDetail, val index: Int,
@@ -135,27 +134,6 @@ class PlaybackClock {
     }
 }
 
-internal object MpvRoutePolicy {
-    fun canEnterMpv(experimentalOptIn: Boolean): Boolean = experimentalOptIn
-    fun canSwitchEngine(toMpv: Boolean, experimentalOptIn: Boolean): Boolean = !toMpv || experimentalOptIn
-    fun canRoute(isMpvPinned: Boolean, experimentalOptIn: Boolean, isAuto: Boolean = false): Boolean =
-        (isMpvPinned || isAuto) && experimentalOptIn
-
-    fun pluginCanUseMpv(uri: String, kind: MediaKind?, hls: Boolean, kindUnknown: Boolean, folder: File): Boolean {
-        if (hls || kindUnknown || (kind != null && kind != MediaKind.Progressive)) return false
-        val f = runCatching { File(uri).canonicalFile }.getOrNull() ?: return false
-        val root = runCatching { folder.canonicalFile }.getOrNull() ?: return false
-        return f.isFile && f.path.startsWith(root.path + File.separator)
-    }
-
-    fun isPluginMpvCompatible(endpointPluginId: String?, uri: String, kind: MediaKind?, hls: Boolean,
-                              kindUnknown: Boolean, folder: File): Boolean =
-        endpointPluginId == null || (isHttp(uri) && !hls && !kindUnknown && kind == MediaKind.Progressive) ||
-            (uri.startsWith("/") && pluginCanUseMpv(uri, kind, hls, kindUnknown, folder))
-
-    private fun isHttp(uri: String) = uri.startsWith("http://", true) || uri.startsWith("https://", true)
-}
-
 internal data class RecoveryIdentity(
     val epVid: String,
     val lineIndex: Int,
@@ -171,11 +149,18 @@ internal object ForcedStreamPolicy {
         tried: Set<RecoveryIdentity> = emptySet(),
         epVid: String = "",
         lineIndex: Int = 0,
+        allowTriedIdentity: Boolean = false,
+        allowFreshUrlForSameId: Boolean = false,
     ): HGStream? {
         fun isUntried(candidate: HGStream) = RecoveryIdentity(epVid, lineIndex, candidate.streamId, candidate.url) !in tried
         val eligible = streams.filter(::isUntried)
         val requestedIdentity = RecoveryIdentity(epVid, lineIndex, forced.streamId, forced.url)
-        return eligible.firstOrNull { RecoveryIdentity(epVid, lineIndex, it.streamId, it.url) == requestedIdentity }
+        val exact = streams.firstOrNull { RecoveryIdentity(epVid, lineIndex, it.streamId, it.url) == requestedIdentity }
+        return exact?.takeIf { allowTriedIdentity || isUntried(it) }
+            ?: eligible.firstOrNull {
+                allowFreshUrlForSameId && it.streamId == forced.streamId &&
+                    it.quality == forced.quality && it.url != forced.url
+            }
             // A reused stream ID is not enough to recover a failed/preview URL. Keep it out
             // of the legacy quality fallback unless the complete identity matched above.
             ?: forced.quality?.let { quality ->
@@ -304,13 +289,7 @@ class PlayerSession internal constructor(
     private val tvPlayback: Boolean = false,
     private val forceStartFromBeginning: Boolean = false,
 ) {
-    /** Auto uses stream/capability evidence; explicit EXO/MPV locks persist for the session. */
-    private enum class PlaybackEngine { AUTO, EXO, MPV }
-    private var playbackEngine = PlaybackEngine.AUTO
     private val decodeFailures = DecoderCaps.DecodeFailureMemory()
-    private val mpvDecodeFailures = DecoderCaps.DecodeFailureMemory()
-    /** One-shot Auto recovery hint, bound to the failed stream's episode/line identity. */
-    private var preferExoAfterMpvFailureToken: RecoveryIdentity? = null
     private val lib = IdjApp.instance.library
     val fixture = BuildConfig.DEBUG && PlayerFixture.isFixture(seriesId)
     /** Chapters of a video book: the owner loads them and keeps the player. */
@@ -335,7 +314,7 @@ class PlayerSession internal constructor(
      * The kind in force now: queued novel video and replay （回看， a finished
      * programme played as VOD) are LongVideo, the live signal is Live, otherwise
      * the construction-time classification. Read per judgement by the load
-     * control's provider and per load by MPV/logs, so entering/leaving replay
+     * control's provider and per load by logs, so entering/leaving replay
      * switches the slider without rebuilding the player.
      */
     val resumeBufferKind: ResumeBufferKind get() = when {
@@ -362,14 +341,9 @@ class PlayerSession internal constructor(
             preloadVidOf(error.mediaItem)?.let { setPreloadWarmState(it, WarmState.Failed) }
         }
     }
-    /** Non-null while this session plays through libmpv; Compose state so PlayerView rebinds its surface. */
-    private var mpvPlayer by mutableStateOf<MpvMediaPlayer?>(null)
     @Volatile private var released = false
-    /** The player the UI, clock and controls talk to: MPV when routed there, otherwise Exo. */
-    val active: Player get() = mpvPlayer ?: player
-    val usingMpv: Boolean get() = mpvPlayer != null
-    val mpvDecoderInfo: String? get() = mpvPlayer?.decoderInfo()
-    val mpvOutputColorInfo: String? get() = mpvPlayer?.outputColorInfo()
+    /** The ExoPlayer shared by the UI, clock and controls. */
+    val active: Player get() = player
     val clock = PlaybackClock()
     val seekExtractor = SeekPreviewExtractor()
 
@@ -435,7 +409,7 @@ class PlayerSession internal constructor(
         private set
     val nativeHdr: Boolean by derivedStateOf { tags.range != null && tags.range != "SDR" }
     /** Dolby Vision on Exo renders to a SurfaceView (webhtv default) so the display path applies DV colour. */
-    val dvOnExoSurface: Boolean by derivedStateOf { DecoderCaps.dvPipeline && !usingMpv && tags.dvProfile in 4..10 }
+    val dvOnExoSurface: Boolean by derivedStateOf { DecoderCaps.dvPipeline && tags.dvProfile in 4..10 }
     /** First-frame picture carried over a swipe / auto-next until the new episode renders. */
     var handoff by mutableStateOf<android.graphics.Bitmap?>(null)
     /** Hides the previous episode's last frame while the next one loads. */
@@ -539,7 +513,7 @@ class PlayerSession internal constructor(
                 }
                 RebufferInterruptGate.Edge.NormalEnd -> {
                     // Buffered-ahead at resume beside the resume setting, read through the Player
-                    // interface so MPV reports it the same way; TIME_UNSET or any read failure
+                    // interface; TIME_UNSET or any read failure
                     // records null ("-"), never a guess (same algorithm as frameShown's bufferedMs).
                     // Playback resumed on its own: end=normal, and the gate has already closed
                     // so a later load / release / fail cannot end this spell a second time.
@@ -562,7 +536,6 @@ class PlayerSession internal constructor(
                         rawPosMs = active.currentPosition,
                         rawDurMs = active.duration,
                         rawBufferedMs = active.bufferedPosition,
-                        rawBufferedStartMs = mpvPlayer?.bufferedStartPositionMs ?: 0L,
                         live = live,
                         buffering = false,
                     )
@@ -572,7 +545,6 @@ class PlayerSession internal constructor(
             }
             if (state == Player.STATE_BUFFERING && firstFrame && mediaReady) watchStall()
             if (state == Player.STATE_ENDED && mediaReady) {
-                clearExoRecoveryPreference()
                 onEnded()
             }
             else if (state == Player.STATE_READY || state == Player.STATE_BUFFERING) ended = false
@@ -593,7 +565,6 @@ class PlayerSession internal constructor(
                     rawPosMs = active.currentPosition,
                     rawDurMs = active.duration,
                     rawBufferedMs = active.bufferedPosition,
-                    rawBufferedStartMs = mpvPlayer?.bufferedStartPositionMs ?: 0L,
                     live = live,
                     buffering = active.playbackState == Player.STATE_BUFFERING,
                 )
@@ -609,7 +580,7 @@ class PlayerSession internal constructor(
         }
     }
 
-    private fun currentTechTags(): TechTags = mpvPlayer?.techTags(quality) ?: TechTags.from(player, quality)
+    private fun currentTechTags(): TechTags = TechTags.from(player, quality)
 
     /**
      * Ends the open rebuffer spell with the reading as it stands, for the moments a spell is cut
@@ -625,7 +596,7 @@ class PlayerSession internal constructor(
     private fun flushRebufferSpell(endReason: String) {
         if (!rebufferGate.tryInterrupt(startupGen)) return
         // Same reading as the normal BUFFERING → READY end: buffered-ahead through the Player
-        // interface (MPV reports it the same way), TIME_UNSET / read failure as null ("-"),
+        // interface, TIME_UNSET / read failure as null ("-"),
         // beside the current resume setting.
         val bufSec = runCatching {
             RebufferInterruptGate.bufSec(active.bufferedPosition, active.currentPosition)
@@ -658,12 +629,10 @@ class PlayerSession internal constructor(
 
     internal fun release() {
         released = true
-        clearExoRecoveryPreference()
         // An open spell ends here, with its reading; clear() then drops the registry silently.
         flushRebufferSpell("release")
         StartupLog.clear(startupGen)
         recordProgress(force = true)
-        dropMpv()
         listOf(loadJob, watchJob, stallJob, prefetchJob, streamsJob, pollJob, completedJob).forEach { it?.cancel() }
         player.removeListener(listener)
         seekExtractor.release()
@@ -776,7 +745,6 @@ class PlayerSession internal constructor(
         if (seriesId.startsWith(PlayerFixture.TV_PREFIX)) episodes.indexOfFirst { it.ep == startEp }.coerceAtLeast(0) else startEp.coerceIn(0, 47)
 
     private fun moveTo(index: Int, positionMs: Long? = null) {
-        clearExoRecoveryPreference()
         if (epIndex >= 0 && epIndex != index) centerSuppressed = true
         val switching = epIndex >= 0
         epIndex = index
@@ -922,16 +890,21 @@ class PlayerSession internal constructor(
             com.iduanju.jiebudiao.data.Catalog.isDirectVideo(vid) -> "direct"
             com.iduanju.jiebudiao.data.Catalog.isTVBox(vid) || com.iduanju.jiebudiao.data.Catalog.isLive(vid) -> "tvbox"
             com.iduanju.jiebudiao.data.Catalog.isCMS(vid) -> "cms"
-            com.iduanju.jiebudiao.core.tg.TGVideo.isTG(vid) -> "tg"
             com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(vid) -> "huangguo"
             else -> "hongguo"
         }
 
     private fun startupKindLabel(p: Playable): String = p.kind?.name ?: if (p.hls) MediaKind.Hls.name else "-"
 
-    private fun load(positionMs: Long?, forced: HGStream? = null, forceResolve: Boolean = false, forceSniff: Boolean = false, switching: Boolean = false, preferExoForRecovery: Boolean = false) {
-        if (!preferExoForRecovery) clearExoRecoveryPreference()
-        val recoveryTokenAtStart = preferExoAfterMpvFailureToken
+    private fun load(
+        positionMs: Long?,
+        forced: HGStream? = null,
+        forceResolve: Boolean = false,
+        forceSniff: Boolean = false,
+        switching: Boolean = false,
+        allowTriedForcedIdentity: Boolean = false,
+        allowFreshForcedUrl: Boolean = false,
+    ) {
         // Whatever was buffering is cut short by this load (episode / line / quality switch,
         // retry, reconnect): end its spell with the current reading before begin() replaces
         // the attempt. A watchdog / failover that already flushed keeps its own end reason.
@@ -973,7 +946,7 @@ class PlayerSession internal constructor(
                     }
                     reused = quick.hls || !quick.uri.startsWith("/")
                     openedAt = System.currentTimeMillis()
-                    play(ep, quick, startAt, preferExoForRecovery)
+                    play(ep, quick, startAt)
                     return@launch
                 }
                 status = if (live) "正在连接…" else "取流中…"
@@ -994,7 +967,11 @@ class PlayerSession internal constructor(
                 danmakuUrl = r.danmaku
                 val pickStart = StartupLog.now()
                 val s = if (forced != null) {
-                    ForcedStreamPolicy.select(r.streams, forced, triedStreams, ep.vid, lineIndex)
+                    ForcedStreamPolicy.select(
+                        r.streams, forced, triedStreams, ep.vid, lineIndex,
+                        allowTriedIdentity = allowTriedForcedIdentity,
+                        allowFreshUrlForSameId = allowFreshForcedUrl,
+                    )
                         ?: throw IllegalStateException("指定流已不可用")
                 } else {
                     withContext(Dispatchers.Default) { DecoderCaps.pick(r.streams, prefer) }
@@ -1010,9 +987,8 @@ class PlayerSession internal constructor(
                 if (trace.plMs == null) trace.plMs = p.plMs ?: if (p.kind == MediaKind.Hls || p.hls) -1L else null
                 trace.sniffed = p.sniffed; trace.kind = startupKindLabel(p)
                 if (!channelList && useVidCache) EpisodeCache.remember(ep.vid, p)
-                play(ep, p, startAt, preferExoForRecovery)
+                play(ep, p, startAt)
             } catch (e: CancellationException) {
-                if (preferExoForRecovery && preferExoAfterMpvFailureToken == recoveryTokenAtStart) clearExoRecoveryPreference()
                 throw e
             }
             catch (e: Exception) {
@@ -1029,7 +1005,7 @@ class PlayerSession internal constructor(
                     EpisodeCache.forget(ep)
                     status = "重新取流中…"
                     delay(350L)
-                    load(positionMs = startAt.takeIf { it > 0L }, forced = null, forceResolve = true, preferExoForRecovery = preferExoForRecovery)
+                    load(positionMs = startAt.takeIf { it > 0L }, forced = null, forceResolve = true)
                     return@launch
                 }
                 status = ""
@@ -1066,36 +1042,14 @@ class PlayerSession internal constructor(
         return manager.getMediaSource(stored ?: PlayerSources.mediaItem(p)) to hit
     }
 
-    private fun play(ep: HGEpisode, p: Playable, startAt: Long, preferExoForRecovery: Boolean = false) {
+    private fun play(ep: HGEpisode, p: Playable, startAt: Long) {
         startupTrace?.let { t -> t.preview = p.preview; if (t.firstFrameMs == null) { t.kind = startupKindLabel(p); t.sniffed = p.sniffed; if (t.sniffMs == null) t.sniffMs = p.sniffMs ?: -1L; if (t.plMs == null) t.plMs = p.plMs ?: if (p.kind == MediaKind.Hls || p.hls) -1L else null } }
         if (p.preview) android.util.Log.i("IDJ", "预览兜底 ep=${StartupLog.epHash(ep.vid)} quality=${p.quality ?: "-"}")
-        if (playbackEngine == PlaybackEngine.MPV && !IdjApp.instance.settings.experimentalMpv) {
-            playbackEngine = PlaybackEngine.EXO
-            dropMpv()
-        }
-        val recoveryToken = preferExoAfterMpvFailureToken
-        val recoveryApplies = preferExoForRecovery && recoveryToken != null &&
-            recoveryToken == exoRecoveryToken(ep, stream)
-        if (preferExoForRecovery && !recoveryApplies) clearExoRecoveryPreference()
-        val autoMpv = playbackEngine == PlaybackEngine.AUTO && IdjApp.instance.settings.experimentalMpv &&
-            MpvMediaPlayer.eligible(experimentalOptIn = true) &&
-            (stream?.let { DecoderCaps.shouldAutoRouteMpv(it, seriesId, decodeFailures, mpvDecodeFailures, recoveryApplies) } == true)
-        if (recoveryApplies) clearExoRecoveryPreference()
-        val useMpv = (playbackEngine == PlaybackEngine.MPV || autoMpv) && mpvRoute(p, startAt)
-        android.util.Log.i("IDJ-ENGINE", "episode=${ep.vid} epIndex=$epIndex engineBefore=$playbackEngine selected=${if (useMpv) "MPV" else "EXO"} speed=${if (holding || holdLocked) holdSpeed else speed} uri=${p.uri.substringBefore('?').take(180)}")
-        if (useMpv) return
-        if (playbackEngine == PlaybackEngine.MPV) {
-            // A manually locked engine must not silently change on an unsupported episode.
-            dropMpv()
-            fail("当前片源 MPV 不支持，请点击 EXO 标识手动切换播放器")
-            return
-        }
-        dropMpv()
         playable = p
         quality = p.quality
         status = ""
         loadedAt = System.currentTimeMillis()
-        // C4: the playing episode's cache key is eviction-protected while it plays (Exo branch).
+        // C4: the playing episode's cache key is eviction-protected while it plays.
         MediaHeadCache.setActiveKey(p.cacheKey)
         if (p.pythonProxyOrigin == null && !p.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(p.uri, p.headers, p.hls || channelList, p.endpointPluginId)
         else if (p.pythonProxyOrigin != null) seekExtractor.setSource(null)
@@ -1135,155 +1089,6 @@ class PlayerSession internal constructor(
     }
 
 
-    /** MPV may be selected by Auto or explicitly locked, subject to every route guard below. */
-    private fun mpvRoute(p: Playable, startAt: Long): Boolean {
-        val incompatibleReason = when {
-            live || p.live -> "live"
-            queued -> "queued"
-            channelList -> "channel-list"
-            fixture -> "fixture"
-            p.uri.startsWith("$CENC_SCHEME://") -> "cenc-drm"
-            p.pythonProxyOrigin != null -> "python-proxy-guarded-exo"
-            // Attributed plugin HLS: the MPV proxy cannot serve playlists and
-            // mpv fetching sub-playlists/segments/keys itself would skip the
-            // per-hop endpoint guard, so plugin HLS stays on guarded ExoPlayer.
-            p.endpointPluginId != null && !MpvRoutePolicy.isPluginMpvCompatible(p.endpointPluginId, p.uri, p.kind, p.hls, p.kindUnknown, File(EpisodeCache.folder)) -> "plugin-stream-guarded-exo"
-            playbackEngine == PlaybackEngine.EXO -> "session-pinned-exo"
-            else -> null
-        }
-        if (incompatibleReason != null) {
-            android.util.Log.i("IDJ-ENGINE", "MPV unavailable ep=${p.uri.hashCode()} reason=$incompatibleReason pinned=$playbackEngine")
-            return false
-        }
-        val experimentalOptIn = IdjApp.instance.settings.experimentalMpv
-        val allowed = MpvRoutePolicy.canRoute(playbackEngine == PlaybackEngine.MPV, experimentalOptIn, playbackEngine == PlaybackEngine.AUTO) &&
-            MpvMediaPlayer.eligible(experimentalOptIn = experimentalOptIn)
-        if (!runCatching { allowed }.getOrDefault(false)) {
-            android.util.Log.i("IDJ-ENGINE", "MPV unavailable ep=${p.uri.hashCode()} reason=not-selected-or-sdk engine=$playbackEngine sdk=${android.os.Build.VERSION.SDK_INT}")
-            return false
-        }
-        return try {
-        if (BuildConfig.DEBUG && p.endpointPluginId == null && mpvLane(p, startAt)) return true
-        playable = p
-        quality = p.quality
-        status = ""
-        loadedAt = System.currentTimeMillis()
-        player.pause()
-        val m = mpvPlayer ?: MpvMediaPlayer.acquire(ctx).also { mpvPlayer = it }
-        val sessionGen = startupGen
-        m.onFatalError = { error ->
-            if (!released && mpvPlayer === m && startupGen == sessionGen && mediaReady) onFailed(error)
-        }
-        m.addListener(listener)
-        android.util.Log.i("IDJ-MPV", "route quality=${p.quality} startAt=$startAt")
-        m.playWhenReady = inForeground()
-        m.setPlaybackSpeed(if (holding || holdLocked) holdSpeed else speed)
-        // Same probe publication as the Exo branch: the MPV proxy's range sources
-        // republish the aggregate beside this bitrate (D4 reporting), even though
-        // D3 start gating itself does not act on the MPV route (no LoadControl).
-        PlaybackThroughputProbe.update(startupGen, 0L, p.bitrateBps)
-        // Same primary-source binding as the Exo branch (the MPV proxy's range
-        // sources carry p.cacheKey ungated, so the key mirrors that).
-        StartupLog.bindPrimarySource(startupGen, p.cacheKey?.takeIf { it.isNotEmpty() } ?: p.uri)
-        m.load(p.uri, p.headers, startAt, lan = p.lan, hls = p.hls || p.kind == MediaKind.Hls, live = p.live,
-            parallelConnections = p.parallelConnections, parallelBlockBytes = p.parallelBlockBytes, cacheKey = p.cacheKey,
-            startupConnections = p.startupConnections, bitrateBps = p.bitrateBps,
-            parallelCeiling = p.parallelCeiling, resumeBufferKind = resumeBufferKind, endpointPluginId = p.endpointPluginId)
-        mediaReady = true
-        watchFirstFrame()
-        // MPV never enqueues into the Exo preload manager; prefetch keeps the EpisodeCache road for it.
-        episode?.let { prefetch(it) }
-        true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            android.util.Log.w("IDJ-ENGINE", "MPV route failed; continue Exo recovery", e)
-            dropMpv()
-            false
-        }
-    }
-
-    /** First click locks Auto to EXO; subsequent clicks cycle EXO → MPV → AUTO. */
-    fun togglePlaybackEngine() {
-        clearExoRecoveryPreference()
-        if (live || queued || channelList || fixture) {
-            hint = "当前播放类型不支持切换播放器"
-            return
-        }
-        val p = playable
-        val ep = episode
-        if (!mediaReady || p == null || ep == null) {
-            hint = "播放器尚未就绪，暂时无法切换"
-            return
-        }
-        val at = active.currentPosition.coerceAtLeast(0L)
-        if (playbackEngine == PlaybackEngine.AUTO) {
-            playbackEngine = PlaybackEngine.EXO
-            android.util.Log.i("IDJ-ENGINE", "manual lock AUTO->EXO ep=${ep.vid} at=$at")
-            play(ep, p, at)
-            hint = "已锁定 EXO"
-            return
-        }
-        if (playbackEngine == PlaybackEngine.MPV) {
-            playbackEngine = PlaybackEngine.AUTO
-            android.util.Log.i("IDJ-ENGINE", "manual switch MPV->AUTO ep=${ep.vid} at=$at")
-            play(ep, p, at)
-            hint = "已切换到自动选核"
-            return
-        }
-        if (!MpvRoutePolicy.canEnterMpv(IdjApp.instance.settings.experimentalMpv)) {
-            hint = "请先在播放设置中开启实验：MPV 播放器"
-            return
-        }
-        if (p.uri.startsWith("$CENC_SCHEME://")) {
-            hint = "CENC 解密流暂不支持 MPV，请继续使用 EXO"
-            return
-        }
-        if (p.pythonProxyOrigin != null) {
-            hint = "Python 代理流需要 EXO 的同源请求保护"
-            return
-        }
-        if (p.live || (p.endpointPluginId != null && !MpvRoutePolicy.isPluginMpvCompatible(p.endpointPluginId, p.uri, p.kind, p.hls, p.kindUnknown, File(EpisodeCache.folder)))) {
-            hint = "当前片源不支持 MPV，请继续使用 EXO"
-            return
-        }
-        if (!MpvMediaPlayer.eligible(experimentalOptIn = IdjApp.instance.settings.experimentalMpv)) {
-            hint = "当前设备不支持 MPV（需要 Android 7.0 或更高版本）"
-            return
-        }
-        playbackEngine = PlaybackEngine.MPV
-        android.util.Log.i("IDJ-ENGINE", "manual switch EXO->MPV ep=${ep.vid} at=$at")
-        play(ep, p, at)
-        if (mpvPlayer != null) hint = "已锁定 MPV；不支持的片源会提示手动切回 EXO"
-        else playbackEngine = PlaybackEngine.EXO
-    }
-
-    /** Back to Exo (next play goes through Exo, or the session ends): one player at a time. */
-    private fun dropMpv() {
-        val m = mpvPlayer ?: return
-        mpvPlayer = null
-        m.onFatalError = null
-        m.removeListener(listener)
-        m.release()
-    }
-
-    private fun exoRecoveryToken(ep: HGEpisode?, failed: HGStream?): RecoveryIdentity? = failed?.let {
-        RecoveryIdentity(ep?.vid.orEmpty(), lineIndex, it.streamId, it.url)
-    }
-
-    private fun clearExoRecoveryPreference() { preferExoAfterMpvFailureToken = null }
-
-    /** MPV spike (debug only): debug.idj.mpvlane=1 hands the resolved address to the debug MpvLaneActivity. */
-    private fun mpvLane(p: Playable, startAt: Long): Boolean = runCatching {
-        if (android.os.Build.VERSION.SDK_INT < 25 || p.uri.startsWith("$CENC_SCHEME://")) return false
-        val c = Class.forName("com.iduanju.jiebudiao.debug.MpvLaneActivity")
-        if (c.getMethod("sysprop", String::class.java).invoke(null, "debug.idj.mpvlane") != "1") return false
-        active.stop()
-        android.util.Log.i("IDJ-MPV", "lane quality=${p.quality} codec=${p.codec} streams=${streams.map { "${it.quality}/${it.codec}" }}")
-        c.getMethod("launch", Context::class.java, String::class.java, Map::class.java, Long::class.javaPrimitiveType)
-            .invoke(null, ctx, p.uri, p.headers, startAt) as Boolean
-    }.getOrElse { android.util.Log.w("IDJ", "mpv lane unavailable", it); false }
-
     private suspend fun playFixture() {
         // 缓存文件名跟随资产名，换夹具视频后不会复用旧文件
         val local = java.io.File(ctx.cacheDir, PlayerFixture.videoAsset)
@@ -1300,8 +1105,8 @@ class PlayerSession internal constructor(
     }
 
     private fun frameShown(src: String = "rendered") {
-        // Buffered-ahead at first frame, read through the Player interface so MPV reports it
-        // the same way; TIME_UNSET or any read failure records null ("-"), never a guess.
+        // Buffered-ahead at first frame, read through the Player interface;
+        // TIME_UNSET or any read failure records null ("-"), never a guess.
         val bufferedMs = runCatching {
             val buffered = active.bufferedPosition
             if (buffered == C.TIME_UNSET) null else (buffered - active.currentPosition).coerceAtLeast(0L)
@@ -1347,12 +1152,11 @@ class PlayerSession internal constructor(
 
     /**
      * One ahead-episode: resolve + open via [EpisodeCache.get], then enqueue its media item with the
-     * preload manager. CENC keeps the CencStore full-prefetch road, and an MPV session never enqueues —
-     * both fall back to [EpisodeCache.preload].
+     * preload manager. CENC keeps the CencStore full-prefetch road via [EpisodeCache.preload].
      */
     private suspend fun prefetchEpisode(index: Int, ep: HGEpisode, prefer: String?) {
         val manager = preloadManager
-        if (manager == null || mpvPlayer != null) {
+        if (manager == null) {
             EpisodeCache.preload(ep, prefer)
             return
         }
@@ -1370,7 +1174,6 @@ class PlayerSession internal constructor(
             p.uri.startsWith("$CENC_SCHEME://") -> EpisodeCache.preload(ep, prefer)
             p.live -> Unit // live plays from its own address; nothing to stage
             p.uri.startsWith("/") && !p.hls -> setPreloadWarmState(ep.vid, WarmState.Done) // complete local file
-            mpvPlayer != null -> EpisodeCache.preload(ep, prefer) // engine switched to MPV while resolving
             else -> {
                 val item = PlayerSources.mediaItem(p)
                 preloadByIndex[index] = ep.vid to item
@@ -1453,7 +1256,7 @@ class PlayerSession internal constructor(
                 autoSwitches++
                 hint = "缓冲超时，正在重新连接…"
                 episode?.let { EpisodeCache.forget(it) }
-                load(resumeAnchor(), forced = stream, forceResolve = true)
+                load(resumeAnchor(), forced = stream, forceResolve = true, allowTriedForcedIdentity = true, allowFreshForcedUrl = true)
             } else {
                 active.pause()
                 fail("缓冲超时，请检查网络或切换线路后重试")
@@ -1466,11 +1269,11 @@ class PlayerSession internal constructor(
         if (liveRetries >= 3) { fail("信号源暂时不可用"); return }
         liveRetries++
         hint = "正在重新连接…"
-        load(null, forced = stream)
+        load(null, forced = stream, allowTriedForcedIdentity = true)
     }
 
     /** Next quality of this line, then the next line; at most three automatic switches per episode. */
-    private fun failover(reason: String, preferLowerQuality: Boolean = false, preferExoForRecovery: Boolean = false): Boolean {
+    private fun failover(reason: String, preferLowerQuality: Boolean = false): Boolean {
         if (queued || fixture || autoSwitches >= MAX_AUTO_SWITCHES) return false
         val at = resumeAnchor()
         val failed = stream
@@ -1492,8 +1295,7 @@ class PlayerSession internal constructor(
             // The switch cuts any open spell short: end it with its reading, as a fail —
             // unless the watchdog already ended it, in which case this finds nothing.
             flushRebufferSpell("fail")
-            if (preferExoForRecovery) preferExoAfterMpvFailureToken = exoRecoveryToken(episode, candidate)
-            load(at, forced = candidate, preferExoForRecovery = preferExoForRecovery)
+            load(at, forced = candidate)
             return true
         }
         triedLines.add(lineIndex)
@@ -1503,7 +1305,6 @@ class PlayerSession internal constructor(
         switchLine(other)
         hint = "「$failedLineName」不可用，已切换到「${lines[other].name}」"
         flushRebufferSpell("fail")
-        clearExoRecoveryPreference()
         load(at)
         return true
     }
@@ -1523,13 +1324,12 @@ class PlayerSession internal constructor(
         autoSwitches++
         hint = "播放中断，正在恢复…"
         episode?.let { EpisodeCache.forget(it) }
-        load(at, forced = stream, forceResolve = true)
+        load(at, forced = stream, forceResolve = true, allowTriedForcedIdentity = true, allowFreshForcedUrl = true)
         return true
     }
 
     /** Every 250 ms while playing. */
     private fun watchRendering() {
-        if (mpvPlayer != null) return // Exo decoder counters say nothing about libmpv; MPV stalls show up in IDJ-MPV diag
         val counters = listOfNotNull(player.videoDecoderCounters, player.audioDecoderCounters)
         if (counters.isEmpty() || !firstFrame || !mediaReady) return
         val n = counters.sumOf { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() + it.skippedOutputBufferCount + it.droppedBufferCount }
@@ -1546,7 +1346,6 @@ class PlayerSession internal constructor(
     private fun streamKey(s: HGStream) = RecoveryIdentity(episode?.vid.orEmpty(), lineIndex, s.streamId, s.url)
 
     private fun fail(message: String) {
-        clearExoRecoveryPreference()
         // Terminal: an open spell ends here with its reading, before emitFailure's own flush.
         flushRebufferSpell("fail")
         startupTrace?.let { t -> if (t.fail == "none") t.fail = "network"; StartupLog.emitFailure(t) }
@@ -1562,12 +1361,11 @@ class PlayerSession internal constructor(
 
     /** 重试: a fresh address for the same episode, from where it stopped. */
     fun retry() {
-        clearExoRecoveryPreference()
         val q = queue
         if (q != null) { q.select(epIndex); return }
         if (detail == null) { loadDetail(); return }
         resetAttempts()
-        load(resumeAnchor(), forced = stream, forceResolve = true)
+        load(resumeAnchor(), forced = stream, forceResolve = true, allowTriedForcedIdentity = true, allowFreshForcedUrl = true)
     }
 
     /** 换线路 on the error card: the next line / quality by hand. */
@@ -1604,30 +1402,24 @@ class PlayerSession internal constructor(
         val http = generateSequence<Throwable>(e) { it.cause }.mapNotNull {
             when (it) {
                 is HttpDataSource.InvalidResponseCodeException -> it.responseCode
-                is MpvHttpStatusException -> it.statusCode
                 else -> null
             }
         }.firstOrNull()
-        // Capture the failing engine before any recovery releases or switches it.
-        val failedOnMpv = usingMpv
         val exoError = generateSequence<Throwable>(e) { it.cause }
             .filterIsInstance<androidx.media3.exoplayer.ExoPlaybackException>().firstOrNull()
         val rendererType = exoError?.takeIf {
-            !failedOnMpv && it.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER &&
+            it.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER &&
                 it.rendererIndex in 0 until player.rendererCount
         }?.let {
             runCatching { player.getRendererType(it.rendererIndex) }.getOrNull()
         }
         // Media3's decoder error codes are shared by audio and video. Unknown renderer
         // evidence stays non-video rather than incorrectly downgrading video on audio errors.
-        // Classify Exo errors from the same nested Exo exception whose renderer is inspected;
-        // MPV has no Exo renderer evidence and uses its dedicated decoder-failure memory.
+        // Classify errors from the same nested Exo exception whose renderer is inspected.
         val decoderErrorCode = exoError?.errorCode ?: e.errorCode
-        val videoDecoderFailure = !failedOnMpv &&
-            DecoderCaps.isVideoDecoderError(decoderErrorCode, rendererType)
-        val mpvDecoderFailure = failedOnMpv && DecoderCaps.isDecoderError(decoderErrorCode)
-        val decoderFailure = videoDecoderFailure || mpvDecoderFailure
-        val rendererDecoderFailure = DecoderCaps.isDecoderError(decoderErrorCode) && !failedOnMpv
+        val videoDecoderFailure = DecoderCaps.isVideoDecoderError(decoderErrorCode, rendererType)
+        val decoderFailure = videoDecoderFailure
+        val rendererDecoderFailure = DecoderCaps.isDecoderError(decoderErrorCode)
         // A signed address that outlived its validity: resolve again once before blaming the source.
         val expired = if (reused) http != null && http in 400..499 else (http == 401 || http == 403 || http == 404 || http == 410) && System.currentTimeMillis() - loadedAt > 30_000L
         startupTrace?.let { t ->
@@ -1645,8 +1437,7 @@ class PlayerSession internal constructor(
         // poison the session-local host/quality memory.
         val failedStream = stream
         if (decoderFailure) failedStream?.let {
-            if (mpvDecoderFailure) mpvDecodeFailures.remember(it, seriesId)
-            else if (videoDecoderFailure) decodeFailures.remember(it, seriesId)
+            decodeFailures.remember(it, seriesId)
         }
         if (!decoderFailure && !refreshed && expired && !channelList) {
             refreshed = true
@@ -1661,15 +1452,6 @@ class PlayerSession internal constructor(
         if (rendererDecoderFailure && !decoderFailure) {
             fail(if (rendererType == androidx.media3.common.C.TRACK_TYPE_AUDIO) "音频解码失败" else "媒体解码失败")
             return
-        }
-        val preferExoForRecovery = decoderFailure && playbackEngine == PlaybackEngine.AUTO && failedOnMpv && current != null && ep != null
-        if (preferExoForRecovery) preferExoAfterMpvFailureToken = exoRecoveryToken(ep, failedStream)
-        if (decoderFailure && playbackEngine == PlaybackEngine.AUTO && !failedOnMpv && current != null && ep != null &&
-            IdjApp.instance.settings.experimentalMpv && MpvMediaPlayer.eligible(experimentalOptIn = true)) {
-            val at = resumeAnchor() ?: active.currentPosition.coerceAtLeast(0L)
-            // Reuse this episode's resolved Playable and resume point. Failure memory above is
-            // keyed by the original HGStream URL, never the potentially local Playable URI.
-            if (mpvRoute(current, at)) return
         }
         if (!decoderFailure && !refreshed && current != null && ep != null && current.encrypted) {
             // A damaged cache file, or a download whose address ran out half way: start over with a fresh one.
@@ -1693,10 +1475,7 @@ class PlayerSession internal constructor(
             live -> "信号中断"
             else -> "播放失败"
         }
-        // MPV uses its own failure memory, but without a matching Exo video renderer do not
-        // interpret its decoder code as evidence for a video-resolution downshift.
-        if (failover(reason, preferLowerQuality = videoDecoderFailure, preferExoForRecovery = preferExoForRecovery)) return
-        clearExoRecoveryPreference()
+        if (failover(reason, preferLowerQuality = videoDecoderFailure)) return
         if (live && firstFrame) { reconnect(); return }
         fail(
             when {
@@ -1896,13 +1675,11 @@ class PlayerSession internal constructor(
         var tick = 0
         while (currentCoroutineContext().isActive) {
             val isPlaying = active.isPlaying
-            if (usingMpv) tags = currentTechTags()
             if (mediaReady) {
                 clock.updateFromPlayer(
                     rawPosMs = active.currentPosition,
                     rawDurMs = active.duration,
                     rawBufferedMs = active.bufferedPosition,
-                    rawBufferedStartMs = mpvPlayer?.bufferedStartPositionMs ?: 0L,
                     live = live,
                     buffering = active.playbackState == Player.STATE_BUFFERING,
                 )

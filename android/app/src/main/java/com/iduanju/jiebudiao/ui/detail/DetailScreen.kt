@@ -101,11 +101,6 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     }
     val eps = remember(d, lineIndex) { d?.let { dd -> dd.lines.getOrNull(lineIndex)?.episodes?.takeIf { it.isNotEmpty() } ?: dd.episodes }.orEmpty() }
     val picker = remember(activeSid) { EpisodePickerState() }
-    LaunchedEffect(activeSid, ia.settings.experimentalMpv) {
-        if (!ia.settings.experimentalMpv || d?.isLive == true) return@LaunchedEffect
-        kotlinx.coroutines.delay(400)
-        if (d?.isLive != true) com.iduanju.jiebudiao.ui.player.MpvMediaPlayer.prewarmPool(ia)
-    }
     LaunchedEffect(eps, epGroupSize) {
         picker.group = EpisodeGroups.ranges(eps.size, epGroupSize).indexOfFirst { resume != null && resume.episodeIndex in it }.coerceAtLeast(0)
     }

@@ -38,7 +38,7 @@ internal fun formatResumeBuffer(ms: Int): String =
 internal fun formatMaxPrebuffer(mb: Int): String = "$mb MB"
 
 /**
- * 我的 → 播放设置：倍速 / 连播 / 去广告 / 预加载 / 实验 MPV / 播放缓存上限（原片源管理播放组），
+ * 我的 → 播放设置：倍速 / 连播 / 去广告 / 预加载 / 播放缓存上限（原片源管理播放组），
  * 其下短剧 / 长视频 / 直播三条恢复缓冲与最大预缓冲四滑杆。滑杆拖动只更新本地吸附值，松手才落盘；
  * 存量离格初值（如预缓冲 100 / 150 MB）按精确位置显示，首次拖动才吸附到格点。
  */
@@ -106,10 +106,6 @@ fun PlaybackSettingsScreen(onBack: () -> Unit) {
             RowDivider()
             SwitchRow("预加载下一集", ProfileIcons.download, "播放时提前缓存下一集，可减少切集等待", prefetch) {
                 prefetch = it; ia.settings.prefetchEnabled = it
-            }
-            RowDivider()
-            SwitchRow("实验：MPV 播放器（杜比视界）", ProfileIcons.play, "默认关闭；开启后支持的片源改用 libmpv 播放，画质增强暂不可用", ia.settings.experimentalMpv) {
-                ia.settings.updateExperimentalMpv(it)
             }
             RowDivider()
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
