@@ -9,7 +9,6 @@ import com.iduanju.jiebudiao.core.hongguo.HGStream
 import com.iduanju.jiebudiao.core.plugin.PluginException
 import com.iduanju.jiebudiao.core.plugin.PluginVideo
 import com.iduanju.jiebudiao.core.util.ProviderException
-import com.iduanju.jiebudiao.core.tg.TGVideo
 import com.iduanju.jiebudiao.core.tvbox.LiveKey
 import com.iduanju.jiebudiao.core.tvbox.TVBoxId
 import com.iduanju.jiebudiao.ui.player.StartupLog
@@ -75,8 +74,9 @@ object Catalog {
         return IdjApp.instance.plugins.plugins.firstOrNull { it.id == pid }?.type
     }
     fun isHuangguo(sid: String) = com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(sid)
+    private fun isLegacyChannel(sid: String) = sid.startsWith("tg:") || sid.startsWith("td:")
     fun isHongguo(sid: String) = !isDirectVideo(sid) && !TVBoxId.isTVBox(sid) && !isCMS(sid) && !PluginVideo.isPlugin(sid) &&
-        !com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(sid) && !TGVideo.isTG(sid)
+        !com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(sid) && !isLegacyChannel(sid)
 
     /**
      * When the external Hongguo plugin (`com.iduanju.hongguo`) is installed and enabled, route legacy
@@ -140,6 +140,7 @@ object Catalog {
     }
 
     fun detail(sid: String, web: Boolean = true): HGSeriesDetail {
+        if (isLegacyChannel(sid)) throw ProviderException.invalid("Android 已移除 Telegram 频道功能")
         cachedDetail(sid)?.let { cached ->
             if (!web || !isHongguo(sid) || cached.cast.isNotEmpty() || cached.tags.isNotEmpty()) return cached
         }
@@ -156,12 +157,6 @@ object Catalog {
                 isCMS(sid) -> MacCMS.detail(cmsSite(sid), sid)
                 PluginVideo.isPlugin(sid) -> friendly { plugin(sid).detail(sid) }
                 com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(sid) -> IdjApp.instance.huangguo.detail(sid)
-                TGVideo.isTG(sid) -> {
-                    val app = IdjApp.instance
-                    val cached = app.tdlib.cachedPost(sid) ?: app.tg.findPost(sid)
-                    val ch = if (sid.startsWith("tg:")) app.tg.channel(sid.removePrefix("tg:").substringBefore(':')) else null
-                    TGVideo.detail(app.tg.client, sid, ch, cached)
-                }
                 else -> {
                     val hgPlugin = activeHongguoPlugin()
                     if (hgPlugin != null) {
@@ -196,6 +191,7 @@ object Catalog {
     }
 
     fun resolve(ep: HGEpisode, force: Boolean = false): HGResolvedVideo = when {
+        isLegacyChannel(ep.vid) -> throw ProviderException.invalid("Android 已移除 Telegram 频道功能")
         isDirectVideo(ep.vid) -> {
             val st = directVideos[ep.vid]?.second ?: throw ProviderException.invalid("视频块已过期，请返回重试")
             HGResolvedVideo(vid = ep.vid, url = st.url, streams = listOf(st))
@@ -207,11 +203,6 @@ object Catalog {
             try { friendly { plugin(ep.vid).resolve(ep) } } finally { StartupLog.recordPlugin(ep.vid, StartupLog.now() - pluginStart) }
         }
         com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(ep.vid) -> IdjApp.instance.huangguo.resolve(ep)
-        TGVideo.isTG(ep.vid) -> {
-            val app = IdjApp.instance
-            val cached = app.tdlib.cachedPost(ep.vid) ?: app.tg.findPost(ep.vid)
-            TGVideo.resolve(app.tg.client, ep, cached)
-        }
         else -> {
             val hgPlugin = activeHongguoPlugin()
             if (hgPlugin != null) {

@@ -6,7 +6,6 @@ import com.iduanju.jiebudiao.core.sync.SyncDocumentJson
 import com.iduanju.jiebudiao.core.sync.SyncGroup
 import com.iduanju.jiebudiao.core.sync.SyncItem
 import com.iduanju.jiebudiao.core.util.Base64Codec
-import com.iduanju.jiebudiao.tg.TGStore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -56,7 +55,7 @@ internal object ConfigSyncNames {
     val TVBOX_DEPOTS = CollectionSpec("tvboxDepots", listOf("id"))
     val LEGADO_SOURCES = CollectionSpec("legadoSources", listOf("bookSourceUrl", "sourceUrl"))
     /** 只在 Android 出现的 TG 屏蔽规则，存在原生设置 idj/stv.tg.rules。 */
-    val TG_RULES = CollectionSpec("android:${SyncPrefKeys.PREFS_IDJ}/${TGStore.RULES}", listOf("id"))
+    val TG_RULES = CollectionSpec("android:${SyncPrefKeys.PREFS_IDJ}/${LegacyChannelPrefs.RULES}", listOf("id"))
 
     /** portable 段里直接是数组的集合：归档字段名 → 规格。 */
     val PORTABLE_ARRAYS = linkedMapOf(
@@ -105,7 +104,7 @@ internal object ConfigDocExtractor {
             }
             groups[ConfigSyncNames.nativeGroup(prefName)] = SyncGroup(isComplete = true, values = values)
         }
-        ArchiveCodec.nativeArray(native, SyncPrefKeys.PREFS_IDJ, TGStore.RULES)?.let {
+        ArchiveCodec.nativeArray(native, SyncPrefKeys.PREFS_IDJ, LegacyChannelPrefs.RULES)?.let {
             collections[ConfigSyncNames.TG_RULES.name] = itemsOf(it, ConfigSyncNames.TG_RULES)
         }
     }

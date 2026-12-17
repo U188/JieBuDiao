@@ -70,6 +70,32 @@ class ConfigSyncAdapterTest {
         assertEquals("true", doc.groups.getValue("portable").values["adStripEnabled"])
     }
 
+    @Test
+    fun missingMergedTelegramChannelsPreserveRemoteArchiveArray() {
+        val remoteChannels = JSONArray().put(JSONObject().put("id", "legacy-channel").put("name", "History"))
+        val remote = archive(nativePrefs(), portable().put("tgChannels", remoteChannels))
+        val merged = ConfigDocExtractor.extract(remote).let { it.copy(collections = it.collections - ConfigSyncNames.TG_CHANNELS.name) }
+
+        ConfigDocWriter.apply(remote, merged)
+
+        assertEquals(remoteChannels.toString(), remote.getJSONObject("portable").getJSONArray("tgChannels").toString())
+    }
+
+    @Test
+    fun missingMergedTelegramRulesPreserveRemoteNativeArchiveEntry() {
+        val remote = archive(nativePrefs(), portable())
+        val originalRuleEntry = decodeNative(remote).getJSONObject(SyncPrefKeys.PREFS_IDJ).getJSONObject(LegacyChannelPrefs.RULES)
+        val extracted = ConfigDocExtractor.extract(remote)
+        val merged = extracted.copy(collections = extracted.collections - ConfigSyncNames.TG_RULES.name)
+
+        ConfigDocWriter.apply(remote, merged)
+
+        assertEquals(
+            originalRuleEntry.toString(),
+            decodeNative(remote).getJSONObject(SyncPrefKeys.PREFS_IDJ).getJSONObject(LegacyChannelPrefs.RULES).toString(),
+        )
+    }
+
     /** 用户报告的单设备场景：首次同步后本机关掉去广告、停用一个采集站，云端还是旧值，同步后不能被还原。 */
     @Test
     fun localChangeSurvivesStaleRemote() {

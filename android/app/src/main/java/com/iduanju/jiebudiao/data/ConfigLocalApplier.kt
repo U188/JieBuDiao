@@ -5,10 +5,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.core.sync.SyncDocument
-import com.iduanju.jiebudiao.core.tg.TGChannel
-import com.iduanju.jiebudiao.core.tg.TGRule
 import com.iduanju.jiebudiao.plugin.PluginStore
-import com.iduanju.jiebudiao.tg.TGStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -32,13 +29,9 @@ internal object ConfigLocalApplier {
         PrefsCollection(PluginStore.SUBS, ConfigSyncNames.SUBSCRIPTIONS) { item ->
             runCatching { PluginSubscription.fromJSON(item) }.getOrNull()?.takeIf { it.url.isNotEmpty() }?.toJSON()
         },
-        PrefsCollection(TGStore.KEY, ConfigSyncNames.TG_CHANNELS) { item ->
-            val channel = TGChannel.fromJSON(item)
-            TGChannel.normalize(channel.username)?.let { channel.copy(username = it).toJSON() }
-        },
-        PrefsCollection(TGStore.RULES, ConfigSyncNames.TG_RULES) { item ->
-            runCatching { TGRule.fromJSON(item) }.getOrNull()?.toJSON()
-        },
+        // Legacy records have no Android runtime model; keep all archive fields unchanged.
+        PrefsCollection(LegacyChannelPrefs.KEY, ConfigSyncNames.TG_CHANNELS) { it },
+        PrefsCollection(LegacyChannelPrefs.RULES, ConfigSyncNames.TG_RULES) { it },
     )
 
     suspend fun apply(ctx: Context, local: SyncDocument, merged: SyncDocument) {
@@ -70,7 +63,11 @@ internal object ConfigLocalApplier {
     }
 
     private fun writePrefsCollections(ctx: Context, local: SyncDocument, merged: SyncDocument) {
-        val changed = prefsCollections.filter { local.collections[it.spec.name] != merged.collections[it.spec.name] }
+        val changed = prefsCollections.filter { target ->
+            val isLegacyChannelPrefs = target.prefsKey == LegacyChannelPrefs.KEY || target.prefsKey == LegacyChannelPrefs.RULES
+            (!isLegacyChannelPrefs || merged.collections[target.spec.name]?.isNotEmpty() == true) &&
+                local.collections[target.spec.name] != merged.collections[target.spec.name]
+        }
         if (changed.isEmpty()) return
         val editor = ctx.getSharedPreferences(SyncPrefKeys.PREFS_IDJ, Context.MODE_PRIVATE).edit()
         changed.forEach { target ->

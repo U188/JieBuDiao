@@ -286,7 +286,7 @@ fun RootScreen(initialRoute: String? = null) {
             tab = tabRoutes.indexOf(nav.currentBackStackEntry?.destination?.route).takeIf { it >= 0 } ?: i
         }
 
-        // "home/<source>" (我的 → Telegram 频道 / 漫画) switches to the 首页 tab and shows that source page.
+        // "home/manga" switches to the 首页 tab and shows the manga page.
         // Root routes (我的 → 小说/听书 etc.) go through tab-switch semantics instead of a bare
         // push, which poisoned the back stack ([home, profile, novel]) so the 我的 tab could
         // only restore novel. See decideNavigate.
@@ -297,8 +297,8 @@ fun RootScreen(initialRoute: String? = null) {
             } else if (r == "home/music") {
                 val musicIdx = tabRoutes.indexOf("music")
                 if (musicIdx >= 0) onSelectTab(musicIdx) else nav.navigate("music")
-            } else if (r.startsWith("home/")) {
-                com.iduanju.jiebudiao.ui.home.HomeJump.label = mapOf("channels" to "频道", "manga" to "漫画")[r.removePrefix("home/")]
+            } else if (r == "home/manga") {
+                com.iduanju.jiebudiao.ui.home.HomeJump.label = "漫画"
                 tab = 0
                 goHome()
             } else when (decideNavigate(r, tabRoutes)) {
@@ -471,44 +471,6 @@ fun RootScreen(initialRoute: String? = null) {
                                 }
                             }
                         composable("profile") { ProfileScreen(onOpenDetail = { nav.navigate(Routes.detail(it)) }) }
-                        composable("tg/tdlib") {
-                            com.iduanju.jiebudiao.tg.TDLibSettingsScreen(
-                                onBack = { nav.popBackStack() },
-                                onOpenChat = { chatId, title ->
-                                    nav.navigate("tg/chat/$chatId/" + android.net.Uri.encode(title))
-                                },
-                            )
-                        }
-                        composable(
-                            "tg/chat/{chatId}/{title}",
-                            arguments = listOf(
-                                navArgument("chatId") { type = NavType.LongType },
-                                navArgument("title") { type = NavType.StringType },
-                            ),
-                        ) { e ->
-                            val args = requireNotNull(e.arguments)
-                            com.iduanju.jiebudiao.tg.TDChatScreen(
-                                chatId = args.getLong("chatId"),
-                                title = android.net.Uri.decode(args.getString("title").orEmpty()),
-                                onBack = { nav.popBackStack() },
-                                onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
-                            )
-                        }
-                        composable(
-                            "tg/preview/{username}?msgId={msgId}",
-                            arguments = listOf(
-                                navArgument("username") { type = NavType.StringType },
-                                navArgument("msgId") { type = NavType.IntType; defaultValue = 0 },
-                            ),
-                        ) { e ->
-                            val args = requireNotNull(e.arguments)
-                            com.iduanju.jiebudiao.tg.TGChannelPreviewScreen(
-                                username = android.net.Uri.decode(args.getString("username").orEmpty()),
-                                focusMsgId = args.getInt("msgId"),
-                                onBack = { nav.popBackStack() },
-                                onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
-                            )
-                        }
                         composable("webdav") { com.iduanju.jiebudiao.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
                         composable("hongguo-login") { com.iduanju.jiebudiao.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
                         composable("sources") { com.iduanju.jiebudiao.ui.profile.SourcesScreen(onBack = { nav.popBackStack() }) }

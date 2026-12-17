@@ -25,10 +25,6 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         private set
     lateinit var pluginAccounts: com.iduanju.jiebudiao.plugin.PluginAccountManager
         private set
-    lateinit var tdlib: com.iduanju.jiebudiao.tg.TDLibService
-        private set
-    lateinit var tg: com.iduanju.jiebudiao.tg.TGStore
-        private set
     lateinit var manga: com.iduanju.jiebudiao.manga.MangaStore
         private set
     lateinit var huangguo: com.iduanju.jiebudiao.core.huangguo.HuangguoClient
@@ -67,7 +63,6 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         .components {
             add(com.iduanju.jiebudiao.tvbox.TVBoxPictureInterceptor)
             add(com.iduanju.jiebudiao.plugin.PluginImageFetcher.Factory())
-            add(com.iduanju.jiebudiao.tg.TDLibImageFetcher.Factory())
         }
         .crossfade(true).build()
 
@@ -92,9 +87,6 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         tvbox = com.iduanju.jiebudiao.tvbox.TVBoxStore(this)
         plugins = com.iduanju.jiebudiao.plugin.PluginStore(this)
         pluginAccounts = com.iduanju.jiebudiao.plugin.PluginAccountManager(this)
-        tdlib = com.iduanju.jiebudiao.tg.TDLibService(this)
-        tdlib.bootstrapAsync()
-        tg = com.iduanju.jiebudiao.tg.TGStore(this)
         manga = com.iduanju.jiebudiao.manga.MangaStore(this)
         huangguo = com.iduanju.jiebudiao.core.huangguo.HuangguoClient(filesDir, com.iduanju.jiebudiao.huangguo.PrefsMap(this), com.iduanju.jiebudiao.huangguo.WebViewCookieJar)
         com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled = settings.adStripEnabled

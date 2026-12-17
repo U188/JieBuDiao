@@ -17,7 +17,6 @@ import com.iduanju.jiebudiao.core.plugin.DomainRule
 import com.iduanju.jiebudiao.core.plugin.PluginBundle
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.core.sync.SyncV2Archive
-import com.iduanju.jiebudiao.core.tg.TGChannel
 import com.iduanju.jiebudiao.core.tvbox.LenientJson
 import com.iduanju.jiebudiao.core.tvbox.RepoRecord
 import com.iduanju.jiebudiao.core.tvbox.TVBoxState
@@ -433,8 +432,12 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
     }
     out.put("pluginBundles", bundles)
 
-    // Telegram channels
-    out.put("tgChannels", JSONArray(app.tg.channels.map { it.toJSON() }))
+    // Archive legacy channel records verbatim; Android no longer loads or displays channels.
+    val legacyPrefs = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
+    val legacyChannels = legacyPrefs.getString(LegacyChannelPrefs.KEY, null)
+        ?.let { raw -> runCatching { JSONArray(raw) }.getOrNull() }
+    // Omit missing/corrupt legacy data; neither case is an instruction to clear peer data.
+    legacyChannels?.let { out.put("tgChannels", it) }
 
     // Manga favorites (with tombstones) & progress (with tombstones)
     out.put("mangaFavorites", JSONArray(app.manga.favorites.map { it.json() }))
@@ -695,7 +698,9 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         st.homeAliases.forEach { (k, v) -> aObj.put(k, v) }
         put("homeAliases", aObj)
         put("pinnedSearchSources", JSONArray(st.pinnedSearchSources))
-        put("showChannelsTab", st.showChannelsTab)
+        if (legacyPrefs.contains("stv.home.showChannels")) {
+            put("showChannelsTab", legacyPrefs.getBoolean("stv.home.showChannels", true))
+        }
         put("showMangaTab", st.showMangaTab)
         put("showNovelTab", st.showNovelTab)
         put("showMusicTab", st.showMusicTab)

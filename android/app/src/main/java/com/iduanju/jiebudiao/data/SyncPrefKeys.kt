@@ -5,7 +5,6 @@ import com.iduanju.jiebudiao.audiobook.AudiobookLibraryState
 import com.iduanju.jiebudiao.novel.NovelProgressStore
 import com.iduanju.jiebudiao.plugin.PluginSettingsStore
 import com.iduanju.jiebudiao.plugin.PluginStore
-import com.iduanju.jiebudiao.tg.TGStore
 import com.iduanju.jiebudiao.ui.player.PlaybackSettingsStore
 
 /**
@@ -56,7 +55,7 @@ internal object SyncPrefKeys {
     /** 插件索引例外：超过便携大小上限的插件只在原生索引里，这部分仍走原生段，见 [ConfigDocWriter]。 */
     private val portableOwnedKeys = mapOf(
         PREFS_IDJ to setOf(
-            PluginStore.KEY, PluginStore.SUBS, CMSStore.KEY, TGStore.KEY, TGStore.RULES,
+            PluginStore.KEY, PluginStore.SUBS, CMSStore.KEY, LegacyChannelPrefs.KEY, LegacyChannelPrefs.RULES,
             "gate.adult", "stv.hls.adstrip", "adStrip",
             "stv.home.showChannels", "stv.home.showManga", "stv.home.showNovel", "stv.home.showMusic", "stv.home.showTVBox", "stv.home.showAudiobook",
             "stv.sources.enableCMS", "stv.home.sourceOrder", "stv.home.hiddenSources", "stv.home.folders",

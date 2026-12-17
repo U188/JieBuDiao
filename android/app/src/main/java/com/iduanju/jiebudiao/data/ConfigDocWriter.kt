@@ -60,6 +60,7 @@ internal object ConfigDocWriter {
 
     private fun writePortableArrays(portable: JSONObject, merged: SyncDocument) {
         ConfigSyncNames.PORTABLE_ARRAYS.forEach { (field, spec) ->
+            if (field == "tgChannels" && merged.collections[spec.name].isNullOrEmpty()) return@forEach
             val cookies = if (spec == ConfigSyncNames.PLUGIN_BUNDLES) cookiesById(portable.optJSONArray(field)) else emptyMap()
             portable.put(field, toArray(merged.collections[spec.name]) { id, obj -> cookies[id]?.let { obj.put(COOKIES_FIELD, it) } })
         }
@@ -103,17 +104,19 @@ internal object ConfigDocWriter {
         val out = JSONObject()
         for (prefName in AppBackup.BACKUP_PREFS) {
             val entries = JSONObject()
-            remoteNative?.optJSONObject(prefName)?.let { copyPassThrough(prefName, it, entries, bundledPluginIds) }
+            remoteNative?.optJSONObject(prefName)?.let { copyPassThrough(prefName, it, entries, bundledPluginIds, merged) }
             merged.groups[ConfigSyncNames.nativeGroup(prefName)]?.values?.forEach { (key, value) -> CanonicalJson.putInto(entries, key, value) }
             if (entries.length() > 0) out.put(prefName, entries)
         }
         root.put(ConfigSyncNames.NATIVE_PREFS, ArchiveCodec.encodeText(out.toString()))
     }
 
-    private fun copyPassThrough(prefName: String, source: JSONObject, target: JSONObject, bundledPluginIds: Set<String>) {
+    private fun copyPassThrough(prefName: String, source: JSONObject, target: JSONObject, bundledPluginIds: Set<String>, merged: SyncDocument) {
         source.keys().forEach { key ->
             when {
                 SyncPrefKeys.isTimestampMerged(prefName, key) -> target.put(key, source.opt(key))
+                prefName == SyncPrefKeys.PREFS_IDJ && key == LegacyChannelPrefs.RULES &&
+                    merged.collections[ConfigSyncNames.TG_RULES.name].isNullOrEmpty() -> target.put(key, source.opt(key))
                 prefName == SyncPrefKeys.PREFS_IDJ && key == PluginStore.KEY ->
                     unbundledPluginIndex(source.optJSONObject(key), bundledPluginIds)?.let { target.put(key, it) }
             }

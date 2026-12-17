@@ -16,7 +16,6 @@ import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.plugin.DomainRule
 import com.iduanju.jiebudiao.core.plugin.PluginBundle
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
-import com.iduanju.jiebudiao.core.tg.TGChannel
 import com.iduanju.jiebudiao.core.tvbox.LenientJson
 import com.iduanju.jiebudiao.core.tvbox.TVBoxState
 import com.iduanju.jiebudiao.manga.MangaStore
@@ -258,7 +257,6 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
         app.cms.reloadFromPrefs()
         app.library.reloadFromPrefs()
         app.manga.reloadFromPrefs()
-        app.tg.reloadFromPrefs()
         app.settings.reloadFromPrefs()
         app.musicStore.reloadFromPrefs()
         app.lxMusicStore.reloadFromDisk()
@@ -445,12 +443,15 @@ private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObj
         }
     }
 
-    // TG channels
+    // Keep channel records as inert JSON for mixed-platform backup round trips.
     portable.optJSONArray("tgChannels")?.let { arr ->
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val u = o.optString("username").ifEmpty { o.optString("id") }
-            if (u.isNotBlank()) app.tg.add(u, o.optBoolean("isAdult", false))
+        val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
+        val localRaw = sp.getString(LegacyChannelPrefs.KEY, null)
+        val local = localRaw?.let { runCatching { JSONArray(it) }.getOrNull() }
+        // Empty/malformed incoming data is not a deletion signal for older local records.
+        if (arr.length() > 0) {
+            val merged = mergeLegacyChannelRecords(arr.toString(), local?.toString().orEmpty())
+            sp.edit().putString(LegacyChannelPrefs.KEY, merged).apply()
         }
     }
 
@@ -749,7 +750,10 @@ private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObj
             val list = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
             st.setPinnedSearchSourcesBulk(list)
         }
-        if (hp.has("showChannelsTab")) st.updateShowChannelsTab(hp.optBoolean("showChannelsTab", true))
+        if (hp.has("showChannelsTab")) {
+            ctx.getSharedPreferences("idj", Context.MODE_PRIVATE).edit()
+                .putBoolean("stv.home.showChannels", hp.optBoolean("showChannelsTab", true)).apply()
+        }
         if (hp.has("showMangaTab")) st.updateShowMangaTab(hp.optBoolean("showMangaTab", true))
         if (hp.has("showNovelTab")) st.updateShowNovelTab(hp.optBoolean("showNovelTab", true))
         if (hp.has("showMusicTab")) st.updateShowMusicTab(hp.optBoolean("showMusicTab", true))
@@ -949,13 +953,21 @@ private fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
                     val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "key")
                     ed.putString(k, merged)
                 }
-                name == "idj" && k == "stv.tg.channels" && type == "s" -> {
-                    val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "username")
-                    ed.putString(k, merged)
+                name == "idj" && k == LegacyChannelPrefs.KEY && type == "s" -> {
+                    val incoming = runCatching { JSONArray(entry.optString("v", "[]")) }.getOrNull()
+                    val localRaw = sp.getString(k, null)
+                    val local = localRaw?.let { runCatching { JSONArray(it) }.getOrNull() }
+                    if (incoming != null && incoming.length() > 0) {
+                        ed.putString(k, mergeLegacyChannelRecords(incoming.toString(), local?.toString().orEmpty()))
+                    }
                 }
-                name == "idj" && k == "stv.tg.rules" && type == "s" -> {
-                    val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "id")
-                    ed.putString(k, merged)
+                name == "idj" && k == LegacyChannelPrefs.RULES && type == "s" -> {
+                    val incoming = runCatching { JSONArray(entry.optString("v", "[]")) }.getOrNull()
+                    val localRaw = sp.getString(k, null)
+                    val local = localRaw?.let { runCatching { JSONArray(it) }.getOrNull() }
+                    if (incoming != null && incoming.length() > 0) {
+                        ed.putString(k, mergeLegacyChannelRecords(incoming.toString(), local?.toString().orEmpty(), "id"))
+                    }
                 }
                 else -> when (type) {
                     "b" -> ed.putBoolean(k, entry.optBoolean("v"))
@@ -1254,6 +1266,24 @@ private fun AppBackup.mergeJsonArrayByKey(primary: String, secondary: String, id
                 val id = o.optString(idKey)
                 if (id.isNotEmpty() && seen.add(id)) out.put(o)
             }
+        }
+    }
+    return out.toString()
+}
+
+/** No runtime channel model: retain unknown fields and legacy id-only records during archive merges. */
+private fun mergeLegacyChannelRecords(primary: String, secondary: String, idField: String = "username"): String {
+    val seen = HashSet<String>()
+    val out = JSONArray()
+    for (raw in listOf(primary, secondary)) {
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: continue
+        for (i in 0 until arr.length()) {
+            val value = arr.get(i)
+            val item = value as? JSONObject
+            val id = item?.optString(idField)?.takeIf { it.isNotBlank() }
+                ?: if (idField == "username") item?.optString("id")?.takeIf { it.isNotBlank() } else null
+            val key = id?.let { "id:${it.lowercase()}" } ?: "json:$value"
+            if (seen.add(key)) out.put(value)
         }
     }
     return out.toString()
