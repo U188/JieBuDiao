@@ -21,6 +21,42 @@ class PluginCookieImportPolicyTest {
         assertFalse(PluginCookieImportPolicy.allowsHostCookie(rules, ""))
     }
 
+    @Test fun profileCookieProbeMustUseAuthorizedHttpsOrigin() {
+        val rules = listOf("*.example.com")
+        assertTrue(PluginCookieImportPolicy.allowsProfileCookieUrl(rules, "https://login.example.com/"))
+        assertFalse(PluginCookieImportPolicy.allowsProfileCookieUrl(rules, "http://login.example.com/"))
+        assertFalse(PluginCookieImportPolicy.allowsProfileCookieUrl(rules, "https://attacker.test/"))
+        assertFalse(PluginCookieImportPolicy.allowsProfileCookieUrl(rules, "javascript:alert(1)"))
+    }
+
+    @Test fun loginUrlMayBeHttpOrHttpsAndNeedNotBeInCookieRules() {
+        assertTrue(PluginCookieImportPolicy.isValidLoginUrl("https://auth.provider.test/login"))
+        assertTrue(PluginCookieImportPolicy.isValidLoginUrl("http://legacy.provider.test/login"))
+        assertFalse(PluginCookieImportPolicy.isValidLoginUrl("javascript:alert(1)"))
+        assertFalse(PluginCookieImportPolicy.isValidLoginUrl("https://user:pass@auth.provider.test/login"))
+        assertFalse(PluginCookieImportPolicy.allowsProfileCookieUrl(emptyList(), "https://auth.provider.test/"))
+    }
+
+    @Test fun profileCookieRulesFallBackToHttpDomainsAndMergeExtras() {
+        assertEquals(
+            listOf("*.http.example", "extra.example"),
+            PluginCookieImportPolicy.cookieAuthorizationRules(emptyList(), listOf("*.http.example"), listOf("extra.example")),
+        )
+        assertEquals(
+            listOf("cookie.example", "extra.example"),
+            PluginCookieImportPolicy.cookieAuthorizationRules(listOf("cookie.example"), listOf("ignored.example"), listOf("extra.example")),
+        )
+    }
+
+    @Test fun loginNavigationAllowsDeclaredOriginsAndBlocksUnrelatedHostsAndSchemes() {
+        val rules = listOf("*.example.com")
+        assertTrue(PluginCookieImportPolicy.allowsLoginNavigation(rules, "https://login.example.com/", "https://auth.example.com/callback"))
+        assertTrue(PluginCookieImportPolicy.allowsLoginNavigation(emptyList(), "https://login.example.com/", "https://login.example.com/next"))
+        assertFalse(PluginCookieImportPolicy.allowsLoginNavigation(rules, "https://login.example.com/", "https://attacker.test/"))
+        assertFalse(PluginCookieImportPolicy.allowsLoginNavigation(rules, "https://login.example.com/", "javascript:alert(1)"))
+        assertFalse(PluginCookieImportPolicy.allowsLoginNavigation(rules, "file:///tmp/login", "https://login.example.com/"))
+    }
+
     @Test fun domainlessCookieEditorEntriesUseAuthorizedFallbackHost() {
         val input = JSONArray().put(cookie("session", "abc"))
         val filtered = PluginCookieImportPolicy.filterCookieEditorCookies(

@@ -8,6 +8,9 @@ internal object PluginCookieImportPolicy {
     // WebView CookieManager.getInstance() is global; creating another WebView does not isolate it.
     const val HAS_ISOLATED_PLUGIN_WEBVIEW_PROFILE = false
 
+    fun cookieAuthorizationRules(cookieDomains: List<String>, httpDomains: List<String>, extraDomains: List<String>): List<String> =
+        (cookieDomains.ifEmpty { httpDomains } + extraDomains).distinct()
+
     fun importSharedWebViewCookies(import: () -> Unit): Boolean {
         if (!HAS_ISOLATED_PLUGIN_WEBVIEW_PROFILE) return false
         import()
@@ -19,6 +22,29 @@ internal object PluginCookieImportPolicy {
         val host = rawHost.trim().lowercase().trimStart('.')
         if (host.isEmpty()) return false
         return rules.any { DomainRule.parse(it)?.matches(host) == true }
+    }
+
+    fun allowsProfileCookieUrl(rules: List<String>, rawUrl: String): Boolean {
+        val url = runCatching { java.net.URI(rawUrl) }.getOrNull() ?: return false
+        return url.scheme.equals("https", ignoreCase = true) &&
+            !url.host.isNullOrBlank() && allowsHostCookie(rules, url.host)
+    }
+
+    fun isValidLoginUrl(rawUrl: String): Boolean {
+        val url = runCatching { java.net.URI(rawUrl) }.getOrNull() ?: return false
+        return (url.scheme.equals("https", true) || url.scheme.equals("http", true)) &&
+            !url.host.isNullOrBlank() && url.userInfo == null
+    }
+
+    /** Login navigation may use the declared login origin plus declared cookie/http domains only. */
+    fun allowsLoginNavigation(rules: List<String>, loginUrl: String, targetUrl: String): Boolean {
+        val login = runCatching { java.net.URI(loginUrl) }.getOrNull() ?: return false
+        val target = runCatching { java.net.URI(targetUrl) }.getOrNull() ?: return false
+        if (!login.scheme.equals("https", true) && !login.scheme.equals("http", true)) return false
+        if (!target.scheme.equals("https", true) && !target.scheme.equals("http", true)) return false
+        val loginHost = login.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
+        val targetHost = target.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
+        return targetHost == loginHost || allowsHostCookie(rules, targetHost)
     }
 
     /** Cookie-Editor omits domain for host-only cookies; bind those to the authorized login host. */

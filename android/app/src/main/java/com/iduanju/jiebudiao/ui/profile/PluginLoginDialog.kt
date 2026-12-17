@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import androidx.webkit.WebViewFeature
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -32,6 +33,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.plugin.PluginQrSession
 import com.iduanju.jiebudiao.plugin.PluginQrStatus
+import com.iduanju.jiebudiao.plugin.PluginCookieImportPolicy
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +44,6 @@ import kotlinx.coroutines.withContext
 /**
  * Universal login dialog for ANY idj1 plugin declaring `permissions.login: true`.
  * Supports plugin QR login and manually imported cookies verified by accountProfile.
- * Embedded web login is unavailable until the platform container can isolate plugin sessions.
  */
 @Composable
 fun PluginLoginDialog(
@@ -67,6 +68,19 @@ fun PluginLoginDialog(
     var useManualCookie by remember { mutableStateOf(!supportsQr) }
     var manualCookie by remember { mutableStateOf("") }
     var savingCookie by remember { mutableStateOf(false) }
+    var showWebLogin by remember { mutableStateOf(false) }
+    val webLoginUrl = remember(pluginId) {
+        accounts.loginUrl(pluginId)?.takeIf(PluginCookieImportPolicy::isValidLoginUrl)
+    }
+
+    if (showWebLogin && webLoginUrl != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        PluginWebLoginDialog(
+            pluginId = pluginId,
+            loginUrl = webLoginUrl,
+            onDismiss = { showWebLogin = false },
+            onVerified = { nickname -> onLoggedIn(nickname); onDismiss() },
+        )
+    }
 
     fun submitManualCookie() {
         val raw = manualCookie.trim()
@@ -232,10 +246,17 @@ fun PluginLoginDialog(
                         useManualCookie = true
                     }
                 }
+                if (webLoginUrl != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    GlassTextButton("网页登录", color = c.accent, fontSize = 13.sp) {
+                        showWebLogin = true
+                    }
+                }
             }
 
             Text(
-                "会话保存在本插件 Cookie Jar；嵌入式网页登录暂不可用，可使用扫码或手动导入。",
+                if (webLoginUrl != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+                    "网页登录使用独立 WebKit Profile；完成登录后仅回收声明域 Cookie，并验证账号状态。"
+                else "网页登录需要当前 Android System WebView 支持独立 Profile；可使用扫码或手动导入 Cookie。",
                 color = c.tertiary,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,

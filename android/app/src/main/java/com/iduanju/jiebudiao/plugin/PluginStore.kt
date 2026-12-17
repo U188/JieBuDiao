@@ -400,6 +400,23 @@ class PluginStore(private val ctx: Context,
         return imported
     }
 
+    /** Import cookies from an explicitly isolated AndroidX WebKit profile after declaration checks. */
+    fun importProfileCookies(id: String, perUrlCookies: Map<String, String>): Int {
+        val m = manifest(id) ?: return 0
+        if (!m.login || !m.capabilities.contains("accountProfile")) return 0
+        val rules = PluginCookieImportPolicy.cookieAuthorizationRules(m.cookieDomains, m.httpDomains, extraDomains(id))
+        val host = runCatching { video(id).inst.host }.getOrNull() ?: return 0
+        var imported = 0
+        for ((url, raw) in perUrlCookies) {
+            if (url.toHttpUrlOrNull() == null) continue
+            if (!PluginCookieImportPolicy.allowsProfileCookieUrl(rules, url) || raw.isBlank()) continue
+            host.importCookies(url, raw)
+            imported++
+        }
+        log(id, "已从插件独立 WebKit Profile 回收声明域 Cookie（${perUrlCookies.size} 个授权地址）")
+        return imported
+    }
+
     /**
      * Parses raw `k1=v1; k2=v2` header text or Cookie-Editor JSON array and writes host-only cookies
      * into the plugin jar only when each cookie domain matches declared `cookieDomains` (or the
