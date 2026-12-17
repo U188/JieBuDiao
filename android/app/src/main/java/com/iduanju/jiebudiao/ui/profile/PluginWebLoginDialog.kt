@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.ui.profile
 
 import android.graphics.Bitmap
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -97,6 +98,7 @@ internal fun PluginWebLoginDialog(pluginId: String, loginUrl: String, onDismiss:
                     WebView(context).apply {
                         val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
                         WebViewCompat.setProfile(this, profile.name)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.javaScriptCanOpenWindowsAutomatically = false
@@ -116,7 +118,12 @@ internal fun PluginWebLoginDialog(pluginId: String, loginUrl: String, onDismiss:
                                 val allowed = PluginCookieImportPolicy.allowsLoginNavigation(
                                     navigationRules, loginUrl, request.url.toString(),
                                 )
-                                if (!allowed) message = "已拦截未授权的登录跳转。"
+                                if (allowed) {
+                                    message = null
+                                } else {
+                                    val domain = request.url.host ?: request.url.toString()
+                                    message = "已拦截未授权的登录跳转：$domain"
+                                }
                                 return !allowed
                             }
                         }
