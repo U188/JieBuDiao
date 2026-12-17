@@ -47,7 +47,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
 
     private fun transformOf(v: Any?): JSONObject? {
         val o = v as? JSONObject ?: return null
-        return if (o.optString("type") in setOf("stripes", "aes", "xor")) o else null
+        return if (o.optString("type") in setOf("stripes", "aes", "xor", "hex")) o else null
     }
 
     /** Address gates are open: every host passes (private IP / undeclared included). */
@@ -549,7 +549,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             if (list.isEmpty()) return emptyList()
             fun transformOfObj(v: Any?): JSONObject? {
                 val o = v as? JSONObject ?: return null
-                return if (o.optString("type") in setOf("stripes", "aes", "xor")) o else null
+                return if (o.optString("type") in setOf("stripes", "aes", "xor", "hex")) o else null
             }
             // Address gates are open (media/onCheckHost/onCheckEndpoint kept in
             // the signature for parallel blocks): images/posters always become

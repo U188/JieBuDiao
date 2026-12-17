@@ -339,6 +339,39 @@ class PluginHostTest {
         try { call("nope", JSONObject()); fail() } catch (e: PluginException) { assertEquals("E_UNSUPPORTED", e.code) }
     }
 
+    @Test fun pluginMediaTransformsDecodeEncodedKeysAndHexData() {
+        val plain = "image bytes 世界".toByteArray(Charsets.UTF_8)
+        val xorKey = byteArrayOf(0x01, 0x23, 0xFE.toByte())
+        fun obfuscate(key: ByteArray): ByteArray = plain.copyOf().also { out ->
+            out.indices.forEach { i -> out[i] = (out[i].toInt() xor key[i % key.size].toInt()).toByte() }
+        }
+        val keyHex = xorKey.joinToString("") { "%02x".format(it) }
+        val keyBase64 = Base64.getEncoder().encodeToString(xorKey)
+        val obfuscated = obfuscate(xorKey)
+        assertArrayEquals(plain, PluginMedia.xor(JSONObject().put("key", keyHex).put("keyEncoding", "hex"), obfuscated))
+        assertArrayEquals(plain, PluginMedia.xor(JSONObject().put("key", keyBase64).put("keyEncoding", "base64").put("maxBytes", 1000), obfuscated))
+        assertArrayEquals(byteArrayOf(0, 15, 0xAB.toByte()), PluginMedia.hex("000fab".toByteArray()))
+        try {
+            PluginMedia.hex("00xz".toByteArray())
+            fail("malformed hex must fail")
+        } catch (e: PluginException) { assertEquals("E_INTERNAL", e.code) }
+
+        val key = "0123456789abcdef".toByteArray(Charsets.UTF_8)
+        val iv = "fedcba9876543210".toByteArray(Charsets.UTF_8)
+        val encrypted = PluginHost.aes(true, "cbc", key, iv, plain, true)
+        val prefixed = iv + encrypted
+        val direct = PluginMedia.aes(JSONObject().put("key", String(key)).put("ivFromPrefix", true), prefixed)
+        assertArrayEquals(plain, direct)
+        // The existing base64 input mode decodes before extracting the IV prefix.
+        val prefixedBase64 = Base64.getEncoder().encodeToString(prefixed).toByteArray(Charsets.UTF_8)
+        val encoded = PluginMedia.aes(JSONObject().put("key", String(key)).put("ivFromPrefix", true).put("encoding", "base64"), prefixedBase64)
+        assertArrayEquals(plain, encoded)
+        try {
+            PluginMedia.aes(JSONObject().put("key", String(key)).put("ivFromPrefix", true), ByteArray(15))
+            fail("short IV prefix must fail")
+        } catch (e: PluginException) { assertEquals("E_INTERNAL", e.code) }
+    }
+
     @Test fun httpRedirectPassThroughAndSecrets() {
         val h = host()
         val seen = ArrayList<String>()

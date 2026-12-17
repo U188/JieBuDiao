@@ -35,7 +35,7 @@ object PluginNovelOut {
 
     private fun transformOf(v: Any?): JSONObject? {
         val o = v as? JSONObject ?: return null
-        return if (o.optString("type") in setOf("stripes", "aes", "xor")) o else null
+        return if (o.optString("type") in setOf("stripes", "aes", "xor", "hex")) o else null
     }
 
     fun cover(pluginId: String, o: JSONObject): String {
@@ -152,7 +152,7 @@ data class PluginNovelContent(
     companion object {
         private fun transformOf(v: Any?): JSONObject? {
             val o = v as? JSONObject ?: return null
-            return if (o.optString("type") in setOf("stripes", "aes", "xor")) o else null
+            return if (o.optString("type") in setOf("stripes", "aes", "xor", "hex")) o else null
         }
 
         fun parse(pluginId: String, o: JSONObject): PluginNovelContent {

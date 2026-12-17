@@ -84,6 +84,7 @@ class PluginImageFetcher(private val ref: String, private val options: Options) 
             when (t.optString("type")) {
                 "aes" -> data = PluginMedia.aes(t, data)
                 "xor" -> data = PluginMedia.xor(t, data)
+                "hex" -> data = PluginMedia.hex(data)
                 "stripes" -> {
                     val bmp = unscrambleBitmap(data, t.optInt("segments"))
                     if (bmp != null) {
