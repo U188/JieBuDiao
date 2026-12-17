@@ -100,6 +100,9 @@ internal fun PluginWebLoginDialog(pluginId: String, loginUrl: String, onDismiss:
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.javaScriptCanOpenWindowsAutomatically = false
+                        IdjApp.instance.plugins.manifest(pluginId)?.loginUserAgent
+                            ?.takeIf(String::isNotBlank)
+                            ?.let { settings.userAgentString = it }
                         settings.setSupportZoom(true)
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
