@@ -595,14 +595,6 @@ extension _DesktopShellCommandPaletteExt on _DesktopShellState {
                     const SizedBox(height: 14),
                   ],
                   _QuickCmdRow(
-                    icon: Icons.explore_outlined,
-                    label: '打开找剧（榜单 · 7行多维筛选 · 剧星榜）',
-                    onTap: () {
-                      ctrl.setCommandPalette(false);
-                      ctrl.setTab(NavTab.discover);
-                    },
-                  ),
-                  _QuickCmdRow(
                     icon: Icons.album_outlined,
                     label: '打开译梦音乐台（发现 · 排行 · 典藏 · 5 源聚合）',
                     onTap: () {

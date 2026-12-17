@@ -273,7 +273,6 @@ extension _DesktopShellChromeExt on _DesktopShellState {
   Widget _buildFloatingRail(IdjColors c, AppController ctrl) {
     final items = <(NavTab, YMTabGlyph, String)>[
       (NavTab.home, YMTabGlyph.home, '首页'),
-      (NavTab.discover, YMTabGlyph.discover, '找剧'),
       if (ctrl.settings.enableTvbox) (NavTab.tvbox, YMTabGlyph.tvbox, 'TVBox'),
       if (ctrl.comicPlugins.isNotEmpty) (NavTab.comic, YMTabGlyph.comic, '漫画'),
       if (ctrl.novelPlugins.isNotEmpty) (NavTab.novel, YMTabGlyph.novel, '小说'),

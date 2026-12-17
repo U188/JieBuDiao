@@ -57,7 +57,6 @@ private data class RailTab(val route: String, val label: String, val icon: TvIco
 private val RailTabs = listOf(
     RailTab(TvRoutes.SEARCH, "搜索", TvIcon.Search),
     RailTab(TvRoutes.HOME, "首页", TvIcon.Home),
-    RailTab(TvRoutes.DISCOVER, "找剧", TvIcon.Grid),
     RailTab(TvRoutes.MINE, "我的", TvIcon.Person),
 )
 

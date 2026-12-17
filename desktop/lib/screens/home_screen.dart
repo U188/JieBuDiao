@@ -233,46 +233,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         )
                       else
                         const Spacer(),
-                      if (ctrl.filterCapablePlugins.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        YMControlSurface(
-                          radius: 999,
-                          height: 32,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          onTap: () {
-                            ctrl.setDiscoverMode(1);
-                            ctrl.setTab(NavTab.discover);
-                          },
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.tune_rounded, size: 14, color: c.accent),
-                              const SizedBox(width: 5),
-                              Text('多维筛选', style: TextStyle(color: c.text, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                        ),
-                      ],
-                      if (ctrl.peopleRankPlugins.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        YMControlSurface(
-                          radius: 999,
-                          height: 32,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          onTap: () {
-                            ctrl.setDiscoverMode(2);
-                            ctrl.setTab(NavTab.discover);
-                          },
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.workspace_premium_rounded, size: 14, color: c.accentWarm),
-                              const SizedBox(width: 5),
-                              Text('剧星榜', style: TextStyle(color: c.text, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),

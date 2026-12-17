@@ -196,7 +196,6 @@ fun RootScreen(initialRoute: String? = null) {
         buildList {
             add("home")
             if (showTVBoxTab) add("tvbox")
-            add("category")
             if (showMusicTab) add("music")
             if (showNovelTab) add("novel")
             if (showAudiobookTab) add("audiobook")
@@ -233,7 +232,6 @@ fun RootScreen(initialRoute: String? = null) {
             if (showTVBoxTab) {
                 add("TVBox" to { on -> YMTabIcon(YMTabGlyph.TVBOX, size = 21.dp, active = on) })
             }
-            add("找剧" to { on -> YMTabIcon(YMTabGlyph.DISCOVER, size = 21.dp, active = on) })
             if (showMusicTab) {
                 add("音乐" to { on -> YMTabIcon(YMTabGlyph.MUSIC, size = 21.dp, active = on) })
             }

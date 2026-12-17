@@ -63,7 +63,6 @@ struct RootTabView: View {
         if showTVBox {
             list.append(TabItem(id: tvboxTabId, title: "TVBox", symbol: "tv.fill"))
         }
-        list.append(TabItem(id: 2, title: "找剧", symbol: "square.grid.2x2.fill"))
         if showMusic {
             list.append(TabItem(id: musicTabId, title: "音乐", symbol: "music.note"))
         }
