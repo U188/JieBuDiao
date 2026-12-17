@@ -107,7 +107,7 @@ internal fun PluginWebLoginDialog(pluginId: String, loginUrl: String, onDismiss:
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { pageUrl = url.orEmpty() }
                             override fun onPageFinished(view: WebView, url: String?) {
                                 pageUrl = url.orEmpty()
-                                PluginLoginViewport.fit(view)
+                                PluginLoginViewport.fitAfterPageLoad(view)
                             }
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 val allowed = PluginCookieImportPolicy.allowsLoginNavigation(

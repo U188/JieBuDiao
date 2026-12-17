@@ -9,6 +9,15 @@ internal object PluginLoginViewport {
     // Main-thread only. A resize/reset supersedes pending work from an earlier fit.
     private val generations = WeakHashMap<WebView, Int>()
 
+    /** Re-run after redirects and client-rendered pages have had time to establish their layout. */
+    fun fitAfterPageLoad(view: WebView) {
+        for (delay in listOf(0L, 250L, 750L, 1_500L, 3_000L)) {
+            view.postDelayed({
+                if (view.isAttachedToWindow) fit(view)
+            }, delay)
+        }
+    }
+
     fun fit(view: WebView) {
         if (view.width <= 0) return
         val token = (generations[view] ?: 0) + 1
