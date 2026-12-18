@@ -1139,7 +1139,7 @@ private struct DynamicSiteFeed: View {
                     }
                     Button {
                         DS.tick()
-                        withAnimation(DS.motion(DS.select, reduceMotion)) { filterExpanded = false }
+                        withAnimation(DS.motion(DS.select, reduce: reduceMotion)) { filterExpanded = false }
                     } label: { Text("收起").font(.system(size: 12.5, weight: .medium)).foregroundStyle(STVTheme.secondary) }
                         .buttonStyle(PressScale())
                 }
