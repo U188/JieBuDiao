@@ -113,6 +113,25 @@ android {
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/idj-assets"))
     sourceSets["main"].java.srcDir(if (withPython) "src/python/java" else "src/nopython/java")
 }
+// Keep AGP's standard debug APK and add a clearly named copy without changing release artifact names.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        if (variant.name == "debug") {
+            val copyDebugApk = tasks.register<Copy>("copy${variant.name.replaceFirstChar { it.uppercase() }}Apk") {
+                from(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK)) {
+                    include("*.apk")
+                }
+                into(layout.buildDirectory.dir("outputs/recognized-apk"))
+                rename {
+                    val releaseVersion = checkNotNull(android.defaultConfig.versionName)
+                        .removeSuffix("-android")
+                    "JieBuDiao-Android-v$releaseVersion-debug.apk"
+                }
+            }
+            tasks.configureEach { if (name == "assembleDebug") finalizedBy(copyDebugApk) }
+        }
+    }
+}
 // The script runtimes are shared with iOS (shared/tvbox); ios_site is the iOS-only replacement for the pip packages below.
 val copyTVBoxScripts by tasks.registering(Sync::class) {
     from(rootProject.file("../shared/tvbox/js"))

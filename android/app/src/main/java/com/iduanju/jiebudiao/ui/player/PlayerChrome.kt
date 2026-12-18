@@ -87,7 +87,7 @@ internal fun BoxScope.ChromeScrims(alpha: () -> Float, bottom: () -> Float, dims
 @Composable
 internal fun TopBar(
     session: PlayerSession, ui: PlayerUi, enhance: EnhanceState, dims: PlayerDimens, label: String, enabled: Boolean, padSplit: Boolean,
-    alpha: () -> Float, onBack: () -> Unit, onPip: () -> Unit, modifier: Modifier = Modifier,
+    alpha: () -> Float, onBack: () -> Unit, onPip: () -> Unit, castActive: Boolean, onCast: () -> Unit, modifier: Modifier = Modifier,
 ) {
     val d = session.detail
     val lib = IdjApp.instance.library
@@ -117,6 +117,8 @@ internal fun TopBar(
                 Spacer(Modifier.width(12.dp))
             } else Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(if (dims.tablet) 10.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircleBtn(Icons.Filled.Cast, if (castActive) "投屏中，管理投屏" else "投屏", enabled, dims.button, dims.buttonIcon,
+                    tint = if (castActive) pc.accent else Color.White, onClick = onCast)
                 CircleBtn(Icons.Filled.PictureInPictureAlt, "画中画", enabled, dims.button, dims.buttonIcon, onClick = onPip)
                 if (!session.queued) {
                     if (session.channelList) {

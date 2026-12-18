@@ -382,6 +382,12 @@ class PlayerSession internal constructor(
     var quality by mutableStateOf<String?>(null)
         private set
     private var playable: Playable? = null
+    /** Original direct network URL only; deliberately excludes transformed player URIs and credentialed streams. */
+    internal val dlnaSource: Pair<String, String>?
+        get() {
+            if (playable?.uri?.startsWith("/") == true) return null
+            return stream?.takeIf(Dlna::eligible)?.let { it.url to (episode?.title ?: detail?.title ?: "视频") }
+        }
     /** Plugin id when the playing stream is a plugin stream (aux fetches share its guard). */
     val endpointPluginId: String? get() = playable?.endpointPluginId
 
@@ -1549,6 +1555,16 @@ class PlayerSession internal constructor(
             if (active.playbackState == Player.STATE_IDLE && mediaReady && error == null) active.prepare()
             active.play()
         }
+    }
+
+    internal fun pauseForDlna(): Boolean {
+        val wasPlaying = active.isPlaying || active.playWhenReady
+        active.playWhenReady = false
+        return wasPlaying
+    }
+    internal fun resumeAfterDlna(positionMs: Long, wasPlaying: Boolean) {
+        if (positionMs > 0) active.seekTo(positionMs)
+        active.playWhenReady = Dlna.shouldResumeAfterCast(wasPlaying)
     }
 
     fun seekBy(deltaMs: Long) {
