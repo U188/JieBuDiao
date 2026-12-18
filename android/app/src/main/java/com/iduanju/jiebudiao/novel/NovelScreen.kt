@@ -162,6 +162,7 @@ fun NovelScreen(
     var searching by remember { mutableStateOf(com.iduanju.jiebudiao.BuildConfig.DEBUG && com.iduanju.jiebudiao.ui.UiEvidence.page=="search") }
     var shelf by remember { mutableStateOf(!(com.iduanju.jiebudiao.BuildConfig.DEBUG && com.iduanju.jiebudiao.ui.UiEvidence.page=="rank")) }
     var sourcePage by remember { mutableStateOf(com.iduanju.jiebudiao.BuildConfig.DEBUG && com.iduanju.jiebudiao.ui.UiEvidence.page=="sources") }
+    var rootSourcePicker by remember { mutableStateOf(false) }
     var loginSource by remember { mutableStateOf<NovelSource?>(null) }
     var debugSource by remember { mutableStateOf<NovelSource?>(null) }
     var editSource by remember { mutableStateOf<NovelSource?>(null) }
@@ -304,7 +305,9 @@ fun NovelScreen(
         searchList.requestScrollToItem(0)
         vm.submitSearch(sources.toList(), query)
     }
-    val fullScreen = searching || !shelf || sourcePage || currentBook != null || readerOpen || text.isNotEmpty()
+    // The root tab keeps the same chrome for both shelf and discovery. Embedded copies
+    // (e.g. the HomeScreen source page) retain their previous immersive behavior.
+    val fullScreen = searching || (!shelf && !isRootTab) || sourcePage || currentBook != null || readerOpen || text.isNotEmpty()
     LaunchedEffect(fullScreen) { if (embedded) onFullScreenChange(fullScreen) }
     DisposableEffect(Unit) { onDispose { if (embedded) onFullScreenChange(false) } }
     fun work(block: suspend () -> Unit) = vm.work(block)
@@ -785,10 +788,41 @@ fun NovelScreen(
         modifier = Modifier
             .fillMaxSize()
             .then(if (embedded && shelf && !searching) Modifier else Modifier.dsAmbient(cool = !shelf || searching))
-            .then(if ((!embedded || isRootTab) && shelf && !searching) Modifier.statusBarsPadding() else Modifier)
+            .then(if ((!embedded || isRootTab) && (shelf || isRootTab) && !searching) Modifier.statusBarsPadding() else Modifier)
     ) {
         val list = if (searching) searchList else rankList
         val pinned by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
+        if (isRootTab && !searching) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("小说", color = c.text, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Spacer(Modifier.weight(1f))
+                if (!shelf) {
+                    Box {
+                        CapsuleButton(source?.name ?: "选择书源", trailing = Icons.Rounded.ExpandMore) { rootSourcePicker = true }
+                        SourcePicker(rootSourcePicker, sources, enabledCount, selected, { rootSourcePicker = false }) { selected = it; rootSourcePicker = false }
+                    }
+                    RoundIconButton(Icons.Rounded.Search, "搜书") { searching = true }
+                    RoundIconButton(Icons.Rounded.Tune, "管理书源") { sourcePage = true }
+                } else {
+                    RoundIconButton(Icons.Rounded.Search, "搜书") { searching = true }
+                    RoundIconButton(Icons.Rounded.Add, "导入书籍") { importResult = null; importing = true }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
+                UnderlineTabs(listOf(true, false), shelf, { if (it) "我的书架" else "发现" }, onSelect = {
+                    if (it != shelf) {
+                        shelf = it
+                        searching = false
+                        sourcePage = false
+                        if (!it) hits = emptyList()
+                    }
+                })
+            }
+        }
         if (shelf && !searching) {
             error?.let { Text(it, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             val pluginSyncNotes = sources.mapNotNull { sc ->
@@ -950,7 +984,7 @@ fun NovelScreen(
             val rest = remember(hits) { if (hits.size >= 3) hits.drop(3) else hits }
 
             // Compact single-row rank header: Back + 小说榜单 + Source picker capsule + Search
-            Row(
+            if (!isRootTab) Row(
                 Modifier.fillMaxWidth().dsPinned(pinned).statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1164,4 +1198,3 @@ fun NovelScreen(
     }}
     }
 }
-
