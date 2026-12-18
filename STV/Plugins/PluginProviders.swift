@@ -728,8 +728,8 @@ struct JSVideoProvider: SiteProvider {
                       let n = pr["connections"] as? NSNumber else { return 0 }
                 return min(max(n.intValue, 0), 16)
             }()
-            streams.append(HGStream(streamId: "p\(i)", quality: PluginOut.s(st["name"], max: 40).nonEmptyOr(host), url: u, key: key, width: dimWH("width"), height: dimWH("height"), pluginNetwork: true,
-                                    kind: kind, headers: h, format: mimeHint, hlsManifest: inlineManifest,
+            streams.append(HGStream(streamId: "p\(i)", quality: PluginOut.s(st["name"], max: 40).nonEmptyOr(host), url: u, key: key, width: dimWH("width"), height: dimWH("height"), kind: kind, pluginNetwork: true,
+                                    headers: h, format: mimeHint, hlsManifest: inlineManifest,
                                     parallelConnections: parallelConns))
         }
         guard let first = streams.first else { throw ProviderError.upstream("插件没有返回可播放的 HTTP(S) 地址") }

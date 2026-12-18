@@ -1042,7 +1042,7 @@ private struct DynamicSiteFeed: View {
                     if supportsFilterPanel {
                         Button {
                             DS.tick()
-                            withAnimation(DS.motion(DS.select, reduceMotion)) { filterExpanded.toggle() }
+                            withAnimation(DS.motion(DS.select, reduce: reduceMotion)) { filterExpanded.toggle() }
                             if filterExpanded { Task { await ensureInlineFilterPanel(preloadResults: !filterActive) } }
                         } label: {
                             HStack(spacing: 4) {
@@ -1131,7 +1131,7 @@ private struct DynamicSiteFeed: View {
                     if activeFilterCount > 0 {
                         Button {
                             DS.tick()
-                            withAnimation(DS.motion(DS.select, reduceMotion)) {
+                            withAnimation(DS.motion(DS.select, reduce: reduceMotion)) {
                                 setInlineGenre("")
                             }
                         } label: { Text("重置").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(STVTheme.accent) }
