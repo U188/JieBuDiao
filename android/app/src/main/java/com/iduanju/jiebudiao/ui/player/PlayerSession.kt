@@ -382,10 +382,9 @@ class PlayerSession internal constructor(
     var quality by mutableStateOf<String?>(null)
         private set
     private var playable: Playable? = null
-    /** Original direct network URL only; deliberately excludes transformed player URIs and credentialed streams. */
+    /** DLNA always uses the original stream URL; ExoPlayer may independently use a cached URI. */
     internal val dlnaSource: Pair<String, String>?
         get() {
-            if (playable?.uri?.startsWith("/") == true) return null
             return stream?.takeIf(Dlna::eligible)?.let { it.url to (episode?.title ?: detail?.title ?: "视频") }
         }
     /** Plugin id when the playing stream is a plugin stream (aux fetches share its guard). */

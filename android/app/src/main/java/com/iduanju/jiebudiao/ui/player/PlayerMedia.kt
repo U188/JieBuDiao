@@ -60,7 +60,7 @@ internal fun sameOriginForPluginRedirect(from: HttpUrl, to: HttpUrl): Boolean =
 internal fun isCredentialRedirectHeader(name: String): Boolean {
     val lower = name.lowercase(java.util.Locale.ROOT)
     if (lower in setOf("authorization", "proxy-authorization", "cookie", "cookie2", "referer")) return true
-    return Regex("(^|[-_])(token|key|secret|auth|session)([-_]|$)|api[-_]?key").containsMatchIn(lower)
+    return Regex("(^|[-_])(token|key|secret|auth|session|password|passwd|pwd)([-_]|$)|api[-_]?key").containsMatchIn(lower)
 }
 
 internal fun redirectHeaders(headers: Map<String, String>, sameOrigin: Boolean): Map<String, String> =
@@ -93,8 +93,11 @@ private class StreamRedirects(private val pythonOrigin: PythonProxyOrigin? = nul
             val next = url.resolve(location) ?: return response
             response.close()
             // Credentials are scoped to an origin (scheme, host, and effective port).
-            val builder = request.newBuilder().url(next)
-            if (!sameOriginForPluginRedirect(url, next)) {
+            val sameOrigin = sameOriginForPluginRedirect(url, next)
+            // Never let redirect-provided URL userinfo synthesize/replace Authorization.
+            val safeNext = next.newBuilder().username("").password("").build()
+            val builder = request.newBuilder().url(safeNext)
+            if (!sameOrigin) {
                 val safeHeaders = redirectHeaders(request.headers.names().associateWith { request.header(it).orEmpty() }, sameOrigin = false)
                 request.headers.names().filter { it !in safeHeaders }.forEach(builder::removeHeader)
             }
@@ -172,6 +175,14 @@ internal object PlayerHttp {
             if (sf != null) return direct.newBuilder().socketFactory(sf).build()
         }
         return baseClient
+    }
+
+    /** Proxy requests need manual redirect hops so stream credentials cannot cross origins. */
+    fun proxyClient(lan: Boolean, targetUrl: String?, endpointPluginId: String?, pythonProxyOrigin: String?): OkHttpClient {
+        val origin = pythonProxyOrigin?.let { PythonProxyOrigin.parse(it) ?: throw IOException("Invalid Python proxy origin") }
+        return client(lan, targetUrl, endpointPluginId, pythonProxyOrigin).newBuilder()
+            .followRedirects(false).followSslRedirects(false)
+            .addInterceptor(StreamRedirects(origin)).build()
     }
 
     /**

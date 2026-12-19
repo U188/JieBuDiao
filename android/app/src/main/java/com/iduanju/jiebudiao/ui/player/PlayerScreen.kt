@@ -90,6 +90,7 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
         onDispose { cast.dispose(); session.release() }
     }
     LaunchedEffect(queue?.index, queue?.loading, queue?.failure, queue?.detail) { queue?.let(session::onQueue) }
+    LaunchedEffect(session.episode?.vid) { cast.onEpisodeChanged() }
     LaunchedEffect(session.fixture) {
         if (!session.fixture) return@LaunchedEffect
         if (UiEvidence.landscape) setLandscape(activity, ui, true)
