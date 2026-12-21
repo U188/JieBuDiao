@@ -23,7 +23,7 @@ import com.iduanju.jiebudiao.ui.tv.theme.TvDimens
 import kotlinx.coroutines.delay
 
 private const val TOAST_DURATION_MS = 2_600L
-private val ToastBackground = Color(0xC71C1E24)
+private val ToastBackground = Color(0xC72A2620)
 
 /** 轻提示：底部居中，2.6 秒后消失（原型 .toast）。 */
 @Composable

@@ -57,7 +57,7 @@ fun AudiobookLibraryScreen(onBack: () -> Unit, embedded: Boolean = false, onDisc
     val bottom = rootBottomInset() + if (app.audiobookPlayer.visible) 80.dp else 16.dp
     val c = IdjThemeColors
     val hero = history.firstOrNull { it.book.pluginId in enabled }
-    val columns = LocalLayoutMetrics.current.posterCols.coerceIn(3, 6)
+    val columns = LocalLayoutMetrics.current.bookPosterCols.coerceIn(3, 6)
     Column(Modifier.fillMaxSize().background(c.bg).then(if (embedded) Modifier else Modifier.statusBarsPadding()).testTag("audiobookLibrary")) {
         if (!embedded) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = IdjThemeColors.text) }

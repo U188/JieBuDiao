@@ -89,7 +89,7 @@ internal fun NovelShelf(
     var selectedKeys by remember { mutableStateOf(setOf<String>()) }
     var confirmTargets by remember { mutableStateOf<List<ShelfEntry>>(emptyList()) }
     fun entryKey(e: ShelfEntry) = e.key
-    val cols = LocalLayoutMetrics.current.posterCols
+    val cols = LocalLayoutMetrics.current.bookPosterCols
     val hero = remember(entries) { entries.firstOrNull { it.currentChapter >= 0 } ?: entries.firstOrNull() }
     val groups = remember(entries) { entries.mapNotNull { it.groupName?.takeIf { g -> g.isNotBlank() } }.distinct() }
     LaunchedEffect(groups) {

@@ -27,7 +27,7 @@ import com.iduanju.jiebudiao.ui.tv.theme.TvDimens
 enum class TvButtonTone { Primary, Glass, Light, Danger }
 
 private val PillShape = RoundedCornerShape(50)
-private val AccentDeep = Color(0xFFA8DF28)
+private val AccentDeep = Color(0xFFB8935A)
 
 private class TvButtonColors(val background: Brush, val content: Color)
 

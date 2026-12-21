@@ -50,7 +50,7 @@ import com.iduanju.jiebudiao.ui.tv.theme.TvDimens
 val LocalTvOverlayHost = staticCompositionLocalOf<TvOverlayHost> { error("TvOverlayHost 未提供") }
 
 private val Scrim = Color.Black.copy(alpha = 0.45f)
-private val SheetBackground = Color(0xF212131A)
+private val SheetBackground = Color(0xF21D1A16)
 private val SideSheetWidth = 344.dp
 private val CenterSheetWidth = 384.dp
 

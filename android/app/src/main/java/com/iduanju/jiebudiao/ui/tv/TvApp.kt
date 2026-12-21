@@ -113,7 +113,7 @@ private fun TvAppShell(m: TvAppModel) {
 
 @Composable
 private fun TvAppBody(m: TvAppModel) {
-    Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0C))) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF14120F))) {
         TvNavHost(m.nav, Modifier.fillMaxSize())
         if (m.isAtTabRoot) {
             Box(Modifier.align(Alignment.CenterStart)) {

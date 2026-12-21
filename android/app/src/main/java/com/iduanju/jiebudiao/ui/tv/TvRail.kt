@@ -108,7 +108,7 @@ private fun RailBody(currentTab: String, expanded: Boolean, onSelect: (String) -
     Column(
         Modifier
             .width(railWidth)
-            .background(Color(0xE0111218), shape)
+            .background(Color(0xE01D1A16), shape)
             .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
             .padding(horizontal = 6.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

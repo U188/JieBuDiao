@@ -271,7 +271,7 @@ private fun DanmakuLayer(session: PlayerSession, ui: PlayerUi, dims: PlayerDimen
 private fun PadDrawer(session: PlayerSession, ui: PlayerUi, onSwitchSeries: (String) -> Unit) {
     val d = session.detail ?: return
     val pc = IdjDarkColors
-    Box(Modifier.width(340.dp).fillMaxHeight().background(Color(0xFF0E1015))) {
+    Box(Modifier.width(340.dp).fillMaxHeight().background(Color(0xFF14120F))) {
         if (d.cover.isNotEmpty()) {
             com.iduanju.jiebudiao.ui.components.BlurredCover(d.cover, Modifier.fillMaxSize().scale(1.25f), alpha = 0.14f)
         }

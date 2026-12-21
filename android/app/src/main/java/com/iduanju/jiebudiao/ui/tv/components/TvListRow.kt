@@ -81,7 +81,7 @@ fun TvListRow(
 fun TvListGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(TvDimens.cardRadius)
     Column(
-        modifier.background(Color(0xFF14151B), shape)
+        modifier.background(Color(0xFF1D1A16), shape)
             .border(1.dp, Color.White.copy(alpha = 0.09f), shape)
             .padding(TvDimens.spaceSm),
         verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXs),

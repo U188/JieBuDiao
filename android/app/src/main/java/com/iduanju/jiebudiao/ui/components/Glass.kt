@@ -137,7 +137,7 @@ fun Modifier.glassSurface(
     shape: CornerBasedShape,
     backdrop: GlassBackdropState? = null,
     dark: Boolean = IdjThemeColors.dark,
-    base: Color = if (dark == IdjThemeColors.dark) IdjThemeColors.surface else Color(0xFF15171C),
+    base: Color = if (dark == IdjThemeColors.dark) IdjThemeColors.surface else Color(0xFF1D1A16),
     shadowRadius: Dp = 18.dp,
     activeOverlay: Color = Color.Transparent,
     fallbackAlpha: Float = 0.90f,
@@ -156,22 +156,47 @@ fun Modifier.glassSurface(
     fallbackAlpha = fallbackAlpha,
 )
 
-/** Tint floor of the tab bar and the rail. */
-@Composable
-fun dockVeil(): Float = if (IdjThemeColors.dark) 0.50f else 0.62f
+/**
+ * Veil of the floating dock — the single source for the main dock's frosted档
+ * (RootScreen passes this to ymDockSurface; see there). 0.9 pins the tint
+ * alpha at ~0.65 (veil x 0.72), so behind-text is muted to a tint and the
+ * labels stay legible while the pill remains translucent frosted, not solid.
+ */
+fun dockVeil(): Float = 0.9f
 
-/** Unselected tab: stronger than secondary, as pictures move under the glass. */
+/** Unselected dock/rail label: ivory (dark) / ink (light) at 62%; selected label is full-strength text. */
 @Composable
-fun dockLabel(): Color = IdjThemeColors.text.copy(alpha = 0.76f)
+fun dockLabel(): Color = IdjThemeColors.text.copy(alpha = 0.62f)
+
+/**
+ * Highlight rim of the floating dock pill: the top edge catches the light and the stroke
+ * dissolves toward the bottom, so the frosted translucent capsule (veil 0.9 via
+ * [dockVeil], tint alpha ~0.65) keeps its edge over busy content without the hard
+ * uniform outline that made it read solid. Light mode runs
+ * white highlight -> faint ink hairline, since a white rim alone vanishes on cream.
+ */
+fun dockRimBrush(dark: Boolean): Brush = if (dark) {
+    Brush.verticalGradient(
+        0f to Color(0xFFEFE8DC).copy(alpha = 0.45f),
+        0.45f to Color(0xFFEFE8DC).copy(alpha = 0.14f),
+        1f to Color(0xFFEFE8DC).copy(alpha = 0.07f),
+    )
+} else {
+    Brush.verticalGradient(
+        0f to Color.White.copy(alpha = 0.90f),
+        0.45f to Color.White.copy(alpha = 0.35f),
+        1f to Color(0xFF161514).copy(alpha = 0.10f),
+    )
+}
 
 /**
  * Top->bottom specular rim of a Liquid Glass capsule. With [accent] the rim glows in that colour (selected chips).
  * Light mode fades into a faint dark hairline so a white rim still reads on a light page.
  */
 fun liquidRimBrush(dark: Boolean, accent: Color? = null): Brush = when {
-    accent != null -> Brush.verticalGradient(listOf(accent.copy(alpha = 0.65f), accent.copy(alpha = 0.25f)))
-    dark -> Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f)))
-    else -> Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.05f)))
+    accent != null -> Brush.verticalGradient(listOf(accent.copy(alpha = 0.75f), accent.copy(alpha = 0.30f)))
+    dark -> Brush.verticalGradient(listOf(Color(0xFFEFE8DC).copy(alpha = 0.16f), Color(0xFFEFE8DC).copy(alpha = 0.05f)))
+    else -> Brush.verticalGradient(listOf(Color(0xFF161514).copy(alpha = 0.08f), Color(0xFF161514).copy(alpha = 0.05f)))
 }
 
 /** Liquid-lens specular sheen: subtle top highlight -> clear centre. */
@@ -200,9 +225,9 @@ fun Modifier.glassPill(
     return if (liquid) {
         val k = liquidFillScale(GlassStylePref.strength)
         val fill = when {
-            selected && neutralSelected -> Color.White.copy(alpha = ((if (dark) 0.17f else 0.70f) * k).coerceAtMost(0.95f))
+            selected && neutralSelected -> Color(0xFFEFE8DC).copy(alpha = ((if (dark) 0.17f else 0.70f) * k).coerceAtMost(0.95f))
             selected -> accent.copy(alpha = ((if (dark) 0.24f else 0.16f) * k).coerceAtMost(0.60f))
-            else -> Color.White.copy(alpha = ((if (dark) 0.06f else 0.40f) * k).coerceAtMost(0.85f))
+            else -> Color(0xFFEFE8DC).copy(alpha = ((if (dark) 0.06f else 0.40f) * k).coerceAtMost(0.85f))
         }
         this
             .clip(shape)
@@ -211,20 +236,20 @@ fun Modifier.glassPill(
             .border(0.8.dp, liquidRimBrush(dark, if (selected && !neutralSelected) accent else null), shape)
     } else {
         val fill = when {
-            selected && neutralSelected -> if (dark) Color(0xFF3A3D45).copy(alpha = 0.94f) else Color.White
+            selected && neutralSelected -> if (dark) Color(0xFF2A2620).copy(alpha = 0.94f) else Color(0xFFFBF7EE)
             selected -> accent.copy(alpha = if (dark) 0.22f else 0.14f)
-            else -> if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
+            else -> if (dark) Color(0xFFEFE8DC).copy(alpha = 0.07f) else Color(0xFF161514).copy(alpha = 0.04f)
         }
         val line = when {
-            selected && !neutralSelected -> accent.copy(alpha = 0.55f)
-            dark -> Color.White.copy(alpha = 0.10f)
-            else -> Color.Black.copy(alpha = 0.07f)
+            selected && !neutralSelected -> accent.copy(alpha = 0.65f)
+            dark -> Color(0xFFEFE8DC).copy(alpha = 0.12f)
+            else -> Color(0xFF161514).copy(alpha = 0.07f)
         }
         this.clip(shape).background(fill).border(0.7.dp, line, shape)
     }
 }
 
-/** Round glass / sketch-rimmed icon button (back / favourite / more). */
+/** Round glass icon button (back / favourite / more). */
 @Composable
 fun GlassIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -359,8 +384,8 @@ fun GlassTabBar(
                                             when {
                                                 // glossy refractive liquid pill: live clear selection lens or specular rim gradient
                                                 on && liquid && backdrop != null -> Modifier.glassSelectionLens(backdrop = backdrop, shape = PillShape)
-                                                on && liquid -> Modifier.glassPill(PillShape, selected = true, neutralSelected = true)
-                                                on -> Modifier.clip(PillShape).background(if (c.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f))
+                                                on && liquid -> Modifier.glassPill(PillShape, selected = true)
+                                                on -> Modifier.clip(PillShape).background(c.accentSoft).border(0.8.dp, c.accentLine, PillShape)
                                                 else -> Modifier.clip(PillShape)
                                             },
                                         )
@@ -372,7 +397,7 @@ fun GlassTabBar(
                                         Spacer(Modifier.height(2.dp))
                                         Text(
                                             label,
-                                            color = if (on) c.text else c.secondary,
+                                            color = if (on) c.accent else c.text.copy(alpha = 0.62f),
                                             fontSize = 11.sp,
                                             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                                             maxLines = 1,
@@ -522,7 +547,8 @@ fun GlassNavigationRail(
                                 .matchParentSize()
                                 .graphicsLayer { scaleX = 0.6f + 0.4f * pill; alpha = pill }
                                 .clip(PillShape)
-                                .background(if (c.dark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.08f)),
+                                .background(c.accentSoft)
+                                .border(0.8.dp, c.accentLine.copy(alpha = c.accentLine.alpha * pill), PillShape),
                         )
                         icon(on)
                     }
@@ -549,16 +575,16 @@ fun GlassChip(title: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(PillShape)
-            .background(if (selected) c.text else c.glass)
-            .then(if (selected) Modifier.border(0.9.dp, c.accent.copy(alpha = 0.55f), PillShape) else Modifier.dashedCapsuleBorder(c.hairline, width = 0.9.dp, dash = 4.5.dp, gap = 3.5.dp))
+            .background(if (selected) c.accentSoft else if (c.dark) Color.Transparent else c.chip)
+            .border(0.8.dp, if (selected) c.accentLine else c.hairline, PillShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(
             title,
-            color = if (selected) c.bg else c.text.copy(alpha = 0.82f),
+            color = if (selected) c.accent else c.secondary,
             fontSize = 13.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
 }

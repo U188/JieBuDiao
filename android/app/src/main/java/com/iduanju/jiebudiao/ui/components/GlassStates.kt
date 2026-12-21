@@ -89,9 +89,9 @@ fun SkeletonBlock(modifier: Modifier = Modifier, corner: Dp = 10.dp) {
     Box(modifier.clip(RoundedCornerShape(corner)).background(IdjThemeColors.glass).shimmer())
 }
 
-/** Poster cell skeleton (3:4 cover + two text lines). */
+/** Poster cell skeleton (1.55 landscape cover + two text lines; portrait book grids pass their own aspect). */
 @Composable
-fun PosterSkeleton(modifier: Modifier = Modifier, aspect: Float = 3f / 4f) {
+fun PosterSkeleton(modifier: Modifier = Modifier, aspect: Float = 1.55f) {
     Column(modifier) {
         SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(aspect), 12.dp)
         SkeletonBlock(Modifier.padding(top = 8.dp).fillMaxWidth(0.78f).height(12.dp), 4.dp)

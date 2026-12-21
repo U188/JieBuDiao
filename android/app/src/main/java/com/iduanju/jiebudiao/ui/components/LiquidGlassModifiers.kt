@@ -631,6 +631,11 @@ fun Modifier.liquidGlass(
     veil: Float = 0f,
     fallbackBase: Color = Color.Unspecified,
     fallbackAlpha: Float = 0.90f,
+    // Exact alpha for the fill drawn when the live glass has not drawn
+    // (AGSL not ready, frost-blur tint, or no-blur translucent fill).
+    // Null (every existing caller) keeps the strength-derived alphas;
+    // the root dock pins it so all paths match its flat fallback.
+    fallbackFillAlpha: Float? = null,
 ): Modifier = composed {
     val c = IdjThemeColors
     val isDark = dark ?: c.dark
@@ -640,7 +645,7 @@ fun Modifier.liquidGlass(
     val baseColor = when {
         fallbackBase != Color.Unspecified -> fallbackBase
         isDark == c.dark -> c.surface
-        else -> Color(0xFF15171C)
+        else -> Color(0xFF1D1A16)
     }
 
     val useAgsl = isLiquid && backdrop != null && GlassRenderSafety.canUseAgsl
@@ -673,7 +678,7 @@ fun Modifier.liquidGlass(
         val combinedTint = compositeOverlay(veilTint, compositeOverlay(tint, activeOverlay))
 
         // Clean fallback colors if backdrop has not recorded its first frame yet.
-        val fallbackFill = baseColor.copy(alpha = (if (isDark) 0.62f else 0.74f).coerceAtLeast(veil))
+        val fallbackFill = baseColor.copy(alpha = fallbackFillAlpha ?: (if (isDark) 0.62f else 0.74f).coerceAtLeast(veil))
         val rimBrush = Brush.verticalGradient(
             listOf(
                 Color.White.copy(alpha = if (isDark) 0.14f else 0.46f),
@@ -782,8 +787,12 @@ fun Modifier.liquidGlass(
         val frostPos = remember { floatArrayOf(0f, 0f) }
         var frostPosTick by remember { mutableIntStateOf(0) }
         val shadowColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.10f)
-        val frostBlurTint = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.68f)
-        val frostOpaqueFallback = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
+        // A pinned fallbackFillAlpha (the dock's 0.55/0.60) governs the
+        // frosted fills too, so switching to FROSTED keeps the same
+        // translucency as the LIQUID and flat paths; null keeps the
+        // near-opaque frost defaults for every other caller.
+        val frostBlurTint = if (isDark) Color(0xFF2A2620).copy(alpha = fallbackFillAlpha ?: 0.62f) else Color.White.copy(alpha = fallbackFillAlpha ?: 0.68f)
+        val frostOpaqueFallback = if (isDark) Color(0xFF2A2620).copy(alpha = fallbackFillAlpha ?: 0.90f) else Color.White.copy(alpha = fallbackFillAlpha ?: 0.94f)
         val frostBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
         val rimTop = Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
         val rimBottom = Color.White.copy(alpha = if (isDark) 0.03f else 0.12f)
@@ -855,9 +864,9 @@ fun Modifier.liquidGlass(
                         }
                         val fill = when {
                             drewBlur && !isLiquid -> frostBlurTint
-                            drewBlur -> baseColor.copy(alpha = (liquidAlpha * 0.72f).coerceIn(0.32f, 0.72f))
+                            drewBlur -> baseColor.copy(alpha = fallbackFillAlpha ?: (liquidAlpha * 0.72f).coerceIn(0.32f, 0.72f))
                             !isLiquid -> frostOpaqueFallback
-                            else -> baseColor.copy(alpha = liquidAlpha)
+                            else -> baseColor.copy(alpha = fallbackFillAlpha ?: liquidAlpha)
                         }
                         drawRect(fill)
                         drawContent()
@@ -866,7 +875,7 @@ fun Modifier.liquidGlass(
                     Modifier.background(frostOpaqueFallback)
                 } else {
                     Modifier
-                        .background(baseColor.copy(alpha = liquidAlpha))
+                        .background(baseColor.copy(alpha = fallbackFillAlpha ?: liquidAlpha))
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.White.copy(alpha = if (isDark) 0.06f else 0.20f),

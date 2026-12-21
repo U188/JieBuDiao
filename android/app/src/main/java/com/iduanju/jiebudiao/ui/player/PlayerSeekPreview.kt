@@ -293,7 +293,7 @@ private fun SeekPreviewCard(frame: ImageBitmap?, coverUrl: String, imgW: android
     cardW: androidx.compose.ui.unit.Dp, targetMs: Long, durMs: Long, deltaMs: Long) {
     Column(
         Modifier.width(cardW)
-            .glassSurface(RoundedCornerShape(14.dp), dark = true, base = Color(0xFF15171C), shadowRadius = 14.dp, fallbackAlpha = 0.66f)
+            .glassSurface(RoundedCornerShape(14.dp), dark = true, base = Color(0xFF1D1A16), shadowRadius = 14.dp, fallbackAlpha = 0.66f)
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

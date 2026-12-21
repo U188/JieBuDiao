@@ -65,7 +65,7 @@ internal fun canTogglePlayerOrientation(tablet: Boolean, landscape: Boolean, man
     !(tablet && landscape && manualLandscape != true)
 
 /** Base colour of every glass surface over video. */
-internal val PlayerGlass = Color(0xFF15171C)
+internal val PlayerGlass = Color(0xFF1D1A16)
 
 internal fun fmtClock(ms: Long): String {
     val s = (ms.coerceAtLeast(0L) / 1000).toInt(); val h = s / 3600; val m = s / 60 % 60; val r = s % 60

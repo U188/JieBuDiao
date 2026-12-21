@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -253,7 +254,7 @@ internal fun FavoriteManageCell(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(0.75f)
+                Modifier.fillMaxWidth().aspectRatio(1.55f)
                     .then(if (seriesId.isNotEmpty()) Modifier.continuitySharedElement("poster-$seriesId") else Modifier)
                     .clip(PosterShape).background(c.glass)
                     .then(if (editing && selected) Modifier.border(2.dp, c.accent, PosterShape) else Modifier),
@@ -282,7 +283,7 @@ internal fun FavoriteManageCell(
                     }
                 }
             }
-            Text(title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = c.text, fontFamily = FontFamily.Serif, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         GlassMenu(menu, { menu = false }) {
             GlassMenuItem("立即播放", icon = Icons.Outlined.PlayArrow, staggerIndex = 0) { menu = false; onPlay() }

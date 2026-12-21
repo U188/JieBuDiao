@@ -68,6 +68,14 @@ import kotlin.math.sqrt
 /** CompositionLocal providing the root screen's [GlassBackdropState] to floating dock/rail overlays. */
 val LocalGlassBackdrop = compositionLocalOf<GlassBackdropState?> { null }
 
+/**
+ * While a source is degraded (scroll / chrome motion) backdrop recording stops
+ * entirely — no throttled re-sampling. This is only how often the armed
+ * one-shot recovery check re-reads the degraded boolean (a plain field read on
+ * the main handler, no draw invalidation) until it flips back to false.
+ */
+internal const val DEGRADED_END_RECHECK_MS = 50L
+
 /** One glass shape in local backdrop coordinates. */
 data class GlassShape(val bounds: Rect, val radius: Float)
 
@@ -168,6 +176,64 @@ class GlassBackdropState internal constructor(
         }
     }
 
+    // Optional degraded mode (opt-in via [glassBackdropSource]'s `degraded`
+    // provider; default off, so every existing consumer keeps the
+    // record-every-draw path). While degraded (e.g. list scroll / chrome
+    // settle, when the only glass consumers are the sinking dock and the
+    // small recovery capsule) recording stops completely: frames draw
+    // content directly and consumers keep sampling the last recorded node —
+    // scroll frames only move transform/opacity, no backdrop re-sampling
+    // (emil-apple-design §11 frame smoothness, §12 glass on the functional
+    // layer only). The degraded switch is boolean-flip only; nothing here
+    // toggles the sampling mode per frame.
+    //
+    // Recovery: the first degraded frame arms [scheduleRecordRetry] once.
+    // The retry re-reads [degradedProvider] on the main handler every
+    // [DEGRADED_END_RECHECK_MS] without invalidating any draw; the moment it
+    // reads false it bumps [sourceTick] exactly once, so the source
+    // re-records the final resting content even if scrolling stopped without
+    // any further invalidation. If a natural non-degraded draw happens first,
+    // it records as usual and cancels the armed retry, so recovery is always
+    // a single one-shot re-record.
+    internal var sourceTick: Int by mutableIntStateOf(0)
+        private set
+    /** Latest `degraded` provider handed to [glassBackdropSource]; read by the recovery check. */
+    internal var degradedProvider: (() -> Boolean)? = null
+    /**
+     * [android.os.SystemClock.uptimeMillis] of the last actual backdrop
+     * recording (degraded or not), stamped by [markRecorded]. Plain field,
+     * deliberately not snapshot state: read only in the draw phase to
+     * throttle degraded re-recording to `degradedIntervalMs` when positive.
+     */
+    internal var lastRecordMs: Long = 0L
+    private var recordRetryPosted = false
+    private val recordRetryRunnable: Runnable = object : Runnable {
+        override fun run() {
+            if (degradedProvider?.invoke() == true) {
+                // Still degraded: re-arm the cheap boolean check only —
+                // no sourceTick bump, no redraw, no recording.
+                mainHandler.postDelayed(this, DEGRADED_END_RECHECK_MS)
+                return
+            }
+            recordRetryPosted = false
+            sourceTick = (sourceTick + 1) and 0x3FFFFFFF
+        }
+    }
+
+    /** Arms the one-shot degraded-end recovery check described above. */
+    internal fun scheduleRecordRetry(delayMs: Long) {
+        if (recordRetryPosted) return
+        recordRetryPosted = true
+        mainHandler.postDelayed(recordRetryRunnable, delayMs.coerceAtLeast(1L))
+    }
+
+    /** Disarms a pending recovery check (a natural draw already re-recorded). */
+    internal fun cancelRecordRetry() {
+        if (!recordRetryPosted) return
+        recordRetryPosted = false
+        mainHandler.removeCallbacks(recordRetryRunnable)
+    }
+
     val hasActiveConsumers: Boolean get() = consumerCount > 0
 
     val isReady: Boolean
@@ -191,6 +257,7 @@ class GlassBackdropState internal constructor(
 
     internal fun markRecorded(width: Int, height: Int) {
         val ready = width > 0 && height > 0
+        if (ready) lastRecordMs = android.os.SystemClock.uptimeMillis()
         if (hasRecorded != ready) hasRecorded = ready
         if (ready && consumerCount > 0 && !invalidationPosted) {
             invalidationPosted = true
@@ -200,7 +267,10 @@ class GlassBackdropState internal constructor(
 
     internal fun dispose() {
         mainHandler.removeCallbacks(invalidateRunnable)
+        mainHandler.removeCallbacks(recordRetryRunnable)
         invalidationPosted = false
+        recordRetryPosted = false
+        degradedProvider = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (sourceHolder as? BackdropSourceHolder)?.dispose()
         }
@@ -239,13 +309,67 @@ fun rememberGlassBackdrop(
  *
  * When API < 31, hardware acceleration is unavailable, or no consumer is attached,
  * this modifier adds zero offscreen recording overhead.
+ *
+ * [degraded] is an opt-in, draw-phase-only provider (default: never degraded,
+ * existing callers unchanged). While it returns true — intended for scroll /
+ * chrome-animation periods where glass sits on the functional layer only and
+ * is sinking or minimized (liquid-glass.md: glass only on the functional
+ * layer, used sparingly; backdrop effects over animating content are
+ * expensive, keep glass regions few and small; emil-apple-design §11/§12) —
+ * recording stops entirely: content draws directly and consumers keep the
+ * last recorded backdrop for the whole degraded period. The first frame
+ * always records (there must be a last frame to keep), and when [degraded]
+ * flips back to false a one-shot re-record (see [GlassBackdropState]'s
+ * recovery check) restores the exact resting-state backdrop.
+ *
+ * [degradedIntervalMs] refines the degraded behavior: 0 (default) keeps the
+ * stop-sampling semantics above unchanged; a positive value (e.g. 33 for
+ * ~30 Hz) instead throttles degraded recording to at most once per
+ * interval — frames inside the interval draw directly and consumers keep
+ * sampling the previous recorded frame, so the consumer AGSL resampling
+ * driven by [GlassBackdropState.markRecorded]'s drawTick is capped at the
+ * same rate. Non-degraded draws always record at full quality.
  */
 fun Modifier.glassBackdropSource(
     state: GlassBackdropState,
     backgroundColor: Color = Color.Unspecified,
+    degraded: () -> Boolean = { false },
+    degradedIntervalMs: Long = 0,
 ): Modifier = this
     .onGloballyPositioned { coords -> state.updateSourceCoordinates(coords) }
     .drawWithContent {
+        // Subscribe to the one-shot recovery redraw armed while degraded.
+        @Suppress("UNUSED_VARIABLE")
+        val tick = state.sourceTick
+        state.degradedProvider = degraded
+        val isDegraded = GlassRenderSafety.canUseBackdropBlur &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            state.hasActiveConsumers &&
+            state.hasRecorded &&
+            degraded()
+        if (isDegraded &&
+            (degradedIntervalMs <= 0L ||
+                android.os.SystemClock.uptimeMillis() - state.lastRecordMs < degradedIntervalMs)
+        ) {
+            // Degraded with no interval (stop sampling completely) or still
+            // inside the throttle interval: draw content directly,
+            // consumers keep sampling the last recorded frame. Arm the
+            // one-shot recovery check (no-op if already armed) so the flip
+            // back to non-degraded re-records exactly once.
+            state.scheduleRecordRetry(DEGRADED_END_RECHECK_MS)
+            drawContent()
+            return@drawWithContent
+        }
+        // Recording draw below: a non-degraded draw disarms any pending
+        // recovery check so it cannot trigger a redundant second recording,
+        // while a degraded draw whose throttle interval has elapsed keeps
+        // the recovery check armed so the flip back to non-degraded still
+        // re-records the final resting frame exactly once.
+        if (isDegraded) {
+            state.scheduleRecordRetry(DEGRADED_END_RECHECK_MS)
+        } else {
+            state.cancelRecordRetry()
+        }
         if (GlassRenderSafety.canUseBackdropBlur &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             state.hasActiveConsumers &&

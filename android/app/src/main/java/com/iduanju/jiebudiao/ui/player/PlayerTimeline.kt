@@ -13,7 +13,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -24,10 +23,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.DS
+import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
 
 /**
  * Elapsed · scrubber · remaining. Only the two time texts recompose, once per second; the track is drawn straight from
@@ -36,8 +37,8 @@ import com.iduanju.jiebudiao.ui.components.DS
 @Composable
 internal fun PlayerTimeBar(clock: PlaybackClock, thick: Boolean, preview: SeekPreviewState, modifier: Modifier = Modifier, onSeek: (Long) -> Unit) {
     val style = remember(thick) {
-        TextStyle(color = Color.White.copy(0.86f), fontSize = if (thick) 13.sp else 12.sp, fontWeight = FontWeight.Medium,
-            fontFeatureSettings = "tnum", shadow = Shadow(Color.Black.copy(0.6f), blurRadius = 4f))
+        TextStyle(color = IdjDarkColors.text.copy(0.86f), fontFamily = FontFamily.Serif, fontSize = if (thick) 13.sp else 12.sp, fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum", shadow = Shadow(IdjDarkColors.bg.copy(0.6f), blurRadius = 4f))
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         ClockText(style) { clock.pos / 1000 }
@@ -60,7 +61,7 @@ private fun RemainingText(style: TextStyle, clock: PlaybackClock) {
     Text("−" + fmtClock(s * 1000), style = style)
 }
 
-/** spec `.ptrack`: 4 dp track, buffered white 30 %, 14 dp round knob; grows while dragging. Tap / drag to seek. */
+/** spec `.ptrack`: 4 dp track, buffered ivory 42 %, played champagne gold, 14 dp round knob; grows while dragging. Tap / drag to seek. */
 @Composable
 private fun ScrubTrack(clock: PlaybackClock, thick: Boolean, preview: SeekPreviewState, modifier: Modifier, onSeek: (Long) -> Unit) {
     val seek by rememberUpdatedState(onSeek)
@@ -108,12 +109,12 @@ private fun ScrubTrack(clock: PlaybackClock, thick: Boolean, preview: SeekPrevie
         val cy = size.height / 2f
         val r = CornerRadius(h / 2f, h / 2f)
         val top = cy - h / 2f
-        drawRoundRect(Color.White.copy(0.22f), Offset(0f, top), Size(size.width, h), r)
-        if (buf > bufStart) drawRoundRect(Color.White.copy(0.42f), Offset(size.width * bufStart, top), Size(size.width * (buf - bufStart), h), r)
-        if (frac > 0f) drawRoundRect(Color.White, Offset(0f, top), Size(maxOf(h, size.width * frac), h), r)
+        drawRoundRect(IdjDarkColors.text.copy(0.22f), Offset(0f, top), Size(size.width, h), r)
+        if (buf > bufStart) drawRoundRect(IdjDarkColors.text.copy(0.42f), Offset(size.width * bufStart, top), Size(size.width * (buf - bufStart), h), r)
+        if (frac > 0f) drawRoundRect(IdjDarkColors.accent, Offset(0f, top), Size(maxOf(h, size.width * frac), h), r)
         val x = (size.width * frac).coerceIn(knob, (size.width - knob).coerceAtLeast(knob))
-        if (g > 0.01f) drawCircle(Color.White.copy(0.18f * g), knob * 2f, Offset(x, cy))
-        drawCircle(Color.Black.copy(0.32f), knob + 1.dp.toPx(), Offset(x, cy + 1.dp.toPx()))
-        drawCircle(Color.White, knob, Offset(x, cy))
+        if (g > 0.01f) drawCircle(IdjDarkColors.accent.copy(0.18f * g), knob * 2f, Offset(x, cy))
+        drawCircle(IdjDarkColors.bg.copy(0.32f), knob + 1.dp.toPx(), Offset(x, cy + 1.dp.toPx()))
+        drawCircle(IdjDarkColors.accent, knob, Offset(x, cy))
     }
 }

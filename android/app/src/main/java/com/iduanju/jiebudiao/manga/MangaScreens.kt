@@ -194,7 +194,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     }
     LaunchedEffect(feed, nearEnd, items.size) { if (nearEnd && items.isNotEmpty()) more() }
     val scope = rememberCoroutineScope()
-    val cols = LocalLayoutMetrics.current.posterCols
+    val cols = LocalLayoutMetrics.current.bookPosterCols
     val showBackToTop by remember(grid, cols) {
         derivedStateOf {
             grid.firstVisibleItemIndex >= cols * 2 || (grid.firstVisibleItemIndex > 0 && grid.firstVisibleItemScrollOffset > 280)
@@ -218,7 +218,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
                 }
             }
         }
-        if (items.isEmpty() && error == null && hasMore) items(cols * 3, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton() }
+        if (items.isEmpty() && error == null && hasMore) items(cols * 3, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton(aspect = 3f / 4f) }
         items(items, key = { it.id }, contentType = { "cell" }) { m ->
             Column(Modifier.testTag("manga.cell." + m.id).pressClick(0.97f) { onOpen(store.put(m)) }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Cover(m.cover, p.imageHeaders, Modifier.fillMaxWidth().aspectRatio(3f / 4))

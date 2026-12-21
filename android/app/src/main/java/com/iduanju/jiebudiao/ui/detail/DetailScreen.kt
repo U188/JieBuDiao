@@ -24,7 +24,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,7 +67,7 @@ object EpisodeGroups {
  * Cinema Editorial Detail Screen (1:1 parity with redesigned iOS DramaDetailView):
  * - Adaptive 3:4 portrait hero vs 16:9 widescreen hero (proper statusBarsPadding, never flashes wrong source).
  * - Inline high-density stats row (no broken 1/3-width card; zero height when empty).
- * - High-contrast primary Play pill (with embedded resume progress bar) + coral-red circular Heart + Share button.
+ * - Gold-gradient primary Play capsule (embedded resume line) + gold circular Heart + Share button.
  * - Compact 2-row episode preview + full modal episode drawer Sheet (reveals 系列 & 演员 on first screen).
  * - Real Haze backdrop blur on pinned header.
  */
@@ -241,35 +243,37 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                         .aspectRatio(3f / 4f)
                                         .heightIn(max = 430.dp)
                                         .continuitySharedElement("poster-$activeSid")
-                                        .shadow(20.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(0.45f), spotColor = Color.Black.copy(0.45f)),
+                                        .shadow(
+                                            if (c.dark) 20.dp else c.cardElevation, RoundedCornerShape(c.radiusThumb),
+                                            ambientColor = if (c.dark) Color.Black.copy(0.45f) else c.shadowThumb,
+                                            spotColor = if (c.dark) Color.Black.copy(0.45f) else c.shadowThumb,
+                                        ),
                                 ) {
-                                    PosterArt(dd.cover, Modifier.fillMaxSize(), corner = 20.dp)
+                                    PosterArt(dd.cover, Modifier.fillMaxSize(), corner = c.radiusThumb)
                                 }
-                                if (dd.source.isNotBlank()) {
-                                    SourceBadgePill(dd.source, canSwitchSource) { switchSourceOpen = true }
+                                MagazineEyebrow(dd, activeSid, canSwitchSource) { switchSourceOpen = true }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Text(
+                                        dd.title,
+                                        color = c.text,
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = 29.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        lineHeight = 36.sp,
+                                        letterSpacing = (-0.01).em,
+                                        modifier = Modifier.weight(1f).continuitySharedElement("title-$activeSid"),
+                                    )
+                                    MagazineRating(dd)
                                 }
-                                Text(
-                                    dd.title,
-                                    color = c.text,
-                                    fontSize = 26.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    lineHeight = 32.sp,
-                                    modifier = Modifier.continuitySharedElement("title-$activeSid"),
-                                )
-                                val meta = listOfNotNull(
-                                    if (dd.episodeLabel.isEmpty()) total.takeIf { it.isNotEmpty() } else DS.spaced(dd.episodeLabel),
-                                    dd.author.ifEmpty { null },
-                                ).joinToString(" · ")
-                                if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 13.5.sp)
-                                InlineStatsRow(dd)
+                                MagazineMetaRow(magazineMetaItems(dd).ifEmpty { listOfNotNull(total.takeIf { it.isNotEmpty() }) })
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (dd.blocks.isEmpty() && dd.nestedItems.isEmpty()) {
-                                        PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp,
+                                        PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 54.dp,
                                             onLongClick = { onPlayFromBeginning(activeSid, startEp) }) { play(activeSid, startEp) }
                                     }
-                                    Heart(activeSid, dd, 48.dp)
-                                    if (canSwitchSource) SwitchSourceButton(48.dp) { switchSourceOpen = true }
-                                    ShareButton(dd.title, 48.dp)
+                                    Heart(activeSid, dd, 54.dp)
+                                    if (canSwitchSource) SwitchSourceButton(54.dp) { switchSourceOpen = true }
+                                    ShareButton(dd.title, 54.dp)
                                 }
                             }
                             Column(
@@ -450,10 +454,10 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PrimaryPlayButton(playTitle, resumeFraction, true, Modifier.weight(1f), height = 46.dp,
+                PrimaryPlayButton(playTitle, resumeFraction, true, Modifier.weight(1f), height = 50.dp,
                     onLongClick = { onPlayFromBeginning(activeSid, startEp) }) { play(activeSid, startEp) }
-                d?.let { Heart(activeSid, it, 46.dp, floating = true) }
-                if (canSwitchSource) SwitchSourceButton(46.dp, floating = true) { switchSourceOpen = true }
+                d?.let { Heart(activeSid, it, 50.dp, floating = true) }
+                if (canSwitchSource) SwitchSourceButton(50.dp, floating = true) { switchSourceOpen = true }
             }
         }
     }
@@ -494,7 +498,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                     Spacer(Modifier.width(8.dp))
                     MoreLink(if (picker.reversed) "倒序" else "正序", Icons.Rounded.SwapVert) { picker.reversed = !picker.reversed }
                 }
-                EpisodeRows(
+                MagazineEpisodeRows(
                     episodes = eps,
                     range = cells.filter { it in eps.indices },
                     columns = if (textual) textColumns(drawerCols) else drawerCols,

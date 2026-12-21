@@ -188,7 +188,7 @@ fun SearchScreen(
                 }))
             }
             add(SearchScopeSection("指定片源", listOf(
-                // 当前正处在某个具体片源（plugin:/cms:）时，该行显示选中绿勾；再次点击仍打开选择器换源
+                // 当前正处在某个具体片源（plugin:/cms:）时，该行显示选中金底；再次点击仍打开选择器换源
                 SearchScopeEntry("__picker__", Icons.Outlined.Apps, "指定片源", sources.size,
                     opensPicker = true, selected = sources.any { it.first == source }),
             )))

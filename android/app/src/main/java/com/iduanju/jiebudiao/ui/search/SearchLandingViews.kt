@@ -64,12 +64,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -83,7 +86,7 @@ import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.core.util.SearchResultGrouper
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.HomeFmt
-import com.iduanju.jiebudiao.ui.home.HomePosterCard
+import com.iduanju.jiebudiao.ui.category.PosterCell
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedVisibility
@@ -110,18 +113,18 @@ internal fun GroupedSearchPosterCard(
 ) {
     val c = IdjThemeColors
     Column(Modifier.pressClick(0.97f, onClick = onClick)) {
+        // 去框直铺：海报无描边、无卡面，主题缩略图圆角直接落在页面底色上。
         Box(
-            Modifier.fillMaxWidth().aspectRatio(3f / 4f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(c.glass)
-                .border(0.6.dp, c.text.copy(0.12f), RoundedCornerShape(10.dp)),
+            Modifier.fillMaxWidth().aspectRatio(1.55f)
+                .clip(RoundedCornerShape(c.radiusThumb))
+                .background(c.thumb),
         ) {
             AsyncImage(series.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (badgeLabel.isNotEmpty()) {
                 Row(
                     Modifier.align(Alignment.TopStart).padding(6.dp)
                         .clip(CircleShape)
-                        .background(if (isMulti) c.accent else Color.Black.copy(0.60f))
+                        .background(if (isMulti) c.accent else Color(0xFF0D0B09).copy(0.60f))
                         .padding(horizontal = 6.dp, vertical = 2.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -131,7 +134,7 @@ internal fun GroupedSearchPosterCard(
                     }
                     Text(
                         badgeLabel,
-                        color = if (isMulti) c.onAccent else Color.White,
+                        color = if (isMulti) c.onAccent else Color(0xFFEFE8DC),
                         fontSize = 10.sp,
                         fontWeight = if (isMulti) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
@@ -141,12 +144,12 @@ internal fun GroupedSearchPosterCard(
             HomeFmt.progress(series)?.let {
                 Text(
                     it,
-                    color = Color.White,
+                    color = Color(0xFFEFE8DC),
                     fontSize = 10.sp,
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black.copy(0.58f))
+                        .background(Color(0xFF0D0B09).copy(0.58f))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 )
             }
@@ -154,23 +157,64 @@ internal fun GroupedSearchPosterCard(
         Text(
             series.title,
             color = c.text,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
+            fontFamily = FontFamily.Serif,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(top = 7.dp),
         )
-        val meta = HomeFmt.meta(series)
-        if (meta.isNotEmpty()) {
-            Text(meta, color = c.secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        // Meta left, real figure right in gold serif italic (heat, else
+        // episode count); HGSeries has no rating, never invent one.
+        val figure = when {
+            series.playCount > 0 -> "${HomeFmt.count(series.playCount)} 热度"
+            series.episodeCount > 0 -> "${series.episodeCount} 集"
+            else -> null
+        }
+        val meta = series.tags.take(2).joinToString(" · ")
+        if (meta.isNotEmpty() || figure != null) {
+            Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    meta, color = c.tertiary, fontSize = 11.5.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (figure != null) {
+                    Text(
+                        figure, color = c.accent, fontFamily = FontFamily.Serif,
+                        fontStyle = FontStyle.Italic, fontSize = 13.sp, maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
         }
     }
 }
 
+/**
+ * Editorial column head (same voice as SectionHeader2): serif title, tracked
+ * uppercase English note under it, hairline rule running to the trailing
+ * actions. Callers pass the note; the title stays the heading for a11y.
+ */
 @Composable
-internal fun SectionTitle(title: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
-    Row(modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = IdjThemeColors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
+internal fun SectionTitle(title: String, note: String? = null, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
+    val c = IdjThemeColors
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column {
+            Text(
+                title, color = c.text, fontFamily = FontFamily.Serif, fontSize = 19.sp,
+                fontWeight = FontWeight.Normal, maxLines = 1,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (note != null) Text(
+                note.uppercase(), color = c.accent, fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                letterSpacing = 0.16.em, maxLines = 1, modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Box(Modifier.weight(1f).height(0.7.dp).background(c.hairline))
         trailing()
     }
 }
@@ -203,7 +247,6 @@ internal fun SearchLandingContent(
         SizeTier.Medium -> 4
         SizeTier.Expanded -> 5
     }
-    val gap = if (metrics.tier == SizeTier.Compact) 8.dp else 12.dp
     val rest = remember(hot, topCount) { hot.drop(topCount) }
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
@@ -218,7 +261,7 @@ internal fun SearchLandingContent(
         if (history.isNotEmpty()) {
             item("history", full, "chips") {
                 Column {
-                    SectionTitle("历史搜索") {
+                    SectionTitle("历史搜索", note = "History") {
                         if (editing) {
                             GlassTextButton("全部删除", onClick = onClearHistory)
                             GlassTextButton("完成", color = c.text) { onEditToggle(false) }
@@ -238,7 +281,7 @@ internal fun SearchLandingContent(
         if (discover.isNotEmpty()) {
             item("discover", full, "chips") {
                 Column {
-                    SectionTitle("搜索发现") { PlainIconButton(Icons.Rounded.Sync, "换一批", tint = c.secondary, iconSize = 20.dp, onClick = onRefreshSeed) }
+                    SectionTitle("搜索发现", note = "Discover") { PlainIconButton(Icons.Rounded.Sync, "换一批", tint = c.secondary, iconSize = 20.dp, onClick = onRefreshSeed) }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         itemsIndexed(discover, contentType = { _, _ -> "chip" }) { i, title ->
                             SearchChip(title, badge = when (i) { 0 -> "热"; 1 -> "荐"; else -> null }, removable = false) { onPick(title) }
@@ -251,14 +294,12 @@ internal fun SearchLandingContent(
         if (hot.isNotEmpty() || hotErr != null) {
             item("hotHeader", full, "hot") {
                 Column {
-                    SectionTitle("搜索实时排行")
+                    SectionTitle("搜索实时排行", note = "Trending Now")
                     when {
                         hot.isEmpty() && hotErr != null -> ErrorState("加载失败", note = hotErr, onRetry = onRetryHot)
-                        else -> Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        else -> Column {
                             hot.take(topCount).forEachIndexed { i, s ->
-                                Box(Modifier.weight(1f)) {
-                                    TopRankCard(s, i + 1, onOpenDetail)
-                                }
+                                TopRankCard(s, i + 1, onOpenDetail)
                             }
                         }
                     }
@@ -316,8 +357,9 @@ internal fun SearchSuggestionsList(
                     Text(
                         "搜索「$query」",
                         color = c.accent,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -338,7 +380,7 @@ internal fun SearchSuggestionsList(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(Icons.Filled.History, null, tint = c.secondary, modifier = Modifier.size(18.dp))
-                Text(h, color = c.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(h, color = c.text, fontFamily = FontFamily.Serif, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 PlainIconButton(Icons.Filled.NorthWest, "填入搜索词", tint = c.secondary, iconSize = 16.dp) { onFill(h) }
             }
         }
@@ -346,10 +388,11 @@ internal fun SearchSuggestionsList(
         if (liveSuggestions.isNotEmpty()) {
             item(key = "liveSuggestTitle") {
                 Text(
-                    "联想推荐",
-                    color = c.secondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    "联想推荐 · SUGGESTIONS",
+                    color = c.accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.16.em,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                 )
             }
@@ -370,14 +413,14 @@ internal fun SearchSuggestionsList(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (s.cover.isNotEmpty()) {
-                        Box(Modifier.size(42.dp, 56.dp).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
+                        Box(Modifier.size(42.dp, 56.dp).clip(RoundedCornerShape(c.radiusThumb)).background(c.thumb)) {
                             AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         }
                     } else {
                         Icon(Icons.Filled.Search, null, tint = c.secondary, modifier = Modifier.size(18.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(s.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.title, color = c.text, fontFamily = FontFamily.Serif, fontSize = 15.sp, fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val meta = HomeFmt.meta(s)
                         if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -389,10 +432,11 @@ internal fun SearchSuggestionsList(
         if (hotHits.isNotEmpty()) {
             item(key = "hotSuggestTitle") {
                 Text(
-                    "热榜匹配",
-                    color = c.secondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    "热榜匹配 · TRENDING",
+                    color = c.accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.16.em,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                 )
             }
@@ -408,11 +452,11 @@ internal fun SearchSuggestionsList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(Modifier.size(42.dp, 56.dp).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
+                    Box(Modifier.size(42.dp, 56.dp).clip(RoundedCornerShape(c.radiusThumb)).background(c.thumb)) {
                         AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(s.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.title, color = c.text, fontFamily = FontFamily.Serif, fontSize = 15.sp, fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(HomeFmt.meta(s), color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -421,7 +465,11 @@ internal fun SearchSuggestionsList(
     }
 }
 
-/** iOS ChipFlow cell: quiet capsule, optional ·热 / ·荐 accent, ✕ while editing. */
+/**
+ * History / discover capsule: gold outline on a transparent (dark) or
+ * porcelain-white (light) fill — no glass card. Optional ·热 / ·荐 in gold,
+ * ✕ while editing.
+ */
 @Composable
 internal fun SearchChip(text: String, badge: String?, removable: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = IdjThemeColors
@@ -429,13 +477,14 @@ internal fun SearchChip(text: String, badge: String?, removable: Boolean, modifi
         modifier
             .pressClick(0.97f, label = if (removable) "删除 $text" else null, onClick = onClick)
             .clip(CircleShape)
-            .background(c.glass)
+            .background(if (c.dark) Color.Transparent else c.chip)
+            .border(0.8.dp, c.accentLine, CircleShape)
             .heightIn(min = 36.dp)
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, color = c.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
-        if (badge != null) Text("·$badge", color = c.accentWarm, fontSize = 15.sp, modifier = Modifier.padding(start = 2.dp))
+        Text(text, color = c.text, fontFamily = FontFamily.Serif, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+        if (badge != null) Text("·$badge", color = c.accent, fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp))
         if (removable) {
             Spacer(Modifier.width(6.dp))
             Icon(Icons.Filled.Cancel, null, tint = c.secondary, modifier = Modifier.size(14.dp))
@@ -443,83 +492,147 @@ internal fun SearchChip(text: String, badge: String?, removable: Boolean, modifi
     }
 }
 
-internal fun rankGradient(r: Int): List<Color> = when (r) {
-    1 -> listOf(Color(0.95f, 0.25f, 0.3f), Color(0.75f, 0.1f, 0.2f))
-    2 -> listOf(Color(0.25f, 0.35f, 0.95f), Color(0.15f, 0.2f, 0.7f))
-    else -> listOf(Color(0.98f, 0.45f, 0.25f), Color(0.85f, 0.25f, 0.15f))
-}
-
-internal fun rankColor(r: Int): Color = when (r) {
-    1 -> Color(1f, 0.27f, 0.2f)
-    2 -> Color(1f, 0.55f, 0.15f)
-    3 -> Color(1f, 0.78f, 0.2f)
-    else -> Color(0.8f, 0.15f, 0.25f)
-}
-
+/**
+ * Scope / mode choice chip: gold outline unselected, solid champagne-gold
+ * fill with on-accent ink selected (deep gold on cream in light theme, via
+ * the accent token). Used for @-mention scope picks and the group toggle.
+ */
 @Composable
-internal fun TopRankCard(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(0.6f)
-            .pressClick(0.97f) {
-                com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
-                onOpen(s.seriesId)
-            }
-            .clip(RoundedCornerShape(12.dp))
-            .background(IdjThemeColors.glass),
-        contentAlignment = Alignment.BottomCenter,
+internal fun SearchScopeChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = IdjThemeColors
+    Row(
+        modifier
+            .pressClick(0.97f, label = text, onClick = onClick)
+            .clip(CircleShape)
+            .background(if (selected) c.accent else if (c.dark) Color.Transparent else c.chip)
+            .border(0.8.dp, if (selected) c.accent else c.accentLine, CircleShape)
+            .heightIn(min = 32.dp)
+            .padding(horizontal = 13.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        val scrim = remember(rank) { rankGradient(rank).let { g -> Brush.verticalGradient(0.35f to Color.Transparent, 0.62f to g[0], 1f to g[1]) } }
-        Box(Modifier.fillMaxSize().background(scrim))
-        Column(
-            Modifier.padding(horizontal = 6.dp).padding(bottom = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text("TOP$rank", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
-            Text(s.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(HomeFmt.metaLine(s), color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Text(
+            text,
+            color = if (selected) c.onAccent else c.text,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
     }
 }
 
+/**
+ * Rank colours on the champagne scale (theme tokens, so light theme gets the
+ * deep-gold / warm-silver / bronze set that stays readable on cream):
+ * 1 gold, 2 warm silver, 3 bronze, the rest muted warm gray.
+ */
+@Composable
+internal fun rankColor(r: Int): Color = IdjThemeColors.rankColor(r)
+
+/** Gold-scale gradient for the rule under a top-rank row, fading into the page. */
+@Composable
+internal fun rankGradient(r: Int): List<Color> {
+    val c = IdjThemeColors
+    return when (r) {
+        1 -> listOf(c.gold, c.bronze)
+        2 -> listOf(c.silver, c.bronze)
+        3 -> listOf(c.bronze, c.tertiary)
+        else -> listOf(c.tertiary, Color.Transparent)
+    }
+}
+
+/**
+ * Top-rank directory row: gold italic serif numeral · borderless poster ·
+ * serif title + real meta, closed by a gold-scale gradient rule. No card,
+ * no scrim, no invented heat — playCount only when the source reports it.
+ */
+@Composable
+internal fun TopRankCard(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
+    val c = IdjThemeColors
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .pressClick(0.98f, label = s.title) {
+                com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
+                onOpen(s.seriesId)
+            },
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.width(34.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    "$rank", color = rankColor(rank), fontFamily = FontFamily.Serif,
+                    fontSize = 30.sp, fontWeight = FontWeight.Normal, fontStyle = FontStyle.Italic, maxLines = 1,
+                )
+            }
+            Box(Modifier.size(58.dp, 78.dp).clip(RoundedCornerShape(c.radiusThumb)).background(c.thumb)) {
+                AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    s.title, color = c.text, fontFamily = FontFamily.Serif, fontSize = 17.sp,
+                    fontWeight = FontWeight.Normal, lineHeight = 23.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                val meta = HomeFmt.metaLine(s)
+                if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (s.playCount > 0) Text(
+                    HomeFmt.count(s.playCount), color = c.accent, fontFamily = FontFamily.Serif,
+                    fontStyle = FontStyle.Italic, fontSize = 13.sp, maxLines = 1,
+                )
+            }
+        }
+        val rule = rankGradient(rank)
+        Box(
+            Modifier.fillMaxWidth().height(0.7.dp)
+                .background(Brush.horizontalGradient(listOf(rule[0].copy(alpha = 0.55f), rule[1].copy(alpha = 0.18f), c.hairline))),
+        )
+    }
+}
+
+/** Ranked directory row below the top entries: numeral · poster · serif title, hairline below. */
 @Composable
 internal fun CompactRankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
     val c = IdjThemeColors
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
-            .pressClick(0.98f) {
+            .pressClick(0.98f, label = s.title) {
                 com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                 onOpen(s.seriesId)
-            }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            },
     ) {
-        Box(Modifier.size(46.dp, 62.dp).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
-            AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Text(
-                "$rank",
-                color = Color.White,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Black,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(rankColor(rank))
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-            )
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(s.title, color = c.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (s.playCount > 0) Text(HomeFmt.count(s.playCount), color = Color(0.95f, 0.3f, 0.3f), fontSize = 12.sp, maxLines = 1)
-                Text(if (s.episodeCount > 0) "${s.episodeCount}集" else "短剧", color = c.secondary, fontSize = 12.sp, maxLines = 1)
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    "$rank", color = rankColor(rank), fontFamily = FontFamily.Serif,
+                    fontSize = 20.sp, fontWeight = FontWeight.Normal, fontStyle = FontStyle.Italic, maxLines = 1,
+                )
+            }
+            Box(Modifier.size(46.dp, 62.dp).clip(RoundedCornerShape(c.radiusThumb)).background(c.thumb)) {
+                AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    s.title, color = c.text, fontFamily = FontFamily.Serif, fontSize = 15.sp,
+                    fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (s.playCount > 0) Text(
+                        HomeFmt.count(s.playCount), color = c.accent, fontFamily = FontFamily.Serif,
+                        fontStyle = FontStyle.Italic, fontSize = 12.sp, maxLines = 1,
+                    )
+                    Text(if (s.episodeCount > 0) "${s.episodeCount}集" else "短剧", color = c.secondary, fontSize = 12.sp, maxLines = 1)
+                }
             }
         }
+        Hairline()
     }
 }
 
@@ -538,7 +651,7 @@ internal fun SearchSourcePickerDialog(
         sources.filter { (id, name) -> AndroidPinyinMatcher.matches(name, id, pickerFilter) }
     }
     GlassDialog(onDismiss, title = "指定片源搜索") {
-        Text("指定片源搜索", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("指定片源搜索", color = c.text, fontFamily = FontFamily.Serif, fontSize = 19.sp, fontWeight = FontWeight.Normal)
         Spacer(Modifier.height(4.dp))
         Text("支持中文或拼音首字母秒筛（如 dd / lz）· 点 ★ 钉在搜索栏前排", color = c.secondary, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
@@ -547,8 +660,23 @@ internal fun SearchSourcePickerDialog(
         LazyColumn(Modifier.heightIn(max = 280.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (pickerFilter.isBlank()) {
                 item(key = "pick_all") {
-                    SelectRow("全站智能并发搜（前 8 源）", selected = selectedSource == "__all__") {
-                        onSelect("__all__")
+                    val selAll = selectedSource == "__all__"
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(c.radiusControl))
+                            .background(if (selAll) c.accent else Color.Transparent)
+                            .border(0.8.dp, if (selAll) c.accent else c.accentLine, RoundedCornerShape(c.radiusControl))
+                            .pressClick(0.98f, label = "全站智能并发搜（前 8 源）") { onSelect("__all__") }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "全站智能并发搜（前 8 源）",
+                            color = if (selAll) c.onAccent else c.text,
+                            fontFamily = FontFamily.Serif, fontSize = 15.sp,
+                            fontWeight = if (selAll) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selAll) Icon(Icons.Rounded.Check, null, tint = c.onAccent, modifier = Modifier.size(15.dp))
                     }
                 }
             }
@@ -556,19 +684,20 @@ internal fun SearchSourcePickerDialog(
                 val starred = isStarred(id)
                 val sel = selectedSource == id
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(if (sel) c.accentSoft else c.card)
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(c.radiusControl))
+                        .background(if (sel) c.accent else Color.Transparent)
+                        .border(0.8.dp, if (sel) c.accent else c.accentLine, RoundedCornerShape(c.radiusControl))
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f).pressClick(label = name) {
                         onSelect(id)
                     }) {
-                        Text(name, color = if (sel) c.accent else c.text, fontSize = 14.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
+                        Text(name, color = if (sel) c.onAccent else c.text, fontFamily = FontFamily.Serif, fontSize = 15.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
                     }
-                    if (sel) Icon(Icons.Rounded.Check, null, tint = c.ok, modifier = Modifier.size(15.dp))
+                    if (sel) Icon(Icons.Rounded.Check, null, tint = c.onAccent, modifier = Modifier.size(15.dp))
                     Box(Modifier.pressClick(label = "置顶常用") { onToggleStarred(id) }.padding(horizontal = 6.dp)) {
-                        Text("★", color = if (starred) c.accent else c.tertiary, fontSize = 16.sp)
+                        Text("★", color = if (sel) c.onAccent else if (starred) c.accent else c.tertiary, fontSize = 16.sp)
                     }
                 }
             }
@@ -588,7 +717,7 @@ internal fun SearchGroupDialog(
 ) {
     val c = IdjThemeColors
     GlassDialog(onDismiss, title = "${group.primary.title}（${group.sourceCount} 源）") {
-        Text(group.primary.title, color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(group.primary.title, color = c.text, fontFamily = FontFamily.Serif, fontSize = 19.sp, fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
         Text("已聚合 ${group.sourceCount} 个片源，点击任意来源直达详情页", color = c.secondary, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
@@ -602,8 +731,9 @@ internal fun SearchGroupDialog(
                     HomeFmt.meta(item).takeIf { it.isNotBlank() },
                 ).distinct().joinToString(" · ")
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(c.card)
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(c.radiusControl))
+                        .background(Color.Transparent)
+                        .border(0.7.dp, c.hairline, RoundedCornerShape(c.radiusControl))
                         .pressClick(0.98f, label = srcName) {
                             onDismiss()
                             com.iduanju.jiebudiao.data.Catalog.rememberPreview(item.seriesId, item.title, item.cover)
@@ -613,7 +743,7 @@ internal fun SearchGroupDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(Modifier.size(44.dp, 60.dp).clip(RoundedCornerShape(8.dp)).background(c.glass)) {
+                    Box(Modifier.size(44.dp, 60.dp).clip(RoundedCornerShape(c.radiusThumb)).background(c.thumb)) {
                         AsyncImage(item.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -622,15 +752,15 @@ internal fun SearchGroupDialog(
                                 srcName,
                                 color = c.accent,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                modifier = Modifier.clip(CircleShape).background(c.accentSoft).padding(horizontal = 7.dp, vertical = 2.dp),
+                                modifier = Modifier.clip(CircleShape).border(0.7.dp, c.accentLine, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
                             )
                             if (meta.isNotEmpty()) {
                                 Text(meta, color = c.secondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Text(item.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.title, color = c.text, fontFamily = FontFamily.Serif, fontSize = 15.sp, fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -703,10 +833,9 @@ internal fun SearchResultsContent(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
-                    OptionChip(
+                    SearchScopeChip(
                         if (groupSameTitle) "同名聚合" else "平铺显示",
                         selected = groupSameTitle,
-                        minHeight = 30.dp,
                     ) { onToggleGroupSameTitle() }
                 }
             }
@@ -726,7 +855,7 @@ internal fun SearchResultsContent(
             }
         } else {
             items(items, key = { it.seriesId + "|" + it.title }, contentType = { "poster" }) { s ->
-                Box(Modifier.animateItem()) { HomePosterCard(s, onOpenDetail) }
+                Box(Modifier.animateItem()) { PosterCell(s, null, null, onOpenDetail) }
             }
         }
         val v = verify
@@ -767,7 +896,7 @@ if (atMentionCandidates.isNotEmpty()) {
             Text("@锁定片源:", color = c.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         }
         items(atMentionCandidates, key = { it.first }) { (id, name) ->
-            OptionChip(name, false, minHeight = 30.dp) { onPick(id) }
+            SearchScopeChip(name, selected = false) { onPick(id) }
         }
     }
 }
@@ -786,24 +915,26 @@ internal data class SearchScopeEntry(
 
 internal data class SearchScopeSection(val title: String, val rows: List<SearchScopeEntry>)
 
-/** 搜索框内左侧的范围按钮：当前范围标签 + 旋转 caret。 */
+/** 搜索框内左侧的范围按钮：金描边 chip，展开（选中态）时香槟金底 + onAccent 字，caret 旋转。 */
 @Composable
 private fun SearchScopeButton(label: String, open: Boolean, caretRotation: Float, onClick: () -> Unit) {
     val c = IdjThemeColors
+    val ink = if (open) c.onAccent else c.text
     Row(
         Modifier
             .pressClick(0.94f, label = "切换搜索范围", onClick = onClick)
-            .clip(RoundedCornerShape(50))
-            .background(c.text.copy(alpha = if (open) 0.09f else 0.05f))
+            .clip(CircleShape)
+            .background(if (open) c.accent else Color.Transparent)
+            .border(0.8.dp, if (open) c.accent else c.accentLine, CircleShape)
             .heightIn(min = 32.dp)
             .padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(Icons.Rounded.Layers, null, tint = c.accent, modifier = Modifier.size(14.dp))
+        Icon(Icons.Rounded.Layers, null, tint = if (open) c.onAccent else c.accent, modifier = Modifier.size(14.dp))
         Text(
             label,
-            color = c.text,
+            color = ink,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -813,13 +944,13 @@ private fun SearchScopeButton(label: String, open: Boolean, caretRotation: Float
         Icon(
             Icons.Rounded.KeyboardArrowDown,
             null,
-            tint = c.secondary,
+            tint = if (open) c.onAccent else c.secondary,
             modifier = Modifier.size(15.dp).graphicsLayer { rotationZ = caretRotation },
         )
     }
 }
 
-/** 紧凑范围下拉浮层：左半宽，三段（内置分类 / 文件夹 / 指定片源），行 = 图标 + 名称 + 数量，选中绿勾。 */
+/** 紧凑范围下拉浮层：左半宽，三段（内置分类 / 文件夹 / 指定片源），行 = 图标 + 衬线名称 + 数量，选中行香槟金底。 */
 @Composable
 private fun SearchScopeMenuPanel(sections: List<SearchScopeSection>, onPick: (SearchScopeEntry) -> Unit) {
     val c = IdjThemeColors
@@ -830,8 +961,9 @@ private fun SearchScopeMenuPanel(sections: List<SearchScopeSection>, onPick: (Se
             .width(menuWidth)
             // The popup must cover the page behind it; the translucent glass fill
             // otherwise lets poster text show through the scope rows.
-            .background(c.bg, RoundedCornerShape(16.dp))
-            .overlaySurface(RoundedCornerShape(16.dp))
+            .background(c.sheet, RoundedCornerShape(c.radiusSheet))
+            .border(0.8.dp, c.accentLine, RoundedCornerShape(c.radiusSheet))
+            .overlaySurface(RoundedCornerShape(c.radiusSheet))
             .heightIn(max = 340.dp)
             .verticalScroll(rememberScrollState())
             .padding(vertical = 6.dp),
@@ -843,9 +975,10 @@ private fun SearchScopeMenuPanel(sections: List<SearchScopeSection>, onPick: (Se
             shown++
             Text(
                 section.title,
-                color = c.tertiary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = c.accent,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.16.em,
                 modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 3.dp),
             )
             section.rows.forEach { entry -> SearchScopeRow(entry) { onPick(entry) } }
@@ -856,29 +989,33 @@ private fun SearchScopeMenuPanel(sections: List<SearchScopeSection>, onPick: (Se
 @Composable
 private fun SearchScopeRow(entry: SearchScopeEntry, onClick: () -> Unit) {
     val c = IdjThemeColors
+    val ink = if (entry.selected) c.onAccent else c.text
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(horizontal = 6.dp)
             .pressClick(0.97f, label = entry.label, onClick = onClick)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (entry.selected) c.accentSoft else Color.Transparent)
+            .clip(RoundedCornerShape(c.radiusControl))
+            .background(if (entry.selected) c.accent else Color.Transparent)
+            .border(0.7.dp, if (entry.selected) c.accent else Color.Transparent, RoundedCornerShape(c.radiusControl))
             .heightIn(min = 42.dp)
             .padding(start = 10.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Icon(entry.icon, null, tint = if (entry.selected) c.accent else c.secondary, modifier = Modifier.size(17.dp))
+        Icon(entry.icon, null, tint = if (entry.selected) c.onAccent else c.accent, modifier = Modifier.size(17.dp))
         Text(
             entry.label,
-            color = if (entry.selected) c.accent else c.text,
-            fontSize = 13.5.sp,
-            fontWeight = if (entry.selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = ink,
+            fontFamily = FontFamily.Serif,
+            fontSize = 14.5.sp,
+            fontWeight = if (entry.selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text("${entry.count} 源", color = c.tertiary, fontSize = 11.5.sp)
-        if (entry.selected) Icon(Icons.Rounded.Check, null, tint = c.ok, modifier = Modifier.size(15.dp))
+        Text("${entry.count} 源", color = if (entry.selected) c.onAccent.copy(alpha = 0.75f) else c.tertiary, fontSize = 11.5.sp)
+        if (entry.selected) Icon(Icons.Rounded.Check, null, tint = c.onAccent, modifier = Modifier.size(15.dp))
     }
 }
 
@@ -920,7 +1057,9 @@ internal fun SearchTopBarRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 满宽搜索胶囊：无右侧按钮占位，提交走 IME 搜索键，清空走 ✕ / 系统返回
+        // 满宽搜索胶囊（DSSearchBar 同构）：细线框 + 衬线输入，无玻璃卡面；
+        // 无右侧按钮占位，提交走 IME 搜索键，清空走 ✕ / 系统返回。
+        // backdrop 保留在签名里供共享元素变形调用点使用，细线框本身不采样背景。
         Row(
             Modifier
                 .weight(1f)
@@ -928,8 +1067,10 @@ internal fun SearchTopBarRow(
                     key = "search-bar-capsule",
                     durationMs = Motion.MENU_DRAWER,
                 )
-                .glassSurface(RoundedCornerShape(50), backdrop = backdrop, shadowRadius = 8.dp)
-                .heightIn(min = 44.dp)
+                .clip(CircleShape)
+                .background(if (c.dark) c.bg.copy(alpha = 0.72f) else c.chip)
+                .border(0.8.dp, if (scopeOpen) c.accentLine else c.hairline, CircleShape)
+                .heightIn(min = 46.dp)
                 .padding(start = 6.dp, end = if (query.isEmpty()) 14.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -955,7 +1096,7 @@ internal fun SearchTopBarRow(
                     }
                 }
             } else {
-                Icon(Icons.Filled.Search, null, tint = c.secondary, modifier = Modifier.padding(start = 8.dp).size(18.dp))
+                Icon(Icons.Filled.Search, null, tint = c.accent, modifier = Modifier.padding(start = 8.dp).size(18.dp))
             }
             Spacer(Modifier.width(6.dp))
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -963,6 +1104,7 @@ internal fun SearchTopBarRow(
                     Text(
                         if (sourceCount > 1) "搜索 $currentSourceLabel（共 $sourceCount 个片源）" else "搜索短剧 / 演员",
                         color = c.secondary,
+                        fontFamily = FontFamily.Serif,
                         fontSize = 15.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -972,7 +1114,7 @@ internal fun SearchTopBarRow(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
-                    textStyle = TextStyle(color = c.text, fontSize = 15.sp),
+                    textStyle = TextStyle(color = c.text, fontFamily = FontFamily.Serif, fontSize = 16.sp),
                     cursorBrush = SolidColor(c.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSubmit() }),

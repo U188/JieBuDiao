@@ -114,7 +114,7 @@ internal fun BoxScope.PanelHost(
             Modifier.widthIn(max = maxW).fillMaxWidth().heightIn(max = maxH.dp)
                 // One glass layer over the video. LIQUID: lens glass plus a smoke layer so the text stays legible over
                 // bright video; FROSTED: dense high-readability fill. Controls inside are plain wells.
-                .glassSurface(RoundedCornerShape(if (centered || danmaku) 28.dp else 24.dp), backdrop = backdrop, dark = true, base = Color(0xFF1C1E24), shadowRadius = 20.dp,
+                .glassSurface(RoundedCornerShape(if (centered || danmaku) 28.dp else 24.dp), backdrop = backdrop, dark = true, base = Color(0xFF2A2620), shadowRadius = 20.dp,
                     fallbackAlpha = if (danmaku) (if (liquid) 0.44f else 0.72f) else (if (liquid) 0.52f else 0.92f),
                     activeOverlay = if (liquid) Color.Black.copy(alpha = if (danmaku) 0.28f else 0.40f) else Color.Black.copy(alpha = 0.10f))
                 .pointerInput(Unit) { detectTapGestures { } }

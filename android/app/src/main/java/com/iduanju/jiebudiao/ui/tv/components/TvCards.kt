@@ -93,7 +93,7 @@ internal fun TvPosterPlaceholder(title: String, modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF1D1F28), Color(0xFF121319), Color(0xFF0E0F14)),
+                    colors = listOf(Color(0xFF2A2620), Color(0xFF1D1A16), Color(0xFF14120F)),
                 ),
             ),
         contentAlignment = Alignment.Center,
@@ -174,7 +174,7 @@ fun TvContinueCard(progress: WatchProgress, key: String, onClick: () -> Unit, mo
             TvProgressBar(ratio, Modifier.padding(top = 3.dp))
         }
         if (focus.focused) {
-            Box(Modifier.align(Alignment.TopEnd).padding(TvDimens.spaceMd).size(28.dp).background(Brush.horizontalGradient(listOf(c.accent, Color(0xFFA8DF28))), CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.TopEnd).padding(TvDimens.spaceMd).size(28.dp).background(Brush.horizontalGradient(listOf(c.accent, Color(0xFFB8935A))), CircleShape), contentAlignment = Alignment.Center) {
                 TvIconView(TvIcon.Play, tint = c.onAccent, size = 18.dp)
             }
         }

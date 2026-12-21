@@ -4,6 +4,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -15,6 +16,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
@@ -34,7 +36,7 @@ import androidx.compose.ui.draw.clip
 import com.iduanju.jiebudiao.ui.components.YMTabGlyph
 import com.iduanju.jiebudiao.ui.components.YMTabIcon
 import com.iduanju.jiebudiao.ui.components.ymDockSurface
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -48,7 +50,11 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +76,8 @@ import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.LocalSharedTransitionScope
 import com.iduanju.jiebudiao.ui.components.Motion
+import com.iduanju.jiebudiao.ui.components.dockRimBrush
+import com.iduanju.jiebudiao.ui.components.dockVeil
 import com.iduanju.jiebudiao.ui.components.glassBackdropSource
 import com.iduanju.jiebudiao.ui.components.glassSelectionLens
 import com.iduanju.jiebudiao.ui.components.rememberGlassBackdrop
@@ -203,6 +211,15 @@ fun RootScreen(initialRoute: String? = null) {
         }
     }
     var tab by remember { mutableIntStateOf(0) }
+    // Reselecting 首页 while already on home scrolls the current channel
+    // back to top (plan §5; tab-bars.md Phone: a minimized tab bar exits
+    // by tapping a tab or scrolling to the top). The counter only ever
+    // increments on that path; HomeScreen keys its scroll-to-top effect
+    // on it. Tapping 首页 from any other route keeps goHome() and never
+    // scrolls. No extra haptic: the dock press already fires
+    // TextHandleMove, same as any tab tap (playing-haptics.md: one
+    // pattern, one meaning).
+    var homeReselectCount by remember { mutableIntStateOf(0) }
     var novelImmersive by remember { mutableStateOf(false) }
     val back = nav.currentBackStackEntryAsState().value
     val route = back?.destination?.route ?: "home"
@@ -216,6 +233,350 @@ fun RootScreen(initialRoute: String? = null) {
     val atRoot = route in RootRoutes
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
 
+    // Shared scroll chrome (top bar + bottom dock): ONE continuous progress
+    // in [0,1] is the single source of truth (ChromeVisibility.kt progress
+    // machine; chrome-motion-redesign-plan §二). HIG motion.md: feedback
+    // follows the gesture, brief/precise, cancellable; toolbars.md: large
+    // title -> small title on scroll; tab-bars.md warns against hiding the
+    // tab bar — the plan keeps hiding with the sticky title + scroll-back +
+    // tap-title as reliable ways back (not reopened here); liquid-glass.md:
+    // glass only on the functional layer (dock); accessibility.md: reduced
+    // motion gets a fade, never finger-following displacement.
+    // Root holds the Animatable + machine; HomeScreen only reports
+    // scroll/finger/fling events and renders progress as a pure function.
+    val reduceMotion = rememberSystemReduceMotion()
+    // Deferred-read progress (structural jank fix; no device profiling yet,
+    // code-suspicion ordering — emil-emil-design-eng Performance Rules:
+    // transform/opacity only; emil-apple-design §1 Response, §3
+    // Interruptibility, §11 Frame-level smoothness): the one progress lives
+    // in a Float snapshot state that scroll deltas write directly (no
+    // per-delta coroutine / Animatable.snapTo launch) and that composition
+    // never reads. Consumers receive a () -> Float and read it only inside
+    // graphicsLayer/layout lambdas; threshold decisions go through
+    // derivedStateOf booleans so they recompose only on flips.
+    val chromeProgressState = remember { mutableFloatStateOf(0f) }
+    // Non-composing wiring bookkeeping: the progress machine and the legacy
+    // binary machine are plain holders, NOT snapshot state — scroll deltas
+    // and settle animation frames must not write composition state.
+    val chromeWire = remember {
+        object {
+            var machine = ChromeProgressState()
+            // Legacy binary machine, reduced-motion target decisions only.
+            var legacy = ChromeVisibilityState()
+            var locked = false
+            // Rail / immersive novel force the rendered progress to 0.
+            var forcedZero = false
+            // Current settle velocity (progress/s), for expand carry-over.
+            var velocity = 0f
+            var job: kotlinx.coroutines.Job? = null
+            var latestDistanceDp = 0f
+            var latestHeaderDp = 0f
+            var fingerIsDown = false
+            var flingActive = false
+            var flingBrowseVelocityDpPerSec = 0f
+            var expandDuringTouch = false
+            // Expand requested (channel switch / sticky-title tap / at-top)
+            // while a fling is still delivering inertia deltas: those deltas
+            // and the fling-end settle must not fight the expand-to-0.
+            // Cleared by fling end or the next finger down.
+            var expandDuringInertia = false
+            var browseVelocityDpPerSec = 0f
+            var lastDragNanos = 0L
+            // Generation of the latest settle/expand animation; only its
+            // completion may clear the glass-degrade flag below (a cancelled
+            // predecessor resuming late must not flip glass back on while
+            // its successor is still running).
+            var animateGen = 0
+        }
+    }
+
+    fun chromeSyncMachineProgress() {
+        chromeWire.machine = chromeWire.machine.copy(
+            progress = chromeProgressState.floatValue.coerceIn(0f, 1f),
+        )
+    }
+
+    // Spring (Motion.chromeSettle; damping ratio 1, or 0.8 when the
+    // release carried fling momentum — emil-apple-design §4: bounce
+    // only with momentum) or, under reduced
+    // motion, a manual 150ms frame fade (animator duration scale is 0 in
+    // that mode, so a tween would snap instead of fading). Re-issuing the
+    // same target while its animation runs is a no-op: finger-up, fling
+    // end and at-top reports may all ask for the same settle.
+    fun startChromeAnimate(target: Float, rawInitialVelocity: Float, fling: Boolean = false) {
+        // Cap the spring's initial velocity (progress/s): an uncapped
+        // gesture conversion (4000dp/s -> ~71/s) throws the spring several
+        // units past [0,1], pinning clamped rendering at the endpoint.
+        // ±8/s (widened from ±6, emil-apple-design §5 velocity handoff:
+        // the spring continues at the finger's velocity with no seam)
+        // still carries the gesture direction without the long pin.
+        // TODO(真机核对): ±8 pin duration at fast flicks.
+        val initialVelocity = rawInitialVelocity.coerceIn(-8f, 8f)
+        val running = chromeWire.job?.isActive == true
+        if (running && chromeWire.machine.targetProgress == target &&
+            (chromeWire.machine.phase == ChromeProgressPhase.Settling ||
+                chromeWire.machine.phase == ChromeProgressPhase.Locked)
+        ) return
+        chromeWire.job?.cancel()
+        if (chromeProgressState.floatValue == target && initialVelocity == 0f) {
+            chromeWire.machine = chromeWire.machine.copy(progress = target, targetProgress = target)
+            chromeWire.velocity = 0f
+            return
+        }
+        chromeWire.machine = chromeWire.machine.copy(targetProgress = target)
+        val gen = ++chromeWire.animateGen
+        chromeWire.job = rootScope.launch {
+            try {
+                if (reduceMotion) {
+                    val start = chromeProgressState.floatValue
+                    val startNs = System.nanoTime()
+                    val durNs = Motion.REDUCED_FADE * 1_000_000L
+                    while (true) {
+                        val fraction = androidx.compose.runtime.withFrameNanos {
+                            ((System.nanoTime() - startNs).toFloat() / durNs.toFloat())
+                                .coerceIn(0f, 1f)
+                        }
+                        val value = start + (target - start) * fraction
+                        // Direct state write; machine is a plain holder, so
+                        // an animation frame writes no composition state
+                        // beyond the deferred-read progress itself.
+                        chromeProgressState.floatValue = value
+                        chromeWire.machine = onChromeProgressAnimated(
+                            chromeWire.machine, value,
+                            chromeWire.latestDistanceDp, chromeWire.latestHeaderDp,
+                        )
+                        if (fraction >= 1f) break
+                    }
+                    chromeWire.velocity = 0f
+                } else {
+                    animate(
+                        initialValue = chromeProgressState.floatValue,
+                        targetValue = target,
+                        initialVelocity = initialVelocity,
+                        animationSpec = Motion.chromeSettle(fling = fling),
+                    ) { value, velocity ->
+                        chromeProgressState.floatValue = value
+                        chromeWire.velocity = velocity
+                        chromeWire.machine = onChromeProgressAnimated(
+                            chromeWire.machine, value,
+                            chromeWire.latestDistanceDp, chromeWire.latestHeaderDp,
+                        )
+                    }
+                    chromeWire.velocity = 0f
+                }
+                chromeWire.machine = chromeWire.machine.copy(progress = target, targetProgress = target)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Taken over by finger/scroll/a newer target: value stays
+                // wherever the presentation value currently is.
+            }
+        }
+    }
+
+    fun settleChrome(browseVelocityDpPerSec: Float) {
+        chromeSyncMachineProgress()
+        chromeWire.machine = onChromeFingerUp(
+            state = chromeWire.machine,
+            browseVelocityDpPerSec = browseVelocityDpPerSec,
+            distanceFromTopDp = chromeWire.latestDistanceDp,
+            headerHeightDp = chromeWire.latestHeaderDp,
+            locked = chromeWire.locked,
+        )
+        startChromeAnimate(
+            chromeWire.machine.targetProgress,
+            chromeWire.machine.settleInitialVelocityProgressPerSec,
+            // Momentum release (|browse| >= 400dp/s) gets the under-
+            // damped fling spring; slow releases stay critically
+            // damped (emil-apple-design §4). Fling-end settle passes
+            // browse velocity 0 (already consumed by inertia), so it
+            // never re-triggers the bounce.
+            fling = kotlin.math.abs(browseVelocityDpPerSec) >= 400f,
+        )
+    }
+
+    // Lock / tab switch / channel switch / sticky-title tap: animate
+    // progress to 0 (never an instant reset), carrying current velocity.
+    fun expandChrome() {
+        if (chromeWire.fingerIsDown) chromeWire.expandDuringTouch = true
+        // Inertia still in flight: remember the expand so its remaining
+        // deltas / fling-end settle cannot cancel this spring or
+        // re-collapse (channel switch / title tap resets progress to 0).
+        chromeWire.expandDuringInertia = chromeWire.flingActive
+        chromeWire.legacy = ChromeVisibilityState()
+        chromeSyncMachineProgress()
+        chromeWire.machine = onChromeLockChanged(chromeWire.machine, locked = chromeWire.locked)
+        startChromeAnimate(0f, chromeWire.velocity)
+    }
+
+    // Rail tablets and immersive novel force progress 0 and never feed the
+    // machine (HomeScreen also gates its reports).
+    fun forceChromeZero() {
+        chromeWire.job?.cancel()
+        chromeWire.flingActive = false
+        chromeWire.expandDuringInertia = false
+        chromeWire.legacy = ChromeVisibilityState()
+        chromeWire.machine = ChromeProgressState()
+        chromeWire.velocity = 0f
+        chromeProgressState.floatValue = 0f
+    }
+
+    // Routes that report scroll chrome and sink the dock with it:
+    // home and category share the one progress machine, so switching
+    // between them carries the collapsed state instead of expanding.
+    val chromeRoute = route == "home" || route == "category"
+    LaunchedEffect(route) {
+        // Tab switch (or leaving the chrome routes): animate back to
+        // expanded.
+        if (route != "home" && route != "category") expandChrome()
+    }
+    val onChromeLockChanged: (Boolean) -> Unit = { locked ->
+        val wasLocked = chromeWire.locked
+        chromeWire.locked = locked
+        if (locked) {
+            expandChrome()
+        } else if (wasLocked) {
+            // Unlocking keeps settling towards 0; it must not re-collapse.
+            expandChrome()
+        }
+    }
+    val onChromeScroll: (Float, Float, Float, Boolean) -> Unit =
+        { consumedYDp, distanceFromTopDp, headerHeightDp, fingerDown ->
+            if (chromeRoute && !chromeWire.locked) {
+                chromeWire.latestDistanceDp = distanceFromTopDp
+                chromeWire.latestHeaderDp = headerHeightDp
+                if (chromeWire.expandDuringInertia && !fingerDown) {
+                    // Leftover fling inertia after an expand request: track
+                    // position for the animated cap, but never cancel the
+                    // expand spring or drive progress back up.
+                } else if (reduceMotion) {
+                    // No finger following: legacy 24/12dp machine picks the
+                    // target, progress fades to it in 150ms.
+                    chromeWire.legacy = reduceChromeVisibility(
+                        state = chromeWire.legacy,
+                        consumedYDp = consumedYDp,
+                        distanceFromTopDp = distanceFromTopDp,
+                        headerHeightDp = headerHeightDp,
+                        locked = false,
+                    )
+                    val target = if (chromeWire.legacy.expanded) 0f else 1f
+                    chromeWire.machine = chromeWire.machine.copy(
+                        phase = ChromeProgressPhase.Settling,
+                        targetProgress = target,
+                    )
+                    startChromeAnimate(target, 0f)
+                } else {
+                    // A delta during settling means the user took over:
+                    // cancel the spring immediately, no queueing.
+                    chromeWire.job?.cancel()
+                    if (fingerDown) {
+                        // Dragging again after an in-touch expand request
+                        // (channel switch / at-top) re-arms release settle.
+                        chromeWire.expandDuringTouch = false
+                        chromeWire.expandDuringInertia = false
+                        // Gesture velocity estimate (browse direction,
+                        // dp/s) from the drag increment rate, for the
+                        // settle spring's initial velocity on release.
+                        val now = System.nanoTime()
+                        val dtSec = (now - chromeWire.lastDragNanos) / 1_000_000_000f
+                        val browseDeltaDp = -consumedYDp
+                        chromeWire.browseVelocityDpPerSec = when {
+                            chromeWire.lastDragNanos == 0L || dtSec > 0.1f || dtSec <= 0f ->
+                                if (dtSec in 0.001f..0.1f) browseDeltaDp / dtSec else 0f
+                            else -> 0.5f * chromeWire.browseVelocityDpPerSec +
+                                0.5f * (browseDeltaDp / dtSec)
+                        }
+                        chromeWire.lastDragNanos = now
+                    }
+                    chromeSyncMachineProgress()
+                    chromeWire.machine = onChromeProgressScroll(
+                        state = chromeWire.machine,
+                        consumedYDp = consumedYDp,
+                        distanceFromTopDp = distanceFromTopDp,
+                        headerHeightDp = headerHeightDp,
+                        locked = false,
+                        fingerDown = fingerDown,
+                    )
+                    // Direct write, no per-delta coroutine launch: the
+                    // finger-following value lands in the same frame.
+                    chromeProgressState.floatValue = chromeWire.machine.progress
+                    chromeWire.velocity = 0f
+                }
+            }
+        }
+    val onChromeFingerDown: () -> Unit = {
+        chromeWire.fingerIsDown = true
+        chromeWire.expandDuringTouch = false
+        chromeWire.expandDuringInertia = false
+        chromeWire.flingActive = false
+        chromeWire.browseVelocityDpPerSec = 0f
+        chromeWire.lastDragNanos = 0L
+        if (chromeRoute && !chromeWire.locked && !reduceMotion) {
+            // Touch during settle: cancel at once and take over from the
+            // current presentation value.
+            chromeWire.job?.cancel()
+            chromeSyncMachineProgress()
+            chromeWire.machine = onChromeFingerDown(chromeWire.machine, locked = false)
+        }
+    }
+    val onChromeFingerUp: (Float, Float) -> Unit = { distanceFromTopDp, headerHeightDp ->
+        chromeWire.fingerIsDown = false
+        if (chromeRoute && !chromeWire.locked && !reduceMotion &&
+            !chromeWire.flingActive && !chromeWire.expandDuringTouch
+        ) {
+            chromeWire.latestDistanceDp = distanceFromTopDp
+            chromeWire.latestHeaderDp = headerHeightDp
+            // Slow drags may never produce a fling callback; this pointer
+            // release is the settle trigger. A finger held still before
+            // release contributes no velocity (stale estimate dropped).
+            val heldStill = chromeWire.lastDragNanos == 0L ||
+                System.nanoTime() - chromeWire.lastDragNanos > 80_000_000L
+            settleChrome(if (heldStill) 0f else chromeWire.browseVelocityDpPerSec)
+        }
+    }
+    val onChromeFlingStart: (Float, Float, Float) -> Unit =
+        { browseVelocityDpPerSec, distanceFromTopDp, headerHeightDp ->
+            if (chromeRoute && !chromeWire.locked && !reduceMotion) {
+                // Inertia takes over from the finger-up settle that the
+                // Initial-pass release may have just started; deltas keep
+                // feeding progress until onPostFling settles. The start
+                // velocity is NOT reused at fling end (already consumed by
+                // inertia); settle there uses residual velocity = 0.
+                // TODO(真机核对): browse velocity sign (negative fling
+                // velocity.y while browsing forward) is assumed, not
+                // device-verified.
+                chromeWire.flingActive = true
+                chromeWire.flingBrowseVelocityDpPerSec = browseVelocityDpPerSec
+                chromeWire.latestDistanceDp = distanceFromTopDp
+                chromeWire.latestHeaderDp = headerHeightDp
+                if (!chromeWire.expandDuringInertia) {
+                    chromeWire.job?.cancel()
+                    chromeSyncMachineProgress()
+                    chromeWire.machine = chromeWire.machine.copy(
+                        phase = ChromeProgressPhase.Inertia,
+                        targetProgress = chromeWire.machine.progress,
+                    )
+                }
+            }
+        }
+    val onChromeFlingEnd: (Float, Float) -> Unit = { distanceFromTopDp, headerHeightDp ->
+        val wasFling = chromeWire.flingActive
+        val expandInertia = chromeWire.expandDuringInertia
+        chromeWire.flingActive = false
+        chromeWire.expandDuringInertia = false
+        chromeWire.flingBrowseVelocityDpPerSec = 0f
+        if (wasFling && !expandInertia && chromeRoute && !chromeWire.locked && !reduceMotion &&
+            !chromeWire.fingerIsDown && !chromeWire.expandDuringTouch
+        ) {
+            chromeWire.latestDistanceDp = distanceFromTopDp
+            chromeWire.latestHeaderDp = headerHeightDp
+            // Residual velocity only: the fling-start velocity was already
+            // consumed driving progress through inertia, so reusing it
+            // would double-count and collapse below half progress.
+            // Contract (ChromeVisibility caller duty 4): pass 0/residual.
+            settleChrome(0f)
+        }
+    }
+    val onChromeExpandRequest: () -> Unit = { expandChrome() }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val metrics = remember(maxWidth, maxHeight, cfg.smallestScreenWidthDp) {
             LayoutMetrics(
@@ -228,31 +589,31 @@ fun RootScreen(initialRoute: String? = null) {
         val audiobookPlayer = com.iduanju.jiebudiao.IdjApp.instance.audiobookPlayer
         val showChromeNav = atRoot && !((route == "home" || route == "novel") && novelImmersive)
         val navItems = buildList<Pair<String, @Composable (Boolean) -> Unit>> {
-            add("首页" to { on -> YMTabIcon(YMTabGlyph.HOME, size = 21.dp, active = on) })
+            add("首页" to { on -> YMTabIcon(YMTabGlyph.HOME, size = 19.dp, active = on) })
             if (showTVBoxTab) {
-                add("TVBox" to { on -> YMTabIcon(YMTabGlyph.TVBOX, size = 21.dp, active = on) })
+                add("TVBox" to { on -> YMTabIcon(YMTabGlyph.TVBOX, size = 19.dp, active = on) })
             }
             if (showMusicTab) {
-                add("音乐" to { on -> YMTabIcon(YMTabGlyph.MUSIC, size = 21.dp, active = on) })
+                add("音乐" to { on -> YMTabIcon(YMTabGlyph.MUSIC, size = 19.dp, active = on) })
             }
             if (showNovelTab) {
                 add("小说" to { on ->
                     Icon(
                         Icons.Filled.MenuBook,
                         contentDescription = null,
-                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
-                        modifier = Modifier.size(21.dp),
+                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.text.copy(alpha = 0.62f),
+                        modifier = Modifier.size(19.dp),
                     )
                 })
             }
             if (showAudiobookTab) {
                 add("听书" to { on ->
                     Icon(androidx.compose.material.icons.Icons.Filled.Headphones, null,
-                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
-                        modifier = Modifier.size(21.dp))
+                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.text.copy(alpha = 0.62f),
+                        modifier = Modifier.size(19.dp))
                 })
             }
-            add("我的" to { on -> YMTabIcon(YMTabGlyph.PROFILE, size = 21.dp, active = on) })
+            add("我的" to { on -> YMTabIcon(YMTabGlyph.PROFILE, size = 19.dp, active = on) })
         }
         val goHome: () -> Unit = {
             if (nav.currentBackStackEntry?.destination?.route != "home" && !nav.popBackStack("home", inclusive = false)) {
@@ -266,7 +627,14 @@ fun RootScreen(initialRoute: String? = null) {
             val target = tabRoutes.getOrNull(i) ?: "home"
             val cur = nav.currentBackStackEntry?.destination?.route
             if (target == "home") {
-                goHome()
+                if (cur == "home") {
+                    // Already home: this used to be a no-op (goHome found
+                    // home on top and did nothing); now it is the
+                    // scroll-to-top request.
+                    homeReselectCount++
+                } else {
+                    goHome()
+                }
             } else if (cur != target) {
                 // Poisoned stack (e.g. deep link built [home, profile, novel]): pop straight
                 // back to the target root instead of save/restore, which would restore the
@@ -311,7 +679,36 @@ fun RootScreen(initialRoute: String? = null) {
                 NavigateAction.Push -> nav.navigate(r)
             }
         }
-        val reduceMotion = rememberSystemReduceMotion()
+        // Dock/mini/toast are pure functions of the one progress held
+        // above. Rail and immersive novel force it to 0 (and stop feeding
+        // the machine); other routes keep following it while the tab
+        // switch animates it back to 0. Reduced motion: progress itself
+        // fades in 150ms and the dock only fades, never sinks (below).
+        LaunchedEffect(metrics.useRail, novelImmersive) {
+            if (metrics.useRail || novelImmersive) forceChromeZero()
+        }
+        // Plain-holder write during composition (idempotent, no snapshot):
+        // layer/layout lambdas below run after composition in the same
+        // frame and see the forced-zero gate immediately.
+        chromeWire.forcedZero = metrics.useRail || novelImmersive
+        val chromeProgress: () -> Float = {
+            if (chromeWire.forcedZero) 0f
+            else chromeProgressState.floatValue.coerceIn(0f, 1f)
+        }
+        // Threshold decisions only: recompose on flips, never per frame.
+        val chromePastHalf by remember {
+            derivedStateOf { chromeProgress() > 0.5f }
+        }
+        // Dock sink distance: dock height 60dp + bottom padding 6dp +
+        // spacing, rounded to the 70dp slot, + the navigation-bar
+        // inset the dock column is padded by, so the whole hit area
+        // leaves the screen with the visuals even under three-button /
+        // gesture navigation (inset != 0). Mini players sink only the
+        // 70dp dock slot (60dp dock + 10dp column spacing) into the
+        // dock's place above the nav bar.
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val chromeSinkPx = with(LocalDensity.current) { (70.dp + navBarBottom).toPx() }
+        val miniSinkPx = with(LocalDensity.current) { 70.dp.toPx() }
         val fullMusicVisible = musicPlayer.showFullPlayer && musicPlayer.currentTrack != null
         val fullAudiobookVisible = audiobookPlayer.showPlayer && audiobookPlayer.book != null
         var musicDragDismissFraction by remember { mutableFloatStateOf(0f) }
@@ -355,14 +752,47 @@ fun RootScreen(initialRoute: String? = null) {
                                 onSelect = onSelectTab,
                                 backdrop = null,
                                 onSearch = { nav.navigate("search") },
-                                searchIcon = { on -> YMTabIcon(YMTabGlyph.SEARCH, size = 20.dp, active = on) },
+                                searchIcon = { on -> YMTabIcon(YMTabGlyph.SEARCH, size = 19.dp, active = on) },
                             )
                         }
                         NavHost(
                             nav,
                             startDestination = "home",
                             modifier = Modifier.weight(1f).fillMaxHeight().then(
-                                if (metrics.useRail || !com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseBackdropBlur) Modifier else Modifier.glassBackdropSource(rootBackdrop, rootBg)
+                                if (metrics.useRail || !com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseBackdropBlur) Modifier else Modifier.glassBackdropSource(
+                                    rootBackdrop,
+                                    rootBg,
+                                    // Degraded glass while home/category content is
+                                    // moving (finger drag / fling / chrome
+                                    // settle): the dock is sinking and the
+                                    // only other consumer is the small
+                                    // recovery capsule, so throttle the
+                                    // whole-NavHost backdrop recording +
+                                    // dock AGSL resampling to ~30 Hz
+                                    // (degradedIntervalMs = 33) instead of
+                                    // every scroll frame. This is throttled
+                                    // sampling, never a full stop: frames
+                                    // between recordings sample the previous
+                                    // recorded frame (at most 33 ms stale),
+                                    // so the dock keeps live glass through
+                                    // the whole gesture. Read in draw phase from
+                                    // plain holders (deferred-read, no
+                                    // recomposition); resting state records
+                                    // every draw exactly as before, and the
+                                    // engine's one-shot retry re-records the
+                                    // final frame when motion stops.
+                                    // liquid-glass.md: glass only on the
+                                    // functional layer, sparingly; backdrop
+                                    // effects over animating content are
+                                    // expensive.
+                                    degraded = {
+                                        (route == "home" || route == "category") &&
+                                            (chromeWire.fingerIsDown ||
+                                                chromeWire.flingActive ||
+                                                chromeWire.job?.isActive == true)
+                                    },
+                                    degradedIntervalMs = 33,
+                                )
                             ),
                             // Directional tab transitions + continuity push/pop (respects LocalReduceMotion).
                             // Keep underlying page 100% opaque when popping back from dark player / manga reader.
@@ -431,6 +861,15 @@ fun RootScreen(initialRoute: String? = null) {
                                         onPlay = { nav.navigate(Routes.player(it, 0)) },
                                         onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
                                         onImmersiveChanged = { novelImmersive = it },
+                                        chromeProgress = chromeProgress,
+                                        onChromeLockChanged = onChromeLockChanged,
+                                        onChromeScroll = onChromeScroll,
+                                        onChromeFingerDown = onChromeFingerDown,
+                                        onChromeFingerUp = onChromeFingerUp,
+                                        onChromeFlingStart = onChromeFlingStart,
+                                        onChromeFlingEnd = onChromeFlingEnd,
+                                        onChromeExpandRequest = onChromeExpandRequest,
+                                        homeReselectCount = homeReselectCount,
                                     )
                                 }
                             }
@@ -453,10 +892,22 @@ fun RootScreen(initialRoute: String? = null) {
                                 }
                             }
                             composable("category") {
-                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                CompositionLocalProvider(
+                                    LocalAnimatedVisibilityScope provides this,
+                                    // Same one Root progress HomeScreen
+                                    // renders from (deferred State read);
+                                    // CategoryScreen gates rail itself.
+                                    LocalChromeCollapseProgress provides chromeProgressState,
+                                ) {
                                     CategoryScreen(
                                         onOpenDetail = { nav.navigate(Routes.detail(it)) },
                                         onSearch = { nav.navigate("search") },
+                                        onChromeScroll = onChromeScroll,
+                                        onChromeFingerDown = onChromeFingerDown,
+                                        onChromeFingerUp = onChromeFingerUp,
+                                        onChromeFlingStart = onChromeFlingStart,
+                                        onChromeFlingEnd = onChromeFlingEnd,
+                                        onChromeExpandRequest = onChromeExpandRequest,
                                     )
                                 }
                             }
@@ -675,7 +1126,7 @@ fun RootScreen(initialRoute: String? = null) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.30f * effectiveMusicBackdrop)),
+                                .background(IdjThemeColors.bg.copy(alpha = 0.30f * effectiveMusicBackdrop)),
                         )
                     }
 
@@ -690,6 +1141,18 @@ fun RootScreen(initialRoute: String? = null) {
                     val showGlobalMiniBar = musicPlayer.shouldShowGlobalMiniBar && !(route == "home" && novelImmersive) && !fullMusicVisible && !fullAudiobookVisible && !showAudioMiniBar
                     val miniPlayerEnter = fadeIn(tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.SHORT, easing = Motion.ContinuityEase))
                     val miniPlayerExit = Motion.outgoingFade(Motion.EXPAND_FULL, reduceMotion)
+                    // showChromeNav stays the master gate: non-root pages and
+                    // novel immersive never render the dock (no exit animation).
+                    val dockPresent = showChromeNav && !metrics.useRail && !fullMusicVisible
+                    // Mini players never hide with the chrome: they sink by the
+                    // same 60dp into the dock's place, ending just above the
+                    // navigation bar. Without a dock below them their layout
+                    // already sits there, so no sink is applied (avoids a
+                    // transient off-screen dip on sub-pages). Rail minis are
+                    // separate bottom-end overlays and stay untouched.
+                    val miniSink = Modifier.graphicsLayer {
+                        translationY = if (dockPresent) chromeProgress() * miniSinkPx else 0f
+                    }
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -702,7 +1165,7 @@ fun RootScreen(initialRoute: String? = null) {
                             visible = !metrics.useRail && showAudioMiniBar, enter = miniPlayerEnter, exit = miniPlayerExit,
                         ) {
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                com.iduanju.jiebudiao.audiobook.AudiobookMiniPlayer(Modifier.fillMaxWidth().padding(horizontal = 14.dp))
+                                com.iduanju.jiebudiao.audiobook.AudiobookMiniPlayer(Modifier.fillMaxWidth().padding(horizontal = 14.dp).then(miniSink))
                             }
                         }
                         androidx.compose.animation.AnimatedVisibility(
@@ -712,19 +1175,93 @@ fun RootScreen(initialRoute: String? = null) {
                         ) {
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                 com.iduanju.jiebudiao.music.MusicMiniPlayerBar(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).then(miniSink),
                                 )
                             }
                         }
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showChromeNav && !metrics.useRail && !fullMusicVisible,
-                            enter = Motion.riseEnter(reduceMotion),
-                            exit = Motion.riseExit(reduceMotion),
-                        ) {
+                        // Dock sinks with the shared chrome progress instead of
+                        // AnimatedVisibility: translationY carries the hit area
+                        // off-screen together with the visuals. Mid-gesture it
+                        // stays clickable until progress passes half (same
+                        // over-half rule as the category/member strips), then
+                        // the faded-out dock must not intercept taps. Past half
+                        // the minimized-home capsule below takes over as the
+                        // tab-bars recovery path (tap 首页 -> scroll to top),
+                        // so fully-collapsed home is never unreachable.
+                        if (dockPresent) {
                             SwipeableGlassTabBar(
                                 selected = tab,
                                 items = navItems,
                                 onSelect = onSelectTab,
+                                enabled = !chromePastHalf,
+                                modifier = Modifier.graphicsLayer {
+                                    val p = chromeProgress()
+                                    if (reduceMotion) {
+                                        alpha = 1f - p
+                                    } else {
+                                        translationY = p * chromeSinkPx
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    // Minimized tab-bar recovery (tab-bars.md: tapping a tab
+                    // exits minimization): once the dock has sunk past half
+                    // and disabled, this 首页 capsule fades/rises in as a
+                    // pure function of progress and stays tappable in the
+                    // fully-collapsed state. Tapping it is the normal home
+                    // reselect (scroll to top + chrome expands). It sits
+                    // above a sunk mini player instead of covering it, and
+                    // is only composed past half so it never intercepts
+                    // content taps while the dock is usable.
+                    if (dockPresent && chromeRoute && chromePastHalf) {
+                        val capsuleHaptic = LocalHapticFeedback.current
+                        val capsuleRisePx = with(LocalDensity.current) { 12.dp.toPx() }
+                        val miniVisible = showAudioMiniBar || showGlobalMiniBar
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(
+                                    bottom = navBarBottom + 6.dp +
+                                        if (miniVisible) 66.dp else 0.dp,
+                                )
+                                .height(44.dp)
+                                .graphicsLayer {
+                                    val capsuleAlpha =
+                                        ((chromeProgress() - 0.5f) * 2f).coerceIn(0f, 1f)
+                                    alpha = capsuleAlpha
+                                    if (!reduceMotion) {
+                                        translationY = (1f - capsuleAlpha) * capsuleRisePx
+                                    }
+                                }
+                                .ymDockSurface(DockPillShape, shadowElevation = 18.dp)
+                                .border(
+                                    1.dp,
+                                    (if (IdjThemeColors.dark) IdjThemeColors.text else Color(0xFFFBF7EE)).copy(alpha = if (IdjThemeColors.dark) 0.18f else 0.34f),
+                                    DockPillShape,
+                                )
+                                .clip(DockPillShape)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Tab
+                                    selected = true
+                                }
+                                .clickable(role = Role.Tab) {
+                                    capsuleHaptic.performHapticFeedback(
+                                        HapticFeedbackType.TextHandleMove,
+                                    )
+                                    onSelectTab(0)
+                                }
+                                .padding(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            YMTabIcon(YMTabGlyph.HOME, size = 19.dp, active = true)
+                            Text(
+                                "首页",
+                                color = IdjThemeColors.accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -745,7 +1282,19 @@ fun RootScreen(initialRoute: String? = null) {
                     }
                     GlassToastHost(
                         Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                            .padding(start = 20.dp, end = 20.dp, bottom = if (showChromeNav && !metrics.useRail) 82.dp else 28.dp),
+                            // Follows the sinking dock: 80dp above it expanded,
+                            // 28dp (just above the navigation bar) collapsed.
+                            // Fixed 28dp layout padding + transform offset
+                            // (was per-frame padding layout): same visual
+                            // endpoints, hit area travels with the transform.
+                            .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
+                            .graphicsLayer {
+                                translationY = if (showChromeNav && !metrics.useRail) {
+                                    -52.dp.toPx() * (1f - chromeProgress())
+                                } else {
+                                    0f
+                                }
+                            },
                         backdrop = null,
                     )
                     com.iduanju.jiebudiao.music.MusicNowPlayingOverlay(
@@ -782,6 +1331,8 @@ private fun SwipeableGlassTabBar(
     items: List<Pair<String, @Composable (Boolean) -> Unit>>,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** False while the chrome is collapsed under reduced motion (faded out in place): no gestures, focus or a11y clicks. */
+    enabled: Boolean = true,
 ) {
     val c = IdjThemeColors
     val haptic = LocalHapticFeedback.current
@@ -843,28 +1394,21 @@ private fun SwipeableGlassTabBar(
         label = "dockLensVelocityStretch",
     )
 
-    val markColor = if (c.dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
-    val markRim = remember(c.dark) {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = if (c.dark) 0.24f else 0.60f), Color.Transparent),
-        )
-    }
-
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         BoxWithConstraints(
             Modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .height(66.dp),
+                .padding(horizontal = 20.dp)
+                .height(60.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             val count = items.size.coerceAtLeast(1)
-            val innerWidth = (maxWidth - 10.dp).coerceAtLeast(1.dp)
+            val innerWidth = (maxWidth - 6.dp).coerceAtLeast(1.dp)
             val slotWidth = innerWidth / count
             val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
-            val padPx = with(density) { 5.dp.toPx() }
+            val padPx = with(density) { 3.dp.toPx() }
             val maxIdx = (count - 1).toFloat()
 
             val currentSlotPos = run {
@@ -875,7 +1419,27 @@ private fun SwipeableGlassTabBar(
                 resting + (dragFraction - resting) * weight
             }
 
-            // Layer 1: Outer dock Liquid Glass surface + resting inset selection mark
+            // Layer 1: Outer dock Liquid Glass surface. The selected
+            // slot's neutral circle lives in layer 3 behind the icon
+            // (replacing the old pale capsule mark), so the icon tint
+            // flips to bg in sync with the circle.
+            // veil = dockVeil() (0.9, single source in Glass.kt) +
+            // translucent: frosted-readable dock — veil 0.55 (fill alpha
+            // ~0.40) still let sharp board text read through and collide
+            // with the labels in the offscreen crop; 0.9 pins fill alpha
+            // ~0.65 so behind-text is muted to a tint while the pill
+            // stays translucent frosted, not solid. Live tint alpha is
+            // max((0.44 dark / 0.40 light) * (1 - strength), veil x 0.72);
+            // at veil 0.9 the veil term (0.648) dominates at every
+            // strength setting, so the alpha holds ~0.65 in both modes,
+            // and ymDockSurface pins the flat/frost fallback fills to
+            // that same alpha so no path switch pops. The 12.5sp labels
+            // stay legible over the dense board (edge definition from
+            // the 1dp border + inner highlight, not fill opacity alone).
+            // One value for both
+            // resting and scrolling states — no state-switch pop and no
+            // per-frame veil animation; every other ymDockSurface caller
+            // keeps the default veil = 0f, translucent = false.
             Box(
                 Modifier
                     .fillMaxSize()
@@ -883,45 +1447,24 @@ private fun SwipeableGlassTabBar(
                         scaleX = dockPressScale
                         scaleY = dockPressScale
                     }
-                    .ymDockSurface(DockPillShape, shadowElevation = 18.dp)
-                    .border(1.dp, Color.White.copy(alpha = if (c.dark) 0.18f else 0.34f), DockPillShape)
-                    .padding(5.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    Modifier
-                        .width(slotWidth)
-                        .height(54.dp)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin.Center
-                            alpha = (1f - liftProgress * 1.15f).coerceIn(0f, 1f)
-                            if (reduceMotion) {
-                                translationX = activeTab.coerceIn(0, count - 1) * slotWidthPx
-                                scaleX = 1f
-                                scaleY = 1f
-                            } else {
-                                val l = leftEdge.value.coerceIn(0f, maxIdx)
-                                val r = rightEdge.value.coerceIn(l + 0.5f, count.toFloat())
-                                val span = (r - l).coerceAtLeast(1f)
-                                val extraStretch = (span - 1f).coerceIn(0f, 1.5f)
-                                val squeezeY = 1f - 0.15f * (extraStretch / 0.85f).coerceIn(0f, 1f)
-                                val restingPosition = l + (span - 1f) * 0.5f
-                                translationX = (restingPosition + (dragFraction - restingPosition) * dragPositionWeight) * slotWidthPx
-                                scaleX = span + (1f - span) * dragPositionWeight
-                                scaleY = squeezeY + (1f - squeezeY) * dragPositionWeight
-                            }
-                        }
-                        .clip(DockPillShape)
-                        .background(markColor)
-                        .border(0.5.dp, markRim, DockPillShape),
-                )
-            }
+                    .ymDockSurface(DockPillShape, shadowElevation = 20.dp, veil = dockVeil(), translucent = true)
+                    // Highlight rim, not a uniform outline: bright where the
+                    // top edge catches light, dissolving downward (dockRimBrush),
+                    // so the frosted pill stays airy instead of boxed-in solid.
+                    .border(1.dp, dockRimBrush(c.dark), DockPillShape)
+                    .padding(3.dp),
+            )
 
             // Layer 2: Unclipped floating crystal lens BETWEEN dock surface and icons (refracts page & rim with chromatic dispersion)
             if (!reduceMotion && liftProgress > 0.01f) {
                 val lensX = padPx + currentSlotPos * slotWidthPx
-                val liftScaleX = (1f + 0.22f * liftProgress) * velocityStretch
-                val liftScaleY = (1f + 0.28f * liftProgress) / sqrt(velocityStretch.coerceAtLeast(1f))
+                // Restrained lens lift (~1.10/1.14 at full press,
+                // down from 1.22/1.28): selection reads from colour +
+                // capsule, not size (apple-design tab-bars.md /
+                // liquid-glass.md restraint; emil-emil-design-eng:
+                // frequent interactions stay subtle).
+                val liftScaleX = (1f + 0.10f * liftProgress) * velocityStretch
+                val liftScaleY = (1f + 0.14f * liftProgress) / sqrt(velocityStretch.coerceAtLeast(1f))
                 Box(
                     Modifier
                         .offset { IntOffset(lensX.roundToInt(), 0) }
@@ -937,7 +1480,10 @@ private fun SwipeableGlassTabBar(
                         .glassSelectionLens(
                             backdrop = LocalGlassBackdrop.current,
                             shape = DockPillShape,
-                            tint = if (c.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.22f),
+                            // Neutral lens tint: the selected circle is neutral
+                            // ink/ivory, the press lens stays clear glass.
+                            tint = (if (c.dark) Color(0xFFEFE8DC) else Color.White)
+                                .copy(alpha = if (c.dark) 0.07f else 0.12f),
                             lensStrength = liftProgress.coerceIn(0f, 1f),
                         ),
                 )
@@ -947,9 +1493,9 @@ private fun SwipeableGlassTabBar(
             Row(
                 Modifier
                     .fillMaxSize()
-                    .padding(5.dp)
-                    .pointerInput(count, slotWidthPx, padPx, reduceMotion) {
-                        if (count <= 1) return@pointerInput
+                    .padding(3.dp)
+                    .pointerInput(count, slotWidthPx, padPx, reduceMotion, enabled) {
+                        if (count <= 1 || !enabled) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val downX = down.position.x.coerceIn(0f, count * slotWidthPx)
@@ -1015,16 +1561,28 @@ private fun SwipeableGlassTabBar(
                     } else {
                         0f
                     }
-                    val glyphZoom = 1f + 0.10f * prox
+                    val glyphZoom = 1f + 0.04f * prox
+                    // Neutral-circle selection (ink on light, ivory
+                    // on dark; home gold is reserved for the masthead
+                    // wave + hero heat): springs in/out per slot
+                    // (damping 1, no overshoot past the icon), snap
+                    // under reduced motion. During scrub the hovered
+                    // slot carries it, under the layer-2 lens.
+                    val circleProgress by animateFloatAsState(
+                        targetValue = if (on) 1f else 0f,
+                        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 1f, stiffness = 420f),
+                        label = "dockSelectedCircle",
+                    )
                     Box(
                         Modifier
                             .weight(1f)
                             .height(54.dp)
-                            .focusable()
+                            .focusable(enabled = enabled)
                             .semantics(mergeDescendants = true) {
                                 role = Role.Tab
                                 this.selected = on
                                 onClick(label = label) {
+                                    if (!enabled) return@onClick false
                                     latestOnSelect(i)
                                     true
                                 }
@@ -1035,16 +1593,72 @@ private fun SwipeableGlassTabBar(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
+                        // 28dp icon well + label in the 54dp inner height
+                        // (60dp dock - 3dp padding x2): 28 + 17.5 = 45.5dp
+                        // centred in 54dp leaves ~4.25dp top/bottom slack,
+                        // so the 12.5sp/17.5sp label (descenders included,
+                        // line box untrimmed below) is never clipped by the
+                        // pill. The neutral circle behind the glyph is the one
+                        // selected mark — no gold in the dock.
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            icon(on)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                label,
-                                color = if (on) c.accent else c.text.copy(alpha = 0.62f),
-                                fontSize = 10.sp,
-                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                            )
+                            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val p = circleProgress.coerceIn(0f, 1f)
+                                            alpha = p
+                                            scaleX = 0.6f + 0.4f * p
+                                            scaleY = 0.6f + 0.4f * p
+                                        }
+                                        .clip(CircleShape)
+                                        .background(c.text),
+                                )
+                                // Icons are authored at 19dp (shared
+                                // with the rail); scale to the dock's
+                                // 22.5dp visual size here only, and tint
+                                // the selected glyph bg so it
+                                // reads on the solid neutral circle.
+                                Box(
+                                    Modifier.graphicsLayer {
+                                        scaleX = 22.5f / 19f
+                                        scaleY = 22.5f / 19f
+                                        colorFilter = if (on) ColorFilter.tint(c.bg) else null
+                                    },
+                                ) { icon(on) }
+                            }
+                            // Cap the label's font scale inside the fixed
+                            // 60dp capsule: past ~1.15x the 17.5sp line box
+                            // would eat the slack and clip descenders.
+                            val labelDensity = LocalDensity.current
+                            CompositionLocalProvider(
+                                LocalDensity provides Density(
+                                    labelDensity.density,
+                                    labelDensity.fontScale.coerceAtMost(1.15f),
+                                ),
+                            ) {
+                                Text(
+                                    label,
+                                    // Selected reads by weight + full-strength
+                                    // text; selection reads from the neutral circle + weight.
+                                    color = if (on) c.text else c.text.copy(alpha = 0.62f),
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.5.sp,
+                                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    // No font padding and no line-box trim:
+                                    // the full 17.5sp box (descender space
+                                    // included) is what the budget centres.
+                                    style = TextStyle(
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        lineHeightStyle = LineHeightStyle(
+                                            alignment = LineHeightStyle.Alignment.Center,
+                                            trim = LineHeightStyle.Trim.None,
+                                        ),
+                                    ),
+                                )
+                            }
                         }
                     }
                 }

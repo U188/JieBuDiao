@@ -1,3 +1,6 @@
+import java.net.URI
+import java.net.URLDecoder
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -101,6 +104,58 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
     buildFeatures { buildConfig = true; compose = true }
+    testOptions {
+        unitTests {
+            // Robolectric offscreen Compose rendering (HomeTopBarPreviewScreenshotTest)
+            // needs the merged manifest/resources on the unit-test classpath.
+            isIncludeAndroidResources = true
+            all {
+                // Forward -Didj.preview.out=<dir> from the Gradle invocation to the test JVM.
+                providers.gradleProperty("idj.preview.out").orNull?.let { out ->
+                    it.systemProperty("idj.preview.out", out)
+                }
+                // Editorial previews land in workspace/your_files by default
+                // (rootProject is workspace/JieBuDiao/android), with fixed
+                // editorial-{page}-{dark,light}.png names in the test, so the
+                // plain test command produces spec-compliant artifacts with
+                // no caller parameters. -Didj.editorial.out=<dir> (or
+                // -Pidj.editorial.out=<dir>) overrides the directory only.
+                it.systemProperty(
+                    "idj.editorial.out",
+                    providers.gradleProperty("idj.editorial.out").orNull
+                        ?: System.getProperty("idj.editorial.out")
+                        ?: rootProject.file("../../your_files").absolutePath,
+                )
+                // Robolectric downloads its android-all runtime from Maven Central
+                // inside the test JVM; in proxied sandboxes the daemon's proxy
+                // settings do not reach the test worker, so forward the standard
+                // https_proxy/http_proxy environment variables as JVM proxy
+                // system properties (no-op when unset, e.g. on a normal dev box).
+                val proxyEnv = System.getenv("https_proxy") ?: System.getenv("HTTPS_PROXY")
+                    ?: System.getenv("http_proxy") ?: System.getenv("HTTP_PROXY")
+                if (!proxyEnv.isNullOrBlank()) {
+                    runCatching {
+                        val uri = URI(proxyEnv)
+                        if (uri.host != null && uri.port > 0) {
+                            for (scheme in listOf("http", "https")) {
+                                it.systemProperty("$scheme.proxyHost", uri.host)
+                                it.systemProperty("$scheme.proxyPort", uri.port.toString())
+                                uri.userInfo?.let { info ->
+                                    val parts = info.split(":", limit = 2)
+                                    it.systemProperty("$scheme.proxyUser", URLDecoder.decode(parts[0], "UTF-8"))
+                                    if (parts.size > 1) {
+                                        it.systemProperty("$scheme.proxyPassword", URLDecoder.decode(parts[1], "UTF-8"))
+                                    }
+                                }
+                            }
+                            it.systemProperty("http.nonProxyHosts", "localhost|127.0.0.1")
+                            it.systemProperty("https.nonProxyHosts", "localhost|127.0.0.1")
+                        }
+                    }
+                }
+            }
+        }
+    }
     lint {
         // lifecycle 2.9.x lint detector crashes under AGP 8.7.3 Kotlin Analysis API
         disable += "NullSafeMutableLiveData"
@@ -222,6 +277,11 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("junit:junit:4.13.2")
+    // CLI offscreen rendering of Compose previews (native graphics captureToImage);
+    // versions match the pinned Compose ui 1.9.4 / androidTest junit ext above.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4:1.9.4")
+    testImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

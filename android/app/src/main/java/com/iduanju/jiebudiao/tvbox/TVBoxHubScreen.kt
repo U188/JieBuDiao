@@ -273,7 +273,7 @@ private fun LoadMore(grid: LazyGridState, idle: Boolean, load: () -> Unit) {
 private fun PosterGrid(state: LazyGridState, items: List<VodItem>, landscape: Boolean, open: (VodItem) -> Unit, label: ((VodItem) -> String)? = null, header: LazyGridScope.() -> Unit = {}, footer: @Composable () -> Unit) {
     val m = LocalLayoutMetrics.current
     LazyVerticalGrid(
-        GridCells.Fixed(if (landscape) m.wideCardCols else m.posterCols), Modifier.fillMaxSize(), state, PaddingValues(start = m.pagePadding, end = m.pagePadding, top = 6.dp, bottom = DockSpace),
+        GridCells.Fixed(if (landscape) m.wideCardCols else m.bookPosterCols), Modifier.fillMaxSize(), state, PaddingValues(start = m.pagePadding, end = m.pagePadding, top = 6.dp, bottom = DockSpace),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         header()

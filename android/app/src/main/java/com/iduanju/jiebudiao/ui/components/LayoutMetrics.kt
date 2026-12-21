@@ -38,16 +38,35 @@ data class LayoutMetrics(
     /** Tablet landscape / desktop width. */
     val isTabletLandscape: Boolean get() = isTablet && tier == SizeTier.Expanded
 
-    /** Horizontal page gutter: 16 phone, 24 tablet portrait, 28 tablet landscape. */
+    /**
+     * Horizontal page gutter: 22 phone (Editorial `--pad: 22px` workbench
+     * original), 24 tablet portrait, 28 tablet landscape.
+     */
     val pagePadding: Dp
         get() = when (tier) {
             SizeTier.Expanded -> 28.dp
             SizeTier.Medium -> 24.dp
-            SizeTier.Compact -> 16.dp
+            SizeTier.Compact -> 22.dp
         }
 
-    /** Portrait poster grid columns (home, category, manga, TVBox, library, search results). */
+    /**
+     * Landscape (1.55) video poster grid columns: 2 on phones, aligned with
+     * [wideCardCols] on larger widths so tablets are not locked to 2.
+     */
     val posterCols: Int
+        get() = when {
+            widthDp >= 1180 -> 4
+            widthDp >= 840 -> 4
+            widthDp >= 600 -> 3
+            else -> 2
+        }
+
+    /**
+     * Portrait book-cover grid columns (manga / novel / audiobook / TVBox),
+     * exempt from the two-column landscape cards: cropping a portrait cover
+     * to 1.55 would cut the artwork. Keeps the pre-existing 3/4/5/6 steps.
+     */
+    val bookPosterCols: Int
         get() = when {
             widthDp >= 1180 -> 6
             widthDp >= 840 -> 5

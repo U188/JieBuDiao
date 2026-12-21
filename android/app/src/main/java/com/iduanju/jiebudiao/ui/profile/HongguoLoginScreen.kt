@@ -910,7 +910,7 @@ private fun QrLoginCard(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color(0xE614281D))
+                            .background(Color(0xE614120F))
                             .padding(16.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -939,10 +939,10 @@ private fun QrLoginCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    GlassSpinner(size = 28.dp, color = Color(0xFF286DEF), stroke = 2.5.dp)
+                    GlassSpinner(size = 28.dp, color = c.accent, stroke = 2.5.dp)
                     Text(
                         "正在获取二维码…",
-                        color = Color(0xFF5F6672),
+                        color = c.secondary,
                         fontSize = 12.sp,
                     )
                 }

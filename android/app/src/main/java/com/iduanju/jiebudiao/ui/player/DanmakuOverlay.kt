@@ -725,7 +725,7 @@ fun DanmakuOverlay(
                     val pillY = (areaBottomPx - pillH / 2f).coerceIn(laneTopPx + 2.dp.toPx(), maxPillY)
                     val radius = CornerRadius(pillH / 2f, pillH / 2f)
                     drawRoundRect(
-                        color = Color(0xFF14161B).copy(alpha = 0.78f),
+                        color = Color(0xFF1D1A16).copy(alpha = 0.78f),
                         topLeft = Offset(pillX, pillY),
                         size = Size(pillW, pillH),
                         cornerRadius = radius,

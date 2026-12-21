@@ -32,7 +32,7 @@ import com.iduanju.jiebudiao.ui.components.GlassButton
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.PosterSkeleton
 import com.iduanju.jiebudiao.ui.components.pressClick
-import com.iduanju.jiebudiao.ui.home.HomePosterCard
+import com.iduanju.jiebudiao.ui.category.PosterCell
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -129,7 +129,7 @@ fun ActorProfileScreen(actor: HGCelebrity, onBack: () -> Unit, onOpen: (String) 
                 Text(works?.total?.takeIf { it > 0 }?.let { "参演作品 · $it" } ?: "参演作品", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.semantics { heading() })
             }
-            items(works?.items.orEmpty(), key = { it.seriesId }, contentType = { "poster" }) { HomePosterCard(it, onOpen) }
+            items(works?.items.orEmpty(), key = { it.seriesId }, contentType = { "poster" }) { PosterCell(it, null, null, onOpen) }
             if (works?.items.isNullOrEmpty()) when {
                 error != null -> item("error", full, "state") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {

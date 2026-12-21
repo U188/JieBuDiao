@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,7 +52,7 @@ import com.iduanju.jiebudiao.ui.components.GlassBackdropState
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
 
-private val titleShadow = TextStyle(shadow = Shadow(Color.Black.copy(0.65f), blurRadius = 6f))
+private val titleShadow = TextStyle(shadow = Shadow(IdjDarkColors.bg.copy(0.65f), blurRadius = 6f))
 
 /** "第 3 集 / 共 80 集", "第 2 章 · 标题", or the source's own episode title. */
 @Composable
@@ -78,9 +79,9 @@ internal fun rememberEpisodeLabel(session: PlayerSession, startEp: Int): String 
 @Composable
 internal fun BoxScope.ChromeScrims(alpha: () -> Float, bottom: () -> Float, dims: PlayerDimens) {
     Box(Modifier.fillMaxWidth().height(if (dims.wide) 120.dp else 110.dp).graphicsLayer { this.alpha = alpha() }
-        .background(Brush.verticalGradient(listOf(Color.Black.copy(0.55f), Color.Black.copy(0.18f), Color.Transparent))))
+        .background(Brush.verticalGradient(listOf(IdjDarkColors.bg.copy(0.55f), IdjDarkColors.bg.copy(0.18f), Color.Transparent))))
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (dims.wide) 170.dp else 210.dp).graphicsLayer { this.alpha = bottom() }
-        .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Black.copy(0.18f), 1f to Color.Black.copy(0.6f))))
+        .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to IdjDarkColors.bg.copy(0.18f), 1f to IdjDarkColors.bg.copy(0.6f))))
 }
 
 /** Back · title / episode · badges · actions. */
@@ -103,11 +104,11 @@ internal fun TopBar(
             } else if (dims.wide) {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(d?.title.orEmpty(), color = Color.White, fontSize = if (dims.tablet) 17.sp else 16.sp, fontWeight = FontWeight.Bold,
+                    Text(d?.title.orEmpty(), color = IdjDarkColors.text, fontFamily = FontFamily.Serif, fontSize = if (dims.tablet) 17.sp else 16.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleShadow)
                     Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (label.isNotEmpty()) {
-                            Text(label, color = Color.White.copy(0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Text(label, color = IdjDarkColors.text.copy(0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Spacer(Modifier.width(8.dp))
                         }
                         if (session.multiLine) { LinePill(session, enabled) { ui.toggle(PlayerPanel.Quality) }; Spacer(Modifier.width(8.dp)) }
@@ -118,7 +119,7 @@ internal fun TopBar(
             } else Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(if (dims.tablet) 10.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircleBtn(Icons.Filled.Cast, if (castActive) "投屏中，管理投屏" else "投屏", enabled, dims.button, dims.buttonIcon,
-                    tint = if (castActive) pc.accent else Color.White, onClick = onCast)
+                    tint = if (castActive) pc.accent else IdjDarkColors.text, onClick = onCast)
                 CircleBtn(Icons.Filled.PictureInPictureAlt, "画中画", enabled, dims.button, dims.buttonIcon, onClick = onPip)
                 if (!session.queued) {
                     if (session.channelList) {
@@ -126,18 +127,18 @@ internal fun TopBar(
                         val name = session.episode?.title.orEmpty()
                         val fav = tv.isFavorite(name)
                         CircleBtn(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "取消收藏频道" else "收藏频道", enabled && name.isNotEmpty(), dims.button, dims.buttonIcon,
-                            tint = if (fav) pc.accent else Color.White) {
+                            tint = if (fav) pc.accent else IdjDarkColors.text) {
                             tv.toggleFavorite(name)
                             session.hint = if (fav) "已取消收藏" else "已收藏频道"
                         }
                     } else {
                         val fav = lib.isFavorite(session.seriesId)
                         CircleBtn(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) "取消收藏" else "收藏", enabled, dims.button, dims.buttonIcon,
-                            tint = if (fav) pc.favorite else Color.White) { d?.let { lib.toggleFavorite(session.seriesId, it.title, it.cover) } }
+                            tint = if (fav) pc.favorite else IdjDarkColors.text) { d?.let { lib.toggleFavorite(session.seriesId, it.title, it.cover) } }
                     }
                 }
                 if (padSplit) CircleBtn(Icons.Filled.GridView, if (ui.padDrawerOpen) "收起选集" else "展开选集", enabled, dims.button, dims.buttonIcon,
-                    tint = if (ui.padDrawerOpen) pc.accent else Color.White) { ui.padDrawerOpen = !ui.padDrawerOpen }
+                    tint = if (ui.padDrawerOpen) pc.accent else IdjDarkColors.text) { ui.padDrawerOpen = !ui.padDrawerOpen }
                 CircleBtn(Icons.Filled.MoreHoriz, "更多", enabled, dims.button, dims.buttonIcon) { ui.toggle(PlayerPanel.More) }
             }
         }
@@ -158,12 +159,12 @@ internal fun CenterTransport(session: PlayerSession, dims: PlayerDimens, visible
             Box(
                 Modifier.size(dims.main)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.46f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                    .background(IdjDarkColors.bg.copy(alpha = 0.46f))
+                    .border(0.6.dp, IdjDarkColors.accent.copy(alpha = 0.45f), CircleShape)
                     .pressClick(0.92f, label = if (session.playing) "暂停" else "播放") { session.togglePlay() },
                 contentAlignment = Alignment.Center,
             ) {
-                Crossfade(session.playing, label = "pp") { p -> Icon(if (p) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(dims.main * 0.46f)) }
+                Crossfade(session.playing, label = "pp") { p -> Icon(if (p) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = IdjDarkColors.accent, modifier = Modifier.size(dims.main * 0.46f)) }
             }
             if (session.live) CircleBtn(Icons.Filled.SkipNext, "下一个频道", session.hasNext, dims.side, dims.side * 0.52f) { session.next() }
             else CircleBtn(Icons.Filled.Forward10, "前进10秒", true, dims.side, dims.side * 0.52f) { session.seekBy(10_000L) }
@@ -187,7 +188,7 @@ internal fun BottomConsole(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    d.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 24.sp, maxLines = 1,
+                    d.title, color = IdjDarkColors.text, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 24.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = titleShadow,
                 )
                 SkipIntro(session, enabled)
@@ -198,7 +199,7 @@ internal fun BottomConsole(
         }
         if (session.live && !dims.wide) LiveProgramLine(session, Modifier.padding(horizontal = 6.dp).padding(bottom = 10.dp))
         Column(Modifier.fillMaxWidth()
-            .then(if (dims.wide) Modifier.glassSurface(RoundedCornerShape(26.dp), backdrop = backdrop, dark = true, base = PlayerGlass, shadowRadius = 16.dp, fallbackAlpha = 0.44f)
+            .then(if (dims.wide) Modifier.glassSurface(RoundedCornerShape(26.dp), backdrop = backdrop, dark = true, base = IdjDarkColors.surface, shadowRadius = 16.dp, fallbackAlpha = 0.44f)
                 .padding(horizontal = 16.dp, vertical = 10.dp) else Modifier.padding(horizontal = 4.dp))
             // swallow taps on the console background so they never toggle the HUD underneath
             .pointerInput(Unit) { detectTapGestures { } }) {
@@ -215,7 +216,7 @@ internal fun BottomConsole(
                         contentAlignment = Alignment.Center,
                     ) {
                         Crossfade(session.playing, label = "barPP") { p ->
-                            Icon(if (p) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                            Icon(if (p) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = IdjDarkColors.text, modifier = Modifier.size(24.dp))
                         }
                     }
                     Spacer(Modifier.width(if (dims.tablet) 8.dp else 4.dp))
@@ -326,17 +327,17 @@ internal fun PortraitDockRow(
             Row(
                 Modifier.weight(1f, fill = false).height(36.dp)
                     .clip(CircleShape)
-                    .background(if (episodesActive) pc.accentSoft else Color.Black.copy(0.32f))
-                    .border(0.7.dp, if (episodesActive) pc.accentLine else Color.White.copy(0.14f), CircleShape)
+                    .background(if (episodesActive) pc.accentSoft else IdjDarkColors.bg.copy(0.32f))
+                    .border(0.7.dp, if (episodesActive) pc.accentLine else IdjDarkColors.text.copy(0.14f), CircleShape)
                     .pressClick(0.95f, enabled = enabled, label = epPillText, onClick = onEpisodes)
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(Icons.Filled.GridView, null, tint = if (episodesActive) pc.accent else Color.White.copy(0.9f), modifier = Modifier.size(15.dp))
+                Icon(Icons.Filled.GridView, null, tint = if (episodesActive) pc.accent else IdjDarkColors.text.copy(0.9f), modifier = Modifier.size(15.dp))
                 Text(
                     epPillText,
-                    color = if (episodesActive) pc.accent else Color.White,
+                    color = if (episodesActive) pc.accent else IdjDarkColors.text,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -347,15 +348,15 @@ internal fun PortraitDockRow(
         Row(
             Modifier.height(36.dp)
                 .clip(CircleShape)
-                .background(if (speedActive) pc.accentSoft else Color.Black.copy(0.32f))
-                .border(0.7.dp, if (speedActive) pc.accentLine else Color.White.copy(0.14f), CircleShape)
+                .background(if (speedActive) pc.accentSoft else IdjDarkColors.bg.copy(0.32f))
+                .border(0.7.dp, if (speedActive) pc.accentLine else IdjDarkColors.text.copy(0.14f), CircleShape)
                 .pressClick(0.95f, enabled = enabled, label = "倍速 $speedLabel", onClick = onSpeed)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 speedLabel,
-                color = if (speedActive) pc.accent else Color.White,
+                color = if (speedActive) pc.accent else IdjDarkColors.text,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -369,7 +370,7 @@ internal fun PortraitDockRow(
             enabled = enabled && danmakuCapable,
             size = 38.dp,
             iconSize = 19.dp,
-            tint = if (danmakuCapable && danmakuOn) pc.accent else Color.White,
+            tint = if (danmakuCapable && danmakuOn) pc.accent else IdjDarkColors.text,
             onClick = onDanmaku,
         )
         if (canToggleOrientation) {
@@ -424,12 +425,12 @@ private fun MetaRow(session: PlayerSession, ui: PlayerUi, label: String, enabled
     }
     Row(Modifier.heightIn(min = 28.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (d.source.isNotBlank()) {
-            Text(d.source, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White.copy(0.16f)).padding(horizontal = 7.dp, vertical = 2.dp))
+            Text(d.source, color = IdjDarkColors.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(IdjDarkColors.text.copy(0.16f)).padding(horizontal = 7.dp, vertical = 2.dp))
             Spacer(Modifier.width(8.dp))
         }
-        season?.let { Text("$it · ", color = Color.White.copy(0.72f), fontSize = 13.sp) }
-        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+        season?.let { Text("$it · ", color = IdjDarkColors.text.copy(0.72f), fontSize = 13.sp) }
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, color = IdjDarkColors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
         if (session.multiLine) { Spacer(Modifier.width(8.dp)); LinePill(session, enabled) { ui.toggle(PlayerPanel.Quality) } }
     }
 }
@@ -463,14 +464,14 @@ internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdr
         if (text.isNotEmpty()) shown[0] = text
         Column(
             Modifier.clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF181A20).copy(alpha = 0.88f))
-                .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                .background(IdjDarkColors.surface.copy(alpha = 0.88f))
+                .border(0.5.dp, IdjDarkColors.text.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                 .semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            GlassSpinner(size = 28.dp, color = Color.White)
+            GlassSpinner(size = 28.dp, color = IdjDarkColors.accent)
             Spacer(Modifier.height(10.dp))
-            Text(shown[0], color = Color.White.copy(0.88f), fontSize = 13.sp)
+            Text(shown[0], color = IdjDarkColors.text.copy(0.88f), fontSize = 13.sp)
         }
     }
     session.error?.let { ErrorCard(session, it, backdrop, Modifier.align(Alignment.Center)) }
@@ -486,8 +487,8 @@ internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdr
         Row(
             Modifier.height(34.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF14161B).copy(alpha = 0.84f))
-                .border(0.7.dp, if (locked) pc.accent.copy(0.45f) else Color.White.copy(0.14f), CircleShape)
+                .background(IdjDarkColors.surface.copy(alpha = 0.84f))
+                .border(0.7.dp, if (locked) pc.accent.copy(0.45f) else IdjDarkColors.text.copy(0.14f), CircleShape)
                 .then(if (locked) Modifier.pressClick(0.95f, label = "恢复正常倍速") { session.endHold(force = true) } else Modifier)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -496,14 +497,14 @@ internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdr
             Icon(Icons.Filled.FastForward, null, tint = pc.accent, modifier = Modifier.size(16.dp))
             Text(
                 speedText(session.holdSpeed),
-                color = Color.White,
+                color = IdjDarkColors.text,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
             Text(
                 if (locked) "已锁定 · 点此恢复" else "左右微调 · 上滑锁定",
-                color = Color.White.copy(0.62f),
+                color = IdjDarkColors.text.copy(0.62f),
                 fontSize = 11.sp,
                 maxLines = 1,
             )
@@ -517,11 +518,11 @@ private fun Hint(session: PlayerSession, modifier: Modifier) {
     val h = session.hint
     LaunchedEffect(h) { if (h != null) { kotlinx.coroutines.delay(if (h.length > 10) 2_200 else 800); if (session.hint == h) session.hint = null } }
     if (h != null) Text(
-        h, color = Color.White, fontSize = if (h.length > 10) 14.sp else 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+        h, color = IdjDarkColors.text, fontSize = if (h.length > 10) 14.sp else 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
         modifier = modifier.offset(y = (-96).dp).padding(horizontal = 32.dp).semantics { liveRegion = LiveRegionMode.Polite }
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF181A20).copy(alpha = 0.86f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .background(IdjDarkColors.surface.copy(alpha = 0.86f))
+            .border(0.5.dp, IdjDarkColors.text.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
@@ -532,26 +533,26 @@ private fun ErrorCard(session: PlayerSession, message: String, backdrop: GlassBa
     Column(
         modifier.padding(28.dp).widthIn(max = 320.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFF1A1C22).copy(alpha = 0.92f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+            .background(IdjDarkColors.surface.copy(alpha = 0.92f))
+            .border(0.5.dp, IdjDarkColors.text.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(horizontal = 22.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(Icons.Filled.ErrorOutline, null, Modifier.size(28.dp), tint = pc.accentWarm)
-        Text(message, color = Color.White.copy(0.92f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center,
+        Text(message, color = IdjDarkColors.text.copy(0.92f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Assertive })
-        session.line?.name?.takeIf { session.multiLine && it.isNotBlank() }?.let { Text("当前线路：$it", color = Color.White.copy(0.55f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+        session.line?.name?.takeIf { session.multiLine && it.isNotBlank() }?.let { Text("当前线路：$it", color = IdjDarkColors.text.copy(0.55f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (session.canSwitchSource) {
                 Box(
-                    Modifier.heightIn(min = 40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
+                    Modifier.heightIn(min = 40.dp).clip(CircleShape).background(IdjDarkColors.text.copy(alpha = 0.12f))
                         .pressClick(0.94f, label = "换线路") { session.switchSource() }
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("换线路", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("换线路", color = IdjDarkColors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             GlassButton("重试", tone = ButtonTone.Primary, size = ButtonSize.Regular, colors = pc) { session.retry() }
@@ -563,12 +564,12 @@ private fun ErrorCard(session: PlayerSession, message: String, backdrop: GlassBa
 
 /** Clean translucent player icon button over video scrim: no harsh glass rim or fake specular glare. */
 @Composable
-internal fun CircleBtn(icon: ImageVector, label: String, enabled: Boolean = true, size: Dp = 40.dp, iconSize: Dp = 21.dp, tint: Color = Color.White, onClick: () -> Unit) {
+internal fun CircleBtn(icon: ImageVector, label: String, enabled: Boolean = true, size: Dp = 40.dp, iconSize: Dp = 21.dp, tint: Color = IdjDarkColors.text, onClick: () -> Unit) {
     Box(
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.28f))
+            .background(IdjDarkColors.bg.copy(alpha = 0.28f))
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .pressClick(0.90f, enabled = enabled, label = label, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -582,12 +583,12 @@ internal fun CircleBtn(icon: ImageVector, label: String, enabled: Boolean = true
 internal fun LandChip(icon: ImageVector, title: String, value: String?, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val pc = IdjDarkColors
     Row(Modifier.heightIn(min = 34.dp).graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-        .clip(CircleShape).background(if (on) pc.accentSoft else Color.White.copy(0.10f))
-        .border(0.8.dp, if (on) pc.accentLine else Color.White.copy(0.12f), CircleShape)
+        .clip(CircleShape).background(if (on) pc.accentSoft else IdjDarkColors.text.copy(0.10f))
+        .border(0.8.dp, if (on) pc.accentLine else IdjDarkColors.text.copy(0.12f), CircleShape)
         .pressClick(enabled = enabled, label = title + (value?.let { " $it" } ?: ""), onClick = onClick).padding(horizontal = 13.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(icon, null, tint = if (on) pc.accent else Color.White, modifier = Modifier.size(17.dp))
-        Text(title + (value?.let { " $it" } ?: ""), color = if (on) pc.accent else Color.White.copy(0.86f), fontSize = 13.sp, maxLines = 1, softWrap = false)
+        Icon(icon, null, tint = if (on) pc.accent else IdjDarkColors.text, modifier = Modifier.size(17.dp))
+        Text(title + (value?.let { " $it" } ?: ""), color = if (on) pc.accent else IdjDarkColors.text.copy(0.86f), fontSize = 13.sp, maxLines = 1, softWrap = false)
     }
 }
 
@@ -595,26 +596,26 @@ internal fun LandChip(icon: ImageVector, title: String, value: String?, on: Bool
 @Composable
 internal fun RowScope.ActionBtn(icon: ImageVector, title: String, value: String?, active: Boolean, accent: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val pc = IdjDarkColors
-    val bg by animateColorAsState(if (active) Color.White.copy(0.15f) else Color.Transparent, DS.select(), label = "pact")
+    val bg by animateColorAsState(if (active) IdjDarkColors.text.copy(0.15f) else Color.Transparent, DS.select(), label = "pact")
     Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(bg)
         .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
         .pressClick(enabled = enabled, label = title + (value?.let { " $it" } ?: ""), onClick = onClick)
         .padding(top = 7.dp, bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = if (accent) pc.accent else Color.White, modifier = Modifier.size(23.dp))
+        Icon(icon, null, tint = if (accent) pc.accent else IdjDarkColors.text, modifier = Modifier.size(23.dp))
         Spacer(Modifier.height(4.dp))
         Text(buildAnnotatedString {
             append(title)
             if (value != null) {
                 append(" ")
-                pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = if (accent) pc.accent else Color.White)); append(value); pop()
+                pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = if (accent) pc.accent else IdjDarkColors.text)); append(value); pop()
             }
-        }, color = Color.White.copy(0.72f), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false)
+        }, color = IdjDarkColors.text.copy(0.72f), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 internal fun HudIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(Modifier.size(40.dp, 36.dp).clip(CircleShape).pressClick(0.9f, label = label, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = IdjDarkColors.text, modifier = Modifier.size(22.dp))
     }
 }

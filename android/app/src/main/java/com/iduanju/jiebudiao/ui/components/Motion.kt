@@ -17,6 +17,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -165,6 +166,42 @@ object Motion {
     const val CAPSULE = 420
     const val REDUCED_FADE = 150
     const val STAGGER_STEP = 25
+
+    /** Chrome (top bar collapse / bottom dock sink) threshold-switch duration; pair with [ChromeEase]. */
+    const val CHROME = 300
+    const val CHROME_DURATION_MS = CHROME
+
+    /** cubic-bezier(0.2, 0.7, 0.3, 1): ease-out for chrome collapse/expand, interruptible mid-flight. */
+    val ChromeEase = CubicBezierEasing(0.2f, 0.7f, 0.3f, 1f)
+
+    /**
+     * Chrome progress settle spring (跟手落位, see ChromeVisibility.kt).
+     * emil-apple-design §4 (Behavior over animation — use springs): default
+     * damping ratio 1.0 (critically damped, no overshoot); damping ~0.8
+     * (slight bounce) only when the gesture itself carried momentum — a
+     * fling/throw release. emil-emil-design-eng Spring Animations says the
+     * same: keep bounce subtle and reserve it for drag/momentum releases.
+     * apple-design motion.md: motion brief, precise and cancellable.
+     * Do NOT use DS.select() here — its damping ratio 0.86 overshoots even
+     * without momentum.
+     */
+    const val CHROME_SETTLE_DAMPING_RATIO = 1f
+
+    /** Fling-release damping (emil-apple-design §4: bounce only with momentum). */
+    const val CHROME_SETTLE_FLING_DAMPING_RATIO = 0.8f
+
+    /** Chrome settle stiffness, inside the planned 300-400 range. */
+    const val CHROME_SETTLE_STIFFNESS = 350f
+
+    /**
+     * Settle spring for chrome progress; pair with the machine's settle
+     * initial velocity. [fling] true only when the release carried momentum
+     * (caller, RootScreen group 2, decides); otherwise critically damped.
+     */
+    fun <T> chromeSettle(fling: Boolean = false) = spring<T>(
+        dampingRatio = if (fling) CHROME_SETTLE_FLING_DAMPING_RATIO else CHROME_SETTLE_DAMPING_RATIO,
+        stiffness = CHROME_SETTLE_STIFFNESS,
+    )
 
     val ContinuityEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
     val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)

@@ -6,18 +6,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
@@ -29,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
@@ -36,6 +33,7 @@ import com.iduanju.jiebudiao.core.cms.CMSCategory
 import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.core.cms.MacCMS
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
+import com.iduanju.jiebudiao.ui.LocalChromeHeaderHeight
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.Dispatchers
@@ -189,10 +187,11 @@ private fun selectCatPath(key: String, ancestors: List<CMSCategory>, node: CMSCa
     return path.map { it.id }
 }
 
-/** 最新/推荐 + category chips, 3-column poster grid with in-memory cache, pull-to-refresh, and paging. */
+/** 最新/推荐 + category text tabs, landscape-card grid ([LayoutMetrics.posterCols]: 2 on phones) with in-memory cache, pull-to-refresh, and paging. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) -> com.iduanju.jiebudiao.core.hongguo.HGPage, onOpen: (String) -> Unit, isPrimary: Boolean = false, showHero: Boolean = false, catTree: List<CMSCategory> = emptyList()) {
+    val headerHeight = LocalChromeHeaderHeight.current
     val c = IdjThemeColors
     val scope = rememberCoroutineScope()
     var sel by remember(key) { mutableIntStateOf((FeedGridCache.selectedTab[key] ?: 0).coerceIn(0, (cats.size - 1).coerceAtLeast(0))) }
@@ -221,10 +220,11 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     val verify = vm.verify
     // One scroll position per category; the chip row keeps its own across them.
     val grid = rememberSaveable(key, activeCat, cacheGeneration, saver = LazyGridState.Saver) { LazyGridState(bucket.firstIndex, bucket.firstOffset) }
-    val chips = rememberLazyListState()
-    val chips2 = rememberLazyListState()
-    val chips3 = rememberLazyListState()
-    ReportScrolled { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 12 }
+    ReportScrolled(grid)
+    // Tap-首页-again scroll-to-top; re-registers when a category switch
+    // swaps the grid state object. FeedGrid is shared by 采集站, plugin
+    // grid pages, and 红果/黄果/AI pages, so all of them register here.
+    RegisterFeedScrollToTop(grid)
 
     DisposableEffect(key, activeCat, grid) {
         onDispose {
@@ -240,53 +240,50 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     val nearEnd by remember(grid) { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 6 } }
     LaunchedEffect(nearEnd, items.size) { if (nearEnd && items.isNotEmpty()) more() }
 
-    val cols = LocalLayoutMetrics.current.posterCols
+    // posterCols is 2 on phones (group1); no hardcoded column count here.
+    val metrics = LocalLayoutMetrics.current
+    val cols = metrics.posterCols
+    // One margin line for hero, two-column cards and the category tabs:
+    // LayoutMetrics.pagePadding, the same mechanism as the rest of the
+    // home feed (22dp Compact / 24dp Medium / 28dp Expanded) — no
+    // screen-width percentage, so every element sits on the 22dp line
+    // on phones.
+    val gutter = metrics.pagePadding
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+    // Category text tabs as a sticky overlay strip: the whole 1-3 row block
+    // translates up under the status bar with the chrome progress and
+    // stays clickable there (ChromeCollapsingOverlayStrip). Fixed height
+    // reserved once in the grid's top contentPadding, never changed by
+    // progress, so the first grid row is not covered once sticky and
+    // nothing jumps. One EditorialTextTabs row is a fixed 48dp; the
+    // measured row height replaces the estimate after first layout so
+    // adding a tree level never jumps the grid. The 0.75dp hairline
+    // under the strip is reserved on top of the rows.
+    val stripRows = when {
+        treeMode -> 1 +
+            (if (adaptivePath.getOrNull(0)?.children?.isNotEmpty() == true) 1 else 0) +
+            (if (adaptivePath.getOrNull(1)?.children?.isNotEmpty() == true) 1 else 0)
+        cats.size > 1 -> 1
+        else -> 0
+    }
+    var chipRowHeight by remember { mutableStateOf(48.dp) }
+    val stripHairline = 0.75.dp
+    val reservedStrip = if (stripRows > 0) chipRowHeight * stripRows + stripHairline else 0.dp
     Box(Modifier.fillMaxSize()) {
         GlassPullToRefresh(
             isRefreshing = refreshing,
             onRefresh = { vm.launch { more(reset = true) } },
             modifier = Modifier.fillMaxSize(),
+            topInset = headerHeight + reservedStrip,
         ) {
             LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = rootBottomInset() + 56.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (treeMode) stickyHeader("chips", "chips") {
-                    Column(Modifier.fillMaxWidth().background(c.bg)) {
-                        // Plugin-provided isHome node replaces the synthetic 推荐 chip (same rule as flat mode).
-                        val homeNode = catTree.firstOrNull { it.isHome }
-                        val tree0 = catTree.filterNot { it.isHome }
-                        val level0 = listOf("" to (homeNode?.name ?: "推荐")) + tree0.map { it.id to it.name }
-                        val sel0 = if (adaptivePath.isEmpty() || adaptivePath[0].isHome) 0 else (tree0.indexOfFirst { it.id == adaptivePath[0].id } + 1).coerceAtLeast(1)
-                        CategoryChips(level0, sel0, chips) { i ->
-                            applyPath(if (i == 0) emptyList() else selectCatPath(key, emptyList(), tree0[i - 1]))
-                        }
-                        val lvl1Parent = adaptivePath.getOrNull(0)
-                        if (lvl1Parent != null && lvl1Parent.children.isNotEmpty()) {
-                            val sel1 = adaptivePath.getOrNull(1)?.let { n -> lvl1Parent.children.indexOfFirst { it.id == n.id } } ?: -1
-                            CategoryChips(lvl1Parent.children.map { it.id to it.name }, sel1, chips2) { j ->
-                                applyPath(selectCatPath(key, adaptivePath.take(1), lvl1Parent.children[j]))
-                            }
-                        }
-                        val lvl2Parent = adaptivePath.getOrNull(1)
-                        if (lvl2Parent != null && lvl2Parent.children.isNotEmpty()) {
-                            val sel2 = adaptivePath.getOrNull(2)?.let { n -> lvl2Parent.children.indexOfFirst { it.id == n.id } } ?: -1
-                            CategoryChips(lvl2Parent.children.map { it.id to it.name }, sel2, chips3) { k ->
-                                applyPath(selectCatPath(key, adaptivePath.take(2), lvl2Parent.children[k]))
-                            }
-                        }
-                    }
-                } else if (cats.size > 1) stickyHeader("chips", "chips") {
-                    Box(Modifier.fillMaxWidth().background(c.bg)) {
-                        CategoryChips(cats, safeSel, chips) { i ->
-                            sel = i
-                            FeedGridCache.selectedTab[key] = i
-                        }
-                    }
-                }
+                contentPadding = PaddingValues(start = gutter, top = headerHeight + reservedStrip, end = gutter, bottom = rootBottomInset() + 56.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val heroVisible = showHero && isHomeCat && items.size >= 5
                 val gridItems = if (heroVisible) items.drop(5) else items
                 if (heroVisible) item("hero", full, "hero") {
+                    // Zero own padding: the grid gutter already puts the
+                    // hero edge on the same margin line as the cards.
                     PosterHero(adaptivePath.lastOrNull()?.name ?: cats.getOrNull(safeSel)?.second ?: "", items.take(5), onOpen, horizontalPadding = 0.dp)
                 }
                 if (isPrimary && isHomeCat) {
@@ -318,6 +315,57 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                 }
             }
         }
+        if (stripRows > 0) ChromeCollapsingOverlayStrip(
+            solidBackground = true,
+            headerHeight = headerHeight,
+            // Full-width solid plate; the tabs carry the gutter inside
+            // their own content padding so scrolled posters cannot show
+            // at the sides of the sticky block.
+            modifier = Modifier.align(Alignment.TopStart).padding(top = headerHeight),
+            onHeightChanged = { measured ->
+                if (stripRows > 0) {
+                    val row = (measured - stripHairline) / stripRows
+                    if (row != chipRowHeight) chipRowHeight = row
+                }
+            },
+        ) { chipsEnabled ->
+            Column(Modifier.fillMaxWidth()) {
+            if (treeMode) {
+                Column(Modifier.fillMaxWidth()) {
+                    // Plugin-provided isHome node replaces the synthetic 推荐 chip (same rule as flat mode).
+                    val homeNode = catTree.firstOrNull { it.isHome }
+                    val tree0 = catTree.filterNot { it.isHome }
+                    val level0 = listOf("" to (homeNode?.name ?: "推荐")) + tree0.map { it.id to it.name }
+                    val sel0 = if (adaptivePath.isEmpty() || adaptivePath[0].isHome) 0 else (tree0.indexOfFirst { it.id == adaptivePath[0].id } + 1).coerceAtLeast(1)
+                    CategoryChips(level0, sel0, gutter, enabled = chipsEnabled) { i ->
+                        applyPath(if (i == 0) emptyList() else selectCatPath(key, emptyList(), tree0[i - 1]))
+                    }
+                    val lvl1Parent = adaptivePath.getOrNull(0)
+                    if (lvl1Parent != null && lvl1Parent.children.isNotEmpty()) {
+                        val sel1 = adaptivePath.getOrNull(1)?.let { n -> lvl1Parent.children.indexOfFirst { it.id == n.id } } ?: -1
+                        CategoryChips(lvl1Parent.children.map { it.id to it.name }, sel1, gutter, enabled = chipsEnabled) { j ->
+                            applyPath(selectCatPath(key, adaptivePath.take(1), lvl1Parent.children[j]))
+                        }
+                    }
+                    val lvl2Parent = adaptivePath.getOrNull(1)
+                    if (lvl2Parent != null && lvl2Parent.children.isNotEmpty()) {
+                        val sel2 = adaptivePath.getOrNull(2)?.let { n -> lvl2Parent.children.indexOfFirst { it.id == n.id } } ?: -1
+                        CategoryChips(lvl2Parent.children.map { it.id to it.name }, sel2, gutter, enabled = chipsEnabled) { k ->
+                            applyPath(selectCatPath(key, adaptivePath.take(2), lvl2Parent.children[k]))
+                        }
+                    }
+                }
+            } else {
+                CategoryChips(cats, safeSel, gutter, enabled = chipsEnabled) { i ->
+                    sel = i
+                    FeedGridCache.selectedTab[key] = i
+                }
+            }
+            // Hairline under the whole category strip (below the last
+            // tree row), on the paper surface; reserved in reservedStrip.
+            Box(Modifier.fillMaxWidth().height(stripHairline).background(c.hairline))
+            }
+        }
         val showBackToTop by remember(grid, cols) {
             derivedStateOf {
                 grid.firstVisibleItemIndex >= cols * 2 || (grid.firstVisibleItemIndex > 0 && grid.firstVisibleItemScrollOffset > 280)
@@ -345,16 +393,39 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     }
 }
 
-/** Module chips of a site / plugin; the selected one is scrolled into view. */
+/**
+ * Category row of a site / plugin as Editorial text tabs (serif label,
+ * gold selected + sliding dot, no capsule fill); each tree level is its
+ * own row with the same treatment. The component owns horizontal
+ * scrolling, keeps the selection in view, and pins a › arrow at the
+ * right end, always resident (this round's explicit requirement,
+ * replacing the old while-overflowing / no-fake-entry gate). While the
+ * row overflows, tapping it scrolls a screen and at the end it flips
+ * back to the start; when everything fits it stays inert — no tap
+ * target, no semantics — so it never acts as a fake expand entry.
+ *
+ * [gutter] is the page margin line shared with hero/cards; each tab
+ * label carries 14dp of its own horizontal padding inside the
+ * component, so the row content padding is gutter - 14dp to land the
+ * first label's text exactly on that line.
+ *
+ * Known interface limit (group1 component, used as landed): it coerces
+ * selectedIndex into range, so a tree child row with no selection yet
+ * (selected = -1, selectable parent loading itself) shows the first
+ * child highlighted. Supporting -1 = none belongs to the component.
+ */
 @Composable
-private fun CategoryChips(cats: List<Pair<String, String>>, selected: Int, state: LazyListState, onSelect: (Int) -> Unit) {
-    LaunchedEffect(selected) {
-        val visible = state.layoutInfo.visibleItemsInfo
-        if (visible.isEmpty() || selected <= visible.first().index || selected >= visible.last().index) state.animateScrollToItem((selected - 1).coerceAtLeast(0))
-    }
-    LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
-        itemsIndexed(cats, contentType = { _, _ -> "chip" }) { i, (_, name) -> OptionChip(name, i == selected, minHeight = 34.dp) { onSelect(i) } }
-    }
+private fun CategoryChips(cats: List<Pair<String, String>>, selected: Int, gutter: Dp, enabled: Boolean = true, onSelect: (Int) -> Unit) {
+    EditorialTextTabs(
+        items = cats.map { it.second },
+        selectedIndex = selected,
+        // Guarded callback: keyboard / accessibility activation must not
+        // select while chrome-collapsed (the strip is sticky-clickable,
+        // so this is belt-and-braces, same as the old chip row).
+        onSelect = { i -> if (enabled) onSelect(i) },
+        trailingArrow = true,
+        contentPadding = PaddingValues(horizontal = (gutter - 14.dp).coerceAtLeast(0.dp)),
+    )
 }
 
 /** Floating 返回顶部 disc (iOS `home.dynamic.backToTop`). */
