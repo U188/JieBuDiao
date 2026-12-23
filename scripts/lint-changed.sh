@@ -46,10 +46,10 @@ RS_FILES=()
 DART_FILES=()
 for f in "${FILES[@]}"; do
   case "$f" in
-    STV/*.swift|STVTests/*.swift|STVUITests/*.swift) SWIFT_FILES+=("$f") ;;
+    STV/*.swift) SWIFT_FILES+=("$f") ;;
     android/*.kt) KT_FILES+=("$f") ;;
     desktop/rust/*.rs) RS_FILES+=("$f") ;;
-    desktop/lib/*.dart|desktop/test/*.dart) DART_FILES+=("$f") ;;
+    desktop/lib/*.dart) DART_FILES+=("$f") ;;
   esac
 done
 

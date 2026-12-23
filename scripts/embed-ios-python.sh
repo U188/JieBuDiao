@@ -17,11 +17,6 @@ STAGE="$WORK/stage"
 HOME_DIR=python
 DYNLOAD="$HOME_DIR/lib/python3.13/lib-dynload"
 
-# Only the shared script libraries ship, not their tests.
-if [ -d "$APP/tvbox" ]; then
-  rm -rf "$APP/tvbox/py/ios_site/tests"
-  find "$APP/tvbox" -name __pycache__ -type d -prune -exec rm -rf {} +
-fi
 
 remove_installed() {
   if [ -f "$WORK/installed" ]; then

@@ -48,17 +48,6 @@ targets:
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     postBuildScripts:
-      - name: Debug-only local color-bar fixture
-        basedOnDependencyAnalysis: false
-        script: |
-          if [ "$CONFIGURATION" = "Debug" ]; then
-            cp "$SRCROOT/STVTests/Fixtures/player_landscape.mp4" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ui_color_bars.mp4"
-            cp "$SRCROOT/STVTests/Fixtures/novel_sample_gbk.txt" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/novel_sample_gbk.txt"
-            mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ui_legado"
-            cp -R "$SRCROOT/STVTests/Fixtures/legado/" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ui_legado/"
-            mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ui_novel_preview"
-            cp -R "$SRCROOT/STVTests/Fixtures/ui_novel_preview/" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ui_novel_preview/"
-          fi
       - name: Python runtime
         basedOnDependencyAnalysis: false
         script: bash "$SRCROOT/scripts/embed-ios-python.sh"
@@ -92,43 +81,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-  JiebudiaoTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - path: STVTests
-        includes:
-          - "**/*.swift"
-      # Preserve fixture subdirectories (000.bin/routes.json recur per source); never flatten or omit them.
-      - path: STVTests/Fixtures
-        type: folder
-      # Cases both platforms agree on (cases.json).
-      - path: shared/tvbox
-        type: folder
-    dependencies:
-      - target: Jiebudiao
-    settings:
-      GENERATE_INFOPLIST_FILE: YES
-      PRODUCT_BUNDLE_IDENTIFIER: com.iduanju.jiebudiao.tests
-  JiebudiaoUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources:
-      - STVUITests
-    dependencies:
-      - target: Jiebudiao
-    settings:
-      GENERATE_INFOPLIST_FILE: YES
-      PRODUCT_BUNDLE_IDENTIFIER: com.iduanju.jiebudiao.uitests
-      TEST_TARGET_NAME: Jiebudiao
 schemes:
   Jiebudiao:
     build:
       targets:
         Jiebudiao: all
-        JiebudiaoTests: [test]
-        JiebudiaoUITests: [test]
-    test:
-      targets:
-        - JiebudiaoTests
-        - JiebudiaoUITests

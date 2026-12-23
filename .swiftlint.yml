@@ -1,7 +1,5 @@
 included:
   - STV
-  - STVTests
-  - STVUITests
 
 excluded:
   - DerivedDataDev

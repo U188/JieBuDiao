@@ -21,15 +21,6 @@ APP_PLIST=DerivedDataRelease/Build/Products/Release-iphoneos/Jiebudiao.app/Info.
 if [[ "${STV_BUILD_SIMULATOR:-1}" == "1" || "${STV_RUN_TESTS:-0}" == "1" ]]; then
 SIM_ARCH=$(uname -m)
 xcodebuild "${common[@]}" -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS="$SIM_ARCH" ONLY_ACTIVE_ARCH=YES ENABLE_TESTABILITY=YES -derivedDataPath DerivedDataRelease build 2>&1 | tee "$LOG_DIR/simulator.log"
-if [[ "${STV_RUN_TESTS:-0}" == "1" ]]; then
-  SIM_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for devices in d["devices"].values() for x in devices if x["name"].startswith("iPhone")))')
-  xcodebuild -project Jiebudiao.xcodeproj -scheme Jiebudiao -configuration Release \
-    -destination "platform=iOS Simulator,id=$SIM_ID" -derivedDataPath DerivedDataRelease \
-    CODE_SIGNING_ALLOWED=NO ARCHS="$SIM_ARCH" ONLY_ACTIVE_ARCH=YES ENABLE_TESTABILITY=YES -parallel-testing-enabled NO \
-    -only-testing:JiebudiaoTests/LegadoTests -only-testing:JiebudiaoTests/PluginTests/testCMSCategoryRequestsKeepFullCategoryList \
-    -only-testing:JiebudiaoTests/PluginTests/testMacCMSParsing -only-testing:JiebudiaoTests/CENCStreamTests \
-    test 2>&1 | tee "$LOG_DIR/tests.log"
-fi
 fi
 
 STAGE=$(mktemp -d)

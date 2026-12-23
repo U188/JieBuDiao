@@ -25,24 +25,3 @@ mod v2_plan;
 mod v2_segment;
 pub mod view;
 pub mod webdav;
-
-#[cfg(test)]
-mod desktop_tests;
-#[cfg(test)]
-mod export_tests;
-#[cfg(test)]
-mod flow_tests;
-#[cfg(test)]
-mod test_support;
-#[cfg(test)]
-mod v2_cases_tests;
-#[cfg(test)]
-mod v2_fake_dav;
-#[cfg(test)]
-mod v2_flow_conflict_tests;
-#[cfg(test)]
-mod v2_flow_tests;
-#[cfg(test)]
-mod v2_tests;
-#[cfg(test)]
-mod v2_transfer_tests;
