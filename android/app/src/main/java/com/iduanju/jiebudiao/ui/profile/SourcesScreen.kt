@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.SportsSoccer
 import kotlinx.coroutines.launch
 import java.util.Locale
 import androidx.compose.material3.Text
@@ -80,6 +81,10 @@ fun SourcesScreen(onBack: () -> Unit) {
             SwitchRow("底部 TVBox 入口", Icons.Filled.Tv, "默认关闭；开启后在底部导航栏（平板侧栏）显示「TVBox」标签", ia.settings.showTVBoxTab) {
                 ia.settings.updateShowTVBoxTab(it)
                 if (!it) ia.tvbox.unloadJars()
+            }
+            RowDivider()
+            SwitchRow("显示赛事页签", Icons.Filled.SportsSoccer, "只隐藏赛事入口，不会卸载或停用赛事插件", ia.settings.showSportsTab) {
+                ia.settings.updateShowSportsTab(it)
             }
             if (tvboxResidueBytes > 0L) {
                 RowDivider()

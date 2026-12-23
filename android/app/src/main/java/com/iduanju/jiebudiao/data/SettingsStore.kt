@@ -30,6 +30,8 @@ class SettingsStore(ctx: Context) {
         private set
     var showTVBoxTab by mutableStateOf(sp.getBoolean("stv.home.showTVBox", false))
         private set
+    var showSportsTab by mutableStateOf(sp.getBoolean("stv.home.showSports", true))
+        private set
     var enableCMS by mutableStateOf(sp.getBoolean("stv.sources.enableCMS", false))
         private set
     /** Default OFF: prevents untrusted TVBox spider JARs from executing native code or writing .so files unless opted in. */
@@ -59,6 +61,7 @@ class SettingsStore(ctx: Context) {
     fun updateShowMusicTab(on: Boolean) { showMusicTab = on; sp.edit().putBoolean("stv.home.showMusic", on).apply() }
     fun updateShowAudiobookTab(on: Boolean) { showAudiobookTab = on; sp.edit().putBoolean("stv.home.showAudiobook", on).apply() }
     fun updateShowTVBoxTab(on: Boolean) { showTVBoxTab = on; sp.edit().putBoolean("stv.home.showTVBox", on).apply() }
+    fun updateShowSportsTab(on: Boolean) { showSportsTab = on; sp.edit().putBoolean("stv.home.showSports", on).apply() }
     fun updateEnableCMS(on: Boolean) { enableCMS = on; sp.edit().putBoolean("stv.sources.enableCMS", on).apply() }
     fun updateAllowTVBoxJar(on: Boolean) { allowTVBoxJar = on; sp.edit().putBoolean("stv.tvbox.allowJar", on).apply() }
     fun updateBlockTVBoxJarSo(on: Boolean) { blockTVBoxJarSo = on; sp.edit().putBoolean("stv.tvbox.blockJarSo", on).apply() }

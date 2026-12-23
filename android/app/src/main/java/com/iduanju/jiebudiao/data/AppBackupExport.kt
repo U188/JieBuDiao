@@ -705,6 +705,7 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         put("showNovelTab", st.showNovelTab)
         put("showMusicTab", st.showMusicTab)
         put("showTVBoxTab", st.showTVBoxTab)
+        put("showSportsTab", st.showSportsTab)
         put("enableCMS", st.enableCMS)
     })
 

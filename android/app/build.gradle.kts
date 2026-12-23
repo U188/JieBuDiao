@@ -109,7 +109,7 @@ android {
         baseline = file("lint-baseline.xml")
     }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-    // 推荐插件: the same .idjplugin bundles the iOS app ships (STV/Resources/Plugins), copied at build time
+    // Plugin bundles are user-installed artifacts; the host does not ship recommendations.
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/idj-assets"))
     sourceSets["main"].java.srcDir(if (withPython) "src/python/java" else "src/nopython/java")
 }
@@ -160,25 +160,18 @@ if (withPython) {
     }
     tasks.configureEach { if (name.contains("Python") && name != "copyTVBoxPython") dependsOn(copyTVBoxPython) }
 }
-val copyBundledPlugins by tasks.registering {
-    val srcDir = rootProject.file("../STV/Resources/Plugins")
+val removeBundledPlugins by tasks.registering {
     val outDir = layout.buildDirectory.dir("generated/idj-assets/plugins")
-    outputs.dir(outDir)
     doLast {
-        val dst = outDir.get().asFile
-        dst.deleteRecursively()
-        val files = srcDir.takeIf { it.isDirectory }?.listFiles { f -> f.isFile && f.name.endsWith(".idjplugin") }.orEmpty()
-        if (files.isNotEmpty()) {
-            dst.mkdirs()
-            files.forEach { it.copyTo(dst.resolve(it.name), overwrite = true) }
-        }
+        // Remove stale plugin assets produced by older builds too.
+        outDir.get().asFile.deleteRecursively()
     }
 }
 val copySharedLicenses by tasks.registering(Sync::class) {
     from(rootProject.file("../STV/Resources/Licenses")) { include("HGCurrentPlayer-*", "Rhino-*", "legado-E-*", "FFmpeg-LGPL-2.1.txt") }
     into(layout.buildDirectory.dir("generated/idj-assets/licenses"))
 }
-tasks.named("preBuild") { dependsOn(copyBundledPlugins, copySharedLicenses, copyTVBoxScripts, copyTVBoxPython) }
+tasks.named("preBuild") { dependsOn(removeBundledPlugins, copySharedLicenses, copyTVBoxScripts, copyTVBoxPython) }
 dependencies {
     // QR login URLs can exceed the old fixed Version 5 encoder's 106-byte capacity.
     implementation("com.google.zxing:core:3.5.3")

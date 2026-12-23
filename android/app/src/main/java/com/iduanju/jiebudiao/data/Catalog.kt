@@ -3,11 +3,15 @@ package com.iduanju.jiebudiao.data
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.cms.MacCMS
 import com.iduanju.jiebudiao.core.hongguo.HGEpisode
+import com.iduanju.jiebudiao.core.hongguo.HGPlayLine
 import com.iduanju.jiebudiao.core.hongguo.HGResolvedVideo
 import com.iduanju.jiebudiao.core.hongguo.HGSeriesDetail
 import com.iduanju.jiebudiao.core.hongguo.HGStream
+import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
 import com.iduanju.jiebudiao.core.plugin.PluginException
 import com.iduanju.jiebudiao.core.plugin.PluginVideo
+import com.iduanju.jiebudiao.core.plugin.PluginOut
+import com.iduanju.jiebudiao.core.plugin.StreamFormat
 import com.iduanju.jiebudiao.core.util.ProviderException
 import com.iduanju.jiebudiao.core.tvbox.LiveKey
 import com.iduanju.jiebudiao.core.tvbox.TVBoxId
@@ -72,6 +76,17 @@ object Catalog {
     fun pluginType(sid: String): String? {
         val pid = PluginVideo.pluginId(sid) ?: return null
         return IdjApp.instance.plugins.plugins.firstOrNull { it.id == pid }?.type
+    }
+    fun sportsSeriesId(pluginId: String, matchId: String): String = PluginVideo.sid(pluginId, "sports|$matchId")
+
+    private fun parseSportsSeries(sid: String): Pair<String, String>? {
+        val (pluginId, rawId) = PluginVideo.parseSid(sid) ?: return null
+        return rawId.removePrefix("sports|").takeIf { rawId.startsWith("sports|") }?.let { pluginId to it }
+    }
+
+    private fun parseSportsEpisode(vid: String): Triple<String, String, String>? {
+        val (pluginId, rawId, lineId) = PluginVideo.parseEp(vid) ?: return null
+        return rawId.removePrefix("sports|").takeIf { rawId.startsWith("sports|") }?.let { Triple(pluginId, it, lineId) }
     }
     fun isHuangguo(sid: String) = com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(sid)
     private fun isLegacyChannel(sid: String) = sid.startsWith("tg:") || sid.startsWith("td:")
@@ -155,6 +170,7 @@ object Catalog {
                 isDirectVideo(sid) -> directVideos[sid]?.first ?: throw ProviderException.invalid("视频块已过期，请返回重试")
                 TVBoxId.isTVBox(sid) -> IdjApp.instance.tvbox.detail(sid).also { if (it.title.isEmpty()) it.title = peekTitle(sid); if (it.cover.isEmpty()) it.cover = peekCover(sid) }
                 isCMS(sid) -> MacCMS.detail(cmsSite(sid), sid)
+                parseSportsSeries(sid) != null -> friendly { sportsDetail(sid, requireNotNull(parseSportsSeries(sid))) }
                 PluginVideo.isPlugin(sid) -> friendly { plugin(sid).detail(sid) }
                 com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(sid) -> IdjApp.instance.huangguo.detail(sid)
                 else -> {
@@ -166,7 +182,7 @@ object Catalog {
                     }
                 }
             }
-            if (loaded.episodes.isNotEmpty() && !isLive(sid)) detailCache[sid] = loaded to System.currentTimeMillis()
+            if (loaded.episodes.isNotEmpty() && !isLive(sid) && !loaded.isLive) detailCache[sid] = loaded to System.currentTimeMillis()
             rememberPreview(sid, loaded.title, loaded.cover)
             loaded
         }
@@ -198,6 +214,40 @@ object Catalog {
         }
         TVBoxId.isTVBox(ep.vid) -> IdjApp.instance.tvbox.resolve(ep)
         isCMS(ep.vid) -> MacCMS.resolve(cmsSite(ep.vid), ep)
+        parseSportsEpisode(ep.vid) != null -> {
+            val (pluginId, matchId, lineId) = requireNotNull(parseSportsEpisode(ep.vid))
+            val provider = IdjApp.instance.plugins.sports(pluginId)
+            friendly {
+                provider.leagues()
+                val match = if (provider.supports("match")) provider.match(matchId) else {
+                    provider.matches().firstOrNull { it.id == matchId }
+                        ?: throw PluginException("E_NOT_FOUND", "比赛不存在或已结束")
+                }
+                val line = match.lines.firstOrNull { it.id == lineId }
+                    ?: throw PluginException("E_NOT_FOUND", "当前比赛没有所选线路")
+                val response = provider.play(match, line)
+                val rows = response.optJSONArray("streams")
+                    ?: throw PluginException("E_PARSE", "播放响应缺少 streams")
+                val streams = (0 until rows.length()).mapNotNull { index ->
+                    val row = rows.optJSONObject(index) ?: return@mapNotNull null
+                    val url = PluginOut.url(row.opt("url"))
+                    val uri = runCatching { java.net.URI(url) }.getOrNull()
+                    if (uri?.host.isNullOrEmpty() || uri?.scheme !in setOf("http", "https")) return@mapNotNull null
+                    val rawFormat = PluginOut.s(row.opt("format"), 32)
+                    val kind = StreamFormat.deriveKind(rawFormat, url, false, false)
+                    HGStream(
+                        streamId = "sports-$index",
+                        quality = PluginOut.s(row.opt("name"), 60).takeIf { it.isNotEmpty() },
+                        url = url,
+                        kind = kind,
+                        format = StreamFormat.map(rawFormat, kind, url, false),
+                        headers = PluginOut.headers(row.opt("headers")),
+                    )
+                }
+                if (streams.isEmpty()) throw PluginException("E_NOT_FOUND", "当前线路没有可播放流")
+                HGResolvedVideo(ep.vid, streams.first().url, streams = streams)
+            }
+        }
         PluginVideo.isPlugin(ep.vid) -> {
             val pluginStart = StartupLog.now()
             try { friendly { plugin(ep.vid).resolve(ep) } } finally { StartupLog.recordPlugin(ep.vid, StartupLog.now() - pluginStart) }
@@ -212,5 +262,34 @@ object Catalog {
                 IdjApp.instance.hongguo.resolve(ep.vid, force)
             }
         }
+    }
+
+    private fun sportsDetail(sid: String, identity: Pair<String, String>): HGSeriesDetail {
+        val (pluginId, matchId) = identity
+        val provider = IdjApp.instance.plugins.sports(pluginId)
+        provider.leagues()
+        val match = if (provider.supports("match")) provider.match(matchId) else {
+            provider.matches().firstOrNull { it.id == matchId }
+                ?: throw PluginException("E_NOT_FOUND", "比赛不存在或已结束")
+        }
+        val source = IdjApp.instance.plugins.plugins.firstOrNull { it.id == pluginId }?.name ?: pluginId
+        val lines = if (provider.supports("play")) match.lines.map { line ->
+            HGPlayLine(
+                id = line.id,
+                name = line.name,
+                episodes = listOf(HGEpisode(1, PluginVideo.epVid(pluginId, "sports|$matchId", line.id), title = line.name)),
+            )
+        } else emptyList()
+        val selected = IdjApp.instance.library.preferredLine(sid)?.let { id -> lines.firstOrNull { it.id == id } }
+            ?: lines.firstOrNull()
+        return HGSeriesDetail(
+            seriesId = sid,
+            title = match.title,
+            totalEps = if (selected == null) 0 else 1,
+            episodes = selected?.episodes.orEmpty(),
+            lines = lines,
+            isLive = match.status == "live",
+            source = source,
+        )
     }
 }

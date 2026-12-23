@@ -149,7 +149,7 @@ object AppBackup {
         return false
     }
 
-    internal val BACKUP_PREFS = listOf("idj", "library", "novel", "danmaku", "player", "stv_music_fx_v1", "idj_player_prefs", "idj_audiobook")
+    internal val BACKUP_PREFS = listOf("idj", "library", "novel", "danmaku", "player", "stv_music_fx_v1", "idj_player_prefs", "idj_audiobook", "idj_sports")
 
     suspend fun createBackupData(ctx: Context, preserving: RemoteCarryover? = null): ByteArray {
         val root = createBackupJson(ctx, preserving)

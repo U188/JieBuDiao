@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "com.iduanju.sports.kq88",
+  "name": "赛事直播（赛事）",
+  "version": "1.0.7",
+  "author": {
+    "name": "iDuanJu"
+  },
+  "description": "88看球赛事适配：联赛、赛程、比赛详情与多线路播放。",
+  "type": "sports",
+  "adult": false,
+  "language": [
+    "zh"
+  ],
+  "minAppVersion": "1.6",
+  "entry": "main.js",
+  "permissions": {
+    "http": [
+      "www.88kanqiu.xyz",
+      "site.api.espn.com",
+      "api.dongqiudi.com"
+    ],
+    "media": [
+      "www.88kanqiu.xyz",
+      "www.rtmpcdn.com",
+      "hello.ooo0ooo.top",
+      "*.gkykp.com",
+      "*.hunbiad.cn",
+      "*.njyg56.com",
+      "*.123kq.live",
+      "*.gtimg.com",
+      "sd.qunliao.info",
+      "image.cbaleague.com",
+      "img.zgzcw.com",
+      "duihui.duoduocdn.com",
+      "gdc.hupucdn.com"
+    ],
+    "storage": false,
+    "login": false
+  },
+  "capabilities": [
+    "leagues",
+    "matches",
+    "match",
+    "play"
+  ],
+  "settings": [],
+  "integrity": {
+    "files": {
+      "main.js": "sha256-cqX09ohvyMFcgYm3GP4zGfKfSDg1sLYR/IKK/zXiVCY="
+    }
+  }
+}

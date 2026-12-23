@@ -89,6 +89,7 @@ class PluginStore(private val ctx: Context,
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     val plugins = mutableStateListOf<Installed>()
     private val live = HashMap<String, PluginVideo>()
+    private val sportsLive = HashMap<String, PluginSports>()
     private val danmakuCaps = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     private val manifestCache = java.util.concurrent.ConcurrentHashMap<String, PluginManifest>()
     private val capsCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
@@ -202,7 +203,12 @@ class PluginStore(private val ctx: Context,
     }.getOrDefault(emptySet())
 
     fun reloadFromDisk() {
-        synchronized(live) { live.values.forEach { runCatching { it.inst.close() } }; live.clear() }
+        synchronized(live) {
+            live.values.forEach { runCatching { it.inst.close() } }
+            sportsLive.values.forEach { runCatching { it.inst.close() } }
+            live.clear()
+            sportsLive.clear()
+        }
         danmakuCaps.clear()
         manifestCache.clear()
         capsCache.clear()
@@ -237,7 +243,10 @@ class PluginStore(private val ctx: Context,
     /** Replaces the stored settings for [id] and drops the live instance so the next call reloads them. */
     fun setPluginSettings(id: String, values: Map<String, String>) {
         settingsStore.setAll(id, values)
-        synchronized(live) { invalidateLive(live, id) { it.inst.close() } }
+        synchronized(live) {
+            invalidateLive(live, id) { it.inst.close() }
+            sportsLive.remove(id)?.inst?.close()
+        }
     }
 
     /** Validates + test-loads in a fresh engine before saving (a broken plugin never gets installed). */
@@ -258,7 +267,7 @@ class PluginStore(private val ctx: Context,
         }
         dir.mkdirs(); File(dir, "bundle.idjplugin").writeText(text)
         entryHashCache.remove(b.manifest.id)
-        synchronized(live) { live.remove(b.manifest.id)?.inst?.close() }
+        synchronized(live) { live.remove(b.manifest.id)?.inst?.close(); sportsLive.remove(b.manifest.id)?.inst?.close() }
         refreshDanmakuCap(b.manifest.id, b)
         val m = b.manifest
         // 升级后剪除新 manifest 已删除的设置键，避免旧 secret 残留。
@@ -306,7 +315,7 @@ class PluginStore(private val ctx: Context,
     }
 
     fun remove(id: String) {
-        synchronized(live) { live.remove(id)?.inst?.close() }
+        synchronized(live) { live.remove(id)?.inst?.close(); sportsLive.remove(id)?.inst?.close() }
         settingsStore.remove(id)
         danmakuCaps.remove(id)
         manifestCache.remove(id)
@@ -329,7 +338,7 @@ class PluginStore(private val ctx: Context,
     }
 
     fun clearData(id: String) {
-        synchronized(live) { live.remove(id)?.inst?.close() }
+        synchronized(live) { live.remove(id)?.inst?.close(); sportsLive.remove(id)?.inst?.close() }
         settingsStore.remove(id)
         val dir = File(root, id)
         runCatching { File(dir, "cookies.json").delete() }
@@ -346,7 +355,7 @@ class PluginStore(private val ctx: Context,
     }
 
     fun clearCookies(id: String) {
-        synchronized(live) { live[id]?.inst?.host?.clearCookies() }
+        synchronized(live) { live[id]?.inst?.host?.clearCookies(); sportsLive[id]?.inst?.host?.clearCookies() }
         runCatching { File(root, "$id/cookies.json").delete() }
     }
 
@@ -513,7 +522,10 @@ class PluginStore(private val ctx: Context,
         if (ids.isEmpty()) return 0
         var removed = 0
         synchronized(live) {
-            for (id in ids) live.remove(id)?.inst?.close()
+            for (id in ids) {
+                live.remove(id)?.inst?.close()
+                sportsLive.remove(id)?.inst?.close()
+            }
         }
         for (id in ids) {
             settingsStore.remove(id)
@@ -583,6 +595,23 @@ class PluginStore(private val ctx: Context,
         }
         val v = PluginVideo(PluginInstance(b, host, ::QuickJSEngine), extraDomains = initialExtra)
         live[id] = v; v
+    }
+
+    /** Loaded sports provider; each plugin retains its own runtime and match namespace. */
+    fun sports(id: String): PluginSports = synchronized(live) {
+        val installed = plugins.firstOrNull { it.id == id && it.enabled && it.type == "sports" }
+            ?: throw PluginException("E_UNSUPPORTED", "赛事插件未安装或已停用")
+        if (installed.adult && !com.iduanju.jiebudiao.IdjApp.instance.cms.adultUnlocked) {
+            throw PluginException("E_UNSUPPORTED", "成人赛事插件已锁定")
+        }
+        sportsLive[id]?.takeIf { it.inst.broken == null }?.let { return it }
+        val text = File(root, "$id/bundle.idjplugin").takeIf { it.isFile }?.readText()
+            ?: throw PluginException("E_INTERNAL", "赛事插件文件不存在")
+        val bundle = PluginBundle.parse(text)
+        val host = settingsStore.hostFor(bundle.manifest, File(root, id), extraDomains(id)) { log(id, it) }
+        val provider = PluginSports(PluginInstance(bundle, host, ::QuickJSEngine))
+        sportsLive[id] = provider
+        provider
     }
 
     /** Novel plugin runtime (shares the QuickJS instance with [video]) — idj1 `type: "novel"`. */
@@ -761,8 +790,8 @@ class PluginStore(private val ctx: Context,
         return install(M3UImport.bundle(channels, title, M3UImport.importId(url ?: text), author = "M3U 导入"), origin)
     }
 
-    /** iOS bundles adult comic plugins under 推荐插件 (never auto-installed). */
-    fun bundled(): List<String> = runCatching { ctx.assets.list("plugins")?.filter { it.endsWith(".idjplugin") }?.sorted() ?: emptyList() }.getOrDefault(emptyList())
+    /** No plugin bundles are shipped in the host; plugins must be explicitly imported by the user. */
+    fun bundled(): List<String> = emptyList()
     fun bundledText(name: String): String = ctx.assets.open("plugins/$name").use { it.readBytes().toString(Charsets.UTF_8) }
     /** (file, manifest) for 推荐插件; unparsable files and native built-in duplicates are skipped. */
     fun bundledManifests(): List<Pair<String, PluginManifest>> = bundled().mapNotNull { f ->

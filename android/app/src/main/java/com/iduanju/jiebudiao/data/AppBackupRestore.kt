@@ -44,6 +44,7 @@ import com.iduanju.jiebudiao.ui.home.homeRefreshGate
 import com.iduanju.jiebudiao.ui.home.toFingerprint
 import com.iduanju.jiebudiao.ui.profile.invalidateActorRanking
 import com.iduanju.jiebudiao.ui.search.clearSearchHotCache
+import com.iduanju.jiebudiao.ui.sports.SportsReminderScheduler
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
@@ -268,6 +269,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
     // 首页结构没变就什么都不清：否则榜单被清空、而首页的加载副作用不会重跑，会一直卡在加载态。
     applyHomeRestore(app)
     app.tvbox.reloadFromDisk()
+    runCatching { SportsReminderScheduler(ctx).rescheduleStored() }
 
     val bookSourcesCount = runCatching {
         JSONArray(ctx.getSharedPreferences("novel", Context.MODE_PRIVATE).getString("sources", "[]")).length()
@@ -758,6 +760,7 @@ private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObj
         if (hp.has("showNovelTab")) st.updateShowNovelTab(hp.optBoolean("showNovelTab", true))
         if (hp.has("showMusicTab")) st.updateShowMusicTab(hp.optBoolean("showMusicTab", true))
         if (hp.has("showTVBoxTab")) st.updateShowTVBoxTab(hp.optBoolean("showTVBoxTab", false))
+        if (hp.has("showSportsTab")) st.updateShowSportsTab(hp.optBoolean("showSportsTab", true))
         if (hp.has("enableCMS")) st.updateEnableCMS(hp.optBoolean("enableCMS", false))
     }
 

@@ -18,4 +18,24 @@ object Routes {
 
     /** Force the selected episode to start at zero without deleting its saved watch progress. */
     fun fromBeginning(sid: String, ep: Int): String = "playerFromStart/${Uri.encode(sid)}/$ep"
+
+    fun sportsLeague(pluginId: String, leagueId: String): String =
+        "sports/league/${Uri.encode(pluginId)}/${Uri.encode(leagueId)}"
+
+    fun sportsMatch(pluginId: String, matchId: String, leagueId: String? = null): String =
+        "sports/match/${Uri.encode(pluginId)}/${Uri.encode(matchId)}" +
+            (leagueId?.let { "?leagueId=${Uri.encode(it)}" } ?: "")
+
+    fun sportsTeam(pluginId: String, teamId: String, leagueId: String? = null): String =
+        "sports/team/${Uri.encode(pluginId)}/${Uri.encode(teamId)}" +
+            (leagueId?.let { "?leagueId=${Uri.encode(it)}" } ?: "")
+
+    fun sportsPlayer(pluginId: String, playerId: String, teamId: String? = null, leagueId: String? = null): String =
+        "sports/player/${Uri.encode(pluginId)}/${Uri.encode(playerId)}" +
+            listOfNotNull(teamId?.let { "teamId=${Uri.encode(it)}" }, leagueId?.let { "leagueId=${Uri.encode(it)}" })
+            .takeIf { it.isNotEmpty() }?.joinToString("&", prefix = "?").orEmpty()
+
+    fun sportsNews(pluginId: String, newsId: String, leagueId: String? = null): String =
+        "sports/news/${Uri.encode(pluginId)}/${Uri.encode(newsId)}" +
+            (leagueId?.let { "?leagueId=${Uri.encode(it)}" } ?: "")
 }

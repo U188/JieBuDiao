@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -87,7 +88,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** The root tab pages: they cross-fade, everything else is pushed. */
-private val RootRoutes = setOf("home", "tvbox", "category", "music", "novel", "audiobook", "profile")
+private val RootRoutes = setOf("home", "tvbox", "category", "music", "novel", "audiobook", "sports", "profile")
 
 /** How a bottom-tab tap should be served; see [decideTabAction]. */
 enum class TabAction { PopToTarget, TabNavigate }
@@ -192,13 +193,15 @@ fun RootScreen(initialRoute: String? = null) {
     val showAudiobookTab = com.iduanju.jiebudiao.IdjApp.instance.settings.showAudiobookTab
     val showNovelTab = com.iduanju.jiebudiao.IdjApp.instance.settings.showNovelTab
     val showTVBoxTab = com.iduanju.jiebudiao.IdjApp.instance.settings.showTVBoxTab
-    val tabRoutes = remember(showTVBoxTab, showMusicTab, showNovelTab, showAudiobookTab) {
+    val showSportsTab = com.iduanju.jiebudiao.IdjApp.instance.settings.showSportsTab
+    val tabRoutes = remember(showTVBoxTab, showMusicTab, showNovelTab, showAudiobookTab, showSportsTab) {
         buildList {
             add("home")
             if (showTVBoxTab) add("tvbox")
             if (showMusicTab) add("music")
             if (showNovelTab) add("novel")
             if (showAudiobookTab) add("audiobook")
+            if (showSportsTab) add("sports")
             add("profile")
         }
     }
@@ -248,6 +251,13 @@ fun RootScreen(initialRoute: String? = null) {
             if (showAudiobookTab) {
                 add("听书" to { on ->
                     Icon(androidx.compose.material.icons.Icons.Filled.Headphones, null,
+                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
+                        modifier = Modifier.size(21.dp))
+                })
+            }
+            if (showSportsTab) {
+                add("赛事" to { on ->
+                    Icon(Icons.Filled.SportsSoccer, contentDescription = null,
                         tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
                         modifier = Modifier.size(21.dp))
                 })
@@ -480,6 +490,85 @@ fun RootScreen(initialRoute: String? = null) {
                         composable("novel") { com.iduanju.jiebudiao.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, isRootTab = true, onFullScreenChange = { novelImmersive = it }) }
                         composable("music") { com.iduanju.jiebudiao.music.MusicHomePage(isRootTab = true, onBack = { nav.popBackStack() }) }
                         composable("audiobook") { com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen() }
+                        composable("sports") {
+                             com.iduanju.jiebudiao.ui.sports.SportsHomeStateScreen(
+                                onInstall = { nav.navigate("plugins") },
+                                onOpenLeague = { pid, lid -> nav.navigate(Routes.sportsLeague(pid, lid)) },
+                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
+                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
+                            )
+                        }
+                        composable("sports/league/{pluginId}/{leagueId}") { entry ->
+                            com.iduanju.jiebudiao.ui.sports.SportsStateDestinationScreen(
+                                pluginId = entry.arguments?.getString("pluginId").orEmpty(),
+                                leagueId = entry.arguments?.getString("leagueId"),
+                                matchId = null,
+                                onBack = { nav.popBackStack() },
+                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
+                                onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
+                                onOpenPlayer = { pid, plid, tid, lid -> nav.navigate(Routes.sportsPlayer(pid, plid, tid, lid)) },
+                                onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
+                            )
+                        }
+                        composable(
+                            "sports/match/{pluginId}/{matchId}?leagueId={leagueId}",
+                            arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null }),
+                        ) { entry ->
+                            com.iduanju.jiebudiao.ui.sports.SportsStateDestinationScreen(
+                                pluginId = entry.arguments?.getString("pluginId").orEmpty(),
+                                leagueId = entry.arguments?.getString("leagueId"),
+                                matchId = entry.arguments?.getString("matchId"),
+                                onBack = { nav.popBackStack() },
+                                onPlayLine = { pid, mid, lineId ->
+                                    val sid = com.iduanju.jiebudiao.data.Catalog.sportsSeriesId(pid, mid)
+                                    com.iduanju.jiebudiao.IdjApp.instance.library.setPreferredLine(sid, lineId)
+                                    nav.navigate(Routes.player(sid, 1))
+                                },
+                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
+                                onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
+                                onOpenPlayer = { pid, plid, tid, lid -> nav.navigate(Routes.sportsPlayer(pid, plid, tid, lid)) },
+                                onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
+                            )
+                        }
+                        composable(
+                            "sports/team/{pluginId}/{teamId}?leagueId={leagueId}",
+                            arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null }),
+                        ) { entry ->
+                            com.iduanju.jiebudiao.ui.sports.SportsTeamScreen(
+                                pluginId = entry.arguments?.getString("pluginId").orEmpty(),
+                                teamId = entry.arguments?.getString("teamId").orEmpty(),
+                                leagueId = entry.arguments?.getString("leagueId"),
+                                onBack = { nav.popBackStack() },
+                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
+                                onOpenPlayer = { pid, plid, tid, lid -> nav.navigate(Routes.sportsPlayer(pid, plid, tid, lid)) },
+                            )
+                        }
+                        composable(
+                            "sports/player/{pluginId}/{playerId}?teamId={teamId}&leagueId={leagueId}",
+                            arguments = listOf(
+                                navArgument("teamId") { nullable = true; defaultValue = null },
+                                navArgument("leagueId") { nullable = true; defaultValue = null },
+                            ),
+                        ) { entry ->
+                            com.iduanju.jiebudiao.ui.sports.SportsPlayerScreen(
+                                pluginId = entry.arguments?.getString("pluginId").orEmpty(),
+                                playerId = entry.arguments?.getString("playerId").orEmpty(),
+                                teamId = entry.arguments?.getString("teamId"),
+                                leagueId = entry.arguments?.getString("leagueId"),
+                                onBack = { nav.popBackStack() },
+                            )
+                        }
+                        composable(
+                            "sports/news/{pluginId}/{newsId}?leagueId={leagueId}",
+                            arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null }),
+                        ) { entry ->
+                            com.iduanju.jiebudiao.ui.sports.SportsNewsScreen(
+                                pluginId = entry.arguments?.getString("pluginId").orEmpty(),
+                                newsId = entry.arguments?.getString("newsId").orEmpty(),
+                                leagueId = entry.arguments?.getString("leagueId"),
+                                onBack = { nav.popBackStack() },
+                            )
+                        }
                         composable("audiobook/library") { com.iduanju.jiebudiao.audiobook.AudiobookLibraryScreen(onBack = { nav.popBackStack() }) }
                         composable("audiobook/search?q={q}&source={source}&current={current}",
                             arguments = listOf("q", "source", "current").map { navArgument(it) { defaultValue = "" } },

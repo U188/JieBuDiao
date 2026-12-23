@@ -87,10 +87,10 @@ internal enum class PluginWorkbenchMode(val label: String) {
 
 internal data class BucketStyle(val key: String, val label: String, val icon: ImageVector, val tint: Color)
 
-internal val BUCKET_ORDER = listOf("shortdrama", "novel", "comic", "music", "video", "live", "other")
+internal val BUCKET_ORDER = listOf("shortdrama", "novel", "comic", "music", "video", "live", "sports", "other")
 
 internal fun bucketKeyFor(type: String): String = when (type) {
-    "shortdrama", "novel", "comic", "music", "video", "live" -> type
+    "shortdrama", "novel", "comic", "music", "video", "live", "sports" -> type
     else -> "other"
 }
 
@@ -101,6 +101,7 @@ internal fun bucketStyle(c: IdjColors, key: String): BucketStyle = when (key) {
     "music" -> BucketStyle(key, "音乐", Icons.Outlined.MusicNote, c.favorite)
     "video" -> BucketStyle(key, "长视频", Icons.Outlined.Movie, c.accentWarm)
     "live" -> BucketStyle(key, "直播", Icons.Outlined.LiveTv, c.danger)
+    "sports" -> BucketStyle(key, "赛事", Icons.Outlined.SportsSoccer, c.accentWarm)
     else -> BucketStyle(key, "其他", Icons.Outlined.Extension, c.secondary)
 }
 
