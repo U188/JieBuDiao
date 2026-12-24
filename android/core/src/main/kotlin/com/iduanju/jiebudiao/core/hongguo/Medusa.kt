@@ -293,7 +293,7 @@ object Medusa {
         val tabs: List<Tab>
         companion object {
             @Volatile private var cached: Tables? = null
-            /** Set by the app (assets/medusa_tables.bin) or tests (STV/Resources/medusa_tables.bin). */
+            /** Set by the app (assets/medusa_tables.bin) or tests (android/app/src/main/assets/medusa_tables.bin). */
             @Volatile var loader: (() -> ByteArray)? = null
             @Synchronized fun shared(): Tables {
                 cached?.let { return it }

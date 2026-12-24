@@ -1,13 +1,12 @@
-# 戒不掉 (iDuanJu)
+# JieBuDiao Android
 
-> **本项目完全免费、开源，禁止任何形式的付费分发 / 售卖。**
-> 本项目以 **GPL-3.0** 协议发布：任何使用、修改、衍生本项目代码的作品，都必须同样以 GPL-3.0 开源并公开完整源代码。
-> 如果你是花钱买到本 App 或本代码的，你被骗了，请举报卖家。
+Android-only Kotlin and Jetpack Compose host application.
 
-## 项目来源与致谢
+## Build
 
-本项目是基于 [my-name-is-alan/iDuanJu](https://github.com/my-name-is-alan/iDuanJu) 的个人复刻与二次开发项目。首先感谢原项目作者及所有贡献者的开源工作、设计思路和技术积累。
+```bash
+cd android
+./gradlew :core:test :app:assembleDebug
+```
 
-本仓库主要用于实现我自己的产品想法、界面调整与功能实验，同时会根据实际需要选择性同步上游的功能、修复和安全改进；因此，本项目不代表原项目的官方版本，也不保证与上游保持完全一致。两者的版本、功能、构建方式和发布节奏可能不同。
-
-如果你需要原项目的完整功能、官方实现或最新进展，请以 [原项目仓库](https://github.com/my-name-is-alan/iDuanJu) 为准。涉及本项目新增或修改的部分，仍按本项目仓库的 GPL-3.0 许可和源码公开要求发布。
+The Android host keeps its runtime assets under `android/app/src/main/assets`, and installable plugins under `android/plugins`. Plugin bundles are user-installed and are not copied into the APK.

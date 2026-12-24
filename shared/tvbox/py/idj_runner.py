@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Runs TVBox Python spiders for the host (Android: Chaquopy, iOS: embedded CPython). Own code, GPL-3.0.
+"""Runs TVBox Python spiders for the host (Android: Chaquopy). Own code, GPL-3.0.
 
     load(key, source, ext, site_key='', url='')  run the script in a fresh module, instantiate `Spider`, call init(ext)
     call(key, method, args_json) -> str          content methods return JSON text ('' when the method is missing / empty);

@@ -127,13 +127,13 @@ androidComponents {
         }
     }
 }
-// The script runtimes are shared with iOS (shared/tvbox); ios_site is the iOS-only replacement for the pip packages below.
+// The script runtimes are part of the Android host bundle.
 val copyTVBoxScripts by tasks.registering(Sync::class) {
     from(rootProject.file("../shared/tvbox/js"))
     into(layout.buildDirectory.dir("generated/idj-assets/tvbox/js"))
 }
 val copyTVBoxPython by tasks.registering(Sync::class) {
-    from(rootProject.file("../shared/tvbox/py")) { exclude("ios_site/**", "**/__pycache__/**") }
+    from(rootProject.file("../shared/tvbox/py")) { exclude("**/__pycache__/**") }
     from("src/python/py")
     into(layout.buildDirectory.dir("generated/tvbox-py"))
 }
@@ -162,11 +162,7 @@ val removeBundledPlugins by tasks.registering {
         outDir.get().asFile.deleteRecursively()
     }
 }
-val copySharedLicenses by tasks.registering(Sync::class) {
-    from(rootProject.file("../STV/Resources/Licenses")) { include("HGCurrentPlayer-*", "Rhino-*", "legado-E-*", "FFmpeg-LGPL-2.1.txt") }
-    into(layout.buildDirectory.dir("generated/idj-assets/licenses"))
-}
-tasks.named("preBuild") { dependsOn(removeBundledPlugins, copySharedLicenses, copyTVBoxScripts, copyTVBoxPython) }
+tasks.named("preBuild") { dependsOn(removeBundledPlugins, copyTVBoxScripts, copyTVBoxPython) }
 dependencies {
     // QR login URLs can exceed the old fixed Version 5 encoder's 106-byte capacity.
     implementation("com.google.zxing:core:3.5.3")

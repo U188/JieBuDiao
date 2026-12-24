@@ -1,5 +1,5 @@
 /*
- * i短剧 TVBox script bootstrap (Android + iOS). Plain global script, evaluated once per spider context, before the spider
+ * i短剧 TVBox script bootstrap (Android). Plain global script, evaluated once per spider context, before the spider
  * module. The only native entry point is `__tv(name, argsJson)` (shared/tvbox/HOST_ABI.md).
  *
  * Host driver protocol

@@ -50,4 +50,4 @@ instance = one thread = one interpreter. Binary values travel as Base64. Everyth
   `init(extend)` and the content methods are called; dict results are JSON-encoded by `shared/tvbox/py/idj_runner.py`:
   `load(key, source, ext) / call(key, method, args_json) / unload(key)`.
 - Android provides real `requests`, `lxml`, `pycryptodome`, `pyquery`, `bs4`. iOS provides API-compatible modules over this
-  ABI in `shared/tvbox/py/ios_site` (`requests`, `lxml.etree`, `lxml.html`, `pyquery`, `bs4`, `Crypto`), no third-party binaries.
+  ABI in `shared/tvbox/py/android_python` (`requests`, `lxml.etree`, `lxml.html`, `pyquery`, `bs4`, `Crypto`), no third-party binaries.

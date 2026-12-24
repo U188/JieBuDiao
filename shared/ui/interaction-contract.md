@@ -1,6 +1,6 @@
 # 跨端 UI 交互契约
 
-这份契约定义跨平台语义；Flutter、Android Compose、iOS SwiftUI 分别负责平台化渲染。
+这份契约定义 Android Compose 的交互语义。
 
 ## 主壳
 

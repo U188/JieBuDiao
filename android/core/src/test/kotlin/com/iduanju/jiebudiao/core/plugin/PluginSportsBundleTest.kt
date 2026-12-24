@@ -9,7 +9,7 @@ import java.io.File
 class PluginSportsBundleTest {
     @Test
     fun bundled88SportsPluginHasIndependentSportsManifest() {
-        val file = File("../../STV/Resources/Plugins/com.iduanju.sports.kq88-1.0.7.idjplugin")
+        val file = File("../plugins/com.iduanju.sports.kq88-1.0.7.idjplugin")
         val bundle = PluginBundle.parse(file.readText())
         assertEquals("com.iduanju.sports.kq88", bundle.manifest.id)
         assertEquals(PluginType.sports, bundle.manifest.type)
@@ -21,7 +21,7 @@ class PluginSportsBundleTest {
 
     @Test
     fun legacyVideoBundleRemainsReadableAlongsideSportsBundle() {
-        val file = File("../../STV/Resources/Plugins/com.iduanju.video.kq88-1.0.7.idjplugin")
+        val file = File("../plugins/com.iduanju.video.kq88-1.0.7.idjplugin")
         val bundle = PluginBundle.parse(file.readText())
         assertEquals("com.iduanju.video.kq88", bundle.manifest.id)
         assertEquals(PluginType.video, bundle.manifest.type)

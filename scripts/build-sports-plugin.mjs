@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginId = 'com.iduanju.sports.kq88';
-const sourceDir = path.join(root, 'STV', 'Resources', 'Plugins', 'sources', pluginId);
+const sourceDir = path.join(root, 'android', 'plugins', 'sources', pluginId);
 const sourcePath = path.join(sourceDir, 'main.js');
 const manifestPath = path.join(sourceDir, 'manifest.json');
-const bundlePath = path.join(root, 'STV', 'Resources', 'Plugins', `${pluginId}-1.0.7.idjplugin`);
+const bundlePath = path.join(root, 'android', 'plugins', `${pluginId}-1.0.7.idjplugin`);
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
