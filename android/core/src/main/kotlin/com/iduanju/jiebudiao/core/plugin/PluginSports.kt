@@ -105,6 +105,7 @@ class PluginSports(val inst: PluginInstance) {
     val pluginId: String get() = inst.bundle.manifest.id
     private val declared = inst.bundle.manifest.capabilities.toSet()
     @Volatile private var runtimeCapabilities: Set<String> = emptySet()
+    @Volatile private var capabilitiesInitialized = false
     @Volatile private var matchesScope: String = "league"
     @Volatile var refreshPolicy: SportsRefreshPolicy = SportsRefreshPolicy()
         private set
@@ -114,11 +115,12 @@ class PluginSports(val inst: PluginInstance) {
 
     fun leagues(): List<SportsLeague> {
         if ("leagues" !in declared || !inst.has("leagues")) throw unsupported("leagues")
-        val root = call("leagues", JSONObject())
+        val root = if (capabilitiesInitialized) call("leagues", JSONObject()) else callLeaguesBootstrap()
         val runtime = root.optJSONArray("capabilities")?.strings(40)?.toSet()
             ?: throw PluginException("E_PARSE", "赛事联赛响应缺少 capabilities")
         val exports = declared.filterTo(linkedSetOf()) { runCatching { inst.has(it) }.getOrDefault(false) }
         runtimeCapabilities = SportsContract.effectiveCapabilities(declared, runtime, exports)
+        capabilitiesInitialized = true
         matchesScope = SportsContract.matchesScope(root.optString("matchesScope", "league"))
         val refresh = root.optJSONObject("refresh")
         refreshPolicy = SportsRefreshPolicy(
@@ -322,6 +324,12 @@ class PluginSports(val inst: PluginInstance) {
     private fun call(name: String, args: JSONObject, timeout: Double = 15.0): JSONObject {
         requireCapability(name)
         return inst.call(name, args, timeout) as? JSONObject ?: throw PluginException("E_PARSE", "$name 响应格式无效")
+    }
+
+    private fun callLeaguesBootstrap(): JSONObject {
+        if ("leagues" !in declared || !inst.has("leagues")) throw unsupported("leagues")
+        return inst.call("leagues", JSONObject(), 15.0) as? JSONObject
+            ?: throw PluginException("E_PARSE", "leagues response format is invalid")
     }
 
     private fun text(row: JSONObject, key: String, max: Int): String? = PluginOut.s(row.opt(key), max).takeIf(String::isNotEmpty)
