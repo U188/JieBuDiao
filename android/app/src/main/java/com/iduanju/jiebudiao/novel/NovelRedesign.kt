@@ -81,6 +81,7 @@ internal fun NovelShelf(
     onSources: () -> Unit,
     embedded: Boolean = false,
     loading: Boolean = false,
+    listState: LazyListState,
 ) {
     val c = IdjThemeColors
     var filter by remember { mutableStateOf(ShelfFilter.All) }
@@ -109,7 +110,8 @@ internal fun NovelShelf(
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().testTag("novel.shelf"),
+        state = listState,
+        modifier = Modifier.fillMaxSize().testTag("novel.shelf"),
         contentPadding = PaddingValues(top = if (embedded) 10.dp else 4.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {

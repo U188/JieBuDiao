@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * iOS PluginSubscription: `{ "name", "plugins": [ { "id", "name", "manifest", "type", "adult", "version", "description" } ],
+ * iOS PluginSubscription: `{ "name", "plugins": [ { "id", "name", "manifest", "type", "adult", "version", "description", "hash"?, "recommended"? } ],
  * "cms": [ { "name", "api", "adult" } ] }`. Manifest URLs resolve against the subscription URL. Nothing is auto-installed.
  */
 data class PluginSubscription(
@@ -15,7 +15,7 @@ data class PluginSubscription(
     val fetchedAt: Long = 0,
     val error: String? = null,
 ) {
-    data class Entry(val id: String, val name: String, val manifest: String, val type: String?, val adult: Boolean?, val version: String?, val description: String?, val hash: String? = null) {
+    data class Entry(val id: String, val name: String, val manifest: String, val type: String?, val adult: Boolean?, val version: String?, val description: String?, val hash: String? = null, val recommended: Boolean = false) {
         /** Update when the listed version is newer, or the same version ships different entry bytes (both hashes known). */
         fun isUpdate(installedVersion: String, installedHash: String?): Boolean {
             val v = version ?: return false
@@ -27,7 +27,7 @@ data class PluginSubscription(
     data class CMSEntry(val name: String, val api: String, val adult: Boolean?)
 
     fun toJSON(): JSONObject = JSONObject().put("url", url).put("name", name).put("fetchedAt", fetchedAt).put("error", error)
-        .put("plugins", JSONArray(plugins.map { JSONObject().put("id", it.id).put("name", it.name).put("manifest", it.manifest).put("type", it.type).put("adult", it.adult).put("version", it.version).put("description", it.description).put("hash", it.hash) }))
+        .put("plugins", JSONArray(plugins.map { JSONObject().put("id", it.id).put("name", it.name).put("manifest", it.manifest).put("type", it.type).put("adult", it.adult).put("version", it.version).put("description", it.description).put("hash", it.hash).put("recommended", it.recommended) }))
         .put("cms", JSONArray(cms.map { JSONObject().put("name", it.name).put("api", it.api).put("adult", it.adult) }))
 
     companion object {
@@ -53,7 +53,7 @@ data class PluginSubscription(
                 val id = e.optStr("id") ?: return@mapNotNull null
                 val m = e.optStr("manifest") ?: return@mapNotNull null
                 val abs = runCatching { base.resolve(m).toString() }.getOrNull() ?: return@mapNotNull null
-                Entry(id, e.optStr("name") ?: id, abs, e.optStr("type"), e.optBool("adult"), e.optStr("version"), e.optStr("description"), e.optStr("hash")?.takeIf { it.startsWith("sha256-") })
+                Entry(id, e.optStr("name") ?: id, abs, e.optStr("type"), e.optBool("adult"), e.optStr("version"), e.optStr("description"), e.optStr("hash")?.takeIf { it.startsWith("sha256-") }, e.optBool("recommended") ?: false)
             } }
             val cms = (o.optJSONArray("cms") ?: JSONArray()).let { a -> (0 until a.length()).mapNotNull { i ->
                 val e = a.optJSONObject(i) ?: return@mapNotNull null
@@ -67,7 +67,7 @@ data class PluginSubscription(
         fun fromJSON(o: JSONObject): PluginSubscription {
             val ps = o.optJSONArray("plugins") ?: JSONArray(); val cs = o.optJSONArray("cms") ?: JSONArray()
             return PluginSubscription(o.optString("url"), o.optString("name"),
-                (0 until ps.length()).map { ps.getJSONObject(it) }.map { Entry(it.optString("id"), it.optString("name"), it.optString("manifest"), it.optStr("type"), it.optBool("adult"), it.optStr("version"), it.optStr("description"), it.optStr("hash")?.takeIf { h -> h.startsWith("sha256-") }) },
+                (0 until ps.length()).map { ps.getJSONObject(it) }.map { Entry(it.optString("id"), it.optString("name"), it.optString("manifest"), it.optStr("type"), it.optBool("adult"), it.optStr("version"), it.optStr("description"), it.optStr("hash")?.takeIf { h -> h.startsWith("sha256-") }, it.optBool("recommended") ?: false) },
                 (0 until cs.length()).map { cs.getJSONObject(it) }.map { CMSEntry(it.optString("name"), it.optString("api"), it.optBool("adult")) },
                 o.optLong("fetchedAt"), o.optStr("error"))
         }

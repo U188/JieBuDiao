@@ -369,7 +369,7 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                             val topCount = minOf(count, 3)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 for (i in 0 until topCount) {
-                                    Box(Modifier.weight(1f)) { PosterCell(items[i], i + 1, onOpen = onOpenDetail) }
+                                    Box(Modifier.weight(1f)) { PosterCell(items[i], i + 1, onOpen = onOpenDetail, gateSlot = "rankTop3-$i") }
                                 }
                                 repeat(3 - topCount) { Spacer(Modifier.weight(1f)) }
                             }
@@ -514,16 +514,23 @@ private fun StickyStrip(names: List<String>, backdrop: GlassBackdropState, onExp
     }
 }
 
-/** Grid / shelf cell (`.cell`): poster + 14 sp title + 12 sp subtitle. */
+/**
+ * Grid / shelf cell (`.cell`): poster + 14 sp title + 12 sp subtitle. Shared by BoardShelf,
+ * the rank top-3, the category grid and BoardScreen; poster/title carry the click-gated
+ * shared element (see [SharedCardGate]) so only the clicked cover registers its keys.
+ * [gateSlot] distinguishes loop positions that share a composite key.
+ */
 @Composable
-internal fun PosterCell(s: HGSeries, rank: Int?, subtitle: String? = null, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun PosterCell(s: HGSeries, rank: Int?, subtitle: String? = null, onOpen: (String) -> Unit, modifier: Modifier = Modifier, gateSlot: Any? = null, gatedSharedElement: Boolean = true) {
     val c = IdjThemeColors
+    val gate = rememberSharedCardGate(s.seriesId, slot = gateSlot)
     Column(modifier.pressClick(0.97f, label = s.title) {
+        if (gatedSharedElement) gate.activate()
         com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
         onOpen(s.seriesId)
     }) {
-        PosterArt(s.cover, Modifier.fillMaxWidth().aspectRatio(3f / 4f), rank = rank, badge = HomeFmt.progress(s)?.let { DS.spaced(it) })
-        Text(s.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp))
+        PosterArt(s.cover, Modifier.fillMaxWidth().aspectRatio(3f / 4f).then(if (gatedSharedElement) Modifier.gatedPosterSharedElement(gate, s.seriesId) else Modifier), rank = rank, badge = HomeFmt.progress(s)?.let { DS.spaced(it) })
+        Text(s.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp).then(if (gatedSharedElement) Modifier.gatedTitleSharedElement(gate, s.seriesId) else Modifier))
         val sub = subtitle ?: if (s.playCount > 0) DS.count(s.playCount) + "热度" else HomeFmt.meta(s)
         if (sub.isNotEmpty()) Text(sub, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
     }
@@ -533,17 +540,19 @@ internal fun PosterCell(s: HGSeries, rank: Int?, subtitle: String? = null, onOpe
 @Composable
 internal fun RankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
     val c = IdjThemeColors
+    val gate = rememberSharedCardGate(s.seriesId)
     Row(Modifier.fillMaxWidth().pressClick(0.98f, label = s.title) {
+        gate.activate()
         com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
         onOpen(s.seriesId)
     }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) { RankNumeral(rank) }
-        Box(Modifier.size(62.dp, 84.dp).clip(RoundedCornerShape(9.dp)).background(c.glass)) {
+        Box(Modifier.size(62.dp, 84.dp).gatedPosterSharedElement(gate, s.seriesId).clip(RoundedCornerShape(9.dp)).background(c.glass)) {
             AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
         Column(Modifier.weight(1f)) {
-            Text(s.title, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(s.title, Modifier.gatedTitleSharedElement(gate, s.seriesId), color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val tags = (s.tags + if (s.isNew) listOf("新剧") else emptyList()).take(3)
             if (tags.isNotEmpty()) Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { tags.forEach { DSTag(it) } }
             Row(Modifier.padding(top = 7.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -557,9 +566,10 @@ internal fun RankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
     }
 }
 
-/** Board grids (BoardScreen) use the same redesigned cell. */
+/** Board grids (BoardScreen) use the same redesigned cell with the click gate on. */
 @Composable
-internal fun NumberedPosterCell(s: HGSeries, rank: Int?, onOpen: (String) -> Unit) = PosterCell(s, rank, null, onOpen, Modifier.padding(bottom = 16.dp))
+internal fun NumberedPosterCell(s: HGSeries, rank: Int?, onOpen: (String) -> Unit) =
+    PosterCell(s, rank, null, onOpen, Modifier.padding(bottom = 16.dp))
 
 
 class CategoryState : androidx.lifecycle.ViewModel() {

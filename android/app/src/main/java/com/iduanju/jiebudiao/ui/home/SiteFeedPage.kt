@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -28,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -224,7 +224,10 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     val chips = rememberLazyListState()
     val chips2 = rememberLazyListState()
     val chips3 = rememberLazyListState()
-    ReportScrolled { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 12 }
+    ReportScrolled(grid) // reports pinned and registers dock tap-to-top
+    // Category strip is the grid's first item: any scroll means it is pinned
+    // and its dsPinned glass (transparent at rest) should fade in.
+    val chipsPinned by remember(grid) { derivedStateOf { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 0 } }
 
     DisposableEffect(key, activeCat, grid) {
         onDispose {
@@ -247,12 +250,20 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
             isRefreshing = refreshing,
             onRefresh = { vm.launch { more(reset = true) } },
             modifier = Modifier.fillMaxSize(),
+            topInset = LocalHomeTopInset.current,
         ) {
             LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = rootBottomInset() + 56.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp,
+                    top = homeFeedTopPadding(treeMode || cats.size > 1),
+                    bottom = rootBottomInset() + 56.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // fullBleed cancels the grid's 16dp side padding so the pinned
+                // glass spans edge to edge; chips keep their 16dp inset inside it.
                 if (treeMode) stickyHeader("chips", "chips") {
-                    Column(Modifier.fillMaxWidth().background(c.bg)) {
+                    HomeCategorySticky(chipsPinned, Modifier.fullBleed(16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
                         // Plugin-provided isHome node replaces the synthetic 推荐 chip (same rule as flat mode).
                         val homeNode = catTree.firstOrNull { it.isHome }
                         val tree0 = catTree.filterNot { it.isHome }
@@ -276,12 +287,15 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                             }
                         }
                     }
+                    }
                 } else if (cats.size > 1) stickyHeader("chips", "chips") {
-                    Box(Modifier.fillMaxWidth().background(c.bg)) {
+                    HomeCategorySticky(chipsPinned, Modifier.fullBleed(16.dp)) {
+                    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
                         CategoryChips(cats, safeSel, chips) { i ->
                             sel = i
                             FeedGridCache.selectedTab[key] = i
                         }
+                    }
                     }
                 }
                 val heroVisible = showHero && isHomeCat && items.size >= 5
@@ -352,8 +366,8 @@ private fun CategoryChips(cats: List<Pair<String, String>>, selected: Int, state
         val visible = state.layoutInfo.visibleItemsInfo
         if (visible.isEmpty() || selected <= visible.first().index || selected >= visible.last().index) state.animateScrollToItem((selected - 1).coerceAtLeast(0))
     }
-    LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
-        itemsIndexed(cats, contentType = { _, _ -> "chip" }) { i, (_, name) -> OptionChip(name, i == selected, minHeight = 34.dp) { onSelect(i) } }
+    LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp, end = 24.dp)) {
+        itemsIndexed(cats, contentType = { _, _ -> "chip" }) { i, (_, name) -> HomeCategoryChip(name, i == selected) { onSelect(i) } }
     }
 }
 
@@ -380,4 +394,12 @@ private fun RefreshDisc(refreshing: Boolean, enabled: Boolean, modifier: Modifie
         if (refreshing) GlassSpinner(size = 20.dp, stroke = 2.dp)
         else Icon(Icons.Rounded.Refresh, null, Modifier.size(20.dp), tint = IdjThemeColors.text)
     }
+}
+
+/** Widens the measured width by [horizontal] on both sides without moving the
+ *  content, so a sticky header inside a side-padded grid can paint edge to edge. */
+internal fun Modifier.fullBleed(horizontal: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
+    val px = horizontal.roundToPx()
+    val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + 2 * px))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-px, 0) }
 }

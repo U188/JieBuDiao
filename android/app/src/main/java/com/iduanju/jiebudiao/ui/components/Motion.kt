@@ -47,6 +47,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.currentCompositeKeyHash
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -346,6 +347,56 @@ fun Modifier.continuitySharedBounds(
         )
     }
 }
+
+/**
+ * Click-activated gate for poster/title shared elements, shared by home and category covers.
+ *
+ * The same seriesId can be composed in several places at once (hero, continue-watching, board
+ * shelves, category grid); registering `poster-{seriesId}` on all of them would collide inside
+ * one [SharedTransitionScope]. So a cover registers its shared element only after it is the one
+ * that was clicked: [SharedCardGateState.activate] runs in the click handler, before navigation,
+ * leaving exactly one origin matching the detail hero. The gate stays on that slot afterwards, so
+ * popping back shrinks into the same cover, and clicking another copy of the series moves the
+ * gate there (deactivating the previous slot). Reduce-motion / missing-scope degradation is
+ * inherited from [continuitySharedElement].
+ */
+object SharedCardGate {
+    var activeKey by mutableStateOf<String?>(null)
+        private set
+
+    internal fun activate(key: String) {
+        activeKey = key
+    }
+}
+
+/** One cover slot's handle on [SharedCardGate]; [isActive] is snapshot state, read it in composition. */
+@Stable
+class SharedCardGateState internal constructor(private val slotKey: String) {
+    val isActive: Boolean get() = SharedCardGate.activeKey == slotKey
+
+    /** Call from the cover's click handler, before navigating to the detail page. */
+    fun activate() = SharedCardGate.activate(slotKey)
+}
+
+/**
+ * Gate handle for the cover composed at this position. Slot identity is the composite-key hash
+ * plus [seriesId] (plus [slot] for loop callers whose positions share a composite key, e.g. hero
+ * pager pages or a top-3 row), so it survives the lazy item being disposed and recomposed at the
+ * same position while the detail page is open — the return transition still finds its origin.
+ */
+@Composable
+fun rememberSharedCardGate(seriesId: String, slot: Any? = null): SharedCardGateState {
+    val slotHash = currentCompositeKeyHash
+    return remember(slotHash, seriesId, slot) { SharedCardGateState("$slotHash:$slot:$seriesId") }
+}
+
+/** `poster-{seriesId}` shared element, present only while [gate] is the clicked slot. */
+fun Modifier.gatedPosterSharedElement(gate: SharedCardGateState, seriesId: String): Modifier =
+    if (gate.isActive && seriesId.isNotBlank()) continuitySharedElement("poster-$seriesId") else this
+
+/** `title-{seriesId}` shared element, present only while [gate] is the clicked slot. */
+fun Modifier.gatedTitleSharedElement(gate: SharedCardGateState, seriesId: String): Modifier =
+    if (gate.isActive && seriesId.isNotBlank()) continuitySharedElement("title-$seriesId") else this
 
 /**
  * Mode g — Shared sliding capsule tabs: leading edge moves first and trailing edge follows,

@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -41,6 +42,10 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.*
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
+import com.iduanju.jiebudiao.ui.home.HomeCategorySticky
+import com.iduanju.jiebudiao.ui.home.LocalHomeTopInset
+import com.iduanju.jiebudiao.ui.home.fullBleed
+import com.iduanju.jiebudiao.ui.home.homeFeedTopPadding
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
@@ -150,6 +155,7 @@ fun ActorRankScreen(onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ActorRankList(bottomPadding: Dp = 24.dp, state: LazyListState = rememberLazyListState(), preferredPluginId: String? = null, header: (@Composable () -> Unit)? = null) {
     val store = ActorRanking
@@ -175,7 +181,7 @@ fun ActorRankList(bottomPadding: Dp = 24.dp, state: LazyListState = rememberLazy
         if (resolvedPid != null && list.size < 20 && store.more && !store.busy && store.error == null) ActorRanking.loadAsync()
     }
     if (plugins.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = LocalHomeTopInset.current + 56.dp, bottom = 56.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             EmptyState("暂无演员榜插件", note = "安装支持演员榜（peopleRank）的插件后即可查看剧星榜。", icon = Icons.Rounded.PersonOff)
             GlassButton("前往插件管理") { navigate("plugins") }
         }
@@ -184,11 +190,25 @@ fun ActorRankList(bottomPadding: Dp = 24.dp, state: LazyListState = rememberLazy
     val refreshing = ActorRanking.refreshing
     GlassPullToRefresh(refreshing, {
         ActorRanking.refreshAsync()
-    }) {
+    }, topInset = LocalHomeTopInset.current) {
         val shown = list
-        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (header != null) item("header", "header") { header() }
+        LazyColumn(
+            Modifier.fillMaxSize(), state,
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp,
+                // Home usage: header strip sticks below the status bar like
+                // every category strip; standalone page keeps its 8dp top.
+                top = if (header != null) homeFeedTopPadding(true) else 8.dp,
+                bottom = bottomPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (header != null) stickyHeader("header", "header") {
+                val pinned by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0 } }
+                HomeCategorySticky(pinned, Modifier.fullBleed(16.dp)) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { header() }
+                }
+            }
             item("title", "title") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Stars, null, tint = IdjThemeColors.text)

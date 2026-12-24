@@ -241,6 +241,10 @@ internal fun FavoriteManageCell(
 ) {
     val c = IdjThemeColors
     var menu by remember { mutableStateOf(false) }
+    // Click-activated gate instead of an always-on shared element: the same
+    // series can sit in home shelves and here at once, and only the clicked
+    // cover may register poster/title. Editing taps (select) never activate.
+    val gate = rememberSharedCardGate(seriesId)
     Box(modifier) {
         Column(
             Modifier.pressLongClick(
@@ -248,13 +252,13 @@ internal fun FavoriteManageCell(
                 label = title,
                 longLabel = "收藏操作",
                 onLongClick = { if (!editing) menu = true },
-                onClick = onOpenDetail,
+                onClick = { if (!editing) gate.activate(); onOpenDetail() },
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 Modifier.fillMaxWidth().aspectRatio(0.75f)
-                    .then(if (seriesId.isNotEmpty()) Modifier.continuitySharedElement("poster-$seriesId") else Modifier)
+                    .gatedPosterSharedElement(gate, seriesId)
                     .clip(PosterShape).background(c.glass)
                     .then(if (editing && selected) Modifier.border(2.dp, c.accent, PosterShape) else Modifier),
             ) {
@@ -282,11 +286,11 @@ internal fun FavoriteManageCell(
                     }
                 }
             }
-            Text(title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.gatedTitleSharedElement(gate, seriesId))
         }
         GlassMenu(menu, { menu = false }) {
             GlassMenuItem("立即播放", icon = Icons.Outlined.PlayArrow, staggerIndex = 0) { menu = false; onPlay() }
-            GlassMenuItem("查看详情", icon = Icons.Outlined.Info, staggerIndex = 1) { menu = false; onOpenDetail() }
+            GlassMenuItem("查看详情", icon = Icons.Outlined.Info, staggerIndex = 1) { menu = false; gate.activate(); onOpenDetail() }
             GlassMenuItem("移出收藏", icon = Icons.Outlined.Delete, destructive = true, staggerIndex = 2) { menu = false; onRemove() }
         }
     }
@@ -296,16 +300,17 @@ internal fun FavoriteManageCell(
 private fun HistoryRow(p: WatchProgress, onOpen: (String) -> Unit, onRemove: (String) -> Unit, modifier: Modifier) {
     val c = IdjThemeColors
     var menu by remember { mutableStateOf(false) }
+    val gate = rememberSharedCardGate(p.seriesId)
     Box(modifier) {
         Row(
-            Modifier.fillMaxWidth().pressLongClick(0.98f, longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
+            Modifier.fillMaxWidth().pressLongClick(0.98f, longLabel = "删除观看记录", onLongClick = { menu = true }) { gate.activate(); onOpen(p.seriesId) },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(Modifier.size(64.dp, 86.dp).continuitySharedElement("poster-${p.seriesId}").clip(RoundedCornerShape(8.dp)).background(c.glass)) {
+            Box(Modifier.size(64.dp, 86.dp).gatedPosterSharedElement(gate, p.seriesId).clip(RoundedCornerShape(8.dp)).background(c.glass)) {
                 AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(p.title, color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(p.title, color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.gatedTitleSharedElement(gate, p.seriesId))
                 val s = p.seconds.toInt()
                 Text("${p.resumeLabel} · ${s / 60}:${"%02d".format(s % 60)}", color = c.secondary, fontSize = 12.sp)
                 GlassProgressBar({ p.fraction }, height = 4.dp)

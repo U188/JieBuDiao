@@ -40,7 +40,6 @@ import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.PosterSkeleton
-import com.iduanju.jiebudiao.ui.components.continuitySharedElement
 import com.iduanju.jiebudiao.ui.components.dsPinned
 import com.iduanju.jiebudiao.ui.home.BoardSpec
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -185,7 +184,7 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
                 )
             }
             itemsIndexed(items, key = { _, s -> s.seriesId }, contentType = { _, _ -> "poster" }) { i, s ->
-                Box(Modifier.animateItem().continuitySharedElement("poster-${s.seriesId}")) {
+                Box(Modifier.animateItem()) {
                     NumberedPosterCell(s, if (board.isRank) i + 1 else null, onOpenDetail)
                 }
             }

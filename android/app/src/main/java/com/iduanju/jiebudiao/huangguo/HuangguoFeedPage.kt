@@ -13,6 +13,7 @@ import com.iduanju.jiebudiao.core.huangguo.HuangguoClient
 import com.iduanju.jiebudiao.core.huangguo.HuangguoSub
 import com.iduanju.jiebudiao.ui.components.EmptyState
 import com.iduanju.jiebudiao.ui.home.FeedGrid
+import com.iduanju.jiebudiao.ui.home.LocalHomeTopInset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
@@ -56,7 +57,7 @@ object CoverDecryptInterceptor : Interceptor {
 /** iOS splits 黄果 across two pages: 「黄果」 = 视频站 + App 源, 「AI剧」 → 黄果 AI 站 ([aiOnly]). */
 fun HuangguoFeedPage(onOpen: (String) -> Unit, aiOnly: Boolean = false) {
     if (!IdjApp.instance.cms.adultUnlocked) {
-        EmptyState("黄果为成人片源，默认隐藏", Modifier.padding(top = 80.dp), note = "在「我的 → 片源管理」开启成人内容后显示。", icon = Icons.Rounded.Lock)
+        EmptyState("黄果为成人片源，默认隐藏", Modifier.padding(top = LocalHomeTopInset.current + 80.dp), note = "在「我的 → 片源管理」开启成人内容后显示。", icon = Icons.Rounded.Lock)
         return
     }
     val hg = IdjApp.instance.huangguo

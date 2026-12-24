@@ -1380,7 +1380,7 @@ internal fun LibraryTab(
                                 Icon(Icons.Filled.Storage, null, tint = YMColors.accent)
                                 Column {
                                     Text("直连个人曲库（Navidrome / Emby / 飞牛音乐）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
-                                    Text("前往「我的 → 音乐与音源设置」添加并同步", fontSize = 12.sp, color = YMColors.secondary)
+                                    Text("点此前往音乐页设置添加并同步", fontSize = 12.sp, color = YMColors.secondary)
                                 }
                             }
                         }
