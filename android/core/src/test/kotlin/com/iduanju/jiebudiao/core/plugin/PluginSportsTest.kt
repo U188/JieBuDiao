@@ -34,6 +34,33 @@ class PluginSportsTest {
     }
 
     @Test
+    fun firstMatchesCallBootstrapsRuntimeCapabilities() {
+        val bundle = PluginBundle.parse(File("../plugins/com.iduanju.sports.kq88-1.0.7.idjplugin").readText())
+        val leaguesResponse = JSONObject()
+            .put("capabilities", JSONArray().put("leagues").put("matches"))
+            .put("leagues", JSONArray().put(JSONObject()
+                .put("id", "league-1")
+                .put("name", "League 1")
+                .put("tabs", JSONArray().put("matches"))))
+        val engine = SportsBootstrapEngine(
+            leaguesResponse,
+            bundle.manifest.capabilities.toSet(),
+            JSONObject().put("matches", JSONArray()),
+        )
+        val host = PluginHost(bundle.manifest, Files.createTempDirectory("sports-matches-bootstrap").toFile())
+        val instance = PluginInstance(bundle, host) { engine }
+        try {
+            val provider = PluginSports(instance)
+
+            assertTrue(provider.matches("league-1").isEmpty())
+            assertEquals(listOf("leagues", "matches"), engine.calledFunctions)
+            assertEquals(setOf("leagues", "matches"), provider.effectiveCapabilities)
+        } finally {
+            instance.close()
+        }
+    }
+
+    @Test
     fun effectiveCapabilitiesRequiresManifestRuntimeAndExport() {
         assertEquals(
             setOf("matches"),
@@ -85,6 +112,7 @@ class PluginSportsTest {
     private class SportsBootstrapEngine(
         private val leaguesResponse: JSONObject,
         private val exports: Set<String>,
+        private val matchesResponse: JSONObject = JSONObject().put("matches", JSONArray()),
     ) : PluginEngine {
         private var state = ""
         private var result = ""
@@ -99,7 +127,11 @@ class PluginSportsTest {
                     ?: error("Missing plugin function name")
                 calledFunctions += function
                 state = "ok"
-                result = if (function == "leagues") leaguesResponse.toString() else "null"
+                result = when (function) {
+                    "leagues" -> leaguesResponse.toString()
+                    "matches" -> matchesResponse.toString()
+                    else -> "null"
+                }
                 null
             }
             "st.js" -> state

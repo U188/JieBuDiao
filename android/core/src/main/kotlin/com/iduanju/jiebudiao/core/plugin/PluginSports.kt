@@ -113,6 +113,7 @@ class PluginSports(val inst: PluginInstance) {
 
     fun supports(capability: String): Boolean = capability in runtimeCapabilities
 
+    @Synchronized
     fun leagues(): List<SportsLeague> {
         if ("leagues" !in declared || !inst.has("leagues")) throw unsupported("leagues")
         val root = if (capabilitiesInitialized) call("leagues", JSONObject()) else callLeaguesBootstrap()
@@ -319,8 +320,13 @@ class PluginSports(val inst: PluginInstance) {
 
     private fun parseMatches(rows: JSONArray?): List<SportsMatch> = SportsContract.unique(SportsContract.objects(rows, MAX_SPORTS_MATCHES)) { PluginOut.s(it.opt("id"), 160) }.mapNotNull(::parseMatch)
 
-    private fun requireCapability(capability: String) { if (!supports(capability)) throw unsupported(capability) }
-    private fun unsupported(capability: String) = PluginException("E_UNSUPPORTED", "插件未声明赛事能力：$capability")
+    private fun requireCapability(capability: String) {
+        if (!capabilitiesInitialized) synchronized(this) {
+            if (!capabilitiesInitialized) leagues()
+        }
+        if (!supports(capability)) throw unsupported(capability)
+    }
+    private fun unsupported(capability: String) = PluginException("E_UNSUPPORTED", "赛事能力不可用：$capability")
     private fun call(name: String, args: JSONObject, timeout: Double = 15.0): JSONObject {
         requireCapability(name)
         return inst.call(name, args, timeout) as? JSONObject ?: throw PluginException("E_PARSE", "$name 响应格式无效")

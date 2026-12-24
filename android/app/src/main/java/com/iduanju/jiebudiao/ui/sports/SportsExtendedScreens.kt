@@ -320,7 +320,7 @@ private fun SportsMatchStateScreen(
         }
         if (state.detail.loading) item { CircularProgressIndicator(color = c.accent) }
         state.detail.error?.let { item { Text(it, color = c.danger) } }
-        if (state.canPlay && match != null) {
+        if (state.canPlay && match != null && match.lines.isNotEmpty()) {
             item { Text("播放线路", color = c.secondary, fontSize = 13.sp) }
             items(match.lines, key = { it.id }) { line ->
                 Row(Modifier.fillMaxWidth().clickable { onPlayLine(pluginId, match.id, line.id) }.padding(vertical = 9.dp)) {
@@ -329,7 +329,6 @@ private fun SportsMatchStateScreen(
                 }
                 HorizontalDivider(color = c.cardBorder)
             }
-            if (match.lines.isEmpty()) item { Text("暂无可用线路", color = c.secondary) }
         }
         detail?.let { data ->
             data.periodScores?.let { item { Text("阶段比分：${it}", color = c.secondary, fontSize = 12.sp) } }
