@@ -47,6 +47,11 @@ data class SportsHomeSource(
     val news: SportsSection<SportsNewsPage>? = null,
 )
 data class SportsHomeState(val loading: Boolean = false, val sources: List<SportsHomeSource> = emptyList(), val error: String? = null)
+internal data class SportsHomePanelState(
+    val key: SportsLeagueKey? = null,
+    val standings: SportsSection<SportsStandings> = SportsSection(),
+    val news: SportsSection<SportsNewsPage> = SportsSection(),
+)
 data class SportsLeagueState(
     val pluginId: String,
     val league: SportsLeague?,
@@ -103,11 +108,15 @@ class SportsViewModel(
     private val repository = SportsRepository(store)
     private val _home = MutableStateFlow(SportsHomeState())
     val home: StateFlow<SportsHomeState> = _home.asStateFlow()
+    private val _homePanel = MutableStateFlow(SportsHomePanelState())
+    internal val homePanel: StateFlow<SportsHomePanelState> = _homePanel.asStateFlow()
     private val _league = MutableStateFlow<SportsLeagueState?>(null)
     val league: StateFlow<SportsLeagueState?> = _league.asStateFlow()
     private val _match = MutableStateFlow(SportsMatchState())
     val match: StateFlow<SportsMatchState> = _match.asStateFlow()
     private val homeGeneration = AtomicInteger()
+    private val homePanelGeneration = AtomicInteger()
+    private var homePanelKey: SportsLeagueKey? = null
     private val leagueGeneration = AtomicInteger()
     private val matchGeneration = AtomicInteger()
     private var homeVisible = false
@@ -156,16 +165,111 @@ class SportsViewModel(
     }
 
     fun reloadHome() {
-        sportsCache.clear()
         loadHome(forceRefresh = true)
+    }
+
+    fun loadHomePanels(pluginId: String, leagueId: String, forceRefresh: Boolean = false) {
+        val key = SportsLeagueKey(pluginId, leagueId)
+        if (!forceRefresh && homePanelKey == key && (_homePanel.value.standings.data != null || _homePanel.value.news.data != null ||
+                _homePanel.value.standings.loading || _homePanel.value.news.loading)) return
+        val generation = homePanelGeneration.incrementAndGet()
+        homePanelKey = key
+        val providerResult = runCatching { repository.source(pluginId).second }
+        val provider = providerResult.getOrNull()
+        val league = _home.value.sources.firstOrNull { it.pluginId == pluginId }?.leagues?.data?.firstOrNull { it.id == leagueId }
+        // `league.tabs` is already filtered against the provider's runtime capabilities by
+        // PluginSports.leagues(). Do not call supports() here: the home screen can reach this
+        // method before the bootstrap call has completed, which would incorrectly suppress the
+        // current league's panel on a cold load.
+        val standingsEnabled = league?.tabs?.contains("standings") == true
+        val newsEnabled = league?.tabs?.contains("news") == true
+        val old = _homePanel.value.takeIf { it.key == key } ?: SportsHomePanelState(key)
+        val cachedStandings = if (standingsEnabled) sportsCache.read<SportsStandings>(cacheKey(SportsCacheKind.STANDINGS, pluginId, "leagueId" to leagueId)) else null
+        val cachedNews = if (newsEnabled) sportsCache.read<SportsNewsPage>(cacheKey(SportsCacheKind.NEWS, pluginId, "leagueId" to leagueId, "page" to "1")) else null
+        _homePanel.value = SportsHomePanelState(
+            key,
+            cachedStandings?.let { SportsSection(data = it.data, stale = it.stale, fetchedAtMs = it.storedAtMs) } ?: old.standings.copy(loading = standingsEnabled, error = null),
+            cachedNews?.let { SportsSection(data = it.data, stale = it.stale, fetchedAtMs = it.storedAtMs) } ?: old.news.copy(loading = newsEnabled, error = null),
+        )
+        if (provider == null) {
+            _homePanel.value = _homePanel.value.copy(
+                standings = _homePanel.value.standings.copy(loading = false, error = providerResult.exceptionOrNull()?.message),
+                news = _homePanel.value.news.copy(loading = false, error = providerResult.exceptionOrNull()?.message),
+            )
+            return
+        }
+        if (!standingsEnabled && !newsEnabled) return
+        viewModelScope.launch {
+            val results = withContext(Dispatchers.IO) {
+                val standings = if (standingsEnabled) runCatching {
+                    loadCached(cacheKey(SportsCacheKind.STANDINGS, pluginId, "leagueId" to leagueId), forceRefresh) { provider.standings(leagueId) }
+                }.getOrElse { SportsLoadResult(error = it.message) } else null
+                val news = if (newsEnabled) runCatching {
+                    loadCached(cacheKey(SportsCacheKind.NEWS, pluginId, "leagueId" to leagueId, "page" to "1"), forceRefresh) { provider.news(leagueId, 1) }
+                }.getOrElse { SportsLoadResult(error = it.message) } else null
+                standings to news
+            }
+            if (homePanelGeneration.get() == generation && homePanelKey == key) {
+                _homePanel.value = SportsHomePanelState(key,
+                    results.first?.asSection() ?: _homePanel.value.standings.copy(loading = false),
+                    results.second?.asSection() ?: _homePanel.value.news.copy(loading = false))
+            }
+        }
+    }
+
+    fun loadMoreHomeNews(pluginId: String, leagueId: String) {
+        val key = SportsLeagueKey(pluginId, leagueId)
+        val current = _homePanel.value
+        val page = current.news.data ?: return
+        if (homePanelKey != key || current.key != key || !page.hasMore || current.news.loading) return
+        val nextPage = page.page + 1
+        val generation = homePanelGeneration.get()
+        _homePanel.value = current.copy(news = current.news.copy(loading = true, error = null))
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val provider = repository.source(pluginId).second
+                    loadCached(cacheKey(SportsCacheKind.NEWS, pluginId, "leagueId" to leagueId, "page" to nextPage.toString())) {
+                        provider.news(leagueId, nextPage)
+                    }
+                }.getOrElse { SportsLoadResult(error = it.message) }
+            }
+            if (homePanelGeneration.get() != generation || homePanelKey != key || _homePanel.value.key != key) return@launch
+            val latest = _homePanel.value.news
+            val newerPage = result.data
+            _homePanel.value = _homePanel.value.copy(news = if (newerPage != null) {
+                SportsSection(
+                    data = page.copy(
+                        items = (latest.data?.items.orEmpty() + newerPage.items).distinctBy { it.id },
+                        page = newerPage.page,
+                        hasMore = newerPage.hasMore,
+                    ),
+                    error = result.error,
+                    offline = result.offline,
+                    stale = result.stale,
+                    fetchedAtMs = result.fetchedAtMs,
+                )
+            } else latest.copy(loading = false, error = result.error, offline = result.offline, stale = result.stale))
+        }
     }
 
     private fun loadHome(forceRefresh: Boolean) {
         val generation = homeGeneration.incrementAndGet()
-        _home.value = _home.value.copy(loading = true)
+        val previous = _home.value
+        val installedSources = repository.installedSources()
+        val cachedSources = installedSources.map { (installedSource, provider) ->
+            cachedHomeSource(installedSource, provider, previous.sources.firstOrNull { it.pluginId == installedSource.id })
+        }
+        // Snapshot first: a revisit never flashes an empty home while stale data is revalidated.
+        _home.value = previous.copy(
+            loading = cachedSources.isEmpty() || cachedSources.none { it.leagues.data != null || it.matches.data != null },
+            sources = cachedSources.ifEmpty { previous.sources },
+        )
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                repository.installedSources().map { (installed, provider) ->
+            var completed = 0
+            withContext(Dispatchers.IO) {
+                installedSources.forEach { (installed, provider) ->
+                    val oldSource = _home.value.sources.firstOrNull { it.pluginId == installed.id }
                     val leagues = loadCached(
                         cacheKey(SportsCacheKind.LEAGUES, installed.id),
                         forceRefresh,
@@ -180,6 +284,19 @@ class SportsViewModel(
                         ),
                         forceRefresh,
                     ) { provider.matches() }
+                    val primary = SportsHomeSource(installed.id, installed.name,
+                        leagues.asSection(), matches.asSection(),
+                        provider.refreshPolicy.liveRefreshSec,
+                        provider.refreshPolicy.idleRefreshSec,
+                        provider.refreshPolicy.minIntervalSec,
+                        oldSource?.standings,
+                        oldSource?.news)
+                    if (homeGeneration.get() == generation) {
+                        _home.value = _home.value.copy(
+                            loading = true,
+                            sources = _home.value.sources.filterNot { it.pluginId == installed.id } + primary,
+                        )
+                    }
                     val previewLeagueId = leagues.data
                         ?.firstOrNull { "standings" in it.tabs }
                         ?.id
@@ -196,22 +313,48 @@ class SportsViewModel(
                             forceRefresh,
                         ) { provider.news(null, 1) }
                     } else null
-                    SportsHomeSource(installed.id, installed.name,
-                        leagues.asSection(),
-                        matches.asSection(),
-                        provider.refreshPolicy.liveRefreshSec,
-                        provider.refreshPolicy.idleRefreshSec,
-                        provider.refreshPolicy.minIntervalSec,
-                        standings?.asSection(),
-                        news?.asSection())
+                    val complete = primary.copy(standings = standings?.asSection() ?: primary.standings,
+                        news = news?.asSection() ?: primary.news)
+                    if (homeGeneration.get() == generation) {
+                        completed++
+                        _home.value = _home.value.copy(
+                            loading = completed < installedSources.size,
+                            sources = _home.value.sources.filterNot { it.pluginId == installed.id } + complete,
+                        )
+                        reminderScheduler.reschedule(reminderRows(_home.value.sources))
+                    }
                 }
             }
-            if (homeGeneration.get() == generation) {
-                _home.value = SportsHomeState(sources = result)
-                reminderScheduler.reschedule(reminderRows(result))
-                updateRefreshLoop()
-            }
+            if (homeGeneration.get() == generation) updateRefreshLoop()
         }
+    }
+
+    private fun cachedHomeSource(
+        installed: PluginStore.Installed,
+        provider: PluginSports,
+        previous: SportsHomeSource?,
+    ): SportsHomeSource {
+        val leagues = sportsCache.read<List<SportsLeague>>(cacheKey(SportsCacheKind.LEAGUES, installed.id))
+        val matches = sportsCache.read<List<SportsMatch>>(cacheKey(
+            SportsCacheKind.MATCHES, installed.id, "leagueId" to null, "date" to null, "tz" to null,
+        ))
+        val leagueId = leagues?.data?.firstOrNull { "standings" in it.tabs }?.id ?: leagues?.data?.firstOrNull()?.id
+        val standings = leagueId?.let {
+            sportsCache.read<SportsStandings>(cacheKey(SportsCacheKind.STANDINGS, installed.id, "leagueId" to it))
+        }
+        val news = sportsCache.read<SportsNewsPage>(cacheKey(
+            SportsCacheKind.NEWS, installed.id, "leagueId" to null, "page" to "1",
+        ))
+        return SportsHomeSource(
+            installed.id, installed.name,
+            leagues?.let { SportsSection(data = it.data, stale = it.stale, fetchedAtMs = it.storedAtMs) }
+                ?: previous?.leagues ?: SportsSection(loading = true),
+            matches?.let { SportsSection(data = it.data, stale = it.stale, fetchedAtMs = it.storedAtMs) }
+                ?: previous?.matches ?: SportsSection(loading = true),
+            provider.refreshPolicy.liveRefreshSec, provider.refreshPolicy.idleRefreshSec, provider.refreshPolicy.minIntervalSec,
+            standings?.let { SportsSection(data = it.data, stale = it.stale, fetchedAtMs = it.storedAtMs) } ?: previous?.standings,
+            news?.let { SportsSection(data = it.data, stale = it.stale, fetchedAtMs = it.storedAtMs) } ?: previous?.news,
+        )
     }
 
     fun refreshHomeMatches() {
@@ -236,7 +379,11 @@ class SportsViewModel(
                             forceRefresh = true,
                         ) { provider.matches() }
                     }.getOrElse { SportsLoadResult(error = it.message) }
-                    val section = result.asSection()
+                    val section = result.asSection().let { section ->
+                        if (section.data == null && source.matches.data != null) {
+                            section.copy(data = source.matches.data, fetchedAtMs = source.matches.fetchedAtMs, stale = true)
+                        } else section
+                    }
                     val merged = result.data?.let { latest ->
                         section.copy(data = mergeSportsMatches(source.matches.data.orEmpty(), latest))
                     } ?: section
@@ -289,18 +436,16 @@ class SportsViewModel(
 
     private fun reminderRows(sources: List<SportsHomeSource>): List<SportsReminderMatch> =
         sources.flatMap { source ->
-            source.matches.data.orEmpty().flatMap { match ->
-                listOfNotNull(match.homeSide?.id, match.awaySide?.id).map { teamId ->
-                    SportsReminderMatch(
-                        key = SportsEntityKey(source.pluginId, teamId),
-                        kickoffMs = match.kickoffMs,
-                        status = match.status,
-                        matchId = match.id,
-                        leagueId = match.leagueId,
-                        title = match.title,
-                        pluginName = source.pluginName,
-                    )
-                }
+            source.matches.data.orEmpty().map { match ->
+                SportsReminderMatch(
+                    key = SportsEntityKey(source.pluginId, match.id),
+                    kickoffMs = match.kickoffMs,
+                    status = match.status,
+                    matchId = match.id,
+                    leagueId = match.leagueId,
+                    title = match.title,
+                    pluginName = source.pluginName,
+                )
             }
         }
 
@@ -435,7 +580,9 @@ class SportsViewModel(
         refreshJob = viewModelScope.launch {
             while (true) {
                 val interval = _home.value.sources.mapNotNull { source ->
-                    val hasLive = source.matches.data.orEmpty().any { it.status == "live" }
+                    val hasLive = source.matches.data.orEmpty().any {
+                        it.hasLive || it.status.lowercase() in setOf("live", "inplay", "playing")
+                    }
                     val base = if (hasLive) source.liveRefreshSec else source.idleRefreshSec
                     if (base <= 0) return@mapNotNull null
                     val lowerBound = if (hasLive) 15 else 120

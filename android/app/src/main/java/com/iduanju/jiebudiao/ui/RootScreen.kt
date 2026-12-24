@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -257,9 +256,7 @@ fun RootScreen(initialRoute: String? = null) {
             }
             if (showSportsTab) {
                 add("赛事" to { on ->
-                    Icon(Icons.Filled.SportsSoccer, contentDescription = null,
-                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
-                        modifier = Modifier.size(21.dp))
+                    YMTabIcon(YMTabGlyph.SPORTS, size = 21.dp, active = on)
                 })
             }
             add("我的" to { on -> YMTabIcon(YMTabGlyph.PROFILE, size = 21.dp, active = on) })
@@ -496,6 +493,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenLeague = { pid, lid -> nav.navigate(Routes.sportsLeague(pid, lid)) },
                                 onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
                                  onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
+                                 onOpenSection = { pid, lid, section -> nav.navigate(Routes.sportsLeague(pid, lid, section)) { launchSingleTop = true } },
                             )
                         }
                         composable("sports/league/{pluginId}/{leagueId}") { entry ->
@@ -503,6 +501,29 @@ fun RootScreen(initialRoute: String? = null) {
                                 pluginId = entry.arguments?.getString("pluginId").orEmpty(),
                                 leagueId = entry.arguments?.getString("leagueId"),
                                 matchId = null,
+                                section = "matches",
+                                homeStateOwner = remember(entry) { runCatching { nav.getBackStackEntry("sports") }.getOrDefault(entry) },
+                                onOpenLeague = { pid, lid -> nav.navigate(Routes.sportsLeague(pid, lid)) { launchSingleTop = true } },
+                                onOpenSection = { pid, lid, section -> nav.navigate(Routes.sportsLeague(pid, lid, section)) { launchSingleTop = true } },
+                                onBack = { nav.popBackStack() },
+                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
+                                onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
+                                onOpenPlayer = { pid, plid, tid, lid -> nav.navigate(Routes.sportsPlayer(pid, plid, tid, lid)) },
+                                onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
+                            )
+                        }
+                        composable(
+                            "sports/league/{pluginId}/{leagueId}?section={section}",
+                            arguments = listOf(navArgument("section") { defaultValue = "matches" }),
+                        ) { entry ->
+                            com.iduanju.jiebudiao.ui.sports.SportsStateDestinationScreen(
+                                pluginId = entry.arguments?.getString("pluginId").orEmpty(),
+                                leagueId = entry.arguments?.getString("leagueId"),
+                                matchId = null,
+                                section = entry.arguments?.getString("section") ?: "matches",
+                                homeStateOwner = remember(entry) { runCatching { nav.getBackStackEntry("sports") }.getOrDefault(entry) },
+                                onOpenLeague = { pid, lid -> nav.navigate(Routes.sportsLeague(pid, lid)) { launchSingleTop = true } },
+                                onOpenSection = { pid, lid, section -> nav.navigate(Routes.sportsLeague(pid, lid, section)) { launchSingleTop = true } },
                                 onBack = { nav.popBackStack() },
                                 onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
                                 onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },

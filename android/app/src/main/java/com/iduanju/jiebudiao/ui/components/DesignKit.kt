@@ -247,7 +247,7 @@ fun DoodleCrayonWave(
 
 /** Unified Yimeng hand-drawn double-pass crayon tab glyphs (1:1 with iOS `YMTabGlyph`). */
 enum class YMTabGlyph {
-    HOME, TVBOX, DISCOVER, MUSIC, PROFILE, SEARCH;
+    HOME, TVBOX, DISCOVER, MUSIC, SPORTS, PROFILE, SEARCH;
 
     fun subpaths(s: Float): List<androidx.compose.ui.graphics.Path> = when (this) {
         HOME -> listOf(
@@ -307,6 +307,24 @@ enum class YMTabGlyph {
                 lineTo(0.76f * s, 0.64f * s)
             },
         )
+        SPORTS -> listOf(
+            androidx.compose.ui.graphics.Path().apply {
+                addOval(androidx.compose.ui.geometry.Rect(0.13f * s, 0.13f * s, 0.87f * s, 0.87f * s))
+            },
+            androidx.compose.ui.graphics.Path().apply {
+                moveTo(0.50f * s, 0.33f * s)
+                lineTo(0.67f * s, 0.45f * s)
+                lineTo(0.60f * s, 0.65f * s)
+                lineTo(0.40f * s, 0.65f * s)
+                lineTo(0.33f * s, 0.45f * s)
+                close()
+            },
+            androidx.compose.ui.graphics.Path().apply { moveTo(0.50f * s, 0.33f * s); lineTo(0.50f * s, 0.13f * s) },
+            androidx.compose.ui.graphics.Path().apply { moveTo(0.67f * s, 0.45f * s); lineTo(0.85f * s, 0.39f * s) },
+            androidx.compose.ui.graphics.Path().apply { moveTo(0.60f * s, 0.65f * s); lineTo(0.72f * s, 0.80f * s) },
+            androidx.compose.ui.graphics.Path().apply { moveTo(0.40f * s, 0.65f * s); lineTo(0.28f * s, 0.80f * s) },
+            androidx.compose.ui.graphics.Path().apply { moveTo(0.33f * s, 0.45f * s); lineTo(0.15f * s, 0.39f * s) },
+        )
         PROFILE -> listOf(
             androidx.compose.ui.graphics.Path().apply { addOval(androidx.compose.ui.geometry.Rect(0.32f * s, 0.13f * s, 0.68f * s, 0.49f * s)) },
             androidx.compose.ui.graphics.Path().apply {
@@ -328,11 +346,14 @@ enum class YMTabGlyph {
 @Composable
 fun YMTabIcon(glyph: YMTabGlyph, size: Dp = 21.dp, active: Boolean = false, modifier: Modifier = Modifier) {
     val c = IdjThemeColors
+    val reduceMotion = LocalReduceMotion.current
     val ink = if (active) c.accent else c.text.copy(alpha = 0.68f)
     val drawn = remember { Animatable(1f) }
     var wasActive by remember { mutableStateOf(active) }
-    LaunchedEffect(active) {
-        if (active && !wasActive) {
+    LaunchedEffect(active, reduceMotion) {
+        if (reduceMotion) {
+            drawn.snapTo(1f)
+        } else if (active && !wasActive) {
             drawn.snapTo(0.08f)
             drawn.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
         } else if (!active) {
@@ -340,15 +361,15 @@ fun YMTabIcon(glyph: YMTabGlyph, size: Dp = 21.dp, active: Boolean = false, modi
         }
         wasActive = active
     }
-    val scale by animateFloatAsState(
+    val scale = if (reduceMotion) 1f else animateFloatAsState(
         targetValue = if (active) 1.04f else 1f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
         label = "ymTabScale",
-    )
+    ).value
     androidx.compose.foundation.Canvas(modifier.size(size).scale(scale)) {
         val s = this.size.minDimension
         val subpaths = glyph.subpaths(s)
-        val progress = drawn.value.coerceIn(0f, 1f)
+        val progress = if (reduceMotion) 1f else drawn.value.coerceIn(0f, 1f)
         val drawList: List<androidx.compose.ui.graphics.Path> = if (progress >= 0.999f) {
             subpaths
         } else {

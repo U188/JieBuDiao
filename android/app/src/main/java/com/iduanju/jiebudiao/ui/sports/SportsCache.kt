@@ -178,6 +178,8 @@ class SportsCache private constructor(
 
         const val LEAGUES_TTL_MS = 6 * 60 * 60 * 1000L
         const val MATCHES_TTL_MS = 5 * 60 * 1000L
+        /** Live rows are useful as a first paint too; they are revalidated frequently. */
+        const val LIVE_MATCHES_TTL_MS = 30 * 1000L
         const val STANDINGS_TTL_MS = 30 * 60 * 1000L
         const val TEAMS_TTL_MS = 30 * 60 * 1000L
         const val FINISHED_MATCH_TTL_MS = 24 * 60 * 60 * 1000L
@@ -197,13 +199,15 @@ class SportsCache private constructor(
                 SportsCacheKind.LEAGUES -> LEAGUES_TTL_MS
                 SportsCacheKind.MATCHES -> {
                     val matches = value as? List<*> ?: return 0L
-                    if (matches.any { it is SportsMatch && (it.status == "live" || it.hasLive) }) 0L else MATCHES_TTL_MS
+                    if (matches.any { it is SportsMatch && (it.status.equals("live", true) || it.hasLive) }) {
+                        LIVE_MATCHES_TTL_MS
+                    } else MATCHES_TTL_MS
                 }
                 SportsCacheKind.STANDINGS -> STANDINGS_TTL_MS
                 SportsCacheKind.TEAMS -> TEAMS_TTL_MS
                 SportsCacheKind.MATCH_DETAIL -> {
                     val match = (value as? SportsMatchDetail)?.match ?: return 0L
-                    if (match.status == "finished") FINISHED_MATCH_TTL_MS else 0L
+                    if (match.status.equals("finished", true)) FINISHED_MATCH_TTL_MS else LIVE_MATCHES_TTL_MS
                 }
                 SportsCacheKind.NEWS -> NEWS_TTL_MS
                 SportsCacheKind.PLAY -> 0L

@@ -9,9 +9,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.iduanju.jiebudiao.MainActivity
+import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.ui.Routes
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
@@ -19,21 +18,55 @@ import java.util.Date
 class SportsReminderScheduler(private val context: Context) {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val reminderStore = SportsReminderStore(appContext)
     private val alarms get() = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
     fun reschedule(matches: Iterable<SportsReminderMatch>, nowMs: Long = System.currentTimeMillis()) {
         val rows = matches.toList()
-        preferences.edit().putString(KEY_MATCHES, encode(rows)).apply()
+        val enabled = reminderStore.enabledKeys()
+        rows.forEach { row ->
+            if (row.key in enabled) reminderStore.putSnapshot(row)
+        }
+        rows.mapNotNull { it.key?.pluginId }.toSet().forEach { pluginId ->
+            val present = rows.filter { it.key?.pluginId == pluginId }.mapNotNull { it.key }.toSet()
+            reminderStore.snapshots()
+                .filter { it.key?.pluginId == pluginId && it.key !in present }
+                .forEach { it.key?.let(reminderStore::removeSnapshot) }
+        }
         rescheduleStored(nowMs)
     }
 
     fun rescheduleStored(nowMs: Long = System.currentTimeMillis()) {
         cancelScheduled()
-        val followed = SportsFollowStore(appContext).followedKeys()
-        val rows = decode(preferences.getString(KEY_MATCHES, "[]"))
-        val candidates = SportsReminderPlanner.plan(rows.filter { it.key?.let(followed::contains) == true }, nowMs)
+        val candidates = SportsReminderPlanner.plan(reminderStore.snapshots(), reminderStore.enabledKeys(), nowMs)
         val scheduledIds = candidates.mapTo(linkedSetOf()) { schedule(it, nowMs) }
         preferences.edit().putStringSet(KEY_ALARM_IDS, scheduledIds).apply()
+    }
+
+    fun isMatchReminderEnabled(pluginId: String, matchId: String): Boolean =
+        reminderStore.isEnabled(SportsEntityKey(pluginId, matchId))
+
+    /** Overload for screens that already have the stable plugin id and display name. */
+    fun setMatchReminder(pluginId: String, match: SportsMatch, pluginName: String, enabled: Boolean) {
+        val key = SportsEntityKey(pluginId = pluginId, entityId = match.id)
+        val valid = enabled && match.kickoffMs > System.currentTimeMillis() &&
+            match.status.trim().lowercase() == "scheduled"
+        reminderStore.setEnabled(key, valid)
+        if (valid) {
+            reminderStore.putSnapshot(SportsReminderMatch(
+                key = key,
+                kickoffMs = match.kickoffMs,
+                status = match.status,
+                matchId = match.id,
+                leagueId = match.leagueId,
+                title = match.title,
+                pluginName = pluginName,
+            ))
+        } else {
+            reminderStore.removeSnapshot(key)
+            cancelAlarm(alarmId(key.pluginId, key.entityId))
+        }
+        rescheduleStored()
     }
 
     private fun schedule(candidate: SportsReminderCandidate, nowMs: Long): String {
@@ -73,6 +106,16 @@ class SportsReminderScheduler(private val context: Context) {
         }
     }
 
+    private fun cancelAlarm(alarmId: String) {
+        val intent = Intent(appContext, SportsReminderReceiver::class.java).setAction("$ACTION_PREFIX:$alarmId")
+        PendingIntent.getBroadcast(
+            appContext,
+            alarmId.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )?.let(alarms::cancel)
+    }
+
     fun leadMinutes(): Int = preferences.getInt(KEY_LEAD_MINUTES, DEFAULT_LEAD_MINUTES).coerceIn(0, 180)
 
     fun setLeadMinutes(minutes: Int) {
@@ -80,46 +123,9 @@ class SportsReminderScheduler(private val context: Context) {
         rescheduleStored()
     }
 
-    private fun alarmId(candidate: SportsReminderCandidate): String =
-        "${candidate.key.pluginId}:${candidate.matchId}"
+    private fun alarmId(candidate: SportsReminderCandidate): String = alarmId(candidate.key.pluginId, candidate.matchId)
 
-    private fun encode(rows: List<SportsReminderMatch>): String {
-        val array = JSONArray()
-        rows.forEach { row ->
-            val key = row.key ?: return@forEach
-            array.put(JSONObject()
-                .put("pluginId", key.pluginId)
-                .put("entityId", key.entityId)
-                .put("kickoffMs", row.kickoffMs)
-                .put("status", row.status)
-                .put("matchId", row.matchId)
-                .put("leagueId", row.leagueId ?: JSONObject.NULL)
-                .put("title", row.title ?: JSONObject.NULL)
-                .put("pluginName", row.pluginName ?: JSONObject.NULL))
-        }
-        return array.toString()
-    }
-
-    private fun decode(raw: String?): List<SportsReminderMatch> = runCatching {
-        val array = JSONArray(raw ?: "[]")
-        buildList {
-            for (index in 0 until array.length()) {
-                val row = array.optJSONObject(index) ?: continue
-                val pluginId = row.optString("pluginId").trim()
-                val entityId = row.optString("entityId").trim()
-                if (pluginId.isBlank() || entityId.isBlank()) continue
-                add(SportsReminderMatch(
-                    key = SportsEntityKey(pluginId, entityId),
-                    kickoffMs = row.optLong("kickoffMs"),
-                    status = row.optString("status"),
-                    matchId = row.optString("matchId").ifBlank { entityId },
-                    leagueId = row.optString("leagueId").takeUnless { it.isBlank() || it == "null" },
-                    title = row.optString("title").takeUnless { it.isBlank() || it == "null" },
-                    pluginName = row.optString("pluginName").takeUnless { it.isBlank() || it == "null" },
-                ))
-            }
-        }
-    }.getOrDefault(emptyList())
+    private fun alarmId(pluginId: String, matchId: String): String = "$pluginId:$matchId"
 
     companion object {
         const val ACTION_PREFIX = "com.iduanju.jiebudiao.sports.REMINDER"
@@ -131,6 +137,7 @@ class SportsReminderScheduler(private val context: Context) {
         const val EXTRA_KICKOFF = "sports_kickoff"
         const val EXTRA_ROUTE = "sports_route"
         const val PREFERENCES_NAME = "idj_sports"
+        /** Kept only as a namespace compatibility constant; old rows are never migrated to opt-in. */
         const val KEY_MATCHES = "reminder_matches"
         const val KEY_ALARM_IDS = "reminder_alarm_ids"
         const val KEY_LEAD_MINUTES = "reminder_lead_minutes"
