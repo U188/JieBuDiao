@@ -11,6 +11,7 @@ import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.SportsMatchDetail
 import com.iduanju.jiebudiao.core.plugin.SportsNews
 import com.iduanju.jiebudiao.core.plugin.SportsNewsPage
+import com.iduanju.jiebudiao.core.plugin.SportsReplayPage
 import com.iduanju.jiebudiao.core.plugin.SportsPlayer
 import com.iduanju.jiebudiao.core.plugin.SportsSide
 import com.iduanju.jiebudiao.core.plugin.SportsStat
@@ -30,6 +31,7 @@ enum class SportsCacheKind {
     TEAMS,
     MATCH_DETAIL,
     NEWS,
+    REPLAYS,
     PLAY,
 }
 
@@ -210,6 +212,7 @@ class SportsCache private constructor(
                     if (match.status.equals("finished", true)) FINISHED_MATCH_TTL_MS else LIVE_MATCHES_TTL_MS
                 }
                 SportsCacheKind.NEWS -> NEWS_TTL_MS
+                SportsCacheKind.REPLAYS -> NEWS_TTL_MS
                 SportsCacheKind.PLAY -> 0L
             }
         }
@@ -224,6 +227,7 @@ private object SportsModelCodec {
         SportsCacheKind.TEAMS -> JSONArray().apply { (value as List<*>).filterIsInstance<SportsTeam>().forEach { put(team(it)) } }
         SportsCacheKind.MATCH_DETAIL -> matchDetail(value as SportsMatchDetail)
         SportsCacheKind.NEWS -> newsPage(value as SportsNewsPage)
+        SportsCacheKind.REPLAYS -> replayPage(value as SportsReplayPage)
         SportsCacheKind.PLAY -> throw IllegalArgumentException("play is never cached")
     }
 
@@ -235,6 +239,7 @@ private object SportsModelCodec {
             SportsCacheKind.TEAMS -> array(value).objects(::decodeTeam)
             SportsCacheKind.MATCH_DETAIL -> decodeMatchDetail(jsonObject(value))
             SportsCacheKind.NEWS -> decodeNewsPage(jsonObject(value))
+            SportsCacheKind.REPLAYS -> decodeReplayPage(jsonObject(value))
             SportsCacheKind.PLAY -> null
         }
     }.getOrNull()
@@ -306,6 +311,10 @@ private object SportsModelCodec {
 
     private fun newsPage(value: SportsNewsPage) = JSONObject()
         .put("items", JSONArray().apply { value.items.forEach { put(news(it)) } })
+        .put("page", value.page).put("hasMore", value.hasMore)
+
+    private fun replayPage(value: SportsReplayPage) = JSONObject()
+        .put("items", JSONArray().apply { value.items.forEach { put(match(it)) } })
         .put("page", value.page).put("hasMore", value.hasMore)
 
     private fun matchDetail(value: SportsMatchDetail) = JSONObject()
@@ -394,6 +403,10 @@ private object SportsModelCodec {
 
     private fun decodeNewsPage(value: JSONObject) = SportsNewsPage(
         value.arrayOrEmpty("items").objects(::decodeNews), value.optInt("page", 1), value.optBoolean("hasMore"),
+    )
+
+    private fun decodeReplayPage(value: JSONObject) = SportsReplayPage(
+        value.arrayOrEmpty("items").objects(::decodeMatch), value.optInt("page", 1), value.optBoolean("hasMore"),
     )
 
     private fun decodeMatchDetail(value: JSONObject) = SportsMatchDetail(

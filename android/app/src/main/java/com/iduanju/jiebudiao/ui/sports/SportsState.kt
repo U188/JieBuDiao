@@ -12,6 +12,7 @@ import com.iduanju.jiebudiao.core.plugin.SportsLeague
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.SportsMatchDetail
 import com.iduanju.jiebudiao.core.plugin.SportsNewsPage
+import com.iduanju.jiebudiao.core.plugin.SportsReplayPage
 import com.iduanju.jiebudiao.core.plugin.SportsPlayerDetail
 import com.iduanju.jiebudiao.core.plugin.SportsStandings
 import com.iduanju.jiebudiao.core.plugin.SportsTeam
@@ -45,6 +46,7 @@ data class SportsHomeSource(
     val minIntervalSec: Int = 0,
     val standings: SportsSection<SportsStandings>? = null,
     val news: SportsSection<SportsNewsPage>? = null,
+    val capabilities: Set<String> = emptySet(),
 )
 data class SportsHomeState(val loading: Boolean = false, val sources: List<SportsHomeSource> = emptyList(), val error: String? = null)
 internal data class SportsHomePanelState(
@@ -59,6 +61,7 @@ data class SportsLeagueState(
     val standings: SportsSection<SportsStandings> = SportsSection(),
     val teams: SportsSection<List<SportsTeam>> = SportsSection(),
     val news: SportsSection<SportsNewsPage> = SportsSection(),
+    val replays: SportsSection<SportsReplayPage> = SportsSection(),
     val activeTab: String = "matches",
     val offline: Boolean = false,
     val stale: Boolean = false,
@@ -284,13 +287,24 @@ class SportsViewModel(
                         ),
                         forceRefresh,
                     ) { provider.matches() }
+                    val replayPages = leagues.data.orEmpty().mapNotNull { league ->
+                        if (!provider.supports("replays")) return@mapNotNull null
+                        runCatching {
+                            loadCached(
+                                cacheKey(SportsCacheKind.REPLAYS, installed.id, "leagueId" to league.id, "page" to "1"),
+                                forceRefresh,
+                            ) { provider.replays(league.id, 1) }
+                        }.getOrNull()?.data?.items.orEmpty()
+                    }.flatten()
+                    val homeMatches = matches.data.orEmpty() + replayPages
                     val primary = SportsHomeSource(installed.id, installed.name,
-                        leagues.asSection(), matches.asSection(),
+                        leagues.asSection(), matches.copy(data = homeMatches.distinctBy { it.id }).asSection(),
                         provider.refreshPolicy.liveRefreshSec,
                         provider.refreshPolicy.idleRefreshSec,
                         provider.refreshPolicy.minIntervalSec,
                         oldSource?.standings,
-                        oldSource?.news)
+                        oldSource?.news,
+                        capabilities = runCatching { provider.effectiveCapabilities }.getOrDefault(emptySet()))
                     if (homeGeneration.get() == generation) {
                         _home.value = _home.value.copy(
                             loading = true,
@@ -354,6 +368,7 @@ class SportsViewModel(
             provider.refreshPolicy.liveRefreshSec, provider.refreshPolicy.idleRefreshSec, provider.refreshPolicy.minIntervalSec,
             standings?.let { SportsSection(data = it.data, stale = it.stale, fetchedAtMs = it.storedAtMs) } ?: previous?.standings,
             news?.let { SportsSection(data = it.data, stale = it.stale, fetchedAtMs = it.storedAtMs) } ?: previous?.news,
+            capabilities = previous?.capabilities.orEmpty(),
         )
     }
 
@@ -463,7 +478,7 @@ class SportsViewModel(
                 ) { provider.leagues() }
                 val league = leagues.data?.firstOrNull { it.id == leagueId }
                     ?: throw PluginException("E_NOT_FOUND", "联赛不存在")
-                val matches = loadCached(
+                val baseMatches = loadCached(
                     cacheKey(
                         SportsCacheKind.MATCHES,
                         pluginId,
@@ -472,10 +487,19 @@ class SportsViewModel(
                         "tz" to null,
                     ),
                 ) { provider.matches(leagueId) }
+                val replayPage = if (provider.supports("replays")) {
+                    loadCached(
+                        cacheKey(SportsCacheKind.REPLAYS, pluginId, "leagueId" to leagueId, "page" to "1"),
+                    ) { provider.replays(leagueId, 1) }
+                } else null
+                val matches = if (replayPage?.data != null) {
+                    baseMatches.copy(data = (baseMatches.data.orEmpty() + replayPage.data.items).distinctBy { it.id })
+                } else baseMatches
                 SportsLeagueState(pluginId, league,
                     matches.asSection(),
                     previous?.standings ?: SportsSection(), previous?.teams ?: SportsSection(), previous?.news ?: SportsSection(),
-                    previous?.activeTab ?: "matches",
+                    replays = replayPage?.asSection() ?: SportsSection(),
+                    activeTab = previous?.activeTab ?: "matches",
                     offline = leagues.offline || matches.offline,
                     stale = leagues.stale || matches.stale)
             }
@@ -489,7 +513,8 @@ class SportsViewModel(
         _league.value = current.copy(activeTab = tab,
             standings = if (tab == "standings") current.standings.copy(loading = true, error = null) else current.standings,
             teams = if (tab == "teams") current.teams.copy(loading = true, error = null) else current.teams,
-            news = if (tab == "news") current.news.copy(loading = true, error = null) else current.news)
+            news = if (tab == "news") current.news.copy(loading = true, error = null) else current.news,
+            replays = if (tab == "replays") current.replays.copy(loading = true, error = null) else current.replays)
         viewModelScope.launch {
             val update = withContext(Dispatchers.IO) {
                 val (_, provider) = repository.source(current.pluginId)
@@ -518,6 +543,23 @@ class SportsViewModel(
                             ),
                         ) { provider.news(current.league?.id, page) }
                         current.copy(activeTab = tab, news = result.asSection(), offline = result.offline, stale = result.stale)
+                    }
+                    "replays" -> {
+                        val leagueId = current.league?.id
+                        val safePage = page.coerceAtLeast(1)
+                        val result = loadCached(
+                            cacheKey(SportsCacheKind.REPLAYS, current.pluginId, "leagueId" to leagueId, "page" to safePage.toString()),
+                        ) { provider.replays(leagueId, safePage) }
+                        val existing = current.replays.data
+                        val merged = if (safePage > 1 && existing != null) {
+                            result.data?.let { fresh -> fresh.copy(items = (existing.items + fresh.items).distinctBy { it.id }) } ?: existing
+                        } else result.data
+                        current.copy(
+                            activeTab = tab,
+                            replays = if (result.error == null) result.asSection().copy(data = merged) else result.asSection(),
+                            offline = result.offline,
+                            stale = result.stale,
+                        )
                     }
                     else -> current.copy(activeTab = "matches")
                 }

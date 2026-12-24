@@ -494,6 +494,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
                                  onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                                  onOpenSection = { pid, lid, section -> nav.navigate(Routes.sportsLeague(pid, lid, section)) { launchSingleTop = true } },
+                                 onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
                             )
                         }
                         composable("sports/league/{pluginId}/{leagueId}") { entry ->

@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -29,11 +31,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,7 +56,6 @@ import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.abs
 
@@ -129,6 +130,7 @@ fun SportsHomeStateScreen(
     onOpenMatch: (String, String, String?) -> Unit,
     onOpenNews: (String, String, String?) -> Unit,
     onOpenSection: (String, String, String) -> Unit = { pid, lid, _ -> onOpenLeague(pid, lid) },
+    onOpenTeam: (String, String, String?) -> Unit = { _, _, _ -> },
 ) {
     val app = IdjApp.instance
     val context = LocalContext.current
@@ -160,6 +162,7 @@ fun SportsHomeStateScreen(
         onOpenMatch = onOpenMatch,
         onOpenNews = onOpenNews,
         onOpenSection = onOpenSection,
+        onOpenTeam = onOpenTeam,
         panel = homePanel,
         onLoadPanel = vm::loadHomePanels,
         onLoadMoreNews = vm::loadMoreHomeNews,
@@ -180,6 +183,7 @@ internal fun SportsHomeContent(
     extraBottom: Dp = 0.dp,
     selectedLeague: SportsLeagueKey? = null,
     onOpenSection: (String, String, String) -> Unit = { pid, lid, _ -> onOpenLeague(pid, lid) },
+    onOpenTeam: (String, String, String?) -> Unit = { _, _, _ -> },
     panel: SportsHomePanelState = SportsHomePanelState(),
     onLoadPanel: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onLoadMoreNews: (String, String) -> Unit = { _, _ -> },
@@ -201,7 +205,6 @@ internal fun SportsHomeContent(
     val pagePadding = 16.dp
     val television = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-    val scope = rememberCoroutineScope()
 
     val leagueOptions = remember(state.sources) { sportsHomeLeagues(state) }
     var localLeagueSaveKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -213,6 +216,8 @@ internal fun SportsHomeContent(
     val effectiveSelectedKey = localLeagueKey ?: selectedLeague
     val currentLeague = leagueOptions.firstOrNull { it.key == effectiveSelectedKey } ?: leagueOptions.firstOrNull()
     val currentSource = state.sources.firstOrNull { it.pluginId == currentLeague?.key?.pluginId }
+    val currentSupportsReplays = currentSource?.capabilities?.contains("replays") == true
+    val currentSupportsTeams = currentSource?.capabilities?.contains("team") == true
     val leagueScopedItems = remember(currentSource, currentLeague) {
         currentSource?.matches?.data.orEmpty()
             .filter { it.leagueId == currentLeague?.key?.leagueId }
@@ -243,10 +248,11 @@ internal fun SportsHomeContent(
         }
     }
 
-    // Hero: strictly today's real matches in the current pluginId + leagueId, live first then by time.
-    val todayItems = remember(leagueScopedItems, todayDayStartMs) {
-        sportsTodayMatchesForLeague(leagueScopedItems, nowMs = todayDayStartMs)
+    // Hero: real today matches (kickoffMs or title date hints), otherwise a real live/replay carousel.
+    val homeFocus = remember(leagueScopedItems, todayDayStartMs) {
+        sportsHomeFocusMatches(leagueScopedItems, nowMs = todayDayStartMs)
     }
+    val todayItems = homeFocus.items
     val focusKeys = remember(todayItems) { todayItems.map { "${it.pluginId}:${it.match.id}" } }
     val pagerState = rememberPagerState(pageCount = { todayItems.size })
     var previousFocusKeys by remember { mutableStateOf(focusKeys) }
@@ -319,25 +325,11 @@ internal fun SportsHomeContent(
         }
     }
 
-    fun goTodayPage(forward: Boolean) {
-        if (todayItems.size <= 1) return
-        val target = if (forward) {
-            (pagerState.currentPage + 1) % todayItems.size
-        } else {
-            (pagerState.currentPage + todayItems.size - 1) % todayItems.size
-        }
-        lastTouchMs = System.currentTimeMillis()
-        scope.launch {
-            if (reduceMotion) pagerState.scrollToPage(target)
-            else pagerState.animateScrollToPage(
-                target,
-                animationSpec = androidx.compose.animation.core.tween(Motion.MEDIUM, easing = Motion.ContinuityEase),
-            )
-        }
-    }
-
     val standingsSummary = remember(currentLeague?.league, standingsGroups) {
         sportsHomeStandingsSummary(currentLeague?.league, standingsGroups)
+    }
+    val standingsConferences = remember(currentLeague?.league, standingsGroups) {
+        sportsNbaConferencePair(currentLeague?.league, standingsGroups)
     }
 
     val sourceNotices = remember(state.sources, state.error, state.loading, currentSource) {
@@ -396,205 +388,190 @@ internal fun SportsHomeContent(
                 HorizontalDivider(color = c.hairline)
             }
 
+            val basePadding = sportsContentPadding(aboveDock = aboveDock, extraBottom = extraBottom)
+            val listPadding = PaddingValues(
+                start = 0.dp,
+                end = 0.dp,
+                top = basePadding.calculateTopPadding(),
+                bottom = basePadding.calculateBottomPadding(),
+            )
+            val inset = Modifier.padding(horizontal = pagePadding)
+
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = sportsContentPadding(aboveDock = aboveDock, extraBottom = extraBottom),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = listPadding,
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 sourceNotices.forEach { notice ->
                     item(key = "source_notice:${notice.key}") {
-                        SportsNoticeBanner(
-                            title = notice.title,
-                            body = notice.body,
-                            tone = if (notice.warning) SportsNoticeTone.WARNING else SportsNoticeTone.INFO,
-                            actionLabel = "重试",
-                            onAction = onRefresh,
-                            actionEnabled = !state.loading,
-                        )
+                        Box(inset.padding(bottom = 8.dp)) {
+                            SportsNoticeBanner(
+                                title = notice.title,
+                                body = notice.body,
+                                tone = if (notice.warning) SportsNoticeTone.WARNING else SportsNoticeTone.INFO,
+                                actionLabel = "重试",
+                                onAction = onRefresh,
+                                actionEnabled = !state.loading,
+                            )
+                        }
                     }
                 }
 
                 when {
                     state.loading && state.sources.isEmpty() -> {
-                        item(key = "initial_loading") { SportsLoadingRow("正在加载赛事来源、联赛与赛程…") }
+                        item(key = "initial_loading") { Box(inset.padding(bottom = 8.dp)) { SportsLoadingRow("正在加载赛事来源、联赛与赛程…") } }
                     }
                     !state.loading && currentLeague == null -> {
                         item(key = "home_no_sources") {
-                            if (hasInstalledSportsPlugin) {
-                                SportsEmptyState(
-                                    title = "赛事数据暂不可用",
-                                    body = state.error?.let(::sportsFriendlyError) ?: "赛事来源暂未返回联赛或赛程，请检查网络或插件状态后重试。",
-                                    icon = Icons.Rounded.CloudOff,
-                                    primaryLabel = "重新加载",
-                                    onPrimary = onRetryInitial,
-                                )
-                            } else {
-                                SportsEmptyState(
-                                    title = "还没有赛事插件",
-                                    body = "安装并启用赛事插件后，这里会显示联赛、实时比分与赛程。",
-                                    icon = Icons.Rounded.EmojiEvents,
-                                    primaryLabel = "前往插件中心",
-                                    onPrimary = onOpenInstall,
-                                )
+                            Box(inset.padding(bottom = 8.dp)) {
+                                if (hasInstalledSportsPlugin) {
+                                    SportsEmptyState(
+                                        title = "赛事数据暂不可用",
+                                        body = state.error?.let(::sportsFriendlyError) ?: "赛事来源暂未返回联赛或赛程，请检查网络或插件状态后重试。",
+                                        icon = Icons.Rounded.CloudOff,
+                                        primaryLabel = "重新加载",
+                                        onPrimary = onRetryInitial,
+                                    )
+                                } else {
+                                    SportsEmptyState(
+                                        title = "还没有赛事插件",
+                                        body = "安装并启用赛事插件后，这里会显示联赛、实时比分与赛程。",
+                                        icon = Icons.Rounded.EmojiEvents,
+                                        primaryLabel = "前往插件中心",
+                                        onPrimary = onOpenInstall,
+                                    )
+                                }
                             }
                         }
                     }
                     else -> {
-                        // Only render a carousel when real today matches exist; never reserve an empty hero image.
+                        // Only render a carousel when real today matches exist; finished games stay eligible for replay.
                         if (todayItems.isNotEmpty()) {
                             item(key = "today_schedule_hero") {
-                                val currentHeroItem = todayItems.getOrNull(
-                                    pagerState.currentPage.coerceIn(0, (todayItems.size - 1).coerceAtLeast(0)),
-                                ) ?: todayItems.firstOrNull()
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = currentLeague?.league?.name.orEmpty(),
-                                            color = c.text,
-                                            fontSize = 14.sp,
-                                            lineHeight = 20.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        TextButton(
-                                            onClick = {
-                                                currentHeroItem?.let { item ->
-                                                    onOpenMatch(
-                                                        item.pluginId,
-                                                        item.match.id,
-                                                        item.match.leagueId ?: currentLeague?.key?.leagueId,
-                                                    )
-                                                }
-                                            },
-                                            enabled = currentHeroItem != null,
-                                            modifier = Modifier.heightIn(min = 48.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        ) {
-                                            Text("查看比赛", color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .pointerInput(Unit) {
-                                                // Observe on Initial pass without consuming; pager keeps its own gestures.
-                                                try {
-                                                    awaitPointerEventScope {
-                                                        while (true) {
-                                                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                                                            val pressed = event.changes.any { it.pressed }
-                                                            if (pressed) {
-                                                                userTouching = true
-                                                                lastTouchMs = System.currentTimeMillis()
-                                                            } else if (userTouching) {
-                                                                userTouching = false
-                                                                lastTouchMs = System.currentTimeMillis()
-                                                            }
+                                val safePage = pagerState.currentPage.coerceIn(0, (todayItems.size - 1).coerceAtLeast(0))
+                                val heroOnCover = todayItems.getOrNull(safePage)?.match?.cover?.isNotBlank() == true
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pointerInput(Unit) {
+                                            // Observe on Initial pass without consuming; pager keeps its own gestures.
+                                            try {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                        val pressed = event.changes.any { it.pressed }
+                                                        if (pressed) {
+                                                            userTouching = true
+                                                            lastTouchMs = System.currentTimeMillis()
+                                                        } else if (userTouching) {
+                                                            userTouching = false
+                                                            lastTouchMs = System.currentTimeMillis()
                                                         }
                                                     }
-                                                } finally {
-                                                    userTouching = false
-                                                    lastTouchMs = System.currentTimeMillis()
                                                 }
-                                            },
-                                    ) {
-                                        HorizontalPager(
-                                            state = pagerState,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            key = { index -> focusKeys.getOrNull(index) ?: "today_page_$index" },
-                                            beyondViewportPageCount = 1,
-                                        ) { page ->
-                                            val today = todayItems.getOrNull(page) ?: return@HorizontalPager
-                                            val offset = ((page - pagerState.currentPage) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .graphicsLayer {
-                                                        alpha = if (reduceMotion) 1f else (1f - abs(offset) * 0.14f)
-                                                        translationX = if (reduceMotion) 0f else offset * 10.dp.toPx()
-                                                    }
-                                                    .padding(horizontal = 1.dp),
-                                            ) {
-                                                SportsTodayHeroCard(
-                                                    match = today.match,
-                                                    league = currentLeague?.league,
-                                                    pageIndex = page,
-                                                    pageCount = todayItems.size,
-                                                    onOpenMatch = {
-                                                        onOpenMatch(
-                                                            today.pluginId,
-                                                            today.match.id,
-                                                            today.match.leagueId ?: currentLeague?.key?.leagueId,
-                                                        )
-                                                    },
-                                                )
+                                            } finally {
+                                                userTouching = false
+                                                lastTouchMs = System.currentTimeMillis()
                                             }
+                                        },
+                                ) {
+                                    HorizontalPager(
+                                        state = pagerState,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        key = { index -> focusKeys.getOrNull(index) ?: "today_page_$index" },
+                                        beyondViewportPageCount = 1,
+                                    ) { page ->
+                                        val today = todayItems.getOrNull(page) ?: return@HorizontalPager
+                                        val offset = ((page - pagerState.currentPage) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    alpha = if (reduceMotion) 1f else (1f - abs(offset) * 0.14f)
+                                                    translationX = if (reduceMotion) 0f else offset * 10.dp.toPx()
+                                                },
+                                        ) {
+                                            SportsTodayHeroCard(
+                                                match = today.match,
+                                                league = currentLeague?.league,
+                                                dateLabel = sportsMatchDateLabel(today.match, todayDayStartMs),
+                                                pageIndex = page,
+                                                pageCount = todayItems.size,
+                                                onOpenMatch = {
+                                                    onOpenMatch(
+                                                        today.pluginId,
+                                                        today.match.id,
+                                                        today.match.leagueId ?: currentLeague?.key?.leagueId,
+                                                    )
+                                                },
+                                            )
                                         }
                                     }
-                                    if (todayItems.size > 1) {
-                                        SportsPagerControls(
-                                            pageCount = todayItems.size,
-                                            currentPage = pagerState.currentPage.coerceIn(0, (todayItems.size - 1).coerceAtLeast(0)),
-                                            onPrevious = { goTodayPage(false) },
-                                            onNext = { goTodayPage(true) },
-                                        )
-                                    }
+                                    SportsHeroDots(
+                                        pageCount = todayItems.size,
+                                        currentPage = safePage,
+                                        inactiveColor = if (heroOnCover) Color.White.copy(0.45f) else c.tertiary,
+                                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                                    )
                                 }
                             }
                         }
 
                         item(key = "schedule_heading") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                SportsSectionTitle("今日赛程", Modifier.weight(1f))
-                                SportsMeta("${todayItems.size} 场")
-                                TextButton(
+                            Box(inset.padding(top = 8.dp)) {
+                                SportsHomeSectionHeader(
+                                    title = homeFocus.title,
+                                    actionLabel = "全部 ›",
+                                    enabled = currentLeague != null,
                                     onClick = {
                                         currentLeague?.let { onOpenSection(it.key.pluginId, it.key.leagueId, "matches") }
                                     },
-                                    enabled = currentLeague != null,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                                ) {
-                                    Text("更多赛程", color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                }
+                                    secondaryActionLabel = "全部录像 ›".takeIf { currentSupportsReplays },
+                                    onSecondaryClick = {
+                                        currentLeague?.let { onOpenSection(it.key.pluginId, it.key.leagueId, "replays") }
+                                    },
+                                )
                             }
                         }
 
                         if (todayItems.isEmpty()) {
                             item(key = "schedule_empty") {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().sportsSurface(radius = 14.dp).padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    SportsBody("今天暂无比赛", color = c.text, fontSize = 14.sp)
-                                    SportsMeta("可通过更多赛程查看当前联赛其他日期的安排。")
+                                Box(inset.padding(vertical = 8.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        SportsBody("当前联赛暂无比赛", color = c.text, fontSize = 14.sp)
+                                        SportsMeta("可通过全部赛程查看其他联赛或刷新重试。")
+                                    }
                                 }
                             }
                         } else {
-                            todayItems.forEachIndexed { index, item ->
-                                item(key = "match:${item.pluginId}:${item.match.id}", contentType = "home_match_row") {
-                                    Column {
-                                        SportsHomeMatchRow(
-                                            match = item.match,
-                                            league = currentLeague?.league,
-                                            onClick = {
-                                                onOpenMatch(
-                                                    item.pluginId,
-                                                    item.match.id,
-                                                    item.match.leagueId ?: currentLeague?.key?.leagueId,
+                            item(key = "today_schedule_rows") {
+                                val rowHeight = 48.dp
+                                val maxHeight = rowHeight * minOf(todayItems.size, 3) + 2.dp
+                                Box(inset) {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight),
+                                        userScrollEnabled = todayItems.size > 3,
+                                    ) {
+                                        itemsIndexed(
+                                            todayItems,
+                                            key = { _, item -> "match:${item.pluginId}:${item.match.id}" },
+                                            contentType = { _, _ -> "home_match_row" },
+                                        ) { index, item ->
+                                            Column {
+                                                SportsHomeMatchRow(
+                                                    match = item.match,
+                                                    league = currentLeague?.league,
+                                                    showDate = homeFocus.title != "今日赛程",
+                                                    onClick = {
+                                                        onOpenMatch(
+                                                            item.pluginId,
+                                                            item.match.id,
+                                                            item.match.leagueId ?: currentLeague?.key?.leagueId,
+                                                        )
+                                                    },
                                                 )
-                                            },
-                                        )
-                                        if (index < todayItems.lastIndex) {
-                                            HorizontalDivider(color = c.hairline)
+                                                if (index < todayItems.lastIndex) HorizontalDivider(color = c.hairline)
+                                            }
                                         }
                                     }
                                 }
@@ -602,118 +579,144 @@ internal fun SportsHomeContent(
                         }
 
                         item(key = "home_standings_disclosure") {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().sportsSurface(radius = 14.dp).padding(horizontal = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                SportsHomeDisclosureHeader(
-                                    title = if (!standingsExpanded) standingsSummary?.sectionTitle ?: "排名" else "排名",
-                                    expanded = standingsExpanded,
-                                ) { standingsExpanded = !standingsExpanded }
-                                if (standingsGroups.isEmpty()) {
-                                    SportsMeta(
-                                        when {
-                                             !panelMatchesCurrent || leagueStandings?.loading == true -> "正在加载当前联赛排名…"
-                                            leagueStandings?.error != null -> "当前联赛排名暂不可用，可刷新重试。"
-                                            else -> "暂无当前联赛排名数据。"
+                            Box(inset) {
+                                Column {
+                                    SportsHomeSectionHeader(
+                                        title = when {
+                                            standingsExpanded -> "排名"
+                                            standingsConferences != null -> "东西部排名"
+                                            else -> standingsSummary?.sectionTitle ?: "排名"
                                         },
-                                        modifier = Modifier.padding(bottom = 12.dp),
+                                        actionLabel = if (standingsExpanded) "收起 ⌄" else "更多 ›",
+                                        onClick = { standingsExpanded = !standingsExpanded },
                                     )
-                                } else if (standingsExpanded) {
-                                    val conferences = sportsNbaConferencePair(currentLeague?.league, standingsGroups)
-                                    if (conferences != null) {
-                                        SportsConferenceComparison(conferences.first, conferences.second)
-                                    } else standingsGroups.forEach { group -> SportsStandingsTable(group = group) }
-                                } else {
-                                    standingsSummary?.let { summary ->
-                                        SportsHomeStandingsSummaryTable(
-                                            summary = summary,
-                                            modifier = Modifier.padding(bottom = 8.dp),
+                                    HorizontalDivider(color = c.hairline)
+                                    if (standingsGroups.isEmpty()) {
+                                        SportsMeta(
+                                            when {
+                                                 !panelMatchesCurrent || leagueStandings?.loading == true -> "正在加载当前联赛排名…"
+                                                leagueStandings?.error != null -> "当前联赛排名暂不可用，可刷新重试。"
+                                                else -> "暂无当前联赛排名数据。"
+                                            },
+                                            modifier = Modifier.padding(vertical = 12.dp),
                                         )
+                                    } else if (standingsConferences != null) {
+                                        SportsConferenceComparison(
+                                            east = standingsConferences.first,
+                                            west = standingsConferences.second,
+                                        maxRows = if (standingsExpanded) 15 else 5,
+                                            onOpenTeam = { teamId ->
+                                                if (currentSupportsTeams) currentLeague?.let { onOpenTeam(it.key.pluginId, teamId, it.key.leagueId) }
+                                            },
+                                        )
+                                    } else if (standingsExpanded) {
+                                        standingsGroups.forEach { group ->
+                                            SportsStandingsTable(
+                                                group = group,
+                                                onOpenTeam = if (currentSupportsTeams) ({ teamId ->
+                                                    currentLeague?.let { onOpenTeam(it.key.pluginId, teamId, it.key.leagueId) }
+                                                }) else null,
+                                            )
+                                        }
+                                    } else {
+                                        standingsSummary?.let { summary ->
+                                            SportsHomeStandingsSummaryTable(
+                                                summary = summary.copy(rows = summary.group.rows.take(if (standingsExpanded) 15 else 3)),
+                                                onOpenTeam = { teamId ->
+                                                    if (currentSupportsTeams) currentLeague?.let { onOpenTeam(it.key.pluginId, teamId, it.key.leagueId) }
+                                                },
+                                            )
+                                        }
                                     }
-                                }
-                                if (standingsGroups.isNotEmpty() && (leagueStandings?.offline == true || leagueStandings?.stale == true)) {
-                                    SportsMeta("缓存排名，可能不是最新", modifier = Modifier.padding(bottom = 8.dp))
+                                    if (standingsGroups.isNotEmpty() && (leagueStandings?.offline == true || leagueStandings?.stale == true)) {
+                                        SportsMeta("缓存排名，可能不是最新", modifier = Modifier.padding(bottom = 8.dp))
+                                    }
+                                    HorizontalDivider(color = c.hairline)
                                 }
                             }
                         }
 
                         item(key = "home_news_disclosure") {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().sportsSurface(radius = 14.dp).padding(horizontal = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                SportsHomeDisclosureHeader("资讯", newsExpanded) { newsExpanded = !newsExpanded }
-                                if (leagueNews.isEmpty()) {
-                                    SportsMeta(
-                                        when {
-                                             !panelMatchesCurrent || panel.news.loading -> "正在加载当前联赛资讯…"
-                                             panel.news.error != null -> "当前联赛资讯暂不可用，可刷新重试。"
-                                            else -> "暂无当前联赛资讯。"
-                                        },
-                                        modifier = Modifier.padding(bottom = 12.dp),
+                            Box(inset) {
+                                Column {
+                                    SportsHomeSectionHeader(
+                                        title = "资讯",
+                                        actionLabel = if (newsExpanded) "收起 ⌄" else "更多 ›",
+                                        onClick = { newsExpanded = !newsExpanded },
                                     )
-                                    if (newsExpanded && panel.news.data?.hasMore == true) {
-                                        TextButton(
-                                            onClick = {
-                                                currentLeague?.key?.let { onLoadMoreNews(it.pluginId, it.leagueId) }
+                                    HorizontalDivider(color = c.hairline)
+                                    if (leagueNews.isEmpty()) {
+                                        SportsMeta(
+                                            when {
+                                                 !panelMatchesCurrent || panel.news.loading -> "正在加载当前联赛资讯…"
+                                                panel.news.error != null -> "当前联赛资讯暂不可用，可刷新重试。"
+                                                else -> "暂无当前联赛资讯。"
                                             },
-                                            enabled = !panel.news.loading,
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                        ) {
-                                            Text(
-                                                if (panel.news.loading) "加载更多资讯…" else if (panel.news.error != null) "重试加载资讯" else "加载更多资讯",
-                                                color = c.accent,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
-                                    }
-                                } else if (newsExpanded) {
-                                    leagueNews.forEach { news ->
-                                        SportsNewsCard(
-                                            news = if (news.leagueId == null) news.copy(source = news.source ?: "来源通用") else news,
-                                            onClick = { currentLeague?.let { onOpenNews(it.key.pluginId, news.id, news.leagueId) } },
-                                            sourceLabel = currentSource?.pluginName,
+                                            modifier = Modifier.padding(vertical = 12.dp),
                                         )
-                                    }
-                                    if (panel.news.data?.hasMore == true) {
-                                        if (!panel.news.error.isNullOrBlank()) {
-                                            SportsMeta("资讯加载失败，可重试。", modifier = Modifier.padding(top = 8.dp))
+                                        if (newsExpanded && panel.news.data?.hasMore == true) {
+                                            TextButton(
+                                                onClick = {
+                                                    currentLeague?.key?.let { onLoadMoreNews(it.pluginId, it.leagueId) }
+                                                },
+                                                enabled = !panel.news.loading,
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                            ) {
+                                                Text(
+                                                    if (panel.news.loading) "加载更多资讯…" else if (panel.news.error != null) "重试加载资讯" else "加载更多资讯",
+                                                    color = c.accent,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
                                         }
-                                        TextButton(
-                                            onClick = {
-                                                currentLeague?.key?.let { onLoadMoreNews(it.pluginId, it.leagueId) }
-                                            },
-                                            enabled = !panel.news.loading,
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                        ) {
-                                            Text(
-                                                if (panel.news.loading) "加载更多资讯…" else if (panel.news.error != null) "重试加载资讯" else "加载更多资讯",
-                                                color = c.accent,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                    } else if (newsExpanded) {
+                                        leagueNews.forEach { news ->
+                                            SportsNewsCard(
+                                                news = if (news.leagueId == null) news.copy(source = news.source ?: "来源通用") else news,
+                                                onClick = { currentLeague?.let { onOpenNews(it.key.pluginId, news.id, news.leagueId) } },
+                                                sourceLabel = currentSource?.pluginName,
                                             )
+                                        }
+                                        if (panel.news.data?.hasMore == true) {
+                                            if (!panel.news.error.isNullOrBlank()) {
+                                                SportsMeta("资讯加载失败，可重试。", modifier = Modifier.padding(top = 8.dp))
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    currentLeague?.key?.let { onLoadMoreNews(it.pluginId, it.leagueId) }
+                                                },
+                                                enabled = !panel.news.loading,
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                            ) {
+                                                Text(
+                                                    if (panel.news.loading) "加载更多资讯…" else if (panel.news.error != null) "重试加载资讯" else "加载更多资讯",
+                                                    color = c.accent,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+                                        } else {
+                                            SportsMeta("已显示全部资讯", modifier = Modifier.padding(vertical = 8.dp))
                                         }
                                     } else {
-                                        SportsMeta("已显示全部资讯", modifier = Modifier.padding(vertical = 8.dp))
-                                    }
-                                } else {
-                                    Column(Modifier.padding(bottom = 8.dp)) {
-                                        leagueNews.take(2).forEachIndexed { index, news ->
-                                            if (index > 0) HorizontalDivider(color = c.hairline)
-                                            SportsHomeNewsSummaryRow(
-                                                news = news,
-                                                onClick = {
-                                                    currentLeague?.let { onOpenNews(it.key.pluginId, news.id, news.leagueId) }
-                                                },
-                                                fallbackSource = currentSource?.pluginName,
-                                            )
+                                        Column {
+                                            leagueNews.take(2).forEachIndexed { index, news ->
+                                                if (index > 0) HorizontalDivider(color = c.hairline)
+                                                SportsHomeNewsSummaryRow(
+                                                    news = news,
+                                                    onClick = {
+                                                        currentLeague?.let { onOpenNews(it.key.pluginId, news.id, news.leagueId) }
+                                                    },
+                                                    fallbackSource = currentSource?.pluginName,
+                                                )
+                                            }
+                                            HorizontalDivider(color = c.hairline)
                                         }
                                     }
-                                }
-                                if (leagueNews.isNotEmpty() && (panel.news.offline || panel.news.stale)) {
-                                    SportsMeta("缓存资讯，可能不是最新", modifier = Modifier.padding(bottom = 8.dp))
+                                    if (leagueNews.isNotEmpty() && (panel.news.offline || panel.news.stale)) {
+                                        SportsMeta("缓存资讯，可能不是最新", modifier = Modifier.padding(bottom = 8.dp))
+                                    }
                                 }
                             }
                         }
@@ -725,15 +728,33 @@ internal fun SportsHomeContent(
 }
 
 @Composable
-private fun SportsHomeDisclosureHeader(title: String, expanded: Boolean, onToggle: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        SportsSectionTitle(title, Modifier.weight(1f))
+private fun SportsHomeSectionHeader(
+    title: String,
+    actionLabel: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    secondaryActionLabel: String? = null,
+    onSecondaryClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        SportsSectionTitle(title, Modifier.weight(1f), showAccentBar = true)
+        if (secondaryActionLabel != null) {
+            TextButton(
+                onClick = onSecondaryClick,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 3.dp, vertical = 8.dp),
+            ) {
+                Text(secondaryActionLabel, color = IdjThemeColors.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
         TextButton(
-            onClick = onToggle,
+            onClick = onClick,
+            enabled = enabled,
             modifier = Modifier.heightIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
         ) {
-            Text(if (expanded) "收起" else "更多", color = IdjThemeColors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(actionLabel, color = IdjThemeColors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

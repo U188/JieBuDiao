@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "com.iduanju.sports.kq88",
   "name": "赛事直播（赛事）",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "author": {
     "name": "iDuanJu"
   },
@@ -42,7 +42,10 @@
     "leagues",
     "matches",
     "match",
-    "play"
+    "play",
+    "replays",
+    "team",
+    "player"
   ],
   "settings": [],
   "integrity": {

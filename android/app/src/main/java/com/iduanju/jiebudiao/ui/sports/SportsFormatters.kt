@@ -47,6 +47,13 @@ internal fun sportsStatusLabel(status: String): String = when (status.trim().low
 internal fun isSportsLive(match: SportsMatch): Boolean =
     match.status.trim().lowercase(Locale.ROOT) == "live"
 
+/** Real playback affordance for the home hero, based only on real status and replay lines/flags. */
+internal fun sportsHeroCtaLabel(match: SportsMatch): String = when {
+    isSportsLive(match) -> "看直播"
+    (match.hasReplay || match.lines.any { it.kind.equals("replay", ignoreCase = true) }) -> "看录像"
+    else -> "查看比赛"
+}
+
 internal fun sportsSideScore(side: SportsSide?): String? =
     side?.scoreText?.takeIf(String::isNotBlank) ?: side?.score?.takeIf(String::isNotBlank)
 
@@ -300,6 +307,8 @@ internal data class SportsHomeMatchRowModel(
     val scoreText: String?,
     val statusText: String,
     val isLive: Boolean,
+    val dateText: String? = null,
+    val hasReplay: Boolean = false,
 )
 
 /** Short league tag for a home schedule row: real leagueName when compact, else current league short name. */
@@ -318,6 +327,78 @@ internal fun sportsHomeMatchLeagueTag(match: SportsMatch, league: SportsLeague?)
 internal fun sportsHomeMatchKickoffText(kickoffMs: Long): String =
     if (kickoffMs > 0L) SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(kickoffMs)) else "待定"
 
+/** Real M.D date prefix carried by plugin titles such as "12.24 湖人vs勇士"; never fabricates a date. */
+internal fun sportsMatchTitleDateParts(title: String): Pair<Int, Int>? {
+    val found = Regex("""(?:^|\s)(\d{1,2})\.(\d{1,2})(?=\s|$)""").find(title) ?: return null
+    val month = found.groupValues[1].toIntOrNull() ?: return null
+    val day = found.groupValues[2].toIntOrNull() ?: return null
+    return if (month in 1..12 && day in 1..31) month to day else null
+}
+
+/** Display label for a real M.D title date, or a non-today real kickoff date. */
+internal fun sportsMatchDateLabel(match: SportsMatch, nowMs: Long = System.currentTimeMillis()): String? {
+    sportsMatchTitleDateParts(match.title)?.let { (month, day) -> return "$month.$day" }
+    if (match.kickoffMs <= 0L || sportsIsLocalToday(match.kickoffMs, nowMs)) return null
+    return SimpleDateFormat("M.d", Locale.ROOT).format(Date(match.kickoffMs))
+}
+
+internal fun sportsMatchTitleDateHintMs(title: String, nowMs: Long = System.currentTimeMillis()): Long? {
+    val (month, day) = sportsMatchTitleDateParts(title) ?: return null
+    val today = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val currentMonth = today.get(Calendar.MONTH) + 1
+    var year = today.get(Calendar.YEAR)
+    if (month - currentMonth > 6) year -= 1
+    else if (currentMonth - month > 6) year += 1
+    val hint = Calendar.getInstance().apply {
+        clear()
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, month - 1)
+        set(Calendar.DAY_OF_MONTH, day)
+    }
+    if (hint.get(Calendar.MONTH) != month - 1 || hint.get(Calendar.DAY_OF_MONTH) != day) return null
+    return hint.timeInMillis
+}
+
+/** Real HH:mm at the start of a plugin remarks/period string; ignores live game clocks. */
+internal fun sportsMatchPeriodTimeHint(period: String?): String? {
+    val text = period?.trim().orEmpty()
+    if (text.isEmpty() || text.contains("节") || text.contains("半场") || text.contains("Q", ignoreCase = true)) return null
+    val found = Regex("""^(\d{1,2}):(\d{2})(?:\s|$)""").find(text) ?: return null
+    val hour = found.groupValues[1].toIntOrNull() ?: return null
+    val minute = found.groupValues[2].toIntOrNull() ?: return null
+    return if (hour in 0..23 && minute in 0..59) "%02d:%02d".format(Locale.ROOT, hour, minute) else null
+}
+
+internal data class SportsHomeFocus(
+    val items: List<SportsMatchItem>,
+    val title: String,
+)
+
+/**
+ * Home carousel/schedule selection is strictly local-today: kickoffMs first, then a real title date
+ * hint for plugins that omit startAt. Finished matches dated today remain eligible for replay.
+ * Future or older matches never leak into today's Hero.
+ */
+internal fun sportsHomeFocusMatches(
+    items: List<SportsMatchItem>,
+    nowMs: Long = System.currentTimeMillis(),
+): SportsHomeFocus {
+    val dayStart = sportsDayStartMs(nowMs)
+    val byKickoff = sportsTodayMatchesForLeague(items, nowMs = dayStart)
+    if (byKickoff.isNotEmpty()) return SportsHomeFocus(byKickoff, "今日赛程")
+    val byTitleToday = items
+        .filter { sportsMatchTitleDateHintMs(it.match.title, nowMs) == dayStart }
+        .distinctBy { "${it.pluginId}:${it.match.id}" }
+        .sortedWith(
+            compareBy<SportsMatchItem> { if (isSportsLive(it.match)) 0 else 1 }
+                .thenBy { sportsMatchTitleDateHintMs(it.match.title, nowMs) ?: Long.MAX_VALUE }
+                .thenBy { sportsMatchPeriodTimeHint(it.match.period).orEmpty() }
+                .thenBy { it.match.id },
+        )
+    if (byTitleToday.isNotEmpty()) return SportsHomeFocus(byTitleToday, "今日赛程")
+    return SportsHomeFocus(emptyList(), "今日赛程")
+}
+
 internal fun sportsHomeMatchRowModel(
     match: SportsMatch,
     league: SportsLeague? = null,
@@ -325,15 +406,20 @@ internal fun sportsHomeMatchRowModel(
     val scores = sportsScorePair(match)
     val home = sportsSideShortTitle(match.homeSide, match.home)
     val away = sportsSideShortTitle(match.awaySide, match.away)
+    val timeText = sportsHomeMatchKickoffText(match.kickoffMs).takeIf { it != "待定" }
+        ?: sportsMatchPeriodTimeHint(match.period)
+        ?: if (isSportsLive(match)) "直播" else "待定"
     return SportsHomeMatchRowModel(
-        timeText = sportsHomeMatchKickoffText(match.kickoffMs),
+        timeText = timeText,
         homeName = home,
         awayName = away,
-        matchupText = "$home vs $away",
+        matchupText = "$home VS $away",
         leagueTag = sportsHomeMatchLeagueTag(match, league),
         scoreText = scores?.let { (homeScore, awayScore) -> "$homeScore:$awayScore" },
         statusText = sportsStatusLabel(match.status),
         isLive = isSportsLive(match),
+        dateText = sportsMatchDateLabel(match),
+        hasReplay = match.hasReplay || match.lines.any { it.kind.equals("replay", ignoreCase = true) },
     )
 }
 
@@ -404,7 +490,26 @@ internal fun sportsHomeStandingsSummary(
     )
 }
 
-internal fun sportsHomeNewsMeta(news: SportsNews, fallbackSource: String? = null): String = listOfNotNull(
+/** Relative time for home news; absolute date beyond 7 days or for future timestamps. */
+internal fun sportsHomeNewsTimeText(publishedAt: Long?, nowMs: Long = System.currentTimeMillis()): String? {
+    if (publishedAt == null || publishedAt <= 0L) return null
+    val absolute = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(publishedAt))
+    val deltaSec = (nowMs - publishedAt) / 1000L
+    if (deltaSec < 0L) return absolute
+    return when {
+        deltaSec < 60L -> "刚刚"
+        deltaSec < 3600L -> "${deltaSec / 60L}分钟前"
+        deltaSec < 86400L -> "${deltaSec / 3600L}小时前"
+        deltaSec < 7L * 86400L -> "${deltaSec / 86400L}天前"
+        else -> absolute
+    }
+}
+
+internal fun sportsHomeNewsMeta(
+    news: SportsNews,
+    fallbackSource: String? = null,
+    nowMs: Long = System.currentTimeMillis(),
+): String = listOfNotNull(
+    sportsHomeNewsTimeText(news.publishedAt, nowMs),
     news.source?.trim()?.takeIf(String::isNotEmpty) ?: fallbackSource?.trim()?.takeIf(String::isNotEmpty),
-    news.publishedAt?.takeIf { it > 0L }?.let { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(it)) },
 ).distinct().joinToString(" · ")

@@ -53,6 +53,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -63,6 +66,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +87,11 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+/** Editorial display family shared by sports headers, scores and news titles; dense data stays sans. */
+internal object SportsType {
+    val Display = FontFamily.Serif
+}
 
 // Android sp scale with project semantic colors. Sports surfaces favor a compact, readable hierarchy.
 @Composable
@@ -127,17 +136,33 @@ internal fun SportsLeagueNavigation(
     Row(
         modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Start,
     ) {
-        Text(
-            text = "赛事",
-            color = c.text,
-            fontSize = 22.sp,
-            lineHeight = 29.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(end = 8.dp).semantics { heading() },
-        )
+        Column(
+            modifier = Modifier.padding(end = 12.dp),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(
+                text = "赛事",
+                color = c.text,
+                fontFamily = SportsType.Display,
+                fontSize = 34.sp,
+                lineHeight = 40.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.semantics { heading() },
+            )
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Box(Modifier.width(30.dp).height(2.dp).clip(RoundedCornerShape(2.dp)).background(c.accent))
+                Box(Modifier.width(10.dp).height(1.dp).clip(RoundedCornerShape(1.dp)).background(c.accent.copy(alpha = 0.45f)))
+            }
+        }
+        Spacer(Modifier.weight(1f))
         LaunchedEffect(selectedIndex, reduceMotion) {
             if (selectedIndex >= 0) {
                 val info = listState.layoutInfo
@@ -153,7 +178,8 @@ internal fun SportsLeagueNavigation(
         }
         LazyRow(
             state = listState,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            modifier = Modifier.width(112.dp).heightIn(min = 48.dp),
+            contentPadding = PaddingValues(start = ((4 - leagues.size).coerceAtLeast(0) * 28).dp),
             horizontalArrangement = Arrangement.spacedBy(0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -168,7 +194,7 @@ internal fun SportsLeagueNavigation(
                 Column(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .widthIn(min = 52.dp)
+                        .width(28.dp)
                         .sportsPressFeedback(
                             interaction,
                             onClick = {
@@ -178,24 +204,28 @@ internal fun SportsLeagueNavigation(
                             role = androidx.compose.ui.semantics.Role.Tab,
                         )
                         .semantics { this.selected = active }
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = 1.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
                         text = option.league.shortName.ifBlank { option.league.name },
                         color = ink,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        fontFamily = SportsType.Display,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        letterSpacing = 0.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Box(
-                        Modifier.width(22.dp).height(3.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(indicator),
+                        modifier = Modifier.padding(bottom = 3.dp).drawBehind {
+                            val bar = 1.5.dp.toPx()
+                            drawRect(
+                                color = indicator,
+                                topLeft = Offset(0f, size.height - bar),
+                                size = Size(size.width, bar),
+                            )
+                        },
                     )
                 }
             }
@@ -204,7 +234,7 @@ internal fun SportsLeagueNavigation(
 }
 
 internal fun sportsLeagueSections(tabs: List<String>): List<String> =
-    listOf("matches") + tabs.filter { it in setOf("standings", "teams", "news") }.distinct()
+    listOf("matches") + tabs.filter { it in setOf("standings", "teams", "news", "replays") }.distinct()
 
 @Composable
 internal fun SportsSectionNavigation(
@@ -222,7 +252,7 @@ internal fun SportsSectionNavigation(
                 modifier = Modifier.heightIn(min = 48.dp),
                  contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
             ) {
-                Text(when (section) { "standings" -> "排名"; "news" -> "资讯"; "teams" -> "球队"; else -> "今日赛程" },
+                Text(when (section) { "standings" -> "排名"; "news" -> "资讯"; "teams" -> "球队"; "replays" -> "全部录像"; else -> "今日赛程" },
                      color = ink, fontSize = 13.sp, maxLines = 1, softWrap = false,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
             }
@@ -232,9 +262,9 @@ internal fun SportsSectionNavigation(
 
 @Composable
 internal fun SportsRefreshButton(loading: Boolean, onRefresh: () -> Unit) {
-    IconButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.size(48.dp)) {
-        if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = IdjThemeColors.accent, strokeWidth = 2.dp)
-        else Icon(Icons.Rounded.Refresh, contentDescription = "刷新赛事", tint = IdjThemeColors.text)
+    IconButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.width(36.dp).heightIn(min = 48.dp)) {
+        if (loading) CircularProgressIndicator(Modifier.size(16.dp), color = IdjThemeColors.accent, strokeWidth = 1.75.dp)
+        else Icon(Icons.Rounded.Refresh, contentDescription = "刷新赛事", tint = IdjThemeColors.text, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -242,15 +272,33 @@ internal fun SportsRefreshButton(loading: Boolean, onRefresh: () -> Unit) {
 internal fun SportsSectionTitle(
     title: String,
     modifier: Modifier = Modifier,
+    showAccentBar: Boolean = false,
 ) {
-    Text(
-        text = title,
-        color = IdjThemeColors.text,
-        fontSize = 16.sp,
-        lineHeight = 21.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = modifier.semantics { heading() },
-    )
+    val c = IdjThemeColors
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (showAccentBar) {
+            Box(
+                Modifier.width(2.dp).height(20.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(c.accent),
+            )
+        }
+        Text(
+            text = title,
+            color = c.text,
+            fontFamily = SportsType.Display,
+            fontSize = 20.sp,
+            lineHeight = 27.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
+        )
+    }
 }
 
 @Composable
@@ -781,7 +829,7 @@ internal fun SportsNewsCard(
 }
 
 /**
- * Collapsed home news row: plain text by default; a 72x56dp right thumbnail only when real cover is
+ * Collapsed home news row: plain text by default; a 96x96dp right thumbnail only when real cover is
  * non-blank and loads successfully (load failure falls back to full-width text with no empty image box).
  */
 @Composable
@@ -811,19 +859,20 @@ internal fun SportsHomeNewsSummaryRow(
             Text(
                 text = news.title,
                 color = c.text,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.Medium,
+                fontFamily = SportsType.Display,
+                fontSize = 18.sp,
+                lineHeight = 25.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (meta.isNotEmpty()) SportsMeta(meta, maxLines = 1)
         }
-        if (showCover && coverUrl != null) {
+        if (showCover) {
             Box(
                 modifier = Modifier
-                    .width(72.dp)
-                    .height(56.dp)
+                    .width(96.dp)
+                    .height(96.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(c.elevated),
             ) {

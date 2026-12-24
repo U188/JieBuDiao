@@ -7,18 +7,19 @@
 
 ### IA v2（本轮确认，覆盖下文旧版首页/联赛辅助区描述）
 
-> **最新收尾规则（优先于本文及旧方案）：**排名与资讯不得作为独立列表页入口；它们只在当前联赛首页用两个收纳区原地展示。“更多/收起”仅展开/折叠当前区，不导航。排名默认 3 行、资讯默认 2 条，展开显示该联赛所有已加载真实内容；NBA 只有真实东/西分组时仍并排。完整赛程入口可进入 matches，单条新闻可打开真实文章详情。下文排名/资讯独立 section 导航和完整列表页方案均已被此规则覆盖。
+> **最新收尾规则（优先于本文及旧方案）：**排名与资讯不得作为独立列表页入口；它们只在当前联赛首页用两个收纳区原地展示。“更多/收起”仅展开/折叠当前区，不导航。排名默认 3 行、资讯默认 2 条，展开显示该联赛所有已加载真实内容；NBA 只有真实东/西分组时**默认**按比例并排缩入一页、随页面上下滑动（不横滑、不依赖点击“更多”）。完整赛程入口可进入 matches，单条新闻可打开真实文章详情。下文排名/资讯独立 section 导航和完整列表页方案均已被此规则覆盖。
 
 - `sports` 直接展示插件联赛的首个独立赛程上下文：优先最小 `sort`，均缺省则采用返回顺序；没有联赛保留加载/安装/空/错态，不混合来源。
 - 顶部左侧“赛事”、右侧联赛导航必须在同一行。右侧只有一个单行横滑视口，前四项自然占据视口，后续继续在同一条导航滑动；稳定 key 为 `pluginId + leagueId`，当前项自动可见，触控至少 48dp。窄窗/大字只调整 sp 字号、留白和高度，绝不换行或网格化。
 - 联赛 tab 在首页原地切换；完整赛程入口可进入 `matches`。排名/资讯仅在当前首页收纳区展示，更多/收起原地工作；单条资讯详情仍可打开。
 - Hero 与轻量赛程行只用当前来源、当前联赛真实比赛；保留 Pager、按压、Reduce Motion、真实详情/播放回调和缺失数据降级。移除首页常驻状态筛选、全部联赛、关注重复列表、来源大标题、联赛大标题、排名/资讯辅助长区及“联赛速览”chips；刷新、旧内容、进度与离线/错误反馈保留。
 - 排名只加载当前联赛真实 standings。NBA 仅凭真实东/西 group 名识别并横向双列对比，无法识别保持通用分组；320dp/大字体保留双列并整体横滑，不猜球队归属、不裁数据。球队跳转要求真实 id 与能力。资讯有真实 cover 才占图像空间。
-- 不改缓存、提醒、插件/网络底层与本轮既有 Dock/glyph；详情提醒主动开关及所有真实业务回调不变。沿用 `SportsPageContainer` 单次顶部 inset、`sportsContentPadding` 与 mini-player/Dock 底部预留，刷新不重播整页动画。
+- 保留缓存、提醒、Dock/glyph 与真实业务回调；赛事插件可按 `docs/plugins/sports-plugin-authoring.md` 扩展回放、球队和球员能力。沿用 `SportsPageContainer` 单次顶部 inset、`sportsContentPadding` 与 mini-player/Dock 底部预留，刷新不重播整页动画。
+- 今日赛程首页默认只露出 3 条，超过部分在赛程区域内上下滑动；排名摘要的球队行在插件返回真实 `team.id` 且声明 `team` 能力时可直接进入球队详情，不能猜 ID。
 - 验证范围：静态调用/路由/预览核对与 `git diff --check`；本轮不执行 Gradle、安装、root 或提交。320dp / 390dp / 宽窗 / fontScale 2.0 真机与预览渲染留待构建环境验证。
 
 - 内容层统一 `surface`/`card` 实色或近实色表面 + `1dp cardBorder`，圆角 14–16dp；不套 `dsCard` 虚线，不做玻璃卡。每屏仅主 CTA 使用 `accent`，直播状态用 `danger` + 明确“直播中”文字/圆点，不仅靠颜色。
-- 字体仅默认系统字体；标题 28sp，分区 18–19sp，队名 15–16sp，比分 20–32sp（`tnum`），辅助 12–13sp、正文 15–16sp；保留系统 `fontScale`，大字体下横向比分布局切换为双行球队 + 对齐比分。
+- 展示层字体破例使用 `FontFamily.Serif`（与 `NovelRedesign` / `MusicHomeTabs` 已有的系统衬线一致，不新增字体依赖）：页标题 34sp、联赛 tab 11sp（靠右、紧凑字距）、分区标题 20sp、Hero 比分/对阵 30–32sp、赛程对阵 15sp、排名数值 13sp、资讯标题 18sp；密集辅助信息、状态与联赛描边标沿用系统无衬线 11–14sp。比分与数值统一 `tnum`，保留系统 `fontScale`，大字体下横向比分布局切换为双行球队 + 对齐比分。
 - 队徽/头像/封面/联赛图标均用 Coil `AsyncImage`；空 URL 或加载失败下方保留中性首字/矢量占位。没有封面时不预留封面空洞。
 
 ### 首页（有 Dock）
@@ -98,7 +99,7 @@
 
 ## 数据降级与不变契约
 
-- 不修改 `SportsState.kt`、`PluginSports.kt`、网络、插件、后端、`RootScreen.kt`、`DesignKit.kt`，不新增 API。
+- 不伪造后端数据；如插件具备真实能力，可通过 `PluginSports` typed API 扩展回放、球队、球员和详情数据。
 - 保留公开入口与回调参数：
   - `SportsHomeStateScreen(onInstall, onOpenLeague, onOpenMatch, onOpenNews)`；`onOpenMatch` 不进播放。
   - `SportsStateDestinationScreen(pluginId, leagueId, matchId, onBack, onPlayLine, onOpenMatch, onOpenTeam, onOpenPlayer, onOpenNews)`；`onPlayLine(pluginId, match.id, line.id)` 仅可播线路触发。

@@ -152,7 +152,7 @@ stableKey = SportsLeagueKey(pluginId, league.id)
 
 ### 视觉层级
 
-- 继续使用现有 `IdjThemeColors`、默认系统字体和语义色；深浅色均适配。
+- 继续使用现有 `IdjThemeColors` 与语义色；展示字体破例采用 `FontFamily.Serif`（页标题/联赛 tab/分区标题/Hero 比分/资讯标题），密集辅助信息保持系统无衬线；深浅色均适配。
 - 联赛 tab 是顶栏导航，不是圆角大卡片；选中指示线/轻背景即可。
 - Hero 是今日赛程的唯一强视觉焦点，可使用真实比赛数据；数据无图时用简洁表面，不装饰成假实况球场。
 - 赛程 row 以时间、对阵、联赛短标、状态/比分有序对齐；来源名只在有歧义/错误/离线时辅助显示。
@@ -160,7 +160,7 @@ stableKey = SportsLeagueKey(pluginId, league.id)
 
 ### 字号和响应
 
-- 设计起点：大标题约 28–32sp；section 标题约 18–20sp；联赛 tabs 14–16sp；正文/球队名 15–16sp；辅助 12–14sp；比分可较大并采用等宽/数字变体。
+- 设计起点：大标题 34sp（Serif）；section 标题 20sp（Serif）；联赛 tabs 16sp（Serif）；正文/球队名 15–16sp；比分 26–32sp（Serif、`tnum`）；辅助 11–14sp（无衬线）。
 - 以上是项目设计 token 建议，不声称 Apple 指定值；最终自然支持 `fontScale`。
 - Compact 下联赛 tab 固定单行横滑；宽度变窄只能减少可见联赛数量，不换行。
 - 大字号下，比赛卡内部球队/比分可以变成两行/多行；但头部联赛导航不换两行。

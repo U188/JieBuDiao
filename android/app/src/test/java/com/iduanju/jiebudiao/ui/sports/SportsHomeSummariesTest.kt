@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.ui.sports
 
 import com.iduanju.jiebudiao.core.plugin.SportsColumn
 import com.iduanju.jiebudiao.core.plugin.SportsLeague
+import com.iduanju.jiebudiao.core.plugin.SportsLine
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.SportsNews
 import com.iduanju.jiebudiao.core.plugin.SportsNewsPage
@@ -10,6 +11,7 @@ import com.iduanju.jiebudiao.core.plugin.SportsStandingGroup
 import com.iduanju.jiebudiao.core.plugin.SportsStandingRow
 import com.iduanju.jiebudiao.core.plugin.SportsStandings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -150,9 +152,9 @@ class SportsHomeSummariesTest {
         val noScoreModel = sportsHomeMatchRowModel(noScore, league)
         assertNull(noScoreModel.scoreText)
         assertEquals("直播中", noScoreModel.statusText)
-        assertEquals("待定", noScoreModel.timeText)
+        assertEquals("直播", noScoreModel.timeText)
         assertEquals("CBA", noScoreModel.leagueTag)
-        assertEquals("广东 vs 辽宁", noScoreModel.matchupText)
+        assertEquals("广东 VS 辽宁", noScoreModel.matchupText)
 
         val scored = noScore.copy(
             leagueName = "中国男子篮球职业联赛",
@@ -178,10 +180,71 @@ class SportsHomeSummariesTest {
 
     @Test
     fun homeNewsMetaUsesRealSourceAndTimestampOnlyWhenPresent() {
-        val dated = SportsNews("n1", "标题", cover = "https://example.com/a.png", source = "联赛速递", publishedAt = 1_700_000_000_000L)
-        val meta = sportsHomeNewsMeta(dated, fallbackSource = "备用源")
-        assert(meta.startsWith("联赛速递 · "))
-        assertEquals("备用源", sportsHomeNewsMeta(SportsNews("n2", "无来源无时间"), fallbackSource = "备用源"))
-        assertEquals("", sportsHomeNewsMeta(SportsNews("n3", "全空")))
+        val nowMs = 1_700_000_000_000L
+        val dated = SportsNews("n1", "标题", cover = "https://example.com/a.png", source = "联赛速递", publishedAt = nowMs - 12 * 60_000L)
+        val meta = sportsHomeNewsMeta(dated, fallbackSource = "备用源", nowMs = nowMs)
+        assertEquals("12分钟前 · 联赛速递", meta)
+        assertEquals("备用源", sportsHomeNewsMeta(SportsNews("n2", "无来源无时间"), fallbackSource = "备用源", nowMs = nowMs))
+        assertEquals("", sportsHomeNewsMeta(SportsNews("n3", "全空"), nowMs = nowMs))
+        assertEquals("看录像", sportsHeroCtaLabel(SportsMatch(
+            "m", "nba", "已完场", "finished", 0L, "掘金", "雄鹿",
+            listOf(SportsLine("l1", "全场回放", "replay")),
+        )))
+        assertEquals("看直播", sportsHeroCtaLabel(SportsMatch(
+            "m2", "nba", "直播", "live", 0L, "掘金", "雄鹿", emptyList(),
+        )))
+        assertEquals("查看比赛", sportsHeroCtaLabel(SportsMatch(
+            "m3", "nba", "未开赛", "scheduled", 0L, "掘金", "雄鹿", emptyList(),
+        )))
+    }
+
+    @Test
+    fun homeFocusKeepsRealPluginMatchesWithoutStartAt() {
+        val calendar = java.util.Calendar.getInstance().apply {
+            clear()
+            set(2026, 11, 24, 10, 0, 0)
+        }
+        val nowMs = calendar.timeInMillis
+        val todayStartMs = sportsDayStartMs(nowMs)
+        val replay = SportsMatch(
+            "R100", "1", "12.24 掘金vs雄鹿", "finished", 0L, "掘金", "雄鹿",
+            listOf(SportsLine("R100|0", "全场回放", "replay")), period = "20:30 录像", hasReplay = true,
+        )
+        val item = SportsMatchItem("kq88", "赛事直播", replay)
+        assertEquals(todayStartMs, sportsMatchTitleDateHintMs(replay.title, nowMs))
+        assertEquals("20:30", sportsMatchPeriodTimeHint(replay.period))
+        assertNull(sportsMatchPeriodTimeHint("第四节 02:14"))
+
+        val todayFocus = sportsHomeFocusMatches(listOf(item), nowMs = nowMs)
+        assertEquals("今日赛程", todayFocus.title)
+        assertEquals(listOf(item), todayFocus.items)
+        assertEquals("20:30", sportsHomeMatchRowModel(replay).timeText)
+        assertEquals("看录像", sportsHeroCtaLabel(todayFocus.items.single().match))
+        val liveToday = replay.copy(
+            id = "L101", title = "12.24 湖人vs勇士", status = "live", hasReplay = false,
+            lines = listOf(SportsLine("L101", "直播", "live")),
+        )
+        val endedToday = replay.copy(id = "R102", title = "12.24 凯尔特人vs热火", hasReplay = true)
+        val bothToday = sportsHomeFocusMatches(
+            listOf(SportsMatchItem("kq88", "赛事直播", endedToday), SportsMatchItem("kq88", "赛事直播", liveToday)),
+            nowMs = nowMs,
+        )
+        assertEquals(2, bothToday.items.size)
+        assertEquals("L101", bothToday.items.first().match.id)
+        assertEquals("R102", bothToday.items.last().match.id)
+
+        val undated = replay.copy(title = "掘金vs雄鹿", period = null)
+        val fallbackFocus = sportsHomeFocusMatches(listOf(SportsMatchItem("kq88", "赛事直播", undated)), nowMs = nowMs)
+        assertEquals("今日赛程", fallbackFocus.title)
+        assertEquals(emptyList<SportsMatchItem>(), fallbackFocus.items)
+        val futureReplay = replay.copy(title = "12.26 掘金vs雄鹿")
+        val futureFocus = sportsHomeFocusMatches(listOf(SportsMatchItem("kq88", "赛事直播", futureReplay)), nowMs = nowMs)
+        assertEquals(emptyList<SportsMatchItem>(), futureFocus.items)
+        assertEquals("看录像", sportsHeroCtaLabel(futureReplay))
+        val oldReplay = replay.copy(title = "12.22 掘金vs雄鹿")
+        assertEquals("12.22", sportsMatchDateLabel(oldReplay, nowMs))
+        val oldModel = sportsHomeMatchRowModel(oldReplay)
+        assertEquals("12.22", oldModel.dateText)
+        assertEquals(true, oldModel.hasReplay)
     }
 }

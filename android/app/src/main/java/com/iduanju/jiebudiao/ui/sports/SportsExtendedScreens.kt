@@ -219,8 +219,12 @@ fun SportsStateDestinationScreen(
         SportsViewModel(app.plugins, context.applicationContext)
     }
     val home by homeVm.home.collectAsState()
-    val requestedSection = section.takeIf { it in setOf("matches", "standings", "teams", "news") } ?: "matches"
-    val effectiveSection = requestedSection.takeIf { it in sportsLeagueSections(league?.league?.tabs.orEmpty()) } ?: "matches"
+    val requestedSection = section.takeIf { it in setOf("matches", "standings", "teams", "news", "replays") } ?: "matches"
+    val canOpenReplays = remember(pluginId) {
+        runCatching { app.plugins.sports(pluginId).supports("replays") }.getOrDefault(false)
+    }
+    val availableSections = sportsLeagueSections(league?.league?.tabs.orEmpty() + if (canOpenReplays) listOf("replays") else emptyList())
+    val effectiveSection = requestedSection.takeIf { it in availableSections } ?: "matches"
     LaunchedEffect(pluginId, leagueId, matchId) {
         if (matchId == null && leagueId != null) vm.loadLeague(pluginId, leagueId)
         if (matchId != null) vm.loadMatch(pluginId, matchId, leagueId)
@@ -278,11 +282,13 @@ fun SportsStateDestinationScreen(
             onOpenMatch = onOpenMatch,
             onOpenTeam = onOpenTeam,
             onOpenNews = onOpenNews,
+            onLoadMoreReplays = { page -> vm.loadLeagueTab("replays", page) },
             extraBottom = extraBottom,
             section = effectiveSection,
             homeState = home,
             onOpenLeague = onOpenLeague,
             canOpenTeam = canOpenTeam,
+            canOpenReplays = canOpenReplays,
         )
     }
 }
@@ -301,6 +307,7 @@ internal fun SportsLeagueContent(
     onOpenMatch: (String, String, String?) -> Unit,
     onOpenTeam: (String, String, String?) -> Unit,
     onOpenNews: (String, String, String?) -> Unit,
+    onLoadMoreReplays: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
     extraBottom: Dp = 0.dp,
     section: String = state?.activeTab ?: "matches",
@@ -308,6 +315,7 @@ internal fun SportsLeagueContent(
     onOpenLeague: (String, String) -> Unit = { _, _ -> },
     onRetrySection: (String) -> Unit = onSelectTab,
     canOpenTeam: Boolean = false,
+    canOpenReplays: Boolean = false,
 ) {
     val c = IdjThemeColors
     if (state == null) {
@@ -321,7 +329,7 @@ internal fun SportsLeagueContent(
         return
     }
     val league = state.league
-    val tabs = sportsLeagueSections(league?.tabs.orEmpty())
+    val tabs = sportsLeagueSections(league?.tabs.orEmpty() + if (canOpenReplays) listOf("replays") else emptyList())
     val activeSection = section.takeIf { it in tabs } ?: "matches"
     val alpha = rememberSportsSectionAlpha(activeSection)
     val listState = rememberLazyListState()
@@ -330,9 +338,10 @@ internal fun SportsLeagueContent(
     val pluginLeagues = sportsHomeLeagues(homeState)
     val options = (pluginLeagues + listOfNotNull(league?.let { HomeLeagueOption(currentKey, it) })).distinctBy { it.key }
     val leagueSource = league?.name ?: sourceLabel
-    val leagueItems = remember(state.matches.data, effectiveLeagueId, pluginId, leagueSource) {
-        state.matches.data.orEmpty()
+    val leagueItems = remember(state.matches.data, state.replays.data, effectiveLeagueId, pluginId, leagueSource) {
+        (state.matches.data.orEmpty() + state.replays.data?.items.orEmpty())
             .filter { it.leagueId == effectiveLeagueId }
+            .distinctBy { it.id }
             .map { SportsMatchItem(pluginId, leagueSource, it) }
     }
     val dateOptions = remember(leagueItems) {
@@ -509,6 +518,49 @@ internal fun SportsLeagueContent(
                             if (!state.news.loading && items.isEmpty() && state.news.error == null) {
                                 item(key = "news_empty") {
                                     SportsEmptyState(title = "暂无联赛资讯", body = "该联赛暂时没有最新报道。", primaryLabel = "重试", onPrimary = { onRetrySection("news") })
+                                }
+                            }
+                        }
+                        "replays" -> {
+                            val page = state.replays.data
+                            sectionStatusItems(
+                                prefix = "replays",
+                                loading = state.replays.loading,
+                                error = state.replays.error,
+                                offline = state.replays.offline,
+                                stale = state.replays.stale,
+                                hasData = !page?.items.isNullOrEmpty(),
+                                onRetry = { onLoadMoreReplays(page?.page ?: 1) },
+                            )
+                            val replayItems = page?.items.orEmpty()
+                            replayItems.forEachIndexed { index, replay ->
+                                item(key = "replay:${replay.id}:$index") {
+                                    SportsMatchCard(
+                                        match = replay,
+                                        compact = true,
+                                        onClick = { onOpenMatch(pluginId, replay.id, replay.leagueId ?: effectiveLeagueId) },
+                                    )
+                                }
+                            }
+                            if (!state.replays.loading && replayItems.isEmpty() && state.replays.error == null) {
+                                item(key = "replays_empty") {
+                                    SportsEmptyState(
+                                        title = "暂无录像",
+                                        body = "该联赛当前没有可用录像。",
+                                        primaryLabel = "重新加载",
+                                        onPrimary = { onLoadMoreReplays(1) },
+                                    )
+                                }
+                            }
+                            if (page?.hasMore == true) {
+                                item(key = "replays_more") {
+                                    TextButton(
+                                        onClick = { onLoadMoreReplays(page.page + 1) },
+                                        enabled = !state.replays.loading,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    ) {
+                                        Text(if (state.replays.loading) "正在加载录像…" else "加载更多录像", color = c.accent)
+                                    }
                                 }
                             }
                         }
