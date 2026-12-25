@@ -14,8 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,11 +25,11 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import com.iduanju.jiebudiao.ui.components.YMTabGlyph
@@ -45,11 +43,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -212,18 +207,6 @@ fun RootScreen(initialRoute: String? = null) {
     }
     var tab by remember { mutableIntStateOf(0) }
     var novelImmersive by remember { mutableStateOf(false) }
-    // Dock collapse: HomeScreen reports collapse only while its feed is
-    // pinned and actively scrolling down (spec §三.4: scrolling back up or
-    // settling re-expands), and registers the feed's scroll-to-top. The
-    // collapse itself is gated on route == "home" at the dock call site, so leaving home
-    // restores the full dock immediately and the signal cannot leak onto
-    // other root pages. The tablet rail never collapses (assumption: the
-    // spec's left-bottom circle is a phone-dock behaviour; the rail is
-    // already a slim side strip and keeps its search entry).
-    var homeDockCollapsed by remember { mutableStateOf(false) }
-    var homeScrollToTop by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val onHomeFeedScrolledChanged = remember { { collapsed: Boolean -> homeDockCollapsed = collapsed } }
-    val onRegisterHomeScrollToTop = remember { { cb: (() -> Unit)? -> homeScrollToTop = cb } }
     val back = nav.currentBackStackEntryAsState().value
     val route = back?.destination?.route ?: "home"
     val activeTab = tabRoutes.indexOf(route).takeIf { it >= 0 } ?: tab.coerceIn(0, (tabRoutes.size - 1).coerceAtLeast(0))
@@ -274,7 +257,9 @@ fun RootScreen(initialRoute: String? = null) {
             }
             if (showSportsTab) {
                 add("赛事" to { on ->
-                    YMTabIcon(YMTabGlyph.SPORTS, size = 21.dp, active = on)
+                    Icon(Icons.Filled.SportsSoccer, contentDescription = null,
+                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
+                        modifier = Modifier.size(21.dp))
                 })
             }
             add("我的" to { on -> YMTabIcon(YMTabGlyph.PROFILE, size = 21.dp, active = on) })
@@ -456,8 +441,6 @@ fun RootScreen(initialRoute: String? = null) {
                                         onPlay = { nav.navigate(Routes.player(it, 0)) },
                                         onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
                                         onImmersiveChanged = { novelImmersive = it },
-                                        onFeedScrolledChanged = onHomeFeedScrolledChanged,
-                                        onRegisterScrollToTop = onRegisterHomeScrollToTop,
                                     )
                                 }
                             }
@@ -513,8 +496,6 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenLeague = { pid, lid -> nav.navigate(Routes.sportsLeague(pid, lid)) },
                                 onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
                                  onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
-                                 onOpenSection = { pid, lid, section -> nav.navigate(Routes.sportsLeague(pid, lid, section)) { launchSingleTop = true } },
-                                 onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
                             )
                         }
                         composable("sports/league/{pluginId}/{leagueId}") { entry ->
@@ -522,29 +503,6 @@ fun RootScreen(initialRoute: String? = null) {
                                 pluginId = entry.arguments?.getString("pluginId").orEmpty(),
                                 leagueId = entry.arguments?.getString("leagueId"),
                                 matchId = null,
-                                section = "matches",
-                                homeStateOwner = remember(entry) { runCatching { nav.getBackStackEntry("sports") }.getOrDefault(entry) },
-                                onOpenLeague = { pid, lid -> nav.navigate(Routes.sportsLeague(pid, lid)) { launchSingleTop = true } },
-                                onOpenSection = { pid, lid, section -> nav.navigate(Routes.sportsLeague(pid, lid, section)) { launchSingleTop = true } },
-                                onBack = { nav.popBackStack() },
-                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
-                                onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
-                                onOpenPlayer = { pid, plid, tid, lid -> nav.navigate(Routes.sportsPlayer(pid, plid, tid, lid)) },
-                                onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
-                            )
-                        }
-                        composable(
-                            "sports/league/{pluginId}/{leagueId}?section={section}",
-                            arguments = listOf(navArgument("section") { defaultValue = "matches" }),
-                        ) { entry ->
-                            com.iduanju.jiebudiao.ui.sports.SportsStateDestinationScreen(
-                                pluginId = entry.arguments?.getString("pluginId").orEmpty(),
-                                leagueId = entry.arguments?.getString("leagueId"),
-                                matchId = null,
-                                section = entry.arguments?.getString("section") ?: "matches",
-                                homeStateOwner = remember(entry) { runCatching { nav.getBackStackEntry("sports") }.getOrDefault(entry) },
-                                onOpenLeague = { pid, lid -> nav.navigate(Routes.sportsLeague(pid, lid)) { launchSingleTop = true } },
-                                onOpenSection = { pid, lid, section -> nav.navigate(Routes.sportsLeague(pid, lid, section)) { launchSingleTop = true } },
                                 onBack = { nav.popBackStack() },
                                 onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
                                 onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
@@ -856,15 +814,6 @@ fun RootScreen(initialRoute: String? = null) {
                                 selected = tab,
                                 items = navItems,
                                 onSelect = onSelectTab,
-                                // Only home collapses, and only off-rail (this
-                                // branch already excludes the rail), and only
-                                // while actively scrolling down: HomeScreen
-                                // re-expands on scroll-up/settle/top, and
-                                // switching root page flips route so the dock
-                                // expands at once. Tapping the collapsed
-                                // circle scrolls the feed to top.
-                                collapsed = route == "home" && homeDockCollapsed,
-                                onCollapsedClick = { homeScrollToTop?.invoke() },
                             )
                         }
                     }
@@ -915,15 +864,6 @@ private val DockPillShape = RoundedCornerShape(percent = 50)
  * Mode g — Symmetrical floating bottom Liquid Glass dock (`首页 · TVBox · 找剧 · 我的`)
  * with leading-edge-first / trailing-edge-follow capsule stretch (~15% mid-flight height squeeze),
  * horizontal finger-slide tab scrubbing, and haptic ticks. Transform-only via [graphicsLayer].
- *
- * [collapsed] morphs the dock into a single circular 首页 button at the
- * bottom-left (spec §三.4): the glass surface's width springs from the full
- * 66dp-high pill down to a 66dp circle while the tab row keeps its expanded
- * slot geometry and slides so the 首页 slot centres in the circle, the other
- * tabs fading under the pill clip. Height never changes, so the mini player
- * stacked above and the feed's bottom inset do not jump. Tapping the circle
- * fires [onCollapsedClick] (scroll feed to top; the resulting un-pin expands
- * the dock). Scrubbing is disabled while collapsed.
  */
 @Composable
 private fun SwipeableGlassTabBar(
@@ -931,8 +871,6 @@ private fun SwipeableGlassTabBar(
     items: List<Pair<String, @Composable (Boolean) -> Unit>>,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    collapsed: Boolean = false,
-    onCollapsedClick: () -> Unit = {},
 ) {
     val c = IdjThemeColors
     val haptic = LocalHapticFeedback.current
@@ -994,34 +932,6 @@ private fun SwipeableGlassTabBar(
         label = "dockLensVelocityStretch",
     )
 
-    // Shape morphs take a spring (near-critically damped: the width must not
-    // overshoot past the circle or the full pill); reduced motion collapses
-    // the morph to the project's short fade duration.
-    val collapseProgress by animateFloatAsState(
-        targetValue = if (collapsed) 1f else 0f,
-        animationSpec = if (reduceMotion) tween(Motion.REDUCED_FADE, easing = Motion.ContinuityEase)
-        else spring(dampingRatio = 0.9f, stiffness = 420f),
-        label = "dockCollapse",
-    )
-    // The circle stays the only control until the morph is mostly expanded,
-    // so a tap mid-expand cannot scrub-select a tab under the shrinking clip.
-    val circleInteractive = collapsed || collapseProgress > 0.5f
-    // A collapse landing mid-scrub must not leave the lens lifted / pressed.
-    LaunchedEffect(circleInteractive) {
-        if (circleInteractive) {
-            isPressed = false
-            smoothedVx = 0f
-            hoveredIdx = selected
-        }
-    }
-    val collapsedInteraction = remember { MutableInteractionSource() }
-    val collapsedPressed by collapsedInteraction.collectIsPressedAsState()
-    val collapsedPressScale by animateFloatAsState(
-        targetValue = if (collapsedPressed && !reduceMotion) 0.96f else 1f,
-        animationSpec = if (reduceMotion) snap() else tween(150, easing = Motion.ContinuityEase),
-        label = "dockCollapsedPress",
-    )
-
     val markColor = if (c.dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
     val markRim = remember(c.dark) {
         Brush.verticalGradient(
@@ -1029,23 +939,18 @@ private fun SwipeableGlassTabBar(
         )
     }
 
-    // BiasAlignment(-1f, …) anchors to the physical left even in RTL, where
-    // the spec puts the collapsed circle; the expanded dock stays centred
-    // via the animated x offset below.
-    Box(modifier.fillMaxWidth().padding(horizontal = 14.dp), contentAlignment = BiasAlignment(-1f, 0f)) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         BoxWithConstraints(
             Modifier
+                .widthIn(max = 420.dp)
                 .fillMaxWidth()
+                .padding(horizontal = 14.dp)
                 .height(66.dp),
-            contentAlignment = BiasAlignment(-1f, 0f),
+            contentAlignment = Alignment.CenterStart,
         ) {
             val count = items.size.coerceAtLeast(1)
-            val expandedWidth = maxWidth.coerceAtMost(392.dp) // 420 cap incl. 14dp side padding, as before
-            val p = collapseProgress.coerceIn(0f, 1f)
-            val morphWidth = (expandedWidth.value + (66f - expandedWidth.value) * p).dp
-            val morphOffsetXPx = with(density) { ((maxWidth - expandedWidth) / 2 * (1f - p)).toPx() }
-            val innerWidth = (expandedWidth - 10.dp).coerceAtLeast(1.dp)
+            val innerWidth = (maxWidth - 10.dp).coerceAtLeast(1.dp)
             val slotWidth = innerWidth / count
             val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
             val padPx = with(density) { 5.dp.toPx() }
@@ -1059,27 +964,7 @@ private fun SwipeableGlassTabBar(
                 resting + (dragFraction - resting) * weight
             }
 
-            // Slide the expanded-geometry content so the 首页 slot (first)
-            // centres in the 66dp circle; with few tabs the slot is far
-            // wider than the circle, so without this the glyph would be
-            // clipped off-centre. Mark and lens take the same shift.
-            val homeCentreShiftPx = with(density) { ((33.dp - (5.dp + slotWidth / 2)) * p).toPx() }
-            Box(
-                Modifier
-                    .offset { IntOffset(morphOffsetXPx.roundToInt(), 0) }
-                    .width(morphWidth)
-                    .height(66.dp)
-                    .graphicsLayer {
-                        scaleX = collapsedPressScale
-                        scaleY = collapsedPressScale
-                    }
-                    // Clip only while morphing/collapsed: at rest the
-                    // floating lens must stay unclipped above the pill.
-                    .then(if (p > 0.001f) Modifier.clip(DockPillShape) else Modifier),
-            ) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            // Layer 1: Outer dock Liquid Glass surface (morphing width) +
-            // resting inset selection mark (expanded geometry, shifted).
+            // Layer 1: Outer dock Liquid Glass surface + resting inset selection mark
             Box(
                 Modifier
                     .fillMaxSize()
@@ -1088,14 +973,7 @@ private fun SwipeableGlassTabBar(
                         scaleY = dockPressScale
                     }
                     .ymDockSurface(DockPillShape, shadowElevation = 18.dp)
-                    .border(1.dp, Color.White.copy(alpha = if (c.dark) 0.18f else 0.34f), DockPillShape),
-            )
-            Box(
-                Modifier
-                    .align(BiasAlignment(-1f, 0f))
-                    .offset { IntOffset(homeCentreShiftPx.roundToInt(), 0) }
-                    .width(expandedWidth)
-                    .height(66.dp)
+                    .border(1.dp, Color.White.copy(alpha = if (c.dark) 0.18f else 0.34f), DockPillShape)
                     .padding(5.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -1105,7 +983,7 @@ private fun SwipeableGlassTabBar(
                         .height(54.dp)
                         .graphicsLayer {
                             transformOrigin = TransformOrigin.Center
-                            alpha = ((1f - liftProgress * 1.15f) * (1f - p)).coerceIn(0f, 1f)
+                            alpha = (1f - liftProgress * 1.15f).coerceIn(0f, 1f)
                             if (reduceMotion) {
                                 translationX = activeTab.coerceIn(0, count - 1) * slotWidthPx
                                 scaleX = 1f
@@ -1135,8 +1013,7 @@ private fun SwipeableGlassTabBar(
                 val liftScaleY = (1f + 0.28f * liftProgress) / sqrt(velocityStretch.coerceAtLeast(1f))
                 Box(
                     Modifier
-                        .align(BiasAlignment(-1f, 0f))
-                        .offset { IntOffset((lensX + homeCentreShiftPx).roundToInt(), 0) }
+                        .offset { IntOffset(lensX.roundToInt(), 0) }
                         .width(slotWidth)
                         .height(54.dp)
                         .graphicsLayer {
@@ -1158,13 +1035,10 @@ private fun SwipeableGlassTabBar(
             // Layer 3: Razor-sharp tab icons & labels ON TOP of the crystal lens (with press-down + 1:1 slide gesture)
             Row(
                 Modifier
-                    .align(BiasAlignment(-1f, 0f))
-                    .offset { IntOffset(homeCentreShiftPx.roundToInt(), 0) }
-                    .width(expandedWidth)
-                    .height(66.dp)
+                    .fillMaxSize()
                     .padding(5.dp)
-                    .pointerInput(count, slotWidthPx, padPx, reduceMotion, circleInteractive) {
-                        if (count <= 1 || circleInteractive) return@pointerInput
+                    .pointerInput(count, slotWidthPx, padPx, reduceMotion) {
+                        if (count <= 1) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val downX = down.position.x.coerceIn(0f, count * slotWidthPx)
@@ -1235,26 +1109,18 @@ private fun SwipeableGlassTabBar(
                         Modifier
                             .weight(1f)
                             .height(54.dp)
-                            // While collapsed the circle overlay below is the
-                            // only control; tabs leave the semantics tree so
-                            // screen readers / focus do not reach hidden tabs.
-                            .then(if (circleInteractive) Modifier else Modifier.focusable())
-                            .then(
-                                if (circleInteractive) Modifier else Modifier.semantics(mergeDescendants = true) {
-                                    role = Role.Tab
-                                    this.selected = on
-                                    onClick(label = label) {
-                                        latestOnSelect(i)
-                                        true
-                                    }
+                            .focusable()
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Tab
+                                this.selected = on
+                                onClick(label = label) {
+                                    latestOnSelect(i)
+                                    true
                                 }
-                            )
+                            }
                             .graphicsLayer {
                                 scaleX = glyphZoom
                                 scaleY = glyphZoom
-                                // 首页 stays as the circle's glyph; the rest
-                                // fade out ahead of the shrinking clip edge.
-                                alpha = if (i == 0) 1f else (1f - p * 1.8f).coerceIn(0f, 1f)
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1267,29 +1133,10 @@ private fun SwipeableGlassTabBar(
                                 fontSize = 10.sp,
                                 fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
-                                softWrap = false,
                             )
                         }
                     }
                 }
-            }
-            // Collapsed circle tap target: the 首页 glyph above is the visual,
-            // this overlay (same bounds) is the control. Only composed while
-            // collapsed so it never shadows scrubbing or tab semantics.
-            if (circleInteractive) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = collapsedInteraction,
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = "回到顶部并展开导航",
-                        ) { onCollapsedClick() }
-                        .semantics { contentDescription = "首页" },
-                )
-            }
-            }
             }
         }
     }

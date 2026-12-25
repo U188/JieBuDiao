@@ -128,11 +128,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
     val subs = remember(source) { source.subs() }
-    if (subs.isEmpty()) { EmptyState("「${source.label}」Android 版尚未移植", Modifier.padding(top = LocalHomeTopInset.current + 80.dp)); return }
+    if (subs.isEmpty()) { EmptyState("「${source.label}」Android 版尚未移植", Modifier.padding(top = 80.dp)); return }
     val tab = subs.getOrNull(HomeSubSel.map[source.label] ?: 0) ?: subs.first()
     val boards = remember(tab) { (tab as? HomeTab.Hongguo)?.g?.let { g -> g.subs.map { BoardSpec.Hongguo(g, it) } } ?: emptyList() }
     val list = rememberSaveable(tab.subLabel, saver = LazyListState.Saver) { LazyListState() }
@@ -141,7 +140,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
     LaunchedEffect(tab, HomeCacheRevision.value) { boards.firstOrNull()?.let { BoardCache.load(it) } }
 
     val subTabs: @Composable (Modifier) -> Unit = { m ->
-        HomeCategoryRow(subs, tab, { it.subLabel }, { HomeSubSel.map[source.label] = subs.indexOf(it) }, m)
+        ContinuityCapsuleTabs(subs, tab, { it.subLabel }, { HomeSubSel.map[source.label] = subs.indexOf(it) }, m)
     }
     if (tab == HomeTab.ActorRank) {
         com.iduanju.jiebudiao.ui.profile.ActorRankList(rootBottomInset() + 16.dp, list) { subTabs(Modifier.padding(bottom = 6.dp)) }
@@ -157,20 +156,9 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
             refreshing = true
             try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
         }
-    }, Modifier.fillMaxSize(), topInset = LocalHomeTopInset.current) {
-        LazyColumn(
-            Modifier.fillMaxSize(), list,
-            PaddingValues(top = homeFeedTopPadding(subs.size > 1), bottom = rootBottomInset() + 16.dp),
-        ) {
-            if (subs.size > 1) stickyHeader("tabs", "tabs") {
-                // Category strip: bare serif chips under the title row at
-                // rest; sticks below the status bar with liquid glass once
-                // content scrolls beneath it (HomeCategorySticky).
-                val pinned by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
-                HomeCategorySticky(pinned) {
-                    subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(top = 4.dp, bottom = 10.dp))
-                }
-            }
+    }, Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {
+            if (subs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
             if (source == HomeSource.hongguo && watching.isNotEmpty()) item("watching", "watching") {
                 Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
@@ -205,7 +193,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     val tabs = remember(p.id, cats) { buildPluginSubTabs(p, cats.orEmpty()) }
     if (!bootstrapped && cats == null) {
         val metrics = LocalLayoutMetrics.current
-        Column(Modifier.fillMaxSize().padding(top = LocalHomeTopInset.current + 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             SkeletonBlock(Modifier.padding(horizontal = metrics.pagePadding).fillMaxWidth().height(if (metrics.tier == SizeTier.Compact) 178.dp else 204.dp), 22.dp)
             Row(Modifier.padding(horizontal = metrics.pagePadding), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(if (metrics.tier == SizeTier.Compact) 3 else 5) { PosterSkeleton(Modifier.weight(1f)) }
@@ -214,7 +202,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
         return
     }
     if (bootErr != null && cats == null) {
-        Box(Modifier.fillMaxSize().padding(top = LocalHomeTopInset.current), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             ErrorState("加载失败", note = bootErr) { scope.launch { bootstrap(true) } }
         }
         return
@@ -229,10 +217,18 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     val list = rememberSaveable("pl:${p.id}:${active.id}", saver = LazyListState.Saver) { LazyListState() }
     ReportScrolled(list)
 
-    // One strip for any category count (≤4 included): horizontal serif text
-    // chips, selected = solid accent capsule. No ContinuityCapsuleTabs here.
     val subTabs: @Composable (Modifier) -> Unit = { m ->
-        HomeCategoryRow(tabs, active, { it.label }, { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) }, m)
+        if (tabs.size > 4) {
+            LazyRow(m.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(tabs, key = { it.id }) { t ->
+                    OptionChip(t.label, t == active, minHeight = 36.dp) {
+                        PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(t).coerceAtLeast(0)
+                    }
+                }
+            }
+        } else {
+            ContinuityCapsuleTabs(tabs, active, { it.label }, { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) }, m)
+        }
     }
 
     if (active is PluginSubTab.ActorRank) {
@@ -254,15 +250,11 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
             refreshing = true
             try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
         }
-    }, Modifier.fillMaxSize(), topInset = LocalHomeTopInset.current) {
-        LazyColumn(
-            Modifier.fillMaxSize(), list,
-            PaddingValues(top = homeFeedTopPadding(tabs.size > 1), bottom = rootBottomInset() + 16.dp),
-        ) {
+    }, Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {
             if (tabs.size > 1) stickyHeader("tabs", "tabs") {
-                val pinned by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
-                HomeCategorySticky(pinned) {
-                    subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(top = 4.dp, bottom = 10.dp))
+                Box(Modifier.fillMaxWidth().background(IdjThemeColors.bg)) {
+                    subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp))
                 }
             }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
@@ -398,29 +390,26 @@ private fun HeroBackdrop(picks: List<HGSeries>, pager: PagerState) {
 
 @Composable
 private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: PagerState, m: HeroMetrics, buttonStyle: TextStyle, onOpen: (String) -> Unit) {
-    val gate = rememberSharedCardGate(s.seriesId, slot = "hero-$i")
-    fun open() {
-        gate.activate()
-        com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
-        onOpen(s.seriesId)
-    }
     Row(Modifier.fillMaxSize().testTag("home.hero.page.$i").graphicsLayer { alpha = 1f - kotlin.math.abs(pager.getOffsetDistanceInPages(i)).coerceIn(0f, 1f) * 1.6f }
-        .pressClick(0.98f, label = "${heroKicker(board, i)}，${s.title}") { open() }.padding(14.dp), verticalAlignment = Alignment.Top) {
-        PosterArt(s.cover, Modifier.size(m.poster, m.poster * 4 / 3).gatedPosterSharedElement(gate, s.seriesId), badge = HomeFmt.progress(s)?.let { DS.spaced(it) })
+        .pressClick(0.98f, label = "${heroKicker(board, i)}，${s.title}") {
+            com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
+            onOpen(s.seriesId)
+        }.padding(14.dp), verticalAlignment = Alignment.Top) {
+        PosterArt(s.cover, Modifier.size(m.poster, m.poster * 4 / 3), badge = HomeFmt.progress(s)?.let { DS.spaced(it) })
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f).fillMaxHeight().padding(top = 3.dp, bottom = 1.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 com.iduanju.jiebudiao.ui.components.DoodleSparkle(Color(0xFFC8F542), size = 9.dp)
                 Text(heroKicker(board, i), Modifier.testTag("home.hero.kicker.$i"), color = Color(0xFFC8F542), style = HeroKicker, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(s.title, Modifier.padding(top = 6.dp).gatedTitleSharedElement(gate, s.seriesId).testTag("home.hero.title.$i"), color = Color.White, style = HeroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(s.title, Modifier.padding(top = 6.dp).testTag("home.hero.title.$i"), color = Color.White, style = HeroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             heroMeta(s).forEachIndexed { j, line ->
                 Text(line, Modifier.padding(top = if (j == 0) 7.dp else 0.dp).testTag("home.hero.meta.$i.$j"),
                     color = Color.White.copy(0.74f), style = HeroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.weight(1f).heightIn(min = 8.dp))
             val prog = remember(s.seriesId) { IdjApp.instance.library.progress(s.seriesId) }
-            val cta: @Composable () -> Unit = { HeroCta(i, m, buttonStyle, prog?.fraction ?: 0f) { open() } }
+            val cta: @Composable () -> Unit = { HeroCta(i, m, buttonStyle, prog?.fraction ?: 0f) { onOpen(s.seriesId) } }
             if (m.stackedFooter) Column(Modifier.fillMaxWidth().height(m.footerHeight)) {
                 cta()
                 Box(Modifier.fillMaxWidth().height(12.dp), contentAlignment = Alignment.CenterEnd) { HeroDots(i, count, pager) }
@@ -501,27 +490,21 @@ private fun HeroSideStack(board: String, picks: List<HGSeries>, pager: PagerStat
             Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.SpaceEvenly) {
                 others.forEach { i ->
                     val s = picks[i]
-                    // Row tap only focuses the hero; the arrow opens detail, so only it activates the gate.
-                    val gate = rememberSharedCardGate(s.seriesId, slot = "heroSide-$i")
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .testTag("home.hero.side.$i").pressClick(0.98f, label = s.title) { onFocus(i) }.padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(36.dp, 48.dp).gatedPosterSharedElement(gate, s.seriesId).clip(RoundedCornerShape(7.dp)).background(Color.White.copy(0.1f))) {
+                        Box(Modifier.size(36.dp, 48.dp).clip(RoundedCornerShape(7.dp)).background(Color.White.copy(0.1f))) {
                             AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         }
                         Spacer(Modifier.width(10.dp))
                         Text("${i + 1}", color = HeroGold, fontSize = 16.sp, fontWeight = FontWeight.Black,
                             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.width(18.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(s.title, Modifier.gatedTitleSharedElement(gate, s.seriesId), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(s.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val meta = homeShelfMeta(s)
                             if (meta.isNotEmpty()) Text(meta, color = Color.White.copy(0.62f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Box(Modifier.size(44.dp).pressClick(label = "打开 ${s.title}") {
-                            gate.activate()
-                            com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
-                            onOpen(s.seriesId)
-                        }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(44.dp).pressClick(label = "打开 ${s.title}") { onOpen(s.seriesId) }, contentAlignment = Alignment.Center) {
                             Box(Modifier.size(30.dp).clip(CircleShape).background(Color.White.copy(0.14f)), contentAlignment = Alignment.Center) {
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Color.White)
                             }
@@ -576,10 +559,10 @@ private fun BoardShelf(b: BoardSpec, first: Boolean, onOpen: (String) -> Unit) {
                             repeat(cols) { PosterSkeleton(Modifier.weight(1f)) }
                         }
                     } else {
-                        rows.forEachIndexed { r, rowItems ->
+                        rows.forEach { rowItems ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                rowItems.forEachIndexed { col, s ->
-                                    com.iduanju.jiebudiao.ui.category.PosterCell(s, null, homeShelfMeta(s), onOpen, Modifier.weight(1f), gateSlot = "shelfMatrix-$r-$col")
+                                rowItems.forEach { s ->
+                                    com.iduanju.jiebudiao.ui.category.PosterCell(s, null, homeShelfMeta(s), onOpen, Modifier.weight(1f))
                                 }
                                 repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                             }
@@ -604,13 +587,19 @@ private fun homeShelfMeta(s: HGSeries): String {
     return if (parts.isEmpty()) (if (s.playCount > 0) DS.count(s.playCount) + "热度" else HomeFmt.meta(s)) else parts.joinToString(" · ")
 }
 
+private object HomeSharedCardGate {
+    var activeKey by mutableStateOf<String?>(null)
+}
+
 /** iOS HomePosterCard: 3:4 poster r10 + 0.6 border, 13 semibold 2 lines, 11 meta. */
 @Composable
 fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
     val c = IdjThemeColors
-    val gate = rememberSharedCardGate(s.seriesId)
+    val slotHash = androidx.compose.runtime.currentCompositeKeyHash
+    val cardKey = remember(slotHash, s.seriesId) { "$slotHash:${s.seriesId}" }
+    val shareActive by remember(cardKey) { derivedStateOf { HomeSharedCardGate.activeKey == cardKey } }
     Column(Modifier.pressClick(0.97f) {
-        gate.activate()
+        HomeSharedCardGate.activeKey = cardKey
         com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
         onOpen(s.seriesId)
     }) {
@@ -618,7 +607,7 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(3f / 4f)
-                .gatedPosterSharedElement(gate, s.seriesId)
+                .then(if (shareActive) Modifier.continuitySharedElement("poster-${s.seriesId}") else Modifier)
                 .clip(RoundedCornerShape(10.dp))
                 .background(c.glass)
                 .border(0.6.dp, c.text.copy(0.12f), RoundedCornerShape(10.dp)),
@@ -634,7 +623,7 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             lineHeight = 17.sp,
-            modifier = Modifier.padding(top = 7.dp).gatedTitleSharedElement(gate, s.seriesId),
+            modifier = Modifier.padding(top = 7.dp).then(if (shareActive) Modifier.continuitySharedElement("title-${s.seriesId}") else Modifier),
         )
         val meta = HomeFmt.meta(s)
         if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
@@ -659,8 +648,8 @@ internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, on
                 Modifier.fillMaxWidth().padding(horizontal = metrics.pagePadding),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                visible.forEachIndexed { i, p ->
-                    TabletContinueCard(p, onOpen, play, Modifier.weight(1f), gateSlot = "continueTablet-$i")
+                visible.forEach { p ->
+                    TabletContinueCard(p, onOpen, play, Modifier.weight(1f))
                 }
                 repeat(cols - visible.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -676,28 +665,20 @@ internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, on
 }
 
 @Composable
-private fun TabletContinueCard(p: WatchProgress, onOpen: (String) -> Unit, onPlay: (WatchProgress) -> Unit, modifier: Modifier, gateSlot: Any? = null) {
+private fun TabletContinueCard(p: WatchProgress, onOpen: (String) -> Unit, onPlay: (WatchProgress) -> Unit, modifier: Modifier) {
     val c = IdjThemeColors
     var menu by remember { mutableStateOf(false) }
-    val gate = rememberSharedCardGate(p.seriesId, slot = gateSlot)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF232836), Color(0xFF141720))))
-                .pressLongClick(0.98f, label = p.title, longLabel = "删除观看记录", onLongClick = { menu = true }) {
-                    gate.activate()
-                    com.iduanju.jiebudiao.data.Catalog.rememberPreview(p.seriesId, p.title, p.cover)
-                    onOpen(p.seriesId)
-                },
+                .pressLongClick(0.98f, label = p.title, longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
         ) {
-            // Cover layer only (not the play/progress overlays) carries the shared element.
-            Box(Modifier.fillMaxSize().gatedPosterSharedElement(gate, p.seriesId)) {
-                if (p.cover.isNotBlank()) {
-                    AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-                } else {
-                    Icon(Icons.Filled.PlayArrow, null, Modifier.align(Alignment.Center).size(30.dp), tint = Color.White.copy(0.22f))
-                }
+            if (p.cover.isNotBlank()) {
+                AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+            } else {
+                Icon(Icons.Filled.PlayArrow, null, Modifier.align(Alignment.Center).size(30.dp), tint = Color.White.copy(0.22f))
             }
             Box(
                 Modifier.fillMaxSize().background(
@@ -724,7 +705,7 @@ private fun TabletContinueCard(p: WatchProgress, onOpen: (String) -> Unit, onPla
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(p.title, Modifier.gatedTitleSharedElement(gate, p.seriesId), color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(p.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(remember(p.resumeLabel) { DS.spaced(p.resumeLabel) }, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -734,20 +715,15 @@ private fun TabletContinueCard(p: WatchProgress, onOpen: (String) -> Unit, onPla
 private fun ContinueCard(p: WatchProgress, onOpen: (String) -> Unit, onPlay: (WatchProgress) -> Unit, modifier: Modifier) {
     val c = IdjThemeColors
     var menu by remember { mutableStateOf(false) }
-    val gate = rememberSharedCardGate(p.seriesId)
     Box(modifier) {
-        Row(Modifier.fillMaxWidth().pressLongClick(0.98f, label = p.title, longLabel = "删除观看记录", onLongClick = { menu = true }) {
-                gate.activate()
-                com.iduanju.jiebudiao.data.Catalog.rememberPreview(p.seriesId, p.title, p.cover)
-                onOpen(p.seriesId)
-            }
+        Row(Modifier.fillMaxWidth().pressLongClick(0.98f, label = p.title, longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) }
             .dsCard(18.dp).padding(start = 10.dp, end = 9.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(52.dp, 69.dp).gatedPosterSharedElement(gate, p.seriesId).clip(RoundedCornerShape(8.dp)).background(c.glass)) {
+            Box(Modifier.size(52.dp, 69.dp).clip(RoundedCornerShape(8.dp)).background(c.glass)) {
                 AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             Column(Modifier.weight(1f)) {
-                Text(p.title, Modifier.gatedTitleSharedElement(gate, p.seriesId), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(p.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(remember(p.resumeLabel) { DS.spaced(p.resumeLabel) }, color = c.secondary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
                 DSProgressBar(p.fraction, Modifier.padding(top = 9.dp))
             }

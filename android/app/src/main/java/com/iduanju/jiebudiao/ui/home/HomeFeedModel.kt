@@ -168,7 +168,7 @@ internal fun allManageableHomePages(): List<HomePageRef> {
     fun built(s: HomeSource, kind: HomePageKind = HomePageKind.FEATURE) = HomePageRef(s.name, s.label, s, kind)
     val dynamicSources = buildList {
         app.plugins.visible(adult).filter {
-            it.type == "video" || it.type == "shortdrama" || it.type == "study" ||
+            it.type == "video" || it.type == "shortdrama" ||
                 (it.type == "live" && (it.capabilities == null || "home" in it.capabilities.orEmpty()))
         }
             .forEach { add(HomePageRef("plugin:" + it.id, it.name, it, HomePageKind.PLUGIN)) }

@@ -59,7 +59,6 @@ data class SportsLabelValue(val label: String, val value: String)
 data class SportsNews(val id: String, val title: String, val summary: String? = null, val cover: String? = null, val source: String? = null, val publishedAt: Long? = null, val leagueId: String? = null, val detailId: String? = null, val blocks: List<SportsBlock> = emptyList())
 data class SportsBlock(val type: String, val version: Int, val title: String?, val id: String?, val raw: JSONObject)
 data class SportsNewsPage(val items: List<SportsNews>, val page: Int, val hasMore: Boolean)
-data class SportsReplayPage(val items: List<SportsMatch>, val page: Int, val hasMore: Boolean)
 data class SportsTeamDetail(val team: SportsTeam, val description: String?, val venue: String?, val coach: String?, val roster: List<SportsPlayer>, val matches: List<SportsMatch>, val news: List<SportsNews>, val blocks: List<SportsBlock>, val followable: Boolean)
 data class SportsPlayerDetail(val player: SportsPlayer, val team: SportsSide?, val description: String?, val stats: List<SportsStat>, val career: List<SportsLabelValue>, val blocks: List<SportsBlock>)
 data class SportsMatchDetail(val match: SportsMatch, val periodScores: JSONObject?, val stats: List<JSONObject>, val homeRoster: List<SportsPlayer>, val awayRoster: List<SportsPlayer>, val news: List<SportsNews>, val blocks: List<SportsBlock>)
@@ -106,7 +105,6 @@ class PluginSports(val inst: PluginInstance) {
     val pluginId: String get() = inst.bundle.manifest.id
     private val declared = inst.bundle.manifest.capabilities.toSet()
     @Volatile private var runtimeCapabilities: Set<String> = emptySet()
-    @Volatile private var capabilitiesInitialized = false
     @Volatile private var matchesScope: String = "league"
     @Volatile var refreshPolicy: SportsRefreshPolicy = SportsRefreshPolicy()
         private set
@@ -114,15 +112,13 @@ class PluginSports(val inst: PluginInstance) {
 
     fun supports(capability: String): Boolean = capability in runtimeCapabilities
 
-    @Synchronized
     fun leagues(): List<SportsLeague> {
         if ("leagues" !in declared || !inst.has("leagues")) throw unsupported("leagues")
-        val root = if (capabilitiesInitialized) call("leagues", JSONObject()) else callLeaguesBootstrap()
+        val root = call("leagues", JSONObject())
         val runtime = root.optJSONArray("capabilities")?.strings(40)?.toSet()
             ?: throw PluginException("E_PARSE", "赛事联赛响应缺少 capabilities")
         val exports = declared.filterTo(linkedSetOf()) { runCatching { inst.has(it) }.getOrDefault(false) }
         runtimeCapabilities = SportsContract.effectiveCapabilities(declared, runtime, exports)
-        capabilitiesInitialized = true
         matchesScope = SportsContract.matchesScope(root.optString("matchesScope", "league"))
         val refresh = root.optJSONObject("refresh")
         refreshPolicy = SportsRefreshPolicy(
@@ -153,17 +149,6 @@ class PluginSports(val inst: PluginInstance) {
             return leagues().flatMap { queryMatches(it.id, date, tz) }.distinctBy { it.id }
         }
         return queryMatches(leagueId, date, tz)
-    }
-
-    fun replays(leagueId: String? = null, page: Int = 1): SportsReplayPage {
-        requireCapability("replays")
-        val root = call("replays", JSONObject().put("page", page.coerceAtLeast(1)).apply {
-            leagueId?.let { put("leagueId", it) }
-        })
-        val rows = root.optJSONArray("matches") ?: throw PluginException("E_PARSE", "录像响应缺少 matches")
-        val items = SportsContract.unique(SportsContract.objects(rows, MAX_SPORTS_MATCHES)) { PluginOut.s(it.opt("id"), 160) }
-            .mapNotNull(::parseMatch)
-        return SportsReplayPage(items, root.optInt("page", page.coerceAtLeast(1)).coerceAtLeast(1), root.optBoolean("hasMore"))
     }
 
     fun standings(leagueId: String): SportsStandings {
@@ -332,22 +317,11 @@ class PluginSports(val inst: PluginInstance) {
 
     private fun parseMatches(rows: JSONArray?): List<SportsMatch> = SportsContract.unique(SportsContract.objects(rows, MAX_SPORTS_MATCHES)) { PluginOut.s(it.opt("id"), 160) }.mapNotNull(::parseMatch)
 
-    private fun requireCapability(capability: String) {
-        if (!capabilitiesInitialized) synchronized(this) {
-            if (!capabilitiesInitialized) leagues()
-        }
-        if (!supports(capability)) throw unsupported(capability)
-    }
-    private fun unsupported(capability: String) = PluginException("E_UNSUPPORTED", "赛事能力不可用：$capability")
+    private fun requireCapability(capability: String) { if (!supports(capability)) throw unsupported(capability) }
+    private fun unsupported(capability: String) = PluginException("E_UNSUPPORTED", "插件未声明赛事能力：$capability")
     private fun call(name: String, args: JSONObject, timeout: Double = 15.0): JSONObject {
         requireCapability(name)
         return inst.call(name, args, timeout) as? JSONObject ?: throw PluginException("E_PARSE", "$name 响应格式无效")
-    }
-
-    private fun callLeaguesBootstrap(): JSONObject {
-        if ("leagues" !in declared || !inst.has("leagues")) throw unsupported("leagues")
-        return inst.call("leagues", JSONObject(), 15.0) as? JSONObject
-            ?: throw PluginException("E_PARSE", "leagues response format is invalid")
     }
 
     private fun text(row: JSONObject, key: String, max: Int): String? = PluginOut.s(row.opt(key), max).takeIf(String::isNotEmpty)

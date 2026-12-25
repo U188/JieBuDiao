@@ -125,7 +125,7 @@ fun SearchScreen(
     val sources by remember { derivedStateOf {
         val adult = ia.cms.adultUnlocked
         val st = ia.settings
-        ia.plugins.visible(adult).filter { it.type == "video" || it.type == "shortdrama" || it.type == "study" }
+        ia.plugins.visible(adult).filter { it.type == "video" || it.type == "shortdrama" }
             .map { "plugin:" + it.id to st.displayLabel("plugin:" + it.id, it.name) } +
             if (st.enableCMS) ia.cms.visibleSites.map { "cms:" + it.key to st.displayLabel("cms:" + it.key, it.name) } else emptyList()
     } }

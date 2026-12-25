@@ -120,10 +120,9 @@ internal fun SubscriptionDetailContent(
             "missing" -> if (inst != null) return@filter false
             "updatable" -> if (!newer) return@filter false
             "installed" -> if (inst == null) return@filter false
-            "recommended" -> if (!e.recommended) return@filter false
         }
         q.isEmpty() || "${e.name} ${e.id} ${e.description.orEmpty()} ${typeLabel(e.type.orEmpty())}".lowercase().contains(q)
-    }.sortedByDescending { it.recommended }
+    }
     val actionableFiltered = filteredEntries.filter { e ->
         val inst = installedById[e.id]
         inst == null || e.isUpdate(inst.version, store.installedEntryHash(inst.id))
@@ -132,15 +131,6 @@ internal fun SubscriptionDetailContent(
     val subUpdatableCount = subVisiblePlugins.count { e ->
         val inst = installedById[e.id]
         inst != null && e.isUpdate(inst.version, store.installedEntryHash(inst.id))
-    }
-    val subRecommendedCount = subVisiblePlugins.count { it.recommended }
-    // The state filter is held by the parent across subscriptions: switching
-    // to a subscription with no recommended (or no updatable) entries while
-    // that filter is active would strand the user on an empty list with its
-    // chip hidden. Fall back to 全部 instead of leaving a dead end.
-    LaunchedEffect(selectedState, subRecommendedCount, subUpdatableCount) {
-        if (selectedState == "recommended" && subRecommendedCount == 0) onStateChange("all")
-        if (selectedState == "updatable" && subUpdatableCount == 0) onStateChange("all")
     }
     val subVisibleCms = if (enableCMS) sub.cms.filter { it.adult != true || adult } else emptyList()
 
@@ -198,7 +188,6 @@ internal fun SubscriptionDetailContent(
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     WorkbenchChip("全部 ${subVisiblePlugins.size}", selectedState == "all") { onStateChange("all") }
-                    if (subRecommendedCount > 0) WorkbenchChip("推荐 $subRecommendedCount", selectedState == "recommended", tint = Color(0xFFC0392B)) { onStateChange("recommended") }
                     WorkbenchChip("未安装 ${subVisiblePlugins.size - subInstalledCount}", selectedState == "missing") { onStateChange("missing") }
                     if (subUpdatableCount > 0) WorkbenchChip("可更新 $subUpdatableCount", selectedState == "updatable", tint = c.accentWarm) { onStateChange("updatable") }
                     WorkbenchChip("已安装 $subInstalledCount", selectedState == "installed", tint = c.ok) { onStateChange("installed") }
@@ -238,7 +227,6 @@ internal fun SubscriptionDetailContent(
                         title = e.name,
                         tags = listOfNotNull(
                             e.type?.takeIf { it.isNotBlank() }?.let(::typeLabel),
-                            if (e.recommended) "推荐" else null,
                             if (e.adult == true) "18+" else null,
                             if (newer) "可更新" else null,
                         ),
@@ -754,7 +742,6 @@ internal fun EntryRow(title: String, tags: List<String>, action: String?, sub: S
                 Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 tags.forEach { t ->
                     when (t) {
-                        "推荐" -> MiniBadge(t, Color.White, Color(0xFFC0392B))
                         "可更新" -> MiniBadge(t, c.accentWarm, c.warmSoft)
                         "18+" -> MiniBadge(t, c.danger, c.dangerSoft)
                         else -> Tag(t)
@@ -1142,7 +1129,7 @@ internal fun CMSDialog(adultUnlocked: Boolean, onDismiss: () -> Unit, onDone: (S
     }
 }
 
-internal fun typeLabel(t: String) = when (t) { "video" -> "长视频"; "shortdrama" -> "短剧"; "comic" -> "漫画"; "live" -> "直播"; "music" -> "音乐"; "novel" -> "小说"; "sports" -> "赛事"; "audiobook" -> "听书"; "study" -> "学习强国"; else -> t }
+internal fun typeLabel(t: String) = when (t) { "video" -> "长视频"; "shortdrama" -> "短剧"; "comic" -> "漫画"; "live" -> "直播"; "music" -> "音乐"; "novel" -> "小说"; "sports" -> "赛事"; else -> t }
 internal fun originLabel(o: String) = when {
     o == "内置" -> "i短剧"; o == "paste" -> "粘贴"; o == "file" -> "文件"; o.startsWith("订阅：") -> "订阅"
     o.startsWith("https://") -> runCatching { java.net.URI(o).host }.getOrNull() ?: "网址"; else -> o

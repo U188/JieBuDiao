@@ -62,9 +62,7 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.manga.*
 import com.iduanju.jiebudiao.ui.components.*
-import com.iduanju.jiebudiao.ui.home.LocalHomeTopInset
 import com.iduanju.jiebudiao.ui.home.BackToTopDisc
-import com.iduanju.jiebudiao.ui.home.ReportScrolled
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -141,12 +139,9 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     val recent by remember(adult, adultSourceIds) { derivedStateOf { recentAll.take(10) } }
 
     if (providers.isEmpty()) {
-        val emptyList = rememberLazyListState()
-        ReportScrolled(emptyList)
         LazyColumn(
-            state = emptyList,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = LocalHomeTopInset.current + 12.dp, bottom = 120.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (recent.isNotEmpty()) {
@@ -190,7 +185,6 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     // Returning from detail must not fetch page N+1 simply because this composition was recreated.
     LaunchedEffect(feed) { if (feed.page.intValue == 0) more() }
     val grid = feed.grid
-    ReportScrolled(grid) // reports pinned and registers dock tap-to-top
     val nearEnd by remember(grid) {
         derivedStateOf {
             val layout = grid.layoutInfo
@@ -208,7 +202,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = LocalHomeTopInset.current, bottom = 120.dp),
+        LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {

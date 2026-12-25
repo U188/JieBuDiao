@@ -87,10 +87,10 @@ internal enum class PluginWorkbenchMode(val label: String) {
 
 internal data class BucketStyle(val key: String, val label: String, val icon: ImageVector, val tint: Color)
 
-internal val BUCKET_ORDER = listOf("shortdrama", "novel", "comic", "audiobook", "music", "video", "live", "sports", "study", "other")
+internal val BUCKET_ORDER = listOf("shortdrama", "novel", "comic", "music", "video", "live", "sports", "other")
 
 internal fun bucketKeyFor(type: String): String = when (type) {
-    "shortdrama", "novel", "comic", "audiobook", "music", "video", "live", "sports", "study" -> type
+    "shortdrama", "novel", "comic", "music", "video", "live", "sports" -> type
     else -> "other"
 }
 
@@ -98,12 +98,10 @@ internal fun bucketStyle(c: IdjColors, key: String): BucketStyle = when (key) {
     "shortdrama" -> BucketStyle(key, "短剧", Icons.Outlined.Bolt, c.accent)
     "novel" -> BucketStyle(key, "小说", Icons.AutoMirrored.Outlined.MenuBook, if (c.dark) Color(0xFF60A5FA) else Color(0xFF2563EB))
     "comic" -> BucketStyle(key, "漫画", Icons.Outlined.CollectionsBookmark, if (c.dark) Color(0xFFA78BFA) else Color(0xFF7C3AED))
-    "audiobook" -> BucketStyle(key, "听书", Icons.Outlined.Headphones, if (c.dark) Color(0xFF2DD4BF) else Color(0xFF0F766E))
     "music" -> BucketStyle(key, "音乐", Icons.Outlined.MusicNote, c.favorite)
     "video" -> BucketStyle(key, "长视频", Icons.Outlined.Movie, c.accentWarm)
     "live" -> BucketStyle(key, "直播", Icons.Outlined.LiveTv, c.danger)
     "sports" -> BucketStyle(key, "赛事", Icons.Outlined.SportsSoccer, c.accentWarm)
-    "study" -> BucketStyle(key, "学习强国", Icons.Outlined.School, if (c.dark) Color(0xFFFF8A80) else Color(0xFFC0392B))
     else -> BucketStyle(key, "其他", Icons.Outlined.Extension, c.secondary)
 }
 

@@ -22,7 +22,7 @@ manga18fx/
 | `id` | ✓ | 反向域名，全局唯一，如 `com.yourname.manga18fx`。装好后不能改，改了算另一个插件 |
 | `name` / `version` | ✓ | 显示名；版本号 `x.y.z`，升级必须变大 |
 | `author` | ✓ | `{ "name": "...", "contact": "..." }` |
-| `type` | ✓ | `video` 长视频 · `shortdrama` 短剧（竖屏、多集） · `comic` 漫画 · `live` 直播 · `music` 音乐 · `novel` 小说（见 §6.6） · `audiobook` 听书（Android，见 §6.7） · `sports` 赛事 · `study` 学习强国（学习资料类插件单独成类，不再混在长视频里） |
+| `type` | ✓ | `video` 长视频 · `shortdrama` 短剧（竖屏、多集） · `comic` 漫画 · `live` 直播 · `music` 音乐 · `novel` 小说（见 §6.6） · `audiobook` 听书（Android，见 §6.7） |
 | `adult` | ✓ | 必须显式写 `true/false`。`true` 的插件只在「片源管理」打开成人内容并通过 Face ID 后才出现 |
 | `minAppVersion` | ✓ | 低于这个版本的 App 拒绝安装。地址声明（`permissions.http` / `permissions.media` / `permissions.endpoints`）为信息性字段（见 §2.1），不因声明数量、缺失或未覆盖实际地址拒装，无需为此抬高此值 |
 | `entry` | ✓ | 入口脚本文件名 |
@@ -37,7 +37,7 @@ manga18fx/
 | `loginUserAgent` | | 可选：通用网页登录容器使用的 UA；缺省由平台提供。宿主不得按站点 ID 推断 UA |
 | `loginInstructions` | | 可选：通用登录容器向用户显示的操作说明；缺省使用平台通用文案 |
 | `cookieDomains` | | 可选：网页登录完成后从 WebView 捕获并双向同步到该插件 Jar 的域名声明；缺省兼容使用 `permissions.http`，宿主不得按站点 ID 猜测 Cookie 域 |
-| `capabilities` | ✓ | 实现了哪些函数。video/shortdrama/study 至少 `detail`+`play`；comic 至少 `detail`+`pages`；novel 至少 `detail`+`chapters`+`content`（见 §6.6）；sports 至少 `leagues`+`matches` |
+| `capabilities` | ✓ | 实现了哪些函数。video/shortdrama 至少 `detail`+`play`；comic 至少 `detail`+`pages`；novel 至少 `detail`+`chapters`+`content`（见 §6.6） |
 | `homeGroup` | | 顶栏自动组声明：字符串 key 或 `{key, label?}`，如 `{"key":"live","label":"直播"}`、`{"key":"uhd","label":"4K"}`。首次安装时宿主按 key 把同组插件收进同一顶栏文件夹（同 key 只有一个组，组名以宿主注册表或首个声明的 label 为准）；更新改键时迁移，用户手动移出/解散后记住不再自动加入。不写这个字段的插件行为与旧版完全一致（平铺/Android 按类型折叠/手动建组）。key 归一化为小写，只许 `[a-z0-9_-]`、≤32 字符，非法值按未声明处理、不拒绝安装 |
 | `settings` | | 让用户填的配置项，如镜像地址、API key：`[{ "key": "mirror", "name": "镜像", "type": "text\|select\|secret", "default": "..." }]`。`secret` 类型脚本只拿到句柄，见安全说明 |
 | `update.url` | | 新版 manifest 的地址。必须是 https |
@@ -383,9 +383,7 @@ App 只接受本规范（idj1）的插件，不提供 FongMi / 影视TV（CatVod
 
 可从插件导入入口选择 TVBox JSON 配置。App 只映射 `sites` 里 `type: 1` 且 `api` 可规范化为公网 HTTPS 的站点到内置苹果 CMS 适配器，并逐个请求分类接口验证；单次最多处理 50 个站点。其它 type、无效/重复地址会跳过。`spider`/JAR、CatVod JavaScript、Python spider、直播规则和解析器不会下载或执行，也不因此获得兼容支持。映射后的 MacCMS API 仍受本应用安全检查及只播放直链 m3u8/mp4 的限制。
 
-订阅列表格式：`{"name": "...", "plugins": [{"id","name","manifest","type","adult","version","description","hash"?,"recommended"?}], "cms": [{"name","api","adult"}]}`，`manifest` 可以是相对订阅地址的路径。可选 `hash` 为入口脚本的 `sha256-<base64>`（与 manifest `integrity` 同算法）：宿主在版本相同时凭它识别同版本内容更新（界面显示“内容有更新”），缺失时仅按版本号判断。
-
-可选 `recommended`（布尔，缺省 `false`）是订阅端的推荐标识，由订阅发布方（插件后台）控制，不写进插件 manifest：为 `true` 时宿主在插件卡片上显示「推荐」徽标。旧订阅不写该字段按 `false` 处理，旧宿主忽略该未知字段；取消推荐即在订阅条目中移除该字段或写 `false`，无需插件升版或重新打包。插件后台的设置/批量设置界面不在本仓，宿主只负责解析该字段并展示。
+订阅列表格式：`{"name": "...", "plugins": [{"id","name","manifest","type","adult","version","description","hash"?}], "cms": [{"name","api","adult"}]}`，`manifest` 可以是相对订阅地址的路径。可选 `hash` 为入口脚本的 `sha256-<base64>`（与 manifest `integrity` 同算法）：宿主在版本相同时凭它识别同版本内容更新（界面显示“内容有更新”），缺失时仅按版本号判断。
 
 ## 8. 写完怎么自测
 

@@ -2,7 +2,6 @@ package com.iduanju.jiebudiao.ui.home
 
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -10,7 +9,8 @@ import com.iduanju.jiebudiao.ui.components.*
 import dev.chrisbanes.haze.hazeSource
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -52,7 +52,6 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FilterAltOff
 import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.Add
@@ -88,15 +87,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.util.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -146,7 +140,6 @@ private enum class HomeChannelBucket(val label: String) {
     SHORTDRAMA("短剧插件"),
     VIDEO("长视频插件"),
     LIVE("直播"),
-    STUDY("学习强国"),
     CMS("采集站"),
     BUILTIN("内置与功能"),
     OTHER("其他片源"),
@@ -157,7 +150,6 @@ private fun homeBucketOf(item: HomePageRef): HomeChannelBucket = when (item.kind
         "shortdrama" -> HomeChannelBucket.SHORTDRAMA
         "video" -> HomeChannelBucket.VIDEO
         "live" -> HomeChannelBucket.LIVE
-        "study" -> HomeChannelBucket.STUDY
         else -> HomeChannelBucket.OTHER
     }
     HomePageKind.BUILTIN, HomePageKind.FEATURE -> HomeChannelBucket.BUILTIN
@@ -167,7 +159,6 @@ private fun homeBucketIcon(b: HomeChannelBucket): ImageVector = when (b) {
     HomeChannelBucket.SHORTDRAMA -> Icons.Outlined.Bolt
     HomeChannelBucket.VIDEO -> Icons.Outlined.Movie
     HomeChannelBucket.LIVE -> Icons.Outlined.LiveTv
-    HomeChannelBucket.STUDY -> Icons.Outlined.School
     HomeChannelBucket.CMS -> Icons.Outlined.Dns
     HomeChannelBucket.BUILTIN -> Icons.Outlined.Widgets
     HomeChannelBucket.OTHER -> Icons.Outlined.Extension
@@ -177,7 +168,6 @@ private fun homeBucketTint(c: com.iduanju.jiebudiao.ui.theme.IdjColors, b: HomeC
     HomeChannelBucket.SHORTDRAMA -> c.accent
     HomeChannelBucket.VIDEO -> if (c.dark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     HomeChannelBucket.LIVE -> c.danger
-    HomeChannelBucket.STUDY -> if (c.dark) Color(0xFFFF8A80) else Color(0xFFC0392B)
     HomeChannelBucket.CMS -> c.accentWarm
     HomeChannelBucket.BUILTIN -> c.ok
     HomeChannelBucket.OTHER -> if (c.dark) Color(0xFFA78BFA) else Color(0xFF7C3AED)
@@ -965,28 +955,12 @@ private fun SheetTile(text: String, on: Boolean, modifier: Modifier, onClick: ()
     }
 }
 
-/** Both title-row ends fade out, hinting the row scrolls horizontally. */
-private fun Modifier.fadeChannelEnds(): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-        drawContent()
-        drawRect(
-            Brush.horizontalGradient(
-                0f to Color.Transparent, 0.035f to Color.Black,
-                0.93f to Color.Black, 1f to Color.Transparent,
-            ),
-            blendMode = BlendMode.DstIn,
-        )
-    }
-
 /** Mixed Top-Bar supporting standalone tabs + Folder tabs + long-press context menus. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ChannelBar(
     entries: List<HomeTopEntry>,
     activeKey: String,
-    /** Superscript morph for unselected channels; off on the tablet rail (baseline-aligned capsules). */
-    superscript: Boolean = true,
-    startPadding: Dp = 20.dp,
     onSelectSource: (HomePageRef) -> Unit,
     onSelectFolder: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit,
     onSelectGroup: (HomeTopEntry.Group) -> Unit = {},
@@ -1016,23 +990,13 @@ internal fun ChannelBar(
             }
         }.coerceAtLeast(0)
     }
-    val density = LocalDensity.current
     LaunchedEffect(activeIdx) {
-        // Spec: the active title settles at the left edge (start padding),
-        // following channels trail to the right — never centered.
-        suspend fun alignStart() {
-            val info = state.layoutInfo
-            val item = info.visibleItemsInfo.firstOrNull { it.index == activeIdx }
-            if (item != null) {
-                val target = with(density) { startPadding.toPx() }
-                state.animateScrollBy(item.offset - target, DS.select())
-            } else if (entries.isNotEmpty()) state.animateScrollToItem(activeIdx)
-        }
-        alignStart()
-        // The morph widens the newly selected title after the first align;
-        // align once more when it settles (unless the user is dragging).
-        delay(380)
-        if (!state.isScrollInProgress) alignStart()
+        val info = state.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+        if (item != null) {
+            val center = (info.viewportEndOffset - info.viewportStartOffset) / 2
+            state.animateScrollBy((item.offset + item.size / 2 - center).toFloat(), DS.select())
+        } else if (entries.isNotEmpty()) state.animateScrollToItem(activeIdx)
     }
 
     var menuToken by remember { mutableStateOf<String?>(null) }
@@ -1040,9 +1004,9 @@ internal fun ChannelBar(
 
     LazyRow(
         state = state,
-        modifier = Modifier.fillMaxWidth().fadeChannelEnds(),
-        contentPadding = PaddingValues(start = startPadding, end = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).fadeEnd(0.92f),
+        contentPadding = PaddingValues(start = 20.dp, end = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         itemsIndexed(entries, key = { _, e -> e.token }, contentType = { _, _ -> "channel" }) { i, entry ->
@@ -1053,8 +1017,6 @@ internal fun ChannelBar(
                         ChannelTab(
                             label = entry.page.label,
                             on = on,
-                            superscript = superscript,
-                            showSlash = i > 0,
                             onClick = { onSelectSource(entry.page) },
                             onLongClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1164,8 +1126,6 @@ internal fun ChannelBar(
                         ChannelTab(
                             label = entry.folder.name,
                             on = on,
-                            superscript = superscript,
-                            showSlash = i > 0,
                             leadingIcon = folderIconVector(entry.folder.icon, lockedNow),
                             badgeText = if (lockedNow) "锁" else "${entry.members.size}",
                             onClick = { onSelectFolder(entry.folder, entry.members) },
@@ -1242,8 +1202,6 @@ internal fun ChannelBar(
                     ChannelTab(
                         label = entry.group.label,
                         on = on,
-                        superscript = superscript,
-                        showSlash = i > 0,
                         leadingIcon = folderIconVector(entry.group.icon, false),
                         badgeText = "${entry.members.size}",
                         onClick = { onSelectGroup(entry) },
@@ -1482,16 +1440,7 @@ internal fun HomeFolderEditorDialog(
     }
 }
 
-/**
- * Editorial channel title tab. Selected: 30 sp Serif w400 ink title with a
- * hand-drawn accent wave exactly as wide as the measured title text.
- * Unselected: 14 sp superscript outline capsule (top roughly level with the
- * big title) preceded by a thin slash separator. Switching morphs font size,
- * raise, capsule padding/border and the wave together on one spring, so the
- * tapped name drops and grows into the title while the old title shrinks and
- * rises into the superscript row. On the tablet rail ([superscript] off) the
- * capsules stay baseline-aligned instead of rising.
- */
+/** Yimeng-inspired editorial channel tab: 24 sp heavy ink + hand-drawn scribble ring & wavy crayon underline. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelTab(
@@ -1499,28 +1448,21 @@ private fun ChannelTab(
     on: Boolean,
     leadingIcon: ImageVector? = null,
     badgeText: String? = null,
-    superscript: Boolean = true,
-    showSlash: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
     val c = IdjThemeColors
-    val density = LocalDensity.current
-    val fRaw by animateFloatAsState(if (on) 1f else 0f, DS.select(), label = "channelMorph")
-    // DS.select() is an underdamped spring: f overshoots past [0,1], and the
-    // derived capsule padding would go negative (IllegalArgumentException).
-    val f = fRaw.coerceIn(0f, 1f)
-    val textColor by animateColorAsState(
-        if (on) c.text else c.secondary, tween(240), label = "channelColor",
-    )
-    var textWidthPx by remember(label) { mutableStateOf(0) }
-    val fontSp = lerp(14f, 30f, f)
-    val capsuleAlpha = (1f - f).coerceIn(0f, 1f)
-    val raiseDp = if (superscript) lerp(11f, 0f, f) else 0f
-    val capsulePadDp = lerp(9f, 0f, f)
-    val iconDp = lerp(13f, 16f, f)
+    val drawn = remember { Animatable(if (on) 1f else 0f) }
+    LaunchedEffect(on) {
+        if (on) {
+            drawn.snapTo(0.02f)
+            drawn.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+        } else {
+            drawn.snapTo(0f)
+        }
+    }
     Box(
-        Modifier.heightIn(min = 60.dp).widthIn(min = 44.dp)
+        Modifier.heightIn(min = 44.dp)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1528,128 +1470,86 @@ private fun ChannelTab(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .semantics { contentDescription = "home.channel.$label"; selected = on },
+            .semantics { contentDescription = "home.channel.$label" },
         contentAlignment = Alignment.BottomStart,
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            if (showSlash) {
-                // Slash slot (9dp + 8dp gap) collapses with the morph so the
-                // selected title's left spacing matches an unselected tab's
-                // rhythm instead of leaving a 17dp phantom gap.
-                Box(
-                    Modifier.offset(y = (-raiseDp / 2f).dp)
-                        .padding(bottom = 10.dp)
-                        .width((17f * (1f - f)).dp)
-                        .height(16.dp)
-                        .clipToBounds(),
-                ) {
-                    Box(
-                        Modifier.size(9.dp, 16.dp)
-                        .drawBehind {
-                            drawLine(
-                                color = c.tertiary.copy(alpha = 0.55f * capsuleAlpha),
-                                start = Offset(0f, size.height),
-                                end = Offset(size.width, 0f),
-                                strokeWidth = 1.dp.toPx(),
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                            )
-                        },
+        Box(
+            Modifier.padding(bottom = 7.dp).drawBehind {
+                val p = drawn.value.coerceIn(0f, 1f)
+                if (p > 0.03f) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val rx = size.width * 0.56f + 6.dp.toPx()
+                    val ry = size.height * 0.54f + 2.dp.toPx()
+                    val fullPath = androidx.compose.ui.graphics.Path()
+                    for (k in 0..32) {
+                        val t = k.toFloat() / 32f
+                        val ang = t * 2.0 * kotlin.math.PI * 1.08 - 0.35
+                        val wob = (1.0 + 0.045 * kotlin.math.sin(ang * 3.0 + label.hashCode())).toFloat()
+                        val x = cx + kotlin.math.cos(ang).toFloat() * wob * rx
+                        val y = cy + kotlin.math.sin(ang).toFloat() * wob * ry
+                        if (k == 0) fullPath.moveTo(x, y) else fullPath.lineTo(x, y)
+                    }
+                    val pm = androidx.compose.ui.graphics.PathMeasure()
+                    pm.setPath(fullPath, false)
+                    val seg = androidx.compose.ui.graphics.Path()
+                    pm.getSegment(0f, pm.length * p, seg, true)
+                    drawPath(seg, color = c.accent.copy(alpha = 0.28f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                }
+            },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (leadingIcon != null) {
+                    Icon(
+                        leadingIcon,
+                        null,
+                        tint = if (on) c.accent else c.secondary,
+                        modifier = Modifier.size(if (on) 16.dp else 14.dp).padding(end = 3.dp),
                     )
+                }
+                Text(
+                    label,
+                    color = if (on) c.text else c.secondary,
+                    fontSize = if (on) 24.sp else 17.sp,
+                    fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Normal,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                if (badgeText != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        Modifier.clip(CircleShape)
+                            .background(if (on) c.accent else c.card)
+                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                    ) {
+                        Text(
+                            badgeText,
+                            color = if (on) c.onAccent else c.secondary,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
                 }
             }
-            Column(Modifier.offset(y = (-raiseDp).dp)) {
-                Box(
-                    Modifier.clip(CircleShape)
-                        .border(
-                            1.dp,
-                            c.hairline.copy(alpha = c.hairline.alpha * capsuleAlpha),
-                            CircleShape,
-                        )
-                        .padding(
-                            horizontal = capsulePadDp.dp,
-                            vertical = lerp(3f, 0f, f).dp,
-                        ),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (leadingIcon != null) {
-                            Icon(
-                                leadingIcon,
-                                null,
-                                tint = if (on) c.accent else c.secondary,
-                                modifier = Modifier.size(iconDp.dp),
-                            )
-                            Spacer(Modifier.width(3.dp))
-                        }
-                        Text(
-                            label,
-                            color = textColor,
-                            fontSize = fontSp.sp,
-                            lineHeight = (fontSp * 1.12f).sp,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Normal,
-                            letterSpacing = (-0.3f * f).sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.onSizeChanged { textWidthPx = it.width },
-                        )
-                        if (badgeText != null) {
-                            Spacer(Modifier.width(4.dp))
-                            Box(
-                                Modifier.clip(CircleShape)
-                                    .background(if (on) c.accent else c.card)
-                                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                            ) {
-                                Text(
-                                    badgeText,
-                                    color = if (on) c.onAccent else c.secondary,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                    }
+        }
+        if (drawn.value > 0.03f) {
+            androidx.compose.foundation.Canvas(
+                Modifier.offset(x = 1.dp).size(34.dp, 7.dp),
+            ) {
+                val fullPath = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(2f, size.height * 0.72f)
+                    quadraticTo(size.width * 0.48f, size.height * 0.12f, size.width - 2f, size.height * 0.52f)
                 }
-                // Wave under the title only, as wide as the measured title text
-                // (onSizeChanged above), so it stretches with the morph.
-                androidx.compose.foundation.Canvas(
-                    Modifier
-                        .padding(
-                            start = (capsulePadDp + if (leadingIcon != null) iconDp + 3f else 0f).dp,
-                        )
-                        .width(with(density) { textWidthPx.toDp() })
-                        .height(7.dp)
-                        .graphicsLayer { alpha = f.coerceIn(0f, 1f) },
-                ) {
-                    if (size.width <= 0f) return@Canvas
-                    val amp = 2.0.dp.toPx()
-                    val mid = size.height / 2f
-                    val wavelength = 20.dp.toPx()
-                    val steps = maxOf(16, (size.width / 4f).toInt())
-                    val path = androidx.compose.ui.graphics.Path()
-                    for (k in 0..steps) {
-                        val t = k.toFloat() / steps
-                        val x = size.width * t
-                        // Ends taper slightly, like a hand-drawn underline.
-                        val taper = kotlin.math.sqrt(
-                            kotlin.math.sin(kotlin.math.PI * t).toFloat().coerceAtLeast(0f),
-                        )
-                        val y = mid + kotlin.math.sin(
-                            x / wavelength * 2.0 * kotlin.math.PI,
-                        ).toFloat() * amp * taper
-                        if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                    }
-                    drawPath(
-                        path = path,
-                        color = c.accent,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            width = 2.5.dp.toPx(),
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                        ),
-                    )
-                }
+                val pm = androidx.compose.ui.graphics.PathMeasure()
+                pm.setPath(fullPath, false)
+                val seg = androidx.compose.ui.graphics.Path()
+                pm.getSegment(0f, pm.length * drawn.value.coerceIn(0f, 1f), seg, true)
+                drawPath(
+                    path = seg,
+                    color = c.accent,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                )
             }
         }
     }

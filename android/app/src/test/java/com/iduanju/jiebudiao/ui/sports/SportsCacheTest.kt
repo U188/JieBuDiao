@@ -47,20 +47,16 @@ class SportsCacheTest {
     }
 
     @Test
-    fun liveMatchesAndLiveDetailsUseShortLivedCache() {
+    fun liveMatchesAndLiveDetailsAreNeverCached() {
         val cache = cache()
         val matchesKey = SportsCacheKey.of(SportsCacheKind.MATCHES, "plugin-a")
         val detailKey = SportsCacheKey.of(SportsCacheKind.MATCH_DETAIL, "plugin-a", "matchId" to "m-1")
         val detail = SportsMatchDetail(match("live"), null, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
 
-        assertTrue(cache.put(matchesKey, listOf(match("live"))))
-        assertNotNull(cache.read<List<SportsMatch>>(matchesKey))
-        now += SportsCache.LIVE_MATCHES_TTL_MS + 1
-        assertTrue(cache.read<List<SportsMatch>>(matchesKey)!!.stale)
-
-        now -= SportsCache.LIVE_MATCHES_TTL_MS
-        assertTrue(cache.put(detailKey, detail))
-        assertNotNull(cache.read<SportsMatchDetail>(detailKey))
+        assertFalse(cache.put(matchesKey, listOf(match("live"))))
+        assertNull(cache.read<List<SportsMatch>>(matchesKey))
+        assertFalse(cache.put(detailKey, detail))
+        assertNull(cache.read<SportsMatchDetail>(detailKey))
     }
 
     @Test

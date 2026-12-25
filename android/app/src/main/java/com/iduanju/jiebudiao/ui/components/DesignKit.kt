@@ -18,9 +18,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -64,7 +61,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,14 +101,6 @@ object DS {
         return out.toString()
     }
 }
-
-/**
- * Haze source state of the current screen's scrolling content, provided by the
- * screen that owns the `hazeSource` (e.g. HomeScreen) so descendant feeds can
- * build sticky glass bars (`hazeEffect`) without threading the state through
- * every feed signature. Null when no haze source is active above.
- */
-val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 // MARK: surfaces
 
@@ -259,7 +247,7 @@ fun DoodleCrayonWave(
 
 /** Unified Yimeng hand-drawn double-pass crayon tab glyphs (1:1 with iOS `YMTabGlyph`). */
 enum class YMTabGlyph {
-    HOME, TVBOX, DISCOVER, MUSIC, SPORTS, PROFILE, SEARCH;
+    HOME, TVBOX, DISCOVER, MUSIC, PROFILE, SEARCH;
 
     fun subpaths(s: Float): List<androidx.compose.ui.graphics.Path> = when (this) {
         HOME -> listOf(
@@ -319,24 +307,6 @@ enum class YMTabGlyph {
                 lineTo(0.76f * s, 0.64f * s)
             },
         )
-        SPORTS -> listOf(
-            androidx.compose.ui.graphics.Path().apply {
-                addOval(androidx.compose.ui.geometry.Rect(0.13f * s, 0.13f * s, 0.87f * s, 0.87f * s))
-            },
-            androidx.compose.ui.graphics.Path().apply {
-                moveTo(0.50f * s, 0.33f * s)
-                lineTo(0.67f * s, 0.45f * s)
-                lineTo(0.60f * s, 0.65f * s)
-                lineTo(0.40f * s, 0.65f * s)
-                lineTo(0.33f * s, 0.45f * s)
-                close()
-            },
-            androidx.compose.ui.graphics.Path().apply { moveTo(0.50f * s, 0.33f * s); lineTo(0.50f * s, 0.13f * s) },
-            androidx.compose.ui.graphics.Path().apply { moveTo(0.67f * s, 0.45f * s); lineTo(0.85f * s, 0.39f * s) },
-            androidx.compose.ui.graphics.Path().apply { moveTo(0.60f * s, 0.65f * s); lineTo(0.72f * s, 0.80f * s) },
-            androidx.compose.ui.graphics.Path().apply { moveTo(0.40f * s, 0.65f * s); lineTo(0.28f * s, 0.80f * s) },
-            androidx.compose.ui.graphics.Path().apply { moveTo(0.33f * s, 0.45f * s); lineTo(0.15f * s, 0.39f * s) },
-        )
         PROFILE -> listOf(
             androidx.compose.ui.graphics.Path().apply { addOval(androidx.compose.ui.geometry.Rect(0.32f * s, 0.13f * s, 0.68f * s, 0.49f * s)) },
             androidx.compose.ui.graphics.Path().apply {
@@ -358,14 +328,11 @@ enum class YMTabGlyph {
 @Composable
 fun YMTabIcon(glyph: YMTabGlyph, size: Dp = 21.dp, active: Boolean = false, modifier: Modifier = Modifier) {
     val c = IdjThemeColors
-    val reduceMotion = LocalReduceMotion.current
     val ink = if (active) c.accent else c.text.copy(alpha = 0.68f)
     val drawn = remember { Animatable(1f) }
     var wasActive by remember { mutableStateOf(active) }
-    LaunchedEffect(active, reduceMotion) {
-        if (reduceMotion) {
-            drawn.snapTo(1f)
-        } else if (active && !wasActive) {
+    LaunchedEffect(active) {
+        if (active && !wasActive) {
             drawn.snapTo(0.08f)
             drawn.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
         } else if (!active) {
@@ -373,15 +340,15 @@ fun YMTabIcon(glyph: YMTabGlyph, size: Dp = 21.dp, active: Boolean = false, modi
         }
         wasActive = active
     }
-    val scale = if (reduceMotion) 1f else animateFloatAsState(
+    val scale by animateFloatAsState(
         targetValue = if (active) 1.04f else 1f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
         label = "ymTabScale",
-    ).value
+    )
     androidx.compose.foundation.Canvas(modifier.size(size).scale(scale)) {
         val s = this.size.minDimension
         val subpaths = glyph.subpaths(s)
-        val progress = if (reduceMotion) 1f else drawn.value.coerceIn(0f, 1f)
+        val progress = drawn.value.coerceIn(0f, 1f)
         val drawList: List<androidx.compose.ui.graphics.Path> = if (progress >= 0.999f) {
             subpaths
         } else {
@@ -561,11 +528,9 @@ fun Modifier.dsBar(radius: Dp, haze: HazeState? = null): Modifier {
         .border(1.dp, c.glassBorder, s)
 }
 
-/** Pinned header: page colour 80 % over blur + bottom hairline; fades in with [on].
- *  [hairline] off for the status-bar scrim, which sits flush above the sticky
- *  category strip's own glass — a line between the two would split one surface. */
+/** Pinned header: page colour 80 % over blur + bottom hairline; fades in with [on]. */
 @Composable
-fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null, hairline: Boolean = true): Modifier {
+fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null): Modifier {
     val c = IdjThemeColors
     val a by animateFloatAsState(if (on) 1f else 0f, label = "pin")
     val blur = haze != null && GlassRenderSafety.canUseHazeBlur && on
@@ -574,7 +539,7 @@ fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null, hairline: Boolean = 
         .drawWithContent {
             drawRect(if (blur) Color.Transparent else c.bg.copy(alpha = 0.96f * a))
             drawRect(c.pin.copy(alpha = c.pin.alpha * a))
-            if (hairline) drawRect(c.hairline.copy(alpha = c.hairline.alpha * a), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
+            drawRect(c.hairline.copy(alpha = c.hairline.alpha * a), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
             drawContent()
         }
 }
@@ -782,59 +747,6 @@ fun <T> ChipRow(items: List<T>, selected: T, label: (T) -> String, onSelect: (T)
     Row(modifier.fillMaxWidth().verticalBleed(6.dp).then(if (fade) Modifier.fadeEnd() else Modifier).horizontalScroll(rememberScrollState())
         .padding(start = start, end = 24.dp, top = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEach { ToneChip(label(it), it == selected, neutral(it), small) { onSelect(it) } }
-    }
-}
-
-/**
- * Home category chip (spec §3): only the selected category is a solid accent
- * capsule with onAccent text; the rest are bare serif text — no fill, no border.
- * Deliberately separate from the global [OptionChip]/ToneChip so other screens
- * keep their glass chips. Colour/press animate on the selection spring; the
- * fill cross-fades in place instead of a sliding thumb, so a horizontal strip
- * of any length (≤4 or many) behaves identically.
- */
-@Composable
-fun HomeCategoryChip(title: String, on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    val c = IdjThemeColors
-    val fill by animateColorAsState(if (on) c.accent else Color.Transparent, DS.select(), label = "homeCatFill")
-    val ink by animateColorAsState(if (on) c.onAccent else c.secondary, DS.select(), label = "homeCatInk")
-    val src = remember { MutableInteractionSource() }
-    Box(modifier
-        .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
-        .clip(CircleShape).background(fill)
-        .pressScale(src, 0.97f)
-        .selectable(on, src, null, enabled, Role.Tab) { onClick() }
-        .semantics { selected = on }
-        .testTag("homeCat.$title")
-        .heightIn(min = 36.dp).padding(horizontal = 14.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center) {
-        Text(title, color = ink, fontFamily = FontFamily.Serif, fontSize = 14.5.sp,
-            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false)
-    }
-}
-
-/**
- * Horizontally scrolling home category strip of [HomeCategoryChip]s; the
- * selected chip is scrolled into view (e.g. after a restored selection).
- * Category names come from plugin data via [label] — never hard-coded here.
- */
-@Composable
-fun <T> HomeCategoryRow(items: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    val state = rememberLazyListState()
-    val idx = items.indexOf(selected)
-    LaunchedEffect(idx) {
-        if (idx < 0) return@LaunchedEffect
-        val visible = state.layoutInfo.visibleItemsInfo
-        if (visible.isEmpty() || idx <= visible.first().index || idx >= visible.last().index) {
-            state.animateScrollToItem((idx - 1).coerceAtLeast(0))
-        }
-    }
-    LazyRow(state = state, modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(end = 24.dp)) {
-        itemsIndexed(items, key = { i, _ -> i }, contentType = { _, _ -> "homeCat" }) { _, it ->
-            HomeCategoryChip(label(it), it == selected) { onSelect(it) }
-        }
     }
 }
 

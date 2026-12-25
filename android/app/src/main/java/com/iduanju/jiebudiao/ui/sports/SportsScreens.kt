@@ -239,7 +239,7 @@ fun SportsDestinationScreen(
                 provider.leagues()
                 if (matchId != null) {
                     val hasMatchCapability = provider.supports("match")
-                    showLinePicker = provider.supports("play")
+                    showLinePicker = hasMatchCapability && provider.supports("play")
                     val match = if (hasMatchCapability) {
                         provider.match(matchId, leagueId)
                     } else {
@@ -278,7 +278,7 @@ fun SportsDestinationScreen(
             Text(it, color = c.danger, modifier = Modifier.padding(top = 12.dp))
             TextButton(onClick = { revision++ }) { Text("閲嶈瘯") }
         }
-        if (matchId != null && !loading && error == null && showLinePicker && lines.isNotEmpty()) {
+        if (matchId != null && !loading && error == null && showLinePicker) {
             Text("鍙敤绾胯矾", color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 18.dp))
             lines.forEach { line ->
                 Row(Modifier.fillMaxWidth().clickable {
@@ -289,6 +289,7 @@ fun SportsDestinationScreen(
                 }
                 HorizontalDivider(color = c.cardBorder)
             }
+            if (lines.isEmpty()) Text("鏆傛棤鍙敤绾胯矾", color = c.secondary, modifier = Modifier.padding(top = 8.dp))
         } else if (matchId == null && !loading && error == null) {
             LazyColumn(Modifier.fillMaxSize()) {
                 if (matches.isEmpty()) item {

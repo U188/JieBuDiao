@@ -29,8 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.core.novel.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.home.LocalHomeTopInset
-import com.iduanju.jiebudiao.ui.home.ReportScrolled
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -121,7 +119,6 @@ fun NovelScreen(
     val searchResults = vm.searchResults
     val searchList = rememberLazyListState()
     val rankList = rememberLazyListState()
-    val shelfList = rememberLazyListState()
     var query by remember { mutableStateOf("") }
     val importText = remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(com.iduanju.jiebudiao.BuildConfig.DEBUG && com.iduanju.jiebudiao.ui.UiEvidence.page=="import") }
@@ -310,10 +307,6 @@ fun NovelScreen(
     }
     // The root tab keeps the same chrome for both shelf and discovery. Embedded copies
     // (e.g. the HomeScreen source page) retain their previous immersive behavior.
-    // Embedded in HomeScreen, the visible list reports pinned and registers
-    // the dock circle's tap-to-top; as a root tab the composition locals are
-    // no-ops. Only the active list registers, so callbacks never fight.
-    ReportScrolled(if (shelf && !searching) shelfList else if (searching) searchList else rankList)
     val fullScreen = searching || (!shelf && !isRootTab) || sourcePage || currentBook != null || readerOpen || text.isNotEmpty()
     LaunchedEffect(fullScreen) { if (embedded) onFullScreenChange(fullScreen) }
     DisposableEffect(Unit) { onDispose { if (embedded) onFullScreenChange(false) } }
@@ -796,9 +789,6 @@ fun NovelScreen(
             .fillMaxSize()
             .then(if (embedded && shelf && !searching) Modifier else Modifier.dsAmbient(cool = !shelf || searching))
             .then(if ((!embedded || isRootTab) && (shelf || isRootTab) && !searching) Modifier.statusBarsPadding() else Modifier)
-            // Inside the home pager the floating header overlays this page:
-            // start below it (fixed header, content does not slide under).
-            .then(if (embedded && !isRootTab) Modifier.padding(top = LocalHomeTopInset.current) else Modifier)
     ) {
         val list = if (searching) searchList else rankList
         val pinned by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
@@ -903,7 +893,6 @@ fun NovelScreen(
             NovelShelf(
                 entries = shelfEntries,
                 loading = shelfLoading,
-                listState = shelfList,
                 onContinue = { entry ->
                     if (entry.isLocal) {
                         openLocalEntry(entry)
@@ -996,7 +985,7 @@ fun NovelScreen(
 
             // Compact single-row rank header: Back + 小说榜单 + Source picker capsule + Search
             if (!isRootTab) Row(
-                Modifier.fillMaxWidth().dsPinned(pinned).then(if (embedded) Modifier else Modifier.statusBarsPadding()).padding(horizontal = 16.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().dsPinned(pinned).statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {

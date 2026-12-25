@@ -109,16 +109,9 @@ internal fun GroupedSearchPosterCard(
     onClick: () -> Unit,
 ) {
     val c = IdjThemeColors
-    // Click-activated shared-element gate (same as home/category covers): this
-    // card registers poster/title only once clicked, so the same seriesId in
-    // several results never collides, and popping back from detail shrinks
-    // into this card. Grouped cards open the source dialog first; the gate
-    // stays here so a primary-source pick still returns to the grid card.
-    val gate = rememberSharedCardGate(series.seriesId)
-    Column(Modifier.pressClick(0.97f) { gate.activate(); onClick() }) {
+    Column(Modifier.pressClick(0.97f, onClick = onClick)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(3f / 4f)
-                .gatedPosterSharedElement(gate, series.seriesId)
                 .clip(RoundedCornerShape(10.dp))
                 .background(c.glass)
                 .border(0.6.dp, c.text.copy(0.12f), RoundedCornerShape(10.dp)),
@@ -165,7 +158,7 @@ internal fun GroupedSearchPosterCard(
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp).gatedTitleSharedElement(gate, series.seriesId),
+            modifier = Modifier.padding(top = 6.dp),
         )
         val meta = HomeFmt.meta(series)
         if (meta.isNotEmpty()) {
@@ -361,13 +354,11 @@ internal fun SearchSuggestionsList(
                 )
             }
             items(liveSuggestions, key = { "ls_${it.seriesId}" }, contentType = { "live" }) { s ->
-                val gate = rememberSharedCardGate(s.seriesId)
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .pressClick(0.98f) {
                             if (s.seriesId.isNotEmpty() && !s.seriesId.endsWith(":")) {
-                                gate.activate()
                                 com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                                 onOpenDetail(s.seriesId)
                             } else {
@@ -379,14 +370,14 @@ internal fun SearchSuggestionsList(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (s.cover.isNotEmpty()) {
-                        Box(Modifier.size(42.dp, 56.dp).gatedPosterSharedElement(gate, s.seriesId).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
+                        Box(Modifier.size(42.dp, 56.dp).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
                             AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         }
                     } else {
                         Icon(Icons.Filled.Search, null, tint = c.secondary, modifier = Modifier.size(18.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(s.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.gatedTitleSharedElement(gate, s.seriesId))
+                        Text(s.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val meta = HomeFmt.meta(s)
                         if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -406,12 +397,10 @@ internal fun SearchSuggestionsList(
                 )
             }
             items(hotHits, key = { "s_${it.seriesId}" }, contentType = { "hot" }) { s ->
-                val gate = rememberSharedCardGate(s.seriesId)
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .pressClick(0.98f) {
-                            gate.activate()
                             com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                             onOpenDetail(s.seriesId)
                         }
@@ -419,11 +408,11 @@ internal fun SearchSuggestionsList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(Modifier.size(42.dp, 56.dp).gatedPosterSharedElement(gate, s.seriesId).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
+                    Box(Modifier.size(42.dp, 56.dp).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
                         AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(s.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.gatedTitleSharedElement(gate, s.seriesId))
+                        Text(s.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(HomeFmt.meta(s), color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -469,17 +458,14 @@ internal fun rankColor(r: Int): Color = when (r) {
 
 @Composable
 internal fun TopRankCard(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
-    val gate = rememberSharedCardGate(s.seriesId, slot = "searchTop-$rank")
     Box(
         Modifier
             .fillMaxWidth()
             .aspectRatio(0.6f)
             .pressClick(0.97f) {
-                gate.activate()
                 com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                 onOpen(s.seriesId)
             }
-            .gatedPosterSharedElement(gate, s.seriesId)
             .clip(RoundedCornerShape(12.dp))
             .background(IdjThemeColors.glass),
         contentAlignment = Alignment.BottomCenter,
@@ -493,7 +479,7 @@ internal fun TopRankCard(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text("TOP$rank", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
-            Text(s.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.gatedTitleSharedElement(gate, s.seriesId))
+            Text(s.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(HomeFmt.metaLine(s), color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -502,12 +488,10 @@ internal fun TopRankCard(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
 @Composable
 internal fun CompactRankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
     val c = IdjThemeColors
-    val gate = rememberSharedCardGate(s.seriesId)
     Row(
         Modifier
             .fillMaxWidth()
             .pressClick(0.98f) {
-                gate.activate()
                 com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                 onOpen(s.seriesId)
             }
@@ -515,7 +499,7 @@ internal fun CompactRankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(46.dp, 62.dp).gatedPosterSharedElement(gate, s.seriesId).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
+        Box(Modifier.size(46.dp, 62.dp).clip(RoundedCornerShape(6.dp)).background(c.glass)) {
             AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Text(
                 "$rank",
@@ -530,7 +514,7 @@ internal fun CompactRankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
             )
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(s.title, color = c.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.gatedTitleSharedElement(gate, s.seriesId))
+            Text(s.title, color = c.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (s.playCount > 0) Text(HomeFmt.count(s.playCount), color = Color(0.95f, 0.3f, 0.3f), fontSize = 12.sp, maxLines = 1)
                 Text(if (s.episodeCount > 0) "${s.episodeCount}集" else "短剧", color = c.secondary, fontSize = 12.sp, maxLines = 1)
@@ -610,11 +594,6 @@ internal fun SearchGroupDialog(
         Spacer(Modifier.height(10.dp))
         LazyColumn(Modifier.heightIn(max = 320.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(group.items, key = { it.seriesId }) { item ->
-                // The primary pick keeps the grid card's gate (return shrinks
-                // into the card); other sources register here, since their
-                // poster key differs from the card's.
-                val isPrimary = item.seriesId == group.primary.seriesId
-                val gate = rememberSharedCardGate(item.seriesId, slot = "searchGroup")
                 val sid = itemSources[item.seriesId] ?: SearchResultGrouper.inferSourceId(item.seriesId)
                 val srcName = sourceLabelById[sid] ?: sid.substringAfter(':').ifEmpty { "片源" }
                 val meta = listOfNotNull(
@@ -626,7 +605,6 @@ internal fun SearchGroupDialog(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .background(c.card)
                         .pressClick(0.98f, label = srcName) {
-                            if (!isPrimary) gate.activate()
                             onDismiss()
                             com.iduanju.jiebudiao.data.Catalog.rememberPreview(item.seriesId, item.title, item.cover)
                             onOpenItem(item.seriesId)
@@ -635,7 +613,7 @@ internal fun SearchGroupDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(Modifier.size(44.dp, 60.dp).then(if (isPrimary) Modifier else Modifier.gatedPosterSharedElement(gate, item.seriesId)).clip(RoundedCornerShape(8.dp)).background(c.glass)) {
+                    Box(Modifier.size(44.dp, 60.dp).clip(RoundedCornerShape(8.dp)).background(c.glass)) {
                         AsyncImage(item.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -652,7 +630,7 @@ internal fun SearchGroupDialog(
                                 Text(meta, color = c.secondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Text(item.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (isPrimary) Modifier else Modifier.gatedTitleSharedElement(gate, item.seriesId))
+                        Text(item.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

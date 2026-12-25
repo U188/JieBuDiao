@@ -19,8 +19,8 @@ object Routes {
     /** Force the selected episode to start at zero without deleting its saved watch progress. */
     fun fromBeginning(sid: String, ep: Int): String = "playerFromStart/${Uri.encode(sid)}/$ep"
 
-    fun sportsLeague(pluginId: String, leagueId: String, section: String = "matches"): String =
-        "sports/league/${Uri.encode(pluginId)}/${Uri.encode(leagueId)}?section=${Uri.encode(section)}"
+    fun sportsLeague(pluginId: String, leagueId: String): String =
+        "sports/league/${Uri.encode(pluginId)}/${Uri.encode(leagueId)}"
 
     fun sportsMatch(pluginId: String, matchId: String, leagueId: String? = null): String =
         "sports/match/${Uri.encode(pluginId)}/${Uri.encode(matchId)}" +

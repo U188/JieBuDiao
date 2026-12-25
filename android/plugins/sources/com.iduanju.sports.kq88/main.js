@@ -182,12 +182,6 @@ function parseReplayList(html) {
       remarks: time ? time.slice(0, 40) : '',
       orientation: 'landscape'
     };
-    const fullDate = title.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/);
-    const isoDate = title.match(/(\d{4}-\d{2}-\d{2})/);
-    if (fullDate || isoDate) item._meta = {
-      date: isoDate ? isoDate[1] : fullDate[1] + '-' + String(fullDate[2]).padStart(2, '0') + '-' + String(fullDate[3]).padStart(2, '0'),
-      time: time
-    };
     if (cleaned.author) item.author = cleaned.author;
     items.push(item);
   }
@@ -411,9 +405,9 @@ function matchScore(meta, events, soccer) {
     const period = periodText(ev, soccer);
     // 未开赛/无比分：不写 0 分，但也不终止扫描——同日同对阵若还有进行中/
     // 已结束事件（重复事件等），须继续找，不能被先命中的 pre 挡住。
-    const hasScore = home.score != null && away.score != null && home.score !== '' && away.score !== '';
-    return { homeScore: hasScore ? String(home.score) : '', awayScore: hasScore ? String(away.score) : '', period: period,
-      homeId: home.team && home.team.id ? String(home.team.id) : '', awayId: away.team && away.team.id ? String(away.team.id) : '' };
+    if (!period) continue;
+    if (home.score == null || away.score == null || home.score === '' || away.score === '') continue;
+    return { homeScore: String(home.score), awayScore: String(away.score), period: period };
   }
   return null;
 }
@@ -456,9 +450,8 @@ async function enrichItems(items) {
       byLeague[key].forEach(function (it) {
         const hit = matchScore(it._meta, events, cfg.soccer);
         if (hit) {
-          if (hit.period && hit.homeScore && hit.awayScore) it._score = hit;
-          if (hit.homeId && hit.awayId) it._teamIds = { home: hit.homeId, away: hit.awayId };
-          if (it._score) it.remarks = (hit.homeScore + '-' + hit.awayScore + ' ' + hit.period).slice(0, 40);
+          it._score = hit;
+          it.remarks = (hit.homeScore + '-' + hit.awayScore + ' ' + hit.period).slice(0, 40);
         }
       });
     });
@@ -468,7 +461,7 @@ async function enrichItems(items) {
 
 // 返回宿主前剥离内部字段（_meta/_score 不外泄）。
 function stripMeta(items) {
-  (items || []).forEach(function (it) { if (it) { delete it._meta; delete it._score; delete it._teamIds; } });
+  (items || []).forEach(function (it) { if (it) { delete it._meta; delete it._score; } });
   return items;
 }
 
@@ -738,7 +731,7 @@ const SPORTS_LEAGUES = [
 ];
 const SPORTS_BY_NAME = SPORTS_LEAGUES.reduce((m, x) => { m[x[1]] = x[0]; return m; }, {});
 const SPORTS_SCHEMA_VERSION = 1;
-const SPORTS_CAPABILITIES = Object.freeze(['leagues', 'matches', 'match', 'play', 'replays', 'team', 'player']);
+const SPORTS_CAPABILITIES = Object.freeze(['leagues', 'matches', 'match', 'play']);
 const SPORTS_REFRESH = Object.freeze({ liveRefreshSec: 60, idleRefreshSec: 600, minIntervalSec: 30 });
 function sportsText(v) { return String(v == null ? '' : v).trim().slice(0, 200); }
 function sportsUrl(v) { return String(v == null ? '' : v).trim(); }
@@ -800,121 +793,15 @@ function sportsMatch(item, leagueId, lines, kind) {
     hasReplay: kind === 'R',
     lines: sportsLines(kind, id, lines),
   };
-  if (sides.home) match.home = Object.assign({ name: sides.home }, item._teamIds && item._teamIds.home ? { id: item._teamIds.home } : {});
-  if (sides.away) match.away = Object.assign({ name: sides.away }, item._teamIds && item._teamIds.away ? { id: item._teamIds.away } : {});
-  const startAt = sportsStartAt(item, kind);
-  if (startAt) match.startAt = startAt;
+  if (sides.home) match.home = { name: sides.home };
+  if (sides.away) match.away = { name: sides.away };
   return match;
 }
-// Only serialize an instant when the source supplied a parseable date and time.
-function sportsStartAt(item, kind) {
-  const meta = item && item._meta;
-  let date = meta && meta.date;
-  let time = meta && meta.time;
-  if (!date || !time) return undefined;
-  const tm = String(time).match(/(\d{1,2}):(\d{2})/);
-  if (!tm || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
-  const ms = Date.parse(date + 'T' + String(tm[1]).padStart(2, '0') + ':' + tm[2] + ':00+08:00');
-  return isFinite(ms) && ms > 0 ? ms : undefined;
-}
-function sportsDate(item) {
-  const meta = item && item._meta;
-  if (meta && meta.date) return meta.date;
-  const raw = sportsText(item && item.title);
-  const full = raw.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/);
-  const iso = raw.match(/(\d{4}-\d{2}-\d{2})/);
-  if (iso) return iso[1];
-  return full ? full[1] + '-' + String(full[2]).padStart(2, '0') + '-' + String(full[3]).padStart(2, '0') : '';
-}
-function espnTeams(j) {
-  const rows = [];
-  function walk(value) {
-    if (!value || typeof value !== 'object') return;
-    if (Array.isArray(value)) { value.forEach(walk); return; }
-    if (value.team && value.team.id) rows.push(value.team);
-    else if (value.id && (value.displayName || value.name)) rows.push(value);
-    Object.keys(value).forEach(k => { if (k !== 'team') walk(value[k]); });
-  }
-  walk(j);
-  const seen = {};
-  return rows.filter(t => { const id = String(t.id || ''); if (!id || seen[id]) return false; seen[id] = 1; return true; });
-}
-async function findEspnTeamId(cfg, zhName) {
-  const en = TEAM_EN[zhName];
-  if (!en) return '';
-  const j = await extJson('https://site.api.espn.com/apis/site/v2/sports/' + cfg.path + '/teams?limit=1000');
-  const hit = espnTeams(j).find(t => String(t.displayName || t.name || '') === en);
-  return hit ? String(hit.id) : '';
-}
-function espnRecord(team) {
-  const stats = (team.record && team.record.items) || [];
-  const summary = stats.map(x => x.summary).find(Boolean);
-  return summary || (team.record && team.record.summary) || undefined;
-}
-function mapEspnPlayer(p) {
-  const headshot = p.headshot && (p.headshot.href || p.headshot);
-  const position = p.position && (p.position.abbreviation || p.position.name || p.position.displayName || p.position);
-  return {
-    id: String(p.id || ''), name: String(p.displayName || p.fullName || p.name || ''),
-    avatar: typeof headshot === 'string' ? headshot : undefined,
-    position: position ? String(position) : undefined,
-    number: p.jersey ? String(p.jersey) : undefined
-  };
-}
-// ESPN public team roster endpoint returns {season, athletes:[athlete,...]} for
-// pro leagues; some leagues group athletes as {position, items:[athlete,...]}.
-function rosterAthletes(root) {
-  const rows = [];
-  function add(value) {
-    if (!value) return;
-    if (Array.isArray(value)) { value.forEach(add); return; }
-    if (value.items && Array.isArray(value.items)) { add(value.items); return; }
-    if (value.athlete) { add(value.athlete); return; }
-    rows.push(value);
-  }
-  add(root && root.athletes);
-  return rows.map(mapEspnPlayer).filter(p => p.id && p.name);
-}
-async function fetchEspnRoster(cfg, teamId) {
-  const root = await extJson('https://site.api.espn.com/apis/site/v2/sports/' + cfg.path + '/teams/' + encodeURIComponent(teamId) + '/roster');
-  return rosterAthletes(root);
-}
-function sportsLeagueKeyFromId(id) {
-  const row = SPORTS_LEAGUES.find(x => x[0] === String(id || ''));
-  return row ? row[1] : '';
-}
-async function resolveMatchTeam(cfg, name, existingId) {
-  let id = existingId || '';
-  if (!id && TEAM_EN[name]) id = await findEspnTeamId(cfg, name);
-  if (!id) return null;
-  let roster;
-  try {
-    roster = await fetchEspnRoster(cfg, id);
-  } catch (_) {
-    // Team ID is still valid if the optional roster endpoint is unavailable.
-  }
-  return { id: id, roster: roster };
-}
-async function enrichMatchTeams(match, leagueId, homeName, awayName) {
-  const key = sportsLeagueKeyFromId(leagueId) || sportsLeagueIdFromName(match.leagueName);
-  const cfg = ESPN_LEAGUE[key];
-  if (!cfg) return { home: null, away: null };
-  const currentHomeId = match.home && match.home.id;
-  const currentAwayId = match.away && match.away.id;
-  const resolved = await Promise.all([
-    resolveMatchTeam(cfg, homeName, currentHomeId).catch(() => null),
-    resolveMatchTeam(cfg, awayName, currentAwayId).catch(() => null),
-  ]);
-  return { home: resolved[0], away: resolved[1] };
-}
 async function sportsItems(leagueId) {
-  const liveResult = await legacy.category({ id: 'L' + leagueId, page: 1 });
-  let liveItems = liveResult.items || [];
-  try { liveItems = await enrichItems(parseLiveList((await http(BASE + '/match/' + leagueId + '/live')).body)); }
-  catch (_) { /* Preserve the source list if the optional ID-enrichment fetch fails. */ }
+  const live = await legacy.category({ id: 'L' + leagueId, page: 1 });
   const replay = await legacy.category({ id: 'R' + leagueId, page: 1 });
   const out = [];
-  (liveItems || liveResult.items || []).forEach(x => {
+  (live.items || []).forEach(x => {
     const id = sportsStableId('L', x && x.id);
     const match = sportsMatch(x, leagueId, [{ id: id, name: '直播', kind: 'live' }], 'L');
     if (match) out.push(match);
@@ -962,16 +849,6 @@ export default {
     for (const x of SPORTS_LEAGUES) all.push(...await sportsItems(x[0]));
     return { matches: all };
   },
-  async replays({ leagueId, page = 1 }) {
-    const lid = String(leagueId || '1');
-    if (!SPORTS_BY_NAME[lid] && !SPORTS_LEAGUES.some(x => x[0] === lid)) fail('E_PARSE', '联赛编号无效');
-    const result = await legacy.category({ id: 'R' + lid, page: Math.max(1, Number(page) || 1) });
-    const matches = (result.items || []).map(item => {
-      const id = sportsStableId('R', item.id);
-      return sportsMatch(item, lid, [{ id: id + '|0', name: '录像', kind: 'replay' }], 'R');
-    }).filter(Boolean);
-    return { matches: matches, page: result.page, hasMore: result.hasMore };
-  },
   async match({ matchId, leagueId }) {
     const kind = sportsKind(matchId);
     const id = sportsStableId(kind, matchId);
@@ -999,69 +876,7 @@ export default {
     };
     if (sides.home) match.home = { name: sides.home };
     if (sides.away) match.away = { name: sides.away };
-    // Real IDs/rosters only: map Chinese source names to ESPN and confirm each ID
-    // with a successful team-detail response. This enables both live and replay
-    // detail pages without fabricating team/player records.
-    const roster = { home: [], away: [] };
-    try {
-      const teams = await enrichMatchTeams(match, resolvedLeagueId, sides.home, sides.away);
-      if (teams.home) {
-        match.home = Object.assign({}, match.home || { name: sides.home }, { id: teams.home.id });
-        roster.home = teams.home.roster || [];
-      }
-      if (teams.away) {
-        match.away = Object.assign({}, match.away || { name: sides.away }, { id: teams.away.id });
-        roster.away = teams.away.roster || [];
-      }
-    } catch (_) { /* Optional ESPN lookup failure leaves names and playback available. */ }
-    return { match: match, lines: lines, roster: roster };
-  },
-  async team({ teamId, leagueId }) {
-    const cfg = ESPN_LEAGUE[SPORTS_LEAGUES.find(x => x[0] === String(leagueId || ''))?.[1]];
-    if (!cfg) fail('E_PARSE', '联赛编号无效');
-    let id = String(teamId || '').trim();
-    if (!/^\d{1,12}$/.test(id)) {
-      id = await findEspnTeamId(cfg, id);
-      if (!id) fail('E_NOT_FOUND', 'ESPN 未找到球队');
-    }
-    const root = await extJson('https://site.api.espn.com/apis/site/v2/sports/' + cfg.path + '/teams/' + id + '?enable=roster');
-    const team = root.team || (root.sports && root.sports[0] && root.sports[0].leagues && root.sports[0].leagues[0] && root.sports[0].leagues[0].teams && root.sports[0].leagues[0].teams[0] && root.sports[0].leagues[0].teams[0].team) || root;
-    const rosterRows = (root.roster && (root.roster.athletes || root.roster.entries)) || team.athletes || [];
-    const roster = rosterRows.map(row => mapEspnPlayer(row.athlete || row)).filter(p => p.id && p.name);
-    let rank;
-    try {
-      const standings = await fetchStandings(SPORTS_LEAGUES.find(x => x[0] === String(leagueId))[1]);
-      for (const group of (standings && standings.groups) || []) {
-        const row = group.rows.find(x => x.team.id === id || TEAM_EN[x.team.name] === team.displayName);
-        if (row && row.rank != null) { rank = row.rank; break; }
-      }
-    } catch (_) {}
-    const model = { id: String(team.id || id), name: String(team.displayName || team.name || team.shortDisplayName || ''),
-      shortName: team.abbreviation || team.shortDisplayName || undefined, logo: team.logo || undefined,
-      record: espnRecord(team), rank: rank };
-    if (!model.name) fail('E_PARSE', 'ESPN 球队资料缺少名称');
-    return { team: model, roster: roster, desc: team.note || undefined, venue: team.venue && team.venue.fullName || undefined, coach: undefined, matches: [], news: [], blocks: [], followable: true };
-  },
-  async player({ playerId, teamId, leagueId }) {
-    const league = SPORTS_LEAGUES.find(x => x[0] === String(leagueId || ''));
-    if (!league || !/^\d{1,12}$/.test(String(playerId || ''))) fail('E_PARSE', '球员或联赛编号无效');
-    const cfg = ESPN_LEAGUE[league[1]];
-    const root = await extJson('https://site.api.espn.com/apis/site/v2/sports/' + cfg.path + '/athletes/' + playerId);
-    const p = root.athlete || root;
-    const player = mapEspnPlayer(p);
-    if (!player.id || !player.name) fail('E_NOT_FOUND', 'ESPN 未找到球员');
-    const stats = [];
-    const summary = root.statistics || root.stats;
-    const categories = (summary && summary.splits && summary.splits.categories) || summary && summary.categories || [];
-    categories.forEach(c => (c.stats || []).forEach(s => {
-      const label = s.shortDisplayName || s.name || s.abbreviation;
-      const value = s.displayValue != null ? s.displayValue : s.value;
-      if (label && value != null) stats.push({ label: String(label), value: String(value) });
-    }));
-    const athleteTeam = p.team || (p.teams && p.teams[0] && p.teams[0].team) || null;
-    return { player: player, team: athleteTeam ? { id: String(athleteTeam.id || teamId || ''), name: String(athleteTeam.displayName || athleteTeam.name || ''), logo: athleteTeam.logo || undefined } : undefined,
-      desc: [p.displayHeight, p.displayWeight, p.dateOfBirth].filter(Boolean).join(' · ') || undefined,
-      stats: stats, career: [], blocks: [] };
+    return { match: match, lines: lines };
   },
   async play({ id, matchId, lineId, episodeId }) {
     const kind = sportsKind(id || matchId);

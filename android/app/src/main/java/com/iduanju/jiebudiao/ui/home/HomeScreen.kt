@@ -16,6 +16,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -33,7 +34,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -102,7 +102,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -265,66 +264,6 @@ internal fun folderIconVector(icon: String, locked: Boolean): ImageVector = when
 /** A feed tells the home header whether it is scrolled; the header then pins (iOS `onScrolled`). */
 internal val LocalFeedScrolled = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
-/**
- * A feed registers how to scroll itself back to the top; registration returns
- * an identity-safe unregister (disposing a stale feed cannot remove the
- * callback a successor feed just registered for the same pager page).
- * HomeScreen keeps one callback per pager page and hands the current page's
- * to RootScreen, whose collapsed dock button invokes it.
- */
-internal val LocalFeedScrollToTop = staticCompositionLocalOf<(() -> Unit) -> () -> Unit> { { {} } }
-
-/**
- * Height of the floating home header (status inset + title row + member strip),
- * provided by HomeScreen to every pager feed. Immersion model (spec §三.3):
- * the pager fills the screen and content scrolls under the status bar; the
- * header overlays it and slides away with the feed scroll, while each feed
- * pads its top by this inset so nothing starts underneath the title row.
- * 0 outside the home pager (standalone screens keep their own insets).
- */
-internal val LocalHomeTopInset = staticCompositionLocalOf { 0.dp }
-
-/**
- * The header's current hide offset in px (0 = fully shown), shared so strips
- * that travel with the title row (AI source switch) can translate in lockstep
- * from their graphicsLayer without recomposing on every scroll frame.
- */
-internal val LocalHomeHeaderOffset = staticCompositionLocalOf<androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>?> { null }
-
-/**
- * Top content padding for a home feed. With a sticky category strip, the
- * strip itself carries the status-bar spacer (see [HomeCategorySticky]), so
- * the list pads only the header height below the status bar and the strip
- * lands exactly under the title row at rest, then sticks at the very top
- * with its chips below the status bar. Without a strip the first item pads
- * the full header height.
- */
-@Composable
-internal fun homeFeedTopPadding(hasStickyStrip: Boolean): Dp {
-    val inset = LocalHomeTopInset.current
-    if (!hasStickyStrip || inset == 0.dp) return inset
-    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    return (inset - status).coerceAtLeast(0.dp)
-}
-
-/**
- * Sticky category strip shell: a transparent status-bar spacer above the
- * liquid-glass chip bar. At rest the spacer is invisible (page ground shows
- * through, strip sits under the title row); once stuck at the viewport top,
- * feed content scrolls through the spacer under HomeScreen's status scrim
- * and beneath the glass, chips clear of the status icons. Glass fades in
- * only when [pinned] (dsPinned), so the strip is bare serif text at rest.
- */
-@Composable
-internal fun HomeCategorySticky(pinned: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val inset = LocalHomeTopInset.current
-    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Column(modifier.fillMaxWidth()) {
-        if (inset > 0.dp && status > 0.dp) Spacer(Modifier.height(status))
-        Box(Modifier.fillMaxWidth().dsPinned(pinned, LocalHazeState.current)) { content() }
-    }
-}
-
 @Composable
 internal fun ReportScrolled(scrolled: () -> Boolean) {
     val report = LocalFeedScrolled.current
@@ -333,30 +272,7 @@ internal fun ReportScrolled(scrolled: () -> Boolean) {
 }
 
 @Composable
-internal fun ReportScrolled(list: LazyListState) {
-    ReportScrolled { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 12 }
-    // The list state is right here, so this feed can also serve the collapsed
-    // dock's tap-to-top. Registration is keyed by pager page in HomeScreen,
-    // so a neighbouring page composing during a swipe cannot steal the tap.
-    val register = LocalFeedScrollToTop.current
-    val scope = rememberCoroutineScope()
-    DisposableEffect(list, register) {
-        val unregister = register { scope.launch { list.animateScrollToItem(0) } }
-        onDispose { unregister() }
-    }
-}
-
-/** Grid feeds (CMS / plugin FeedGrid, manga): same report + tap-to-top registration as lists. */
-@Composable
-internal fun ReportScrolled(grid: LazyGridState) {
-    ReportScrolled { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 12 }
-    val register = LocalFeedScrollToTop.current
-    val scope = rememberCoroutineScope()
-    DisposableEffect(grid, register) {
-        val unregister = register { scope.launch { grid.animateScrollToItem(0) } }
-        onDispose { unregister() }
-    }
-}
+internal fun ReportScrolled(list: LazyListState) = ReportScrolled { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 12 }
 
 /** Space the floating tab bar (beside the tablet rail: only the system bar) covers at the bottom of a root page. */
 @Composable
@@ -364,22 +280,7 @@ internal fun rootBottomInset(): Dp =
     WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (LocalLayoutMetrics.current.useRail) 8.dp else 72.dp
 
 @Composable
-fun HomeScreen(
-    onOpenDetail: (String) -> Unit,
-    onSearch: () -> Unit = {},
-    onPlay: (String) -> Unit = {},
-    onOpenManga: (String) -> Unit = {},
-    onImmersiveChanged: (Boolean) -> Unit = {},
-    // Dock collapse signal for RootScreen (spec §三.4): true only while the
-    // current feed is actively scrolling down away from the top. Scrolling
-    // back up, settling, or returning to the top expands the full dock even
-    // though the title row stays pinned. RootScreen gates it on
-    // route == "home"; disposal also reports false.
-    onFeedScrolledChanged: (Boolean) -> Unit = {},
-    // Registers (or with null, unregisters) the current feed's scroll-to-top
-    // for RootScreen's collapsed dock button.
-    onRegisterScrollToTop: ((() -> Unit)?) -> Unit = {},
-) {
+fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay: (String) -> Unit = {}, onOpenManga: (String) -> Unit = {}, onImmersiveChanged: (Boolean) -> Unit = {}) {
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
     val allManageable by remember { derivedStateOf { allManageableHomePages() } }
@@ -441,134 +342,26 @@ fun HomeScreen(
         }
     }
     val density = LocalDensity.current
-    // Dock collapse (spec §三.4) is driven by scroll direction + settle, not
-    // by pinned alone: every feed reports its own pinned/scroll-to-top via
-    // ReportScrolled (list, grid, manga and novel alike), while this nested
-    // connection watches the current page's vertical scroll. Scrolling down
-    // (consumed.y < 0) past a small accumulated threshold collapses the dock
-    // to the circle; scrolling back up past the threshold, or 700ms without
-    // scroll movement (fling included: it keeps reporting), expands it again
-    // so the other tabs stay reachable mid-feed.
-    // True immersion (spec §三.3): the pager fills the screen, content
-    // scrolls under the status bar, and the floating header (title row +
-    // member strip) translates away glued 1:1 to the feed scroll — no
-    // in-place fold. Per-page offsets are remembered so switching back to a
-    // scrolled page restores its header state. Manga/novel keep a fixed
-    // header (own search / bookshelf chrome); their content pads the header
-    // height and scrolls under its glass instead.
-    val immersivePage by remember {
-        derivedStateOf {
-            current.target != HomeSource.manga && current.target != HomeSource.novel &&
-                current.target != "empty-plugins"
-        }
-    }
-    val headerAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    val headerOffsetByKey = remember { HashMap<String, Float>() }
-    var headerHeightPx by remember { mutableIntStateOf(0) }
-    val dockCollapsedState = remember { mutableStateOf(false) }
-    var dockCollapsed by dockCollapsedState
-    val dockScrollAcc = remember { floatArrayOf(0f) }
+    // 漫画 / 小说 own their lists, so their scroll is followed from outside; the other feeds report it (ReportScrolled).
     val feedScrollConnection = remember(density) {
-        val threshold = with(density) { 24.dp.toPx() }
-        var settleJob: kotlinx.coroutines.Job? = null
+        val offsets = HashMap<String, Float>()
+        val threshold = with(density) { 8.dp.toPx() }
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
-                if (consumed.y == 0f) return Offset.Zero
-                // Reset the accumulator on direction change so jitter at a
-                // standstill cannot creep over the threshold.
-                if ((dockScrollAcc[0] < 0f) != (consumed.y < 0f)) dockScrollAcc[0] = 0f
-                dockScrollAcc[0] += consumed.y
-                if (immersivePage && headerHeightPx > 0) {
-                    // Glued 1:1 (snap, never tweened) so the title row moves
-                    // exactly with the content edge it overlays.
-                    val next = ((headerOffsetByKey[current.key] ?: 0f) - consumed.y)
-                        .coerceIn(0f, headerHeightPx.toFloat())
-                    headerOffsetByKey[current.key] = next
-                    scope.launch { headerAnim.snapTo(next) }
-                }
-                when {
-                    dockScrollAcc[0] < -threshold && scrolled[current.key] == true -> dockCollapsedState.value = true
-                    dockScrollAcc[0] > threshold -> dockCollapsedState.value = false
-                }
-                settleJob?.cancel()
-                settleJob = scope.launch {
-                    delay(700)
-                    dockCollapsedState.value = false
-                    dockScrollAcc[0] = 0f
-                }
+                val page = current
+                if (page.target != HomeSource.manga && page.target != HomeSource.novel) return Offset.Zero
+                val v = ((offsets[page.key] ?: 0f) - consumed.y).coerceAtLeast(0f)
+                offsets[page.key] = v
+                if ((scrolled[page.key] == true) != (v > threshold)) scrolled[page.key] = v > threshold
                 return Offset.Zero
             }
         }
     }
-    // A page switch starts expanded; the new page's own scroll re-collapses.
-    LaunchedEffect(current.key) { dockCollapsed = false; dockScrollAcc[0] = 0f }
     var novelFullScreen by remember { mutableStateOf(false) }
     val immersive by remember { derivedStateOf { current.target == HomeSource.novel && novelFullScreen } }
     LaunchedEffect(immersive) { onImmersiveChanged(immersive) }
     DisposableEffect(Unit) { onDispose { onImmersiveChanged(false) } }
     val pinned by remember { derivedStateOf { scrolled[current.key] == true } }
-    // Page switch / fixed-header page: settle the header to that page's
-    // remembered offset (a page restored mid-scroll starts hidden).
-    LaunchedEffect(current.key, immersivePage) {
-        if (!immersivePage) {
-            headerAnim.animateTo(0f, DS.panel())
-        } else {
-            val target = headerOffsetByKey[current.key]
-                ?: if (scrolled[current.key] == true) headerHeightPx.toFloat() else 0f
-            headerOffsetByKey[current.key] = target
-            headerAnim.animateTo(target, DS.panel())
-        }
-    }
-    // Back at the top the header is fully shown, whatever the delta math left.
-    LaunchedEffect(pinned, current.key) {
-        if (!pinned && immersivePage) {
-            headerOffsetByKey[current.key] = 0f
-            if (headerAnim.value > 0f) headerAnim.animateTo(0f, DS.panel())
-        }
-    }
-    // Member strip appearing/disappearing changes the header height; clamp
-    // remembered offsets so the header never reappears late.
-    LaunchedEffect(headerHeightPx) {
-        if (headerHeightPx > 0) {
-            for ((k, v) in headerOffsetByKey) {
-                if (v > headerHeightPx) headerOffsetByKey[k] = headerHeightPx.toFloat()
-            }
-            if (headerAnim.value > headerHeightPx) headerAnim.snapTo(headerHeightPx.toFloat())
-        }
-    }
-    // Report collapse upward: collapsed only while pinned AND actively
-    // scrolling down (see feedScrollConnection). At the top the dock is
-    // always expanded, whatever the last scroll direction was.
-    val latestOnFeedScrolledChanged by rememberUpdatedState(onFeedScrolledChanged)
-    val latestOnRegisterScrollToTop by rememberUpdatedState(onRegisterScrollToTop)
-    LaunchedEffect(pinned, dockCollapsed) {
-        if (!pinned) dockCollapsed = false
-        latestOnFeedScrolledChanged(pinned && dockCollapsed)
-    }
-    val scrollToTopByKey = remember { HashMap<String, () -> Unit>() }
-    val latestCurrent by rememberUpdatedState(current)
-    // Keyed on Unit, not the callbacks: a fresh lambda identity from the
-    // parent must not unregister / report false mid-scroll.
-    DisposableEffect(Unit) {
-        latestOnRegisterScrollToTop {
-            val key = latestCurrent.key
-            val feedScrollToTop = scrollToTopByKey[key]
-            if (feedScrollToTop != null) {
-                feedScrollToTop()
-            } else {
-                // No feed registered a scroll-to-top for this page (e.g. the
-                // empty-plugins page): expand the dock only. Never clear
-                // scrolled[key] here — that desynced pinned from the real
-                // scroll position, and snapshotFlow would not re-report an
-                // unchanged value until the user manually returned to top.
-                dockCollapsedState.value = false
-            }
-        }
-        onDispose {
-            latestOnRegisterScrollToTop(null)
-            latestOnFeedScrolledChanged(false)
-        }
-    }
     val ctx = LocalContext.current
     var folderUnlockInProgress by remember { mutableStateOf(false) }
     var pendingFolderUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -659,86 +452,12 @@ fun HomeScreen(
     }
 
     val haze = remember { dev.chrisbanes.haze.HazeState() }
-    val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // Header height feeds LocalHomeTopInset; estimate until first measure so
-    // feeds never start under the title row. The row is min-height and grows
-    // with font scale, hence the sp-derived term (jk-better-layout: plan for
-    // growth, min-height over fixed height).
-    val titleRowEstimate = maxOf(60.dp, with(density) { (30.sp * 1.12f).toDp() } + 7.dp)
-    val headerInset = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() }
-        else statusInset + 6.dp + titleRowEstimate +
-            if (activeFolderEntry != null || activeGroupEntry != null) 34.dp else 0.dp
     Box(Modifier.fillMaxSize().background(c.bg)) {
         Box(Modifier.fillMaxSize()) { AmbientGlow(visible = !pinned) }
         val metrics = LocalLayoutMetrics.current
-        // Immersion: pager fills the screen (content under the status bar),
-        // the header overlays it. Content bleeds, controls float
-        // (jk-better-layout); feeds pad their tops by headerInset.
-            HorizontalPager(
-                pager,
-                Modifier.fillMaxSize()
-                    .then(if (GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)
-                    .nestedScroll(feedScrollConnection),
-                userScrollEnabled = !immersive,
-                beyondViewportPageCount = 0,
-                key = { pages.getOrNull(it)?.key ?: it },
-            ) { index ->
-                val page = pages.getOrElse(index) { pages.first() }
-                val primaryKey = pages.firstOrNull { it.kind != HomePageKind.FEATURE }?.key
-                val isPrimary = page.key == primaryKey
-                val report = remember(page.key) { { on: Boolean -> if ((scrolled[page.key] == true) != on) scrolled[page.key] = on } }
-                val registerScrollToTop = remember(page.key) {
-                    { cb: () -> Unit ->
-                        scrollToTopByKey[page.key] = cb
-                        val unregister: () -> Unit = {
-                            if (scrollToTopByKey[page.key] === cb) scrollToTopByKey.remove(page.key)
-                        }
-                        unregister
-                    }
-                }
-                CompositionLocalProvider(
-                        LocalFeedScrolled provides report,
-                        LocalFeedScrollToTop provides registerScrollToTop,
-                        LocalHazeState provides haze,
-                        LocalHomeTopInset provides headerInset,
-                        LocalHomeHeaderOffset provides headerAnim,
-                    ) {
-                    when (val target = page.target) {
-                        "empty-plugins" -> HomePluginsEmptyPage()
-                        is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
-                        is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
-                        HomeSource.huangguo -> com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpenDetail)
-                        HomeSource.manga -> com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga)
-                        HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })
-                        HomeSource.ai -> AiPage(onOpenDetail)
-                        else -> FeedPage(target as HomeSource, onOpenDetail)
-                    }
-                }
-            }
-        // Status-bar scrim: once the title row has scrolled away, this glass
-        // strip keeps status icons readable over arbitrary posters and joins
-        // the sticky category strip into one surface (no hairline between).
-        if (!immersive && immersivePage && statusInset > 0.dp) {
-            Box(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(statusInset)
-                    .dsPinned(pinned, haze, hairline = false),
-            )
-        }
-        // Floating header: title row + member strip. On immersive pages it
-        // translates away glued to the feed scroll and fades as it leaves;
-        // manga/novel keep it fixed over their content with pinned glass.
-        if (!immersive) Column(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                .graphicsLayer {
-                    translationY = if (immersivePage) -headerAnim.value else 0f
-                    alpha = if (immersivePage && headerHeightPx > 0)
-                        (1f - headerAnim.value / headerHeightPx).coerceIn(0f, 1f) else 1f
-                }
-                .onSizeChanged { headerHeightPx = it.height }
-                .then(if (immersivePage) Modifier else Modifier.dsPinned(pinned, haze))
-                .statusBarsPadding()
-                .padding(top = 6.dp),
-        ) {
+        Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
+            // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
+            if (!immersive) Column(Modifier.dsPinned(pinned, haze).padding(top = 6.dp)) {
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                 val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
                 val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
@@ -772,113 +491,177 @@ fun HomeScreen(
                         }
                     }
                 }
-                // Title row: the channel titles themselves (selected = big Serif
-                // title, the rest superscript capsules) scroll horizontally in
-                // the space left of the fixed search / channel buttons. The
-                // whole header scrolls away with the feed (see headerAnim);
-                // min-height so large font scales grow instead of clipping.
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 60.dp)
-                            .padding(end = metrics.pagePadding),
+                if (metrics.useRail) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(end = metrics.pagePadding),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(Modifier.weight(1f)) {
                             ChannelBar(
                                 entries = topEntries,
                                 activeKey = current.key,
-                                superscript = !metrics.useRail,
-                                startPadding = metrics.pagePadding,
                                 onSelectSource = { p ->
                                     val idx = pages.indexOfFirst { it.key == p.key }
                                     if (idx >= 0) jumpToPage(idx)
                                 },
                                 onSelectFolder = selectFolderAction,
                                 onSelectGroup = selectGroupAction,
-                                onEditFolder = { f -> withFolderAuth(f) { editingFolder = f } },
+                                 onEditFolder = { f -> withFolderAuth(f) { editingFolder = f } },
                                 onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                                 onRenameSource = { renamingPage = it },
-                                onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
-                                onToast = { homeToast = it },
-                                onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
-                                onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
+                                 onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
+                                 onToast = { homeToast = it },
+                                  onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
+                                  onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
                             )
                         }
-                        // The tablet rail already carries a search entry, so the
-                        // magnifier circle only joins the title row off-rail.
-                        if (!metrics.useRail) {
-                            Box(
-                                Modifier.size(40.dp)
-                                    .continuitySharedBounds(
-                                        key = "search-bar-capsule",
-                                        durationMs = Motion.MENU_DRAWER,
-                                    )
-                                    .clip(CircleShape)
-                                    .background(c.glass)
-                                    .border(1.dp, c.hairline, CircleShape)
-                                    .testTag("home.search")
-                                    .pressClick(
-                                        0.96f,
-                                        label = activeFolderEntry?.let { "在「${it.folder.name}」${it.members.size} 个片源中搜索" }
-                                            ?: activeGroupEntry?.let { "在「${it.group.label}」${it.members.size} 个片源中搜索" }
-                                            ?: "搜索",
-                                    ) {
-                                        activeFolderEntry?.let { SearchFolderJump.folderId = it.folder.id }
-                                            ?: activeGroupEntry?.let { SearchFolderJump.folderId = it.token }
-                                        onSearch()
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.Search, null, tint = c.text, modifier = Modifier.size(18.dp))
-                            }
-                            Spacer(Modifier.width(8.dp))
-                        }
+                        Spacer(Modifier.width(10.dp))
                         Row(
-                            Modifier.height(40.dp)
-                                .clip(CircleShape)
-                                .background(c.glass)
-                                .border(1.dp, c.hairline, CircleShape)
-                                .testTag("home.filter")
-                                .pressClick(label = "筛选与全部频道") { HomeChannelSheetOpen.value = true }
-                                .padding(horizontal = 13.dp),
+                            Modifier.height(38.dp)
+                                .ymControlSurface(CircleShape, floating = true)
+                                .testTag("home.filter").pressClick(label = "筛选与全部频道") { HomeChannelSheetOpen.value = true }
+                                .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Outlined.Widgets, null, tint = if (hasCustomChannels) c.accent else c.secondary, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomChannels) c.accent else c.secondary, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(channelBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
-                activeFolderEntry?.let { fe ->
-                    FolderMemberStrip(
-                        folder = fe.folder,
-                        members = fe.members,
+                    activeFolderEntry?.let { fe ->
+                        FolderMemberStrip(
+                            folder = fe.folder,
+                            members = fe.members,
+                            activeKey = current.key,
+                            horizontalPadding = metrics.pagePadding,
+                            onSelectMember = { m ->
+                                settings.setFolderLastActive(fe.folder.id, m.key)
+                                val idx = pages.indexOfFirst { it.key == m.key }
+                                if (idx >= 0) jumpToPage(idx)
+                            },
+                            onManageFolder = { editingFolder = fe.folder },
+                            onRenameSource = { renamingPage = it },
+                            onToast = { homeToast = it },
+                        )
+                    }
+                    activeGroupEntry?.let { ge ->
+                        FolderMemberStrip(
+                            folder = com.iduanju.jiebudiao.data.HomeFolder(id = "type:" + ge.group.type, name = ge.group.label, icon = ge.group.icon, sourceKeys = ge.members.map { it.key }),
+                            members = ge.members,
+                            activeKey = current.key,
+                            horizontalPadding = metrics.pagePadding,
+                            onSelectMember = { m ->
+                                HomeTypeGroupLastActive.map[ge.group.type] = m.key
+                                val idx = pages.indexOfFirst { it.key == m.key }
+                                if (idx >= 0) jumpToPage(idx)
+                            },
+                            onManageFolder = {},
+                            onRenameSource = { renamingPage = it },
+                            onToast = { homeToast = it },
+                            manageable = false,
+                        )
+                    }
+                } else {
+                    Row(
+                        Modifier.padding(horizontal = metrics.pagePadding).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .continuitySharedBounds(
+                                    key = "search-bar-capsule",
+                                    durationMs = Motion.MENU_DRAWER,
+                                )
+                                .ymControlSurface(CircleShape, floating = true)
+                                .testTag("home.search")
+                                .pressClick(0.98f, label = "搜索") {
+                                    activeFolderEntry?.let { SearchFolderJump.folderId = it.folder.id }
+                                        ?: activeGroupEntry?.let { SearchFolderJump.folderId = it.token }
+                                    onSearch()
+                                }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Search, null, tint = c.secondary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                activeFolderEntry?.let { "在「${it.folder.name}」${it.members.size} 个片源中搜索" }
+                                    ?: activeGroupEntry?.let { "在「${it.group.label}」${it.members.size} 个片源中搜索" }
+                                    ?: "搜索你想看的作品",
+                                color = c.secondary,
+                                fontSize = 14.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row(
+                            Modifier
+                                .height(42.dp)
+                                .ymControlSurface(CircleShape, floating = true)
+                                .testTag("home.filter")
+                                .pressClick(label = "筛选与全部频道") { HomeChannelSheetOpen.value = true }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomChannels) c.accent else c.secondary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(channelBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    ChannelBar(
+                        entries = topEntries,
                         activeKey = current.key,
-                        horizontalPadding = metrics.pagePadding,
-                        onSelectMember = { m ->
-                            settings.setFolderLastActive(fe.folder.id, m.key)
-                            val idx = pages.indexOfFirst { it.key == m.key }
+                        onSelectSource = { p ->
+                            val idx = pages.indexOfFirst { it.key == p.key }
                             if (idx >= 0) jumpToPage(idx)
                         },
-                        onManageFolder = { editingFolder = fe.folder },
+                        onSelectFolder = selectFolderAction,
+                        onSelectGroup = selectGroupAction,
+                         onEditFolder = { f -> withFolderAuth(f) { editingFolder = f } },
+                        onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                         onRenameSource = { renamingPage = it },
-                        onToast = { homeToast = it },
+                         onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
+                         onToast = { homeToast = it },
+                          onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
+                          onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
                     )
-                }
-                activeGroupEntry?.let { ge ->
-                    FolderMemberStrip(
-                        folder = com.iduanju.jiebudiao.data.HomeFolder(id = "type:" + ge.group.type, name = ge.group.label, icon = ge.group.icon, sourceKeys = ge.members.map { it.key }),
-                        members = ge.members,
-                        activeKey = current.key,
-                        horizontalPadding = metrics.pagePadding,
-                        onSelectMember = { m ->
-                            HomeTypeGroupLastActive.map[ge.group.type] = m.key
-                            val idx = pages.indexOfFirst { it.key == m.key }
-                            if (idx >= 0) jumpToPage(idx)
-                        },
-                        onManageFolder = {},
-                        onRenameSource = { renamingPage = it },
-                        onToast = { homeToast = it },
-                        manageable = false,
-                    )
+                    activeFolderEntry?.let { fe ->
+                        FolderMemberStrip(
+                            folder = fe.folder,
+                            members = fe.members,
+                            activeKey = current.key,
+                            horizontalPadding = metrics.pagePadding,
+                            onSelectMember = { m ->
+                                settings.setFolderLastActive(fe.folder.id, m.key)
+                                val idx = pages.indexOfFirst { it.key == m.key }
+                                if (idx >= 0) jumpToPage(idx)
+                            },
+                            onManageFolder = { editingFolder = fe.folder },
+                            onRenameSource = { renamingPage = it },
+                            onToast = { homeToast = it },
+                        )
+                    }
+                    activeGroupEntry?.let { ge ->
+                        FolderMemberStrip(
+                            folder = com.iduanju.jiebudiao.data.HomeFolder(id = "type:" + ge.group.type, name = ge.group.label, icon = ge.group.icon, sourceKeys = ge.members.map { it.key }),
+                            members = ge.members,
+                            activeKey = current.key,
+                            horizontalPadding = metrics.pagePadding,
+                            onSelectMember = { m ->
+                                HomeTypeGroupLastActive.map[ge.group.type] = m.key
+                                val idx = pages.indexOfFirst { it.key == m.key }
+                                if (idx >= 0) jumpToPage(idx)
+                            },
+                            onManageFolder = {},
+                            onRenameSource = { renamingPage = it },
+                            onToast = { homeToast = it },
+                            manageable = false,
+                        )
+                    }
                 }
                 editingFolder?.let { f ->
                     HomeFolderEditorDialog(
@@ -950,6 +733,17 @@ fun HomeScreen(
                         }
                     }
                 }
+                if (homeToast != null) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            homeToast!!,
+                            color = c.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(CircleShape).background(c.accentSoft).padding(horizontal = 14.dp, vertical = 5.dp),
+                        )
+                    }
+                }
                 if (HomeChannelSheetOpen.value) ChannelSheet(
                     allItems = allManageable,
                     visibleItems = pages,
@@ -983,23 +777,31 @@ fun HomeScreen(
                     pendingAuthFolderId = null
                 })
             }
-
-        // Toast floats below the header, outside its measured height so it
-        // never shifts feed insets while visible.
-        if (homeToast != null) {
-            Box(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                    .padding(top = headerInset + 8.dp, start = 24.dp, end = 24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    homeToast!!,
-                    color = c.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(CircleShape).background(c.accentSoft)
-                        .padding(horizontal = 14.dp, vertical = 5.dp),
-                )
+            HorizontalPager(
+                pager,
+                Modifier.fillMaxSize()
+                    .then(if (GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)
+                    .nestedScroll(feedScrollConnection),
+                userScrollEnabled = !immersive,
+                beyondViewportPageCount = 0,
+                key = { pages.getOrNull(it)?.key ?: it },
+            ) { index ->
+                val page = pages.getOrElse(index) { pages.first() }
+                val primaryKey = pages.firstOrNull { it.kind != HomePageKind.FEATURE }?.key
+                val isPrimary = page.key == primaryKey
+                val report = remember(page.key) { { on: Boolean -> if ((scrolled[page.key] == true) != on) scrolled[page.key] = on } }
+                CompositionLocalProvider(LocalFeedScrolled provides report) {
+                    when (val target = page.target) {
+                        "empty-plugins" -> HomePluginsEmptyPage()
+                        is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
+                        is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
+                        HomeSource.huangguo -> com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpenDetail)
+                        HomeSource.manga -> com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga)
+                        HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })
+                        HomeSource.ai -> AiPage(onOpenDetail)
+                        else -> FeedPage(target as HomeSource, onOpenDetail)
+                    }
+                }
             }
         }
     }
@@ -1010,7 +812,7 @@ fun HomeScreen(
 private fun HomePluginsEmptyPage() {
     val c = IdjThemeColors
     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
-    Box(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = LocalHomeTopInset.current), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             EmptyState(
                 "暂未安装片源插件",
@@ -1123,22 +925,17 @@ private fun AiPage(onOpen: (String) -> Unit) {
     val sel = (HomeSubSel.map[HomeSource.ai.label] ?: 0).coerceIn(0, 1)
     val metrics = LocalLayoutMetrics.current
     val reduceMotion = LocalReduceMotion.current
-    // Source switch in the same serif category-strip style as every feed.
-    // It overlays at the header's bottom edge and travels with the title row
-    // (lockstep via LocalHomeHeaderOffset, like the folder member strip);
-    // the feed's own category strip is the one that sticks under the status
-    // bar — two stacked sticky strips would need a sticky offset LazyColumn
-    // does not offer, and the source switch is chrome, not content filter.
-    val headerInset = LocalHomeTopInset.current
-    val headerAnim = LocalHomeHeaderOffset.current
-    var stripHeightPx by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
-    val stripInset = if (stripHeightPx > 0) with(density) { stripHeightPx.toDp() } else 46.dp
-    Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalHomeTopInset provides headerInset + stripInset) {
+    Column(Modifier.fillMaxSize()) {
+        ContinuityCapsuleTabs(
+            items = aiTabs,
+            selected = aiTabs[sel],
+            label = { it },
+            onSelect = { HomeSubSel.map[HomeSource.ai.label] = aiTabs.indexOf(it) },
+            modifier = Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 12.dp),
+        )
         AnimatedContent(
             targetState = sel,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.weight(1f),
             transitionSpec = {
                 val dir = (targetState - initialState).coerceIn(-1, 1)
                 Motion.tabEnter(dir, reduceMotion) togetherWith Motion.tabExit(dir, reduceMotion)
@@ -1147,21 +944,6 @@ private fun AiPage(onOpen: (String) -> Unit) {
         ) { activeIdx ->
             if (activeIdx == 1) com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpen, aiOnly = true)
             else FeedPage(HomeSource.ai, onOpen)
-        }
-        }
-        Box(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                .padding(top = headerInset)
-                .graphicsLayer { translationY = -(headerAnim?.value ?: 0f) }
-                .onSizeChanged { stripHeightPx = it.height },
-        ) {
-            HomeCategoryRow(
-                items = aiTabs,
-                selected = aiTabs[sel],
-                label = { it },
-                onSelect = { HomeSubSel.map[HomeSource.ai.label] = aiTabs.indexOf(it) },
-                modifier = Modifier.padding(horizontal = metrics.pagePadding).padding(top = 4.dp, bottom = 10.dp),
-            )
         }
     }
 }

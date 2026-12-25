@@ -166,7 +166,7 @@ class PluginStore(private val ctx: Context,
 
     fun videoPlugins(adultUnlocked: Boolean, capability: String? = null): List<Installed> =
         visible(adultUnlocked).filter {
-            (it.type == "video" || it.type == "shortdrama" || it.type == "study") && (capability == null || hasCapability(it.id, capability))
+            (it.type == "video" || it.type == "shortdrama") && (capability == null || hasCapability(it.id, capability))
         }
 
     fun musicPlugins(capability: String? = null): List<Installed> =

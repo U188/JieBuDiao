@@ -11,7 +11,6 @@ import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.SportsMatchDetail
 import com.iduanju.jiebudiao.core.plugin.SportsNews
 import com.iduanju.jiebudiao.core.plugin.SportsNewsPage
-import com.iduanju.jiebudiao.core.plugin.SportsReplayPage
 import com.iduanju.jiebudiao.core.plugin.SportsPlayer
 import com.iduanju.jiebudiao.core.plugin.SportsSide
 import com.iduanju.jiebudiao.core.plugin.SportsStat
@@ -31,7 +30,6 @@ enum class SportsCacheKind {
     TEAMS,
     MATCH_DETAIL,
     NEWS,
-    REPLAYS,
     PLAY,
 }
 
@@ -180,8 +178,6 @@ class SportsCache private constructor(
 
         const val LEAGUES_TTL_MS = 6 * 60 * 60 * 1000L
         const val MATCHES_TTL_MS = 5 * 60 * 1000L
-        /** Live rows are useful as a first paint too; they are revalidated frequently. */
-        const val LIVE_MATCHES_TTL_MS = 30 * 1000L
         const val STANDINGS_TTL_MS = 30 * 60 * 1000L
         const val TEAMS_TTL_MS = 30 * 60 * 1000L
         const val FINISHED_MATCH_TTL_MS = 24 * 60 * 60 * 1000L
@@ -201,18 +197,15 @@ class SportsCache private constructor(
                 SportsCacheKind.LEAGUES -> LEAGUES_TTL_MS
                 SportsCacheKind.MATCHES -> {
                     val matches = value as? List<*> ?: return 0L
-                    if (matches.any { it is SportsMatch && (it.status.equals("live", true) || it.hasLive) }) {
-                        LIVE_MATCHES_TTL_MS
-                    } else MATCHES_TTL_MS
+                    if (matches.any { it is SportsMatch && (it.status == "live" || it.hasLive) }) 0L else MATCHES_TTL_MS
                 }
                 SportsCacheKind.STANDINGS -> STANDINGS_TTL_MS
                 SportsCacheKind.TEAMS -> TEAMS_TTL_MS
                 SportsCacheKind.MATCH_DETAIL -> {
                     val match = (value as? SportsMatchDetail)?.match ?: return 0L
-                    if (match.status.equals("finished", true)) FINISHED_MATCH_TTL_MS else LIVE_MATCHES_TTL_MS
+                    if (match.status == "finished") FINISHED_MATCH_TTL_MS else 0L
                 }
                 SportsCacheKind.NEWS -> NEWS_TTL_MS
-                SportsCacheKind.REPLAYS -> NEWS_TTL_MS
                 SportsCacheKind.PLAY -> 0L
             }
         }
@@ -227,7 +220,6 @@ private object SportsModelCodec {
         SportsCacheKind.TEAMS -> JSONArray().apply { (value as List<*>).filterIsInstance<SportsTeam>().forEach { put(team(it)) } }
         SportsCacheKind.MATCH_DETAIL -> matchDetail(value as SportsMatchDetail)
         SportsCacheKind.NEWS -> newsPage(value as SportsNewsPage)
-        SportsCacheKind.REPLAYS -> replayPage(value as SportsReplayPage)
         SportsCacheKind.PLAY -> throw IllegalArgumentException("play is never cached")
     }
 
@@ -239,7 +231,6 @@ private object SportsModelCodec {
             SportsCacheKind.TEAMS -> array(value).objects(::decodeTeam)
             SportsCacheKind.MATCH_DETAIL -> decodeMatchDetail(jsonObject(value))
             SportsCacheKind.NEWS -> decodeNewsPage(jsonObject(value))
-            SportsCacheKind.REPLAYS -> decodeReplayPage(jsonObject(value))
             SportsCacheKind.PLAY -> null
         }
     }.getOrNull()
@@ -311,10 +302,6 @@ private object SportsModelCodec {
 
     private fun newsPage(value: SportsNewsPage) = JSONObject()
         .put("items", JSONArray().apply { value.items.forEach { put(news(it)) } })
-        .put("page", value.page).put("hasMore", value.hasMore)
-
-    private fun replayPage(value: SportsReplayPage) = JSONObject()
-        .put("items", JSONArray().apply { value.items.forEach { put(match(it)) } })
         .put("page", value.page).put("hasMore", value.hasMore)
 
     private fun matchDetail(value: SportsMatchDetail) = JSONObject()
@@ -403,10 +390,6 @@ private object SportsModelCodec {
 
     private fun decodeNewsPage(value: JSONObject) = SportsNewsPage(
         value.arrayOrEmpty("items").objects(::decodeNews), value.optInt("page", 1), value.optBoolean("hasMore"),
-    )
-
-    private fun decodeReplayPage(value: JSONObject) = SportsReplayPage(
-        value.arrayOrEmpty("items").objects(::decodeMatch), value.optInt("page", 1), value.optBoolean("hasMore"),
     )
 
     private fun decodeMatchDetail(value: JSONObject) = SportsMatchDetail(
