@@ -140,7 +140,7 @@ private fun TvPlayerStage(
             if (error != null) {
                 TvPlaybackError(session, error, Modifier.align(Alignment.Center))
             } else {
-                if (danmaku || danmakuPreview) TvPlayerDanmaku(session, previewActive = danmakuPreview)
+                if (danmaku || danmakuPreview) TvPlayerDanmaku(session, danmaku, previewActive = danmakuPreview)
                 // A dedicated stage target keeps the root remote dispatcher connected without hidden buttons.
                 val stageFocus = remember { FocusRequester() }
                 if (!keys.isChromeVisible) {
@@ -286,13 +286,15 @@ private fun playerHandlers(
 
 /** Same sources, filtering, settings and Media3 clock as the phone player. */
 @Composable
-private fun TvPlayerDanmaku(session: PlayerSession, previewActive: Boolean = false) {
+private fun TvPlayerDanmaku(session: PlayerSession, enabled: Boolean, previewActive: Boolean = false) {
     val episode = session.episode
-    if (session.channelList) return
+    val live = session.liveDanmaku
+    if (session.channelList && (!session.danmakuCapable || PipHost.isInPip.value)) return
     if (!previewActive && (!session.danmakuCapable || episode == null || episode.vid.isBlank())) return
     val externalUrl = session.danmakuUrl
     // A line can supply a different comment source even for the same episode.
-    androidx.compose.runtime.key(session.seriesId, episode?.vid.orEmpty(), externalUrl, session.stream?.lan) {
+    val vodKey = if (live == null) Triple(episode?.vid.orEmpty(), externalUrl, session.stream?.lan) else null
+    androidx.compose.runtime.key(session.seriesId, vodKey) {
         DanmakuOverlay(
             player = session.player,
             seriesId = session.seriesId,
@@ -300,6 +302,8 @@ private fun TvPlayerDanmaku(session: PlayerSession, previewActive: Boolean = fal
             laneTop = 44.dp,
             bottomLimit = 110.dp,
             previewActive = previewActive,
+            liveConfig = live,
+            liveEnabled = enabled,
             externalUrl = externalUrl,
             externalLan = session.stream?.lan ?: true,
             externalEndpointPluginId = session.endpointPluginId,

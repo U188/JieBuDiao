@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -158,10 +159,16 @@ internal fun LiveControls(session: PlayerSession, ui: PlayerUi, dims: PlayerDime
     val lineValue = if (n > 1 && i >= 0) "${i + 1}/$n" else null
     val meta = remember(session.episode?.media) { session.episode?.let { ChannelMeta.of(it) } }
     val guide = meta?.guide == true
+    val dmState = if (ui.danmaku) "开" else "关"
+    fun toggleDanmaku() {
+        ui.applyDanmaku(!ui.danmaku)
+        session.hint = if (ui.danmaku) "弹幕：开启" else "弹幕：关闭"
+    }
     val openChannels = { if (dims.landscape) { ui.panel = null; ui.channelDrawer = !ui.channelDrawer } else ui.toggle(PlayerPanel.Channels) }
     if (dims.landscape) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.weight(1f).padding(end = 8.dp)) { LiveProgramLine(session) }
         LandChip(Icons.AutoMirrored.Filled.FormatListBulleted, "频道", null, ui.channelDrawer, enabled) { openChannels() }
+        if (session.danmakuCapable) LandChip(Icons.Filled.Subtitles, "弹幕", dmState, ui.danmaku, enabled) { toggleDanmaku() }
         if (guide) LandChip(Icons.Filled.EventNote, "节目单", null, ui.panel == PlayerPanel.Guide, enabled) { ui.toggle(PlayerPanel.Guide) }
         LandChip(Icons.Filled.SwapHoriz, "线路", lineValue, ui.panel == PlayerPanel.Quality, enabled && n > 0) { if (n > 1) ui.toggle(PlayerPanel.Quality) else session.retry() }
         LandChip(Icons.Filled.AspectRatio, "画面", if (ui.fill) "铺满" else "适应", ui.fill, enabled) { ui.applyFill(!ui.fill) }
@@ -169,6 +176,7 @@ internal fun LiveControls(session: PlayerSession, ui: PlayerUi, dims: PlayerDime
         if (canToggleOrientation) HudIcon(Icons.Filled.FullscreenExit, "退出全屏", onOrientation)
     } else Row(Modifier.fillMaxWidth()) {
         ActionBtn(Icons.AutoMirrored.Filled.FormatListBulleted, "频道", null, ui.panel == PlayerPanel.Channels, false, enabled) { openChannels() }
+        if (session.danmakuCapable) ActionBtn(Icons.Filled.Subtitles, "弹幕", dmState, false, ui.danmaku, enabled) { toggleDanmaku() }
         if (guide) ActionBtn(Icons.Filled.EventNote, "节目单", null, ui.panel == PlayerPanel.Guide, false, enabled) { ui.toggle(PlayerPanel.Guide) }
         ActionBtn(Icons.Filled.SwapHoriz, "线路", lineValue, ui.panel == PlayerPanel.Quality, false, enabled && n > 0) { if (n > 1) ui.toggle(PlayerPanel.Quality) else session.retry() }
         ActionBtn(Icons.Filled.AspectRatio, "画面", if (ui.fill) "铺满" else "适应", false, ui.fill, enabled) { ui.applyFill(!ui.fill) }

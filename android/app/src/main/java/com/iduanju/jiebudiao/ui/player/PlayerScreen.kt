@@ -251,7 +251,7 @@ private fun DanmakuLayer(session: PlayerSession, ui: PlayerUi, dims: PlayerDimen
     val rawTop = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() }
     var top by remember { mutableStateOf(0.dp) }
     if (rawTop > top) top = rawTop
-    if (inPip || session.channelList || !(preview || (ui.danmaku && ep != null && session.danmakuCapable))) return
+    if (inPip || (session.channelList && !session.danmakuCapable) || !(preview || (ui.danmaku && ep != null && session.danmakuCapable))) return
     DanmakuOverlay(
         player = session.active,
         seriesId = session.seriesId,
@@ -259,6 +259,8 @@ private fun DanmakuLayer(session: PlayerSession, ui: PlayerUi, dims: PlayerDimen
         laneTop = if (dims.landscape) 16.dp else top + (if (dims.tablet) 60.dp else 48.dp),
         bottomLimit = if (dims.landscape) 96.dp else 210.dp,
         previewActive = preview,
+        liveConfig = session.liveDanmaku,
+        liveEnabled = ui.danmaku,
         externalUrl = session.danmakuUrl,
         externalLan = session.stream?.lan ?: true,
         externalEndpointPluginId = session.endpointPluginId,

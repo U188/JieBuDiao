@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.core.hongguo
 
+import com.iduanju.jiebudiao.core.live.LiveDanmaku
+
 data class HGSeries(
     var seriesId: String = "",
     var title: String = "",
@@ -134,6 +136,7 @@ data class HGResolvedVideo(
     var note: String? = null,
     /** TVBox 弹幕 (XML / JSON) address, when the source provides one. */
     val danmaku: String? = null,
+    val liveDanmaku: LiveDanmaku? = null,
 )
 
 enum class HGRankGenre(val label: String) {

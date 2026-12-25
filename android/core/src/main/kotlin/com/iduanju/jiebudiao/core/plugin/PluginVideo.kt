@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.core.plugin
 
 import com.iduanju.jiebudiao.core.cms.CMSCategory
 import com.iduanju.jiebudiao.core.hongguo.*
+import com.iduanju.jiebudiao.core.live.LiveDanmaku
 import com.iduanju.jiebudiao.core.util.Base64Codec
 import com.iduanju.jiebudiao.core.util.ContentFilter
 import com.iduanju.jiebudiao.core.util.ProviderException
@@ -405,11 +406,14 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             )
         }
         val first = streams.firstOrNull() ?: throw ProviderException.upstream("插件没有返回可播放地址")
-        val danmakuUrl = PluginOut.url(o.opt("danmaku"))
+        val liveDanmaku = if (m.type == PluginType.live) LiveDanmaku.parse(o.optJSONObject("liveDanmaku")) else null
+        val danmakuUrl = if (liveDanmaku == null) PluginOut.url(o.opt("danmaku")) else ""
         return HGResolvedVideo(ep.vid, first.url, streams = streams, expiresAt = o.optLong("expiresAt"),
             danmaku = danmakuUrl.takeIf { it.isNotEmpty() && allowsAuxUrl(it) }.also {
                 if (danmakuUrl.isNotEmpty() && it == null) inst.host.log("✕ 丢弃地址不合法的弹幕地址 ${danmakuUrl.take(60)}")
-            })
+            },
+            liveDanmaku = liveDanmaku,
+        )
     }
 
     fun hasDanmaku(): Boolean = "danmaku" in m.capabilities || DANMAKU_EXPORT_RE.containsMatchIn(inst.bundle.source)

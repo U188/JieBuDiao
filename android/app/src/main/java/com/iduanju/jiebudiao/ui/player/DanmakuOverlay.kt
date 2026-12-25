@@ -51,9 +51,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.*
+import com.iduanju.jiebudiao.core.live.LiveDanmaku
+import com.iduanju.jiebudiao.core.live.LiveDanmakuBridge
 import com.iduanju.jiebudiao.core.plugin.PluginVideo
 import com.iduanju.jiebudiao.ui.components.DS
 import com.iduanju.jiebudiao.ui.components.GlassStyle
@@ -62,7 +67,12 @@ import com.iduanju.jiebudiao.ui.components.glassPill
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -350,12 +360,15 @@ private class DanmakuSpriteCache(
     private val fontPx: Float,
     private val badgeGapPx: Float,
     private val maxEntries: Int = 160,
+    private val live: Boolean = false,
 ) {
     private val cache = object : LinkedHashMap<DanmakuSpriteKey, DanmakuSprite>(maxEntries + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<DanmakuSpriteKey, DanmakuSprite>?): Boolean =
-            size > maxEntries
+            !live && size > maxEntries
     }
 
+    // A room can continuously supply unique, very wide strings. Count pixels as well as entries.
+    private var livePixels = 0L
     private val strokeWidthPx = (fontPx * 0.14f).coerceIn(2.2f, 5.5f)
     private val padPx = ceil(strokeWidthPx + 2f).toInt()
     private val normalTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -389,7 +402,7 @@ private class DanmakuSpriteCache(
         color = android.graphics.Color.rgb(0xFF, 0xB3, 0x47)
     }
 
-    fun getOrRender(text: String, badge: String, bold: Boolean, colorArgb: Int): DanmakuSprite {
+    fun getOrRender(text: String, badge: String, bold: Boolean, colorArgb: Int): DanmakuSprite? {
         val key = DanmakuSpriteKey(text, badge, bold, colorArgb)
         cache[key]?.let { return it }
 
@@ -406,6 +419,17 @@ private class DanmakuSpriteCache(
 
         val bmpW = ceil(textW + extraBadgeW).toInt().coerceAtLeast(1) + padPx * 2
         val bmpH = ceil(contentH).toInt().coerceAtLeast(1) + padPx * 2
+        if (live) {
+            val pixels = bmpW.toLong() * bmpH
+            if (pixels > 1024 * 1024 || bmpW > 8192) return null
+            val oldest = cache.values.iterator()
+            while (cache.size >= maxEntries || livePixels + pixels > 4L * 1024 * 1024) {
+                val evicted = oldest.next()
+                livePixels -= evicted.widthPx.toLong() * evicted.heightPx
+                oldest.remove()
+            }
+            livePixels += pixels
+        }
         val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
         val baselineY = padPx - fm.ascent
@@ -427,6 +451,7 @@ private class DanmakuSpriteCache(
 
     fun clear() {
         cache.clear()
+        livePixels = 0L
     }
 }
 
@@ -461,55 +486,120 @@ private fun buildDanmakuLayout(
     return DanmakuPreparedLayout(placed, colors)
 }
 
-/** Scrolling bullet-comment layer synced to the player clock (iOS DanmakuOverlay). Never intercepts touches. */
+private fun liveSeconds() = System.nanoTime() / 1e9
+
+/** Mutate only on the collector thread. Publish bursts together, and sleep indefinitely in empty rooms. */
 @Composable
-fun DanmakuOverlay(
-    player: Player,
-    seriesId: String,
-    vid: String,
-    laneTop: Dp,
-    bottomLimit: Dp,
-    previewActive: Boolean = false,
-    /** Comments address delivered by the stream itself (TVBox); wins over the official 红果 comments. */
-    externalUrl: String? = null,
-    externalLan: Boolean = true,
-    externalEndpointPluginId: String? = null,
-    playing: Boolean = true,
-    onStatus: (String) -> Unit,
-) {
-    // Episode ids can repeat across seasons. Include the owning series and
-    // source address so auto-next never reuses the previous season's bullets.
-    var raw by remember(seriesId, vid, externalUrl, externalEndpointPluginId) { mutableStateOf<List<HGDanmaku>>(emptyList()) }
-    LaunchedEffect(seriesId, vid, externalUrl, externalEndpointPluginId) {
-        raw = emptyList()
-        if (vid.isEmpty() || (externalUrl == null && !seriesId.all { it.isDigit() } && !PluginVideo.isPlugin(seriesId))) {
-            return@LaunchedEffect
-        }
-        onStatus("弹幕加载中…")
-        val r = withContext(Dispatchers.IO) {
-            when {
-                externalUrl != null -> ExternalDanmaku.fetch(externalUrl, externalLan, externalEndpointPluginId)
-                PluginVideo.isPlugin(seriesId) -> PluginDanmaku.fetch(seriesId, vid)
-                else -> DanmakuPrefs.client.fetch(seriesId, vid)
+private fun liveWindow(seriesId: String, config: LiveDanmaku, enabled: Boolean): State<List<HGDanmaku>> {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val items = remember(seriesId, config, enabled, lifecycle) { mutableStateOf<List<HGDanmaku>>(emptyList()) }
+    if (enabled) LaunchedEffect(seriesId, config, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val window = ArrayDeque<HGDanmaku>()
+            val changed = Channel<Unit>(Channel.CONFLATED)
+            val publish = launch {
+                while (isActive) {
+                    val oldest = window.firstOrNull()
+                    if (oldest == null) changed.receive()
+                    else {
+                        val remaining = (oldest.time + 16.0 - liveSeconds()) * 1000
+                        withTimeoutOrNull(remaining.toLong().coerceAtLeast(1)) { changed.receive() }
+                    }
+                    delay(120)
+                    changed.tryReceive()
+                    val cutoff = liveSeconds() - 16.0
+                    while (window.isNotEmpty() && window.first().time <= cutoff) window.removeFirst()
+                    items.value = window.toList()
+                }
+            }
+            try {
+                LiveDanmakuBridge.messages(config).catch { /* optional side channel */ }.collect { message ->
+                    if (window.size >= 480) window.removeFirst()
+                    window.addLast(message)
+                    changed.trySend(Unit)
+                }
+            } finally {
+                publish.cancel()
+                items.value = emptyList()
             }
         }
-        raw = r.items
-        onStatus(if (r.items.isEmpty()) r.notice else r.notice.ifEmpty { "本集 ${r.items.size} 条" })
     }
+    return items
+}
 
-    val areaFraction = DanmakuPrefs.areaFraction
-    val opacity = DanmakuPrefs.opacity
-    val fontSp = DanmakuPrefs.fontSp
-    val duration = DanmakuPrefs.durationSec
-    val avoidSubtitle = DanmakuPrefs.avoidSubtitle
-    val blockColor = DanmakuPrefs.blockColor
-    val mergeDuplicates = DanmakuPrefs.mergeDuplicates
-    val likesPriority = DanmakuPrefs.likesPriority
-    val blockWords = DanmakuPrefs.blockWords
+/** Keep existing lanes stable as old messages expire. Only new arrivals need text shaping and scheduling. */
+private class LiveLanes {
+    private var last: HGDanmaku? = null
+    private val visible = mutableListOf<DanmakuLayout.Placed>()
+    private val duplicates = mutableMapOf<String, Int>()
 
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
+    fun update(
+        window: List<HGDanmaku>, blockWords: List<String>, merge: Boolean, rows: Int,
+        width: Float, font: Float, duration: Double, likesPriority: Boolean,
+    ): DanmakuPreparedLayout {
+        val start = window.indexOfLast { it === last } + 1
+        if (start == 0) visible.clear()
+        last = window.lastOrNull()
+        val cutoff = liveSeconds() - duration
+        if (start == 0) duplicates.clear()
+        val expired = visible.indexOfFirst { it.item.time > cutoff }.let { if (it < 0) visible.size else it }
+        if (expired > 0) {
+            visible.subList(0, expired).clear()
+            val entries = duplicates.entries.iterator()
+            while (entries.hasNext()) {
+                val entry = entries.next()
+                if (entry.value < expired) entries.remove() else entry.setValue(entry.value - expired)
+            }
+        }
+        val tails = arrayOfNulls<DanmakuLayout.Placed>(rows)
+        for (p in visible) tails[p.lane] = p
+        for (i in start until window.size) {
+            val item = window[i]
+            if (item.time <= cutoff || width <= 0f) continue
+            if (blockWords.isNotEmpty()) {
+                val display = DanmakuText.display(item.text)
+                if (blockWords.any { item.text.contains(it, true) || display.contains(it, true) }) continue
+            }
+            // Streaming duplicates update an existing badge, never restart its scroll or replay a dropped line.
+            val key = if (merge) DanmakuMerger.normalize(item.text) else ""
+            val match = if (key.isEmpty()) null else duplicates[key]
+            if (match != null) {
+                val old = visible[match]
+                if (item.time - old.item.time <= 12.0) {
+                    val merged = old.item.copy(count = old.item.count + 1)
+                    val replacement = DanmakuLayout.layout(listOf(merged), 1, width, font, duration, likesPriority).single().copy(lane = old.lane)
+                    visible[match] = replacement
+                    if (tails[old.lane] === old) tails[old.lane] = replacement
+                    continue
+                }
+            }
+            val candidate = DanmakuLayout.layout(listOf(item), 1, width, font, duration, likesPriority).single()
+            val lane = tails.indexOfFirst { prev ->
+                prev == null || item.time - prev.item.time >= DanmakuLayout.requiredGap(prev.width, candidate.width, width, duration)
+            }
+            if (lane < 0) continue
+            if (key.isNotEmpty()) duplicates[key] = visible.size
+            val placed = candidate.copy(lane = lane)
+            tails[lane] = placed
+            visible.add(placed)
+        }
+        return DanmakuPreparedLayout(visible.toList(), IntArray(visible.size) { android.graphics.Color.parseColor(visible[it].item.color) })
+    }
+}
 
+@Composable
+private fun liveClock(end: Double?): DoubleState {
+    val clock = remember { mutableDoubleStateOf(liveSeconds()) }
+    LaunchedEffect(end) {
+        if (end == null) return@LaunchedEffect
+        clock.doubleValue = liveSeconds()
+        while (isActive && clock.doubleValue < end) withFrameNanos { clock.doubleValue = liveSeconds() }
+    }
+    return clock
+}
+
+@Composable
+private fun mediaClock(player: Player, playing: Boolean, raw: List<HGDanmaku>): DoubleState {
     val clockState = remember(player) { mutableDoubleStateOf(player.currentPosition / 1000.0) }
     var exoPlaying by remember(player) { mutableStateOf(player.isPlaying) }
     var resumeEpoch by remember { mutableIntStateOf(0) }
@@ -578,6 +668,71 @@ fun DanmakuOverlay(
         }
     }
 
+    return clockState
+}
+
+@Composable
+private fun vodWindow(
+    seriesId: String, vid: String, externalUrl: String?, externalLan: Boolean,
+    externalEndpointPluginId: String?, onStatus: (String) -> Unit,
+): List<HGDanmaku> {
+    // Episode ids can repeat across seasons. Include the owning series and
+    // source address so auto-next never reuses the previous season's bullets.
+    var raw by remember(seriesId, vid, externalUrl, externalEndpointPluginId) { mutableStateOf<List<HGDanmaku>>(emptyList()) }
+    LaunchedEffect(seriesId, vid, externalUrl, externalEndpointPluginId) {
+        raw = emptyList()
+        if (vid.isEmpty() || (externalUrl == null && !seriesId.all { it.isDigit() } && !PluginVideo.isPlugin(seriesId))) {
+            return@LaunchedEffect
+        }
+        onStatus("弹幕加载中…")
+        val r = withContext(Dispatchers.IO) {
+            when {
+                externalUrl != null -> ExternalDanmaku.fetch(externalUrl, externalLan, externalEndpointPluginId)
+                PluginVideo.isPlugin(seriesId) -> PluginDanmaku.fetch(seriesId, vid)
+                else -> DanmakuPrefs.client.fetch(seriesId, vid)
+            }
+        }
+        raw = r.items
+        onStatus(if (r.items.isEmpty()) r.notice else r.notice.ifEmpty { "本集 ${r.items.size} 条" })
+    }
+
+    return raw
+}
+
+/** Scrolling bullet-comment layer synced to the player clock (iOS DanmakuOverlay). Never intercepts touches. */
+@Composable
+fun DanmakuOverlay(
+    player: Player,
+    seriesId: String,
+    vid: String,
+    laneTop: Dp,
+    bottomLimit: Dp,
+    previewActive: Boolean = false,
+    /** Comments address delivered by the stream itself (TVBox); wins over the official 红果 comments. */
+    externalUrl: String? = null,
+    externalLan: Boolean = true,
+    externalEndpointPluginId: String? = null,
+    playing: Boolean = true,
+    liveConfig: LiveDanmaku? = null,
+    liveEnabled: Boolean = false,
+    onStatus: (String) -> Unit,
+) {
+    val live = liveConfig?.let { liveWindow(seriesId, it, liveEnabled) }
+    val raw = if (live == null) vodWindow(seriesId, vid, externalUrl, externalLan, externalEndpointPluginId, onStatus) else emptyList()
+    val vodClock = if (live == null) mediaClock(player, playing, raw) else null
+    val areaFraction = DanmakuPrefs.areaFraction
+    val opacity = DanmakuPrefs.opacity
+    val fontSp = DanmakuPrefs.fontSp
+    val duration = DanmakuPrefs.durationSec
+    val avoidSubtitle = DanmakuPrefs.avoidSubtitle
+    val blockColor = DanmakuPrefs.blockColor
+    val mergeDuplicates = DanmakuPrefs.mergeDuplicates
+    val likesPriority = DanmakuPrefs.likesPriority
+    val blockWords = DanmakuPrefs.blockWords
+
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+
     val currentDuration by rememberUpdatedState(duration)
     val previewPhaseState = remember { mutableDoubleStateOf(0.0) }
     LaunchedEffect(previewActive) {
@@ -606,27 +761,46 @@ fun DanmakuOverlay(
         val targetH = (availableH * areaFraction).coerceAtMost(usableH).coerceAtLeast(laneH)
         val rows = (targetH / laneH).toInt().coerceIn(1, maxRows)
 
-        val layoutData by produceState(
-            initialValue = if (raw.size <= 250) {
-                buildDanmakuLayout(raw, blockWords, mergeDuplicates, rows, maxWidth.value, fontSp, duration, likesPriority)
-            } else {
+        val layoutData = if (live != null) key(live, rows, maxWidth, fontSp, duration, blockWords, mergeDuplicates, likesPriority) {
+            val width = maxWidth.value
+            if (live.value.isEmpty()) {
                 DanmakuPreparedLayout()
-            },
-            raw, blockWords, mergeDuplicates, maxWidth, rows, fontSp, duration, likesPriority,
-        ) {
-            value = if (raw.size <= 250) {
-                buildDanmakuLayout(raw, blockWords, mergeDuplicates, rows, maxWidth.value, fontSp, duration, likesPriority)
             } else {
-                withContext(Dispatchers.Default) {
+                val data by produceState(DanmakuPreparedLayout(), live) {
+                    val lanes = LiveLanes()
+                    snapshotFlow { live.value }.collect { batch ->
+                        value = if (batch.isEmpty()) DanmakuPreparedLayout() else withContext(Dispatchers.Default) {
+                            lanes.update(batch, blockWords, mergeDuplicates, rows, width, fontSp, duration, likesPriority)
+                        }
+                    }
+                }
+                if (previewActive) DanmakuPreparedLayout() else data
+            }
+        } else {
+            val data by produceState(
+                initialValue = if (raw.size <= 250) {
                     buildDanmakuLayout(raw, blockWords, mergeDuplicates, rows, maxWidth.value, fontSp, duration, likesPriority)
+                } else {
+                    DanmakuPreparedLayout()
+                },
+                raw, blockWords, mergeDuplicates, maxWidth, rows, fontSp, duration, likesPriority,
+            ) {
+                value = if (raw.size <= 250) {
+                    buildDanmakuLayout(raw, blockWords, mergeDuplicates, rows, maxWidth.value, fontSp, duration, likesPriority)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        buildDanmakuLayout(raw, blockWords, mergeDuplicates, rows, maxWidth.value, fontSp, duration, likesPriority)
+                    }
                 }
             }
+            data
         }
         val placed = layoutData.placed
         val colorArgb = layoutData.colorArgb
         if (placed.isEmpty() && !previewActive) return@BoxWithConstraints
 
-        val spriteCache = remember(fontPx, badgeGapPx) { DanmakuSpriteCache(fontPx, badgeGapPx) }
+        val clockState = vodClock ?: liveClock(placed.lastOrNull()?.item?.time?.plus(duration))
+        val spriteCache = remember(fontPx, badgeGapPx, live) { DanmakuSpriteCache(fontPx, badgeGapPx, live = live != null) }
         DisposableEffect(spriteCache) { onDispose { spriteCache.clear() } }
 
         val areaLabel = DanmakuPrefs.AREA_LABELS[DanmakuPrefs.areaLevel.coerceIn(0, 4)]
@@ -674,7 +848,7 @@ fun DanmakuOverlay(
                     badge = if (merged) p.badge else "",
                     bold = merged || p.item.likes >= 50,
                     colorArgb = argb,
-                )
+                ) ?: continue
                 val travelW = maxOf(p.width.dp.toPx(), sprite.widthPx.toFloat())
                 val x = wPx - (elapsed / duration).toFloat() * (wPx + travelW)
                 val y = laneTopPx + laneHPx / 2f + p.lane * laneHPx
@@ -696,7 +870,7 @@ fun DanmakuOverlay(
                 )
                 PREVIEW_SAMPLES.forEachIndexed { idx, sample ->
                     val argb = if (blockColor) android.graphics.Color.WHITE else sample.color.toArgb()
-                    val sprite = spriteCache.getOrRender(sample.text, "", bold = false, colorArgb = argb)
+                    val sprite = spriteCache.getOrRender(sample.text, "", bold = false, colorArgb = argb) ?: return@forEachIndexed
                     val progress = ((previewPhase + sample.phaseOffset) % 1.0).toFloat()
                     val x = wPx - progress * (wPx + sprite.widthPx)
                     val y = laneTopPx + laneHPx / 2f + previewLanes[idx] * laneHPx

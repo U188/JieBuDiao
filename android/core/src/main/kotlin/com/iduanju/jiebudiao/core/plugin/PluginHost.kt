@@ -354,7 +354,7 @@ class PluginHost(
         }
         return when (name) {
             "host.version" -> out(JSONObject().put("app", PluginManifest.APP_VERSION).put("spec", "idj1"))
-            "host.has" -> out(str("cap") in setOf("http", "http.direct", "http.cookies", "cookie", "cookieShare", "html", "crypto.hash", "crypto.hmac", "crypto.aes", "crypto.rsa", "crypto.ecdh", "codec", "codec.deflate", "codec.inflate", "m3u8", "storage", "settings", "url", "category.selectable"))
+            "host.has" -> out(str("cap") in setOf("http", "http.direct", "http.cookies", "cookie", "cookieShare", "html", "crypto.hash", "crypto.hmac", "crypto.aes", "crypto.rsa", "crypto.ecdh", "codec", "codec.deflate", "codec.inflate", "m3u8", "storage", "settings", "url", "category.selectable", "liveDanmaku"))
             "http.request" -> out(httpRequest(a))
             "http.allowed" -> out(allowed(str("url")))
             "cookie.get" -> out(cookieGet(a))

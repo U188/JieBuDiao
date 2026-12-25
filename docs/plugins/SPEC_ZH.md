@@ -207,6 +207,8 @@ return {
      };
      ```
 
+3. **直播实时弹幕（Android，`type: "live"`）**：在 `play()` 中与 `streams` 同级返回 `liveDanmaku: { protocol, roomId, wsUrl?, params? }`，无需导出同名函数。有效声明优先于点播弹幕；无效声明不影响取流。仅此原生长连使用独立的 WSS 域名和端口限制，不套用 §2.1 的 HTTP 放行规则。详见[实时弹幕宿主适配规格](REALTIME_DANMAKU_HOST_SPEC_ZH.md)。
+
 ## 5. 宿主能力 host.*
 
 | 能力 | 说明 |
@@ -363,7 +365,7 @@ AudioChapter = { id, title, durationMs?, isVip? }
 | `category` | `{ id, page }` | `{ items: [Room], hasMore }` |
 | `search` | `{ keyword, page }` | `{ items: [Room], hasMore }` |
 | `detail` | `{ id }` | `{ title, cover?, author?(主播), desc?, live: true, lines: [{ name: "直播", episodes: [{ id, name: "直播中" }] }], related?: [Room] }` |
-| `play` | `{ id, episodeId, line }` | `{ streams: [{ name: "原画", url, format: "flv"\|"hls", headers? }], expiresAt? }` |
+| `play` | `{ id, episodeId, line }` | `{ streams: [{ name: "原画", url, format: "flv"\|"hls", headers? }], expiresAt?, liveDanmaku? }` |
 
 ```js
 Room = { id, title, cover, author?, remarks?: "在线 1.2万", orientation: "landscape" }
@@ -374,7 +376,7 @@ Room = { id, title, cover, author?, remarks?: "在线 1.2万", orientation: "lan
 - `streams` 按清晰度从高到低排列，`name` 即界面显示的清晰度名；地址不做地址拦截（私网、userinfo、未声明域名/IP、未授权端点、非标准端口、明文 http 均放行；本口径为 Android 现状，iOS/desktop 未同步、存在平台差异，见 §2.1），FLV 由宿主自动交给 FFmpeg 内核播放。
 - 主播未开播时 `play` 返回 `E_NOT_FOUND`（消息如「主播未开播」）；需要登录才有的清晰度应只在登录后返回，不得绕过平台权限。
 - 打开房间时宿主拉取 `detail` 获取线路与 `related` 频道列表，详情页以频道列表呈现；`related` 用于播放器内上下滑换台（最多 60 条）。
-- 沙箱无 WebSocket，实时聊天弹幕暂不支持；`danmaku` 可选，仅用于可 HTTP 拉取的弹幕。
+- 沙箱不提供 WebSocket。用 `host.has('liveDanmaku')` 探测宿主桥接，在 `play()` 中声明斗鱼或虎牙实时源；接入示例、参数与限制见[实时弹幕宿主适配规格](REALTIME_DANMAKU_HOST_SPEC_ZH.md)。`danmaku` 仍仅用于 HTTP 弹幕。
 - 旧宿主不认识直播桥接时会忽略该插件；需兼容旧版可另发 `type: "video"` 版本。
 
 ## 7. 只支持 idj1 格式

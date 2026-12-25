@@ -28,6 +28,7 @@ import com.iduanju.jiebudiao.core.hongguo.HGEpisode
 import com.iduanju.jiebudiao.core.hongguo.HGPlayLine
 import com.iduanju.jiebudiao.core.hongguo.HGSeriesDetail
 import com.iduanju.jiebudiao.core.hongguo.HGStream
+import com.iduanju.jiebudiao.core.live.LiveDanmaku
 import com.iduanju.jiebudiao.core.tvbox.Programme
 import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.ui.UiEvidence
@@ -373,7 +374,10 @@ class PlayerSession internal constructor(
     /** Official 红果 comments, or the address a TVBox source delivered with the stream. */
     var danmakuUrl by mutableStateOf<String?>(null)
         private set
-    val danmakuCapable: Boolean get() = seriesId.all { it.isDigit() } || danmakuUrl != null || PluginDanmaku.capable(seriesId)
+    var liveDanmaku by mutableStateOf<LiveDanmaku?>(null)
+        private set
+    val danmakuCapable: Boolean get() = if (channelList) live && liveDanmaku != null
+        else seriesId.all { it.isDigit() } || danmakuUrl != null || PluginDanmaku.capable(seriesId)
 
     var streams by mutableStateOf<List<HGStream>>(emptyList())
         private set
@@ -613,6 +617,7 @@ class PlayerSession internal constructor(
     }
 
     internal fun start() {
+        if (current !== this) current?.liveDanmaku = null
         current = this
         com.iduanju.jiebudiao.music.AppAudioArbiter.videoHooks = object : com.iduanju.jiebudiao.music.AppAudioArbiter.VideoHooks {
             override fun pauseForMusicTakeover() {
@@ -634,6 +639,7 @@ class PlayerSession internal constructor(
 
     internal fun release() {
         released = true
+        liveDanmaku = null
         // An open spell ends here, with its reading; clear() then drops the registry silently.
         flushRebufferSpell("release")
         StartupLog.clear(startupGen)
@@ -687,6 +693,7 @@ class PlayerSession internal constructor(
             try {
                 // 播完连刷推荐 may have warmed this drama's detail while the previous one was on its last episodes.
                 val d = PlayerNextDrama.takeDetail(seriesId) ?: com.iduanju.jiebudiao.data.Catalog.load(seriesId)
+                currentCoroutineContext().ensureActive()
                 if (d.episodes.isEmpty() && (!tvPlayback || d.lines.none { it.episodes.isNotEmpty() })) throw IllegalStateException("empty")
                 detail = d
                 chooseStartLine(d)
@@ -750,6 +757,7 @@ class PlayerSession internal constructor(
         if (seriesId.startsWith(PlayerFixture.TV_PREFIX)) episodes.indexOfFirst { it.ep == startEp }.coerceAtLeast(0) else startEp.coerceIn(0, 47)
 
     private fun moveTo(index: Int, positionMs: Long? = null) {
+        if (index != epIndex) liveDanmaku = null
         if (epIndex >= 0 && epIndex != index) centerSuppressed = true
         val switching = epIndex >= 0
         epIndex = index
@@ -779,6 +787,7 @@ class PlayerSession internal constructor(
 
     fun playReplay(p: Programme) {
         if (!channelList || !canReplay(p)) { hint = "这个频道不支持回看"; return }
+        liveDanmaku = null
         replay = p
         resetAttempts()
         streams = emptyList(); stream = null
@@ -813,6 +822,7 @@ class PlayerSession internal constructor(
         val target = lines[index]
         val next = target.episodes.indexOfFirst { it.ep == episodeNumber }
         if (next < 0) return
+        if (target.episodes[next].vid != episode?.vid) liveDanmaku = null
         val at = if (episode?.ep == episodeNumber) resumeAnchor() else null
         recordProgress(force = true)
         lib.setPreferredLine(seriesId, target.id)
@@ -837,6 +847,7 @@ class PlayerSession internal constructor(
     }
 
     private fun switchLine(index: Int) {
+        val previousVid = episode?.vid
         val number = episode?.ep
         // The episode list changes with the line: preloaded items of the old line are meaningless now.
         preloadManager?.reset()
@@ -846,6 +857,7 @@ class PlayerSession internal constructor(
         epIndex = episodeIndexOnLine(index, number).takeIf { it >= 0 }
             ?: epIndex.coerceIn(0, (episodes.size - 1).coerceAtLeast(0))
         streams = emptyList(); stream = null; danmakuUrl = null
+        if (episode?.vid != previousVid) liveDanmaku = null
         refreshed = false; resniffed = false
     }
 
@@ -871,6 +883,7 @@ class PlayerSession internal constructor(
         val ep = episode ?: return
         streamsJob = scope.launch {
             val r = try { EpisodeCache.resolve(ep).await() } catch (e: CancellationException) { currentCoroutineContext().ensureActive(); return@launch } catch (e: Exception) { return@launch }
+            currentCoroutineContext().ensureActive()
             if (episode?.vid == ep.vid && streams.isEmpty()) {
                 streams = r.streams
                 if (stream == null) stream = r.streams.firstOrNull { it.quality == quality }
@@ -965,8 +978,13 @@ class PlayerSession internal constructor(
                 reused = prepared != null || !forceResolve && EpisodeCache.peekResolved(ep) != null
                 val resolvedHit = EpisodeCache.peekResolved(ep)
                 trace.cache = when { prepared != null -> "prepared"; resolvedHit != null -> "resolved"; else -> "cold" }
+                // A previous visit may still have a deferred resolve for this vid (A → B → A).
+                val freshLiveRoom = live && switching && liveDanmaku == null &&
+                    com.iduanju.jiebudiao.core.plugin.PluginVideo.isPlugin(seriesId)
                 val r = if (program != null) withContext(Dispatchers.IO) { IdjApp.instance.tvbox.catchup(ep, program) } ?: throw IllegalStateException("这个频道不支持回看")
-                    else resolvedHit?.takeIf { prepared != null && !forceResolve } ?: EpisodeCache.resolve(ep, forceResolve).await()
+                    else resolvedHit?.takeIf { prepared != null && !forceResolve } ?: EpisodeCache.resolve(ep, forceResolve || freshLiveRoom).await()
+                currentCoroutineContext().ensureActive()
+                liveDanmaku = if (live && current === this@PlayerSession && !released) r.liveDanmaku else null
                 trace.resolveMs = StartupLog.now() - resolveStart
                 streams = r.streams
                 danmakuUrl = r.danmaku

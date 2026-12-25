@@ -137,8 +137,8 @@ private fun TvTransportRow(session: PlayerSession, handlers: TvPlayerHandlers, d
         Spacer(Modifier.width(TvDimens.spaceMd))
         TvPillButton("player:episodes", TvIcon.Episodes, "选集", handlers.onEpisodes)
         TvPillButton("player:speed", TvIcon.Speed, speedText(session.speed), handlers.onSpeed)
-        TvPillButton("player:quality", TvIcon.Quality, session.quality?.uppercase() ?: "画质", handlers.onQuality)
-        if (session.danmakuCapable && !session.channelList) {
+        TvPillButton("player:quality", TvIcon.Quality, if (session.liveDanmaku != null) "线路" else session.quality?.uppercase() ?: "画质", handlers.onQuality)
+        if (session.danmakuCapable) {
             TvPillButton("player:danmaku", null, if (danmakuEnabled) "弹幕开" else "弹幕关", handlers.onDanmaku)
             TvPillButton("player:danmaku-settings", null, "弹幕设置", handlers.onDanmakuSettings)
         }
