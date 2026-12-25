@@ -123,6 +123,16 @@ internal fun SubscriptionDetailContent(
         }
         q.isEmpty() || "${e.name} ${e.id} ${e.description.orEmpty()} ${typeLabel(e.type.orEmpty())}".lowercase().contains(q)
     }
+    val displayEntries = remember(filteredEntries) {
+        val bucketOf: (PluginSubscription.Entry) -> String = { bucketKeyFor(it.type.orEmpty()) }
+        filteredEntries
+            .groupBy(bucketOf)
+            .toSortedMap(compareBy { key ->
+                BUCKET_ORDER.indexOf(key).let { index -> if (index < 0) Int.MAX_VALUE else index }
+            })
+            .values
+            .flatMap { entries -> entries.sortedByDescending { it.recommended } }
+    }
     val actionableFiltered = filteredEntries.filter { e ->
         val inst = installedById[e.id]
         inst == null || e.isUpdate(inst.version, store.installedEntryHash(inst.id))
@@ -207,7 +217,7 @@ internal fun SubscriptionDetailContent(
                 ) { onSearchChange(""); onTypeChange("all"); onStateChange("all") }
             }
         } else {
-            items(filteredEntries, key = { "sube_${it.id}_${it.manifest}" }) { e ->
+            items(displayEntries, key = { "sube_${it.id}_${it.manifest}" }) { e ->
                 val inst = installedById[e.id]
                 val newer = inst != null && e.isUpdate(inst.version, store.installedEntryHash(inst.id))
                 val dupCount = subPresenceCount[e.id] ?: 1
@@ -225,6 +235,7 @@ internal fun SubscriptionDetailContent(
                 Box(Modifier.fillMaxWidth().dsCard(15.dp)) {
                     EntryRow(
                         title = e.name,
+                        recommended = e.recommended,
                         tags = listOfNotNull(
                             e.type?.takeIf { it.isNotBlank() }?.let(::typeLabel),
                             if (e.adult == true) "18+" else null,
@@ -730,7 +741,7 @@ internal fun SourceRow(
 }
 
 @Composable
-internal fun EntryRow(title: String, tags: List<String>, action: String?, sub: String? = null, padded: Boolean = false, onAction: () -> Unit) {
+internal fun EntryRow(title: String, tags: List<String>, action: String?, sub: String? = null, padded: Boolean = false, recommended: Boolean = false, onAction: () -> Unit) {
     val c = IdjThemeColors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -740,6 +751,7 @@ internal fun EntryRow(title: String, tags: List<String>, action: String?, sub: S
         Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (recommended) MiniBadge("推荐", Color.White, Color(0xFFC5382B))
                 tags.forEach { t ->
                     when (t) {
                         "可更新" -> MiniBadge(t, c.accentWarm, c.warmSoft)
@@ -1129,7 +1141,7 @@ internal fun CMSDialog(adultUnlocked: Boolean, onDismiss: () -> Unit, onDone: (S
     }
 }
 
-internal fun typeLabel(t: String) = when (t) { "video" -> "长视频"; "shortdrama" -> "短剧"; "comic" -> "漫画"; "live" -> "直播"; "music" -> "音乐"; "novel" -> "小说"; "sports" -> "赛事"; else -> t }
+internal fun typeLabel(t: String) = when (t) { "video" -> "长视频"; "shortdrama" -> "短剧"; "comic" -> "漫画"; "live" -> "直播"; "music" -> "音乐"; "novel" -> "小说"; "sports" -> "赛事"; "audiobook" -> "听书"; "study" -> "学习强国"; else -> t }
 internal fun originLabel(o: String) = when {
     o == "内置" -> "i短剧"; o == "paste" -> "粘贴"; o == "file" -> "文件"; o.startsWith("订阅：") -> "订阅"
     o.startsWith("https://") -> runCatching { java.net.URI(o).host }.getOrNull() ?: "网址"; else -> o

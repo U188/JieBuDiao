@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.LiveTv
@@ -51,7 +50,7 @@ private class FavoriteItem(val sid: String, val title: String, val cover: String
 
 /**
  * iOS ProfileView: 我的 · 红果账号 · 继续观看 · 我的收藏 (long-press delete + 管理), then grouped link rows —
- * (观看历史 / 剧星榜 / 我的收藏) (漫画 / 小说 / 下载管理) (数据备份与迁移: WebDAV / 导出 / 恢复)
+ * (观看历史 / 剧星榜 / 我的收藏) (数据备份与迁移: WebDAV / 导出 / 恢复)
  * (外观) (片源管理 / 插件 / 开源许可 / 检查更新) (maintenance), footer.
  */
 @Composable
@@ -154,28 +153,6 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow("观看历史", ProfileIcons.history, trailing = lib.history.size.takeIf { it > 0 }?.toString()) { go("library/history") }
             RowDivider()
             LinkRow("我的收藏", ProfileIcons.heart, trailing = "${lib.favorites.size}") { go("library/favorites") }
-        }
-    }
-
-    val contentGroupBlock: @Composable () -> Unit = {
-        GroupItem {
-            LinkRow("漫画", ProfileIcons.manga, trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
-            RowDivider()
-            LinkRow("小说", ProfileIcons.manga, sub = "TXT、阅读书源、搜索与发现") { go("novel") }
-            RowDivider()
-            LinkRow("听书", ProfileIcons.manga, sub = "有声书搜索、章节播放与断点续听",
-                trailing = "${ia.plugins.audiobookPlugins().size} 源") { go("audiobook") }
-            RowDivider()
-            val loggedMusic = ia.musicStore.sourcePrefs.count { !it.customCookie.isNullOrBlank() }
-            val totalMusicSrc = ia.musicStore.enabledOnlineSources.size + ia.musicStore.nasConfigs.size
-            LinkRow(
-                "音乐与音源设置",
-                Icons.Filled.MusicNote,
-                sub = "账号登录、音源优先级、个人 NAS 与缓存",
-                trailing = if (loggedMusic > 0) "已登 $loggedMusic · $totalMusicSrc 源" else "$totalMusicSrc 源",
-            ) { go("music/settings") }
-            RowDivider()
-            LinkRow("下载管理", ProfileIcons.download, trailing = "暂未支持") { notify("Android 版暂不支持离线下载") }
         }
     }
 
@@ -310,7 +287,6 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                         contentPadding = PaddingValues(bottom = rootBottomInset() + 16.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        item("content", "group") { contentGroupBlock() }
                         item("backup", "group") { backupGroupBlock() }
                         item("look", "group") { GroupItem("外观") { AppearanceRows() } }
                         item("manage", "group") { manageGroupBlock() }
@@ -333,7 +309,6 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                 if (watching.isNotEmpty()) item("watching", "shelf") { ContinueShelf(watching, onOpenDetail, { go("library/history") }) { lib.removeProgress(it) } }
                 item("favorites", "header") { favoritesBlock(cols) }
                 item("library", "group") { libraryGroupBlock() }
-                item("content", "group") { contentGroupBlock() }
                 item("backup", "group") { backupGroupBlock() }
                 item("look", "group") { GroupItem("外观") { AppearanceRows() } }
                 item("manage", "group") { manageGroupBlock() }
