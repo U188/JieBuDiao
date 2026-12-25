@@ -18,7 +18,7 @@ object LegadoMedia {
         val u=URI(raw);require(u.scheme in listOf("https","http")&&!u.host.isNullOrBlank()&&u.userInfo==null&&(u.port == -1 || u.port == (if(u.scheme=="https")443 else 80))){"媒体地址/端口或凭证不允许"}
         val blockedDetail=when{
             u.host.equals("localhost",true)->"host=${u.host} addrs=[]"
-            NetGuard.isIPLiteral(u.host)->if(NetGuard.isBlockedIP(u.host))"host=${u.host} addrs=[${u.host.trim('[',']')}]"else null
+            NetGuard.isIPLiteral(u.host)->if(NetGuard.isBlockedIP(u.host))"host=${u.host} addrs=[${u.host.trim('[',']')}]" else null
             else->NetGuard.resolvesBlockedDetail(u.host)
         }
         require(blockedDetail==null){"媒体地址指向内网：$blockedDetail"}
