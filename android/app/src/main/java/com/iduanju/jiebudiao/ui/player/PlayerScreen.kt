@@ -47,13 +47,13 @@ import kotlinx.coroutines.delay
  * and panels and never reads the clock, so playback ticks do not recompose it.
  */
 @Composable
-fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession? = null, onSwitchSeries: (String) -> Unit = {}, forceStartFromBeginning: Boolean = false) {
+fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession? = null, onSwitchSeries: (String) -> Unit = {}, forceStartFromBeginning: Boolean = false, startLineId: String? = null) {
     // The player is dark in both themes.
-    IdjTheme(dark = true) { PlayerContent(seriesId, startEp, onBack, queue, onSwitchSeries, forceStartFromBeginning) }
+    IdjTheme(dark = true) { PlayerContent(seriesId, startEp, onBack, queue, onSwitchSeries, forceStartFromBeginning, startLineId) }
 }
 
 @Composable
-private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession?, onSwitchSeries: (String) -> Unit, forceStartFromBeginning: Boolean) {
+private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession?, onSwitchSeries: (String) -> Unit, forceStartFromBeginning: Boolean, startLineId: String?) {
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     val scope = rememberCoroutineScope()
@@ -61,7 +61,7 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
     val dims = remember(metrics) { PlayerDimens(metrics) }
     val inPip by PipHost.isInPip
 
-    val session = remember(seriesId, queue?.player, forceStartFromBeginning) { PlayerSession(ctx.applicationContext, seriesId, startEp, queue, scope, forceStartFromBeginning = forceStartFromBeginning) }
+    val session = remember(seriesId, queue?.player, forceStartFromBeginning, startLineId) { PlayerSession(ctx.applicationContext, seriesId, startEp, queue, scope, startLineId = startLineId, forceStartFromBeginning = forceStartFromBeginning) }
     val ui = remember(seriesId) { PlayerUi(ctx.applicationContext) }
     val enhance = remember(session) { EnhanceState(ctx.applicationContext, session) }
     val nextDrama = remember(session) { NextDramaController(ctx.applicationContext, session) }

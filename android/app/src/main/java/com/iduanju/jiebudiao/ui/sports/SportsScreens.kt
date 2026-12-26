@@ -81,7 +81,7 @@ fun SportsHomeScreen(
             installed.map { plugin ->
                 try {
                     val provider = app.plugins.sports(plugin.id)
-                    val leagues = runCatching { provider.leagues() }
+                    val leagues = runCatching { provider.ensureReady() }
                     val matches = runCatching { provider.matches() }
                     SportsPluginHome(
                         plugin.id,
@@ -100,7 +100,7 @@ fun SportsHomeScreen(
     }
 
     val liveHero = pages.flatMap { page ->
-        page.matches.filter { it.status == "live" }.map { page.id to (page.name to it) }
+        page.matches.filter { it.isLive }.map { page.id to (page.name to it) }
     }.sortedBy { it.second.second.kickoffMs }.take(10)
     LaunchedEffect(liveHero.size, heroPressed, reduceMotion, television) {
         if (liveHero.size > 1 && !heroPressed && !reduceMotion && !television) {
@@ -236,7 +236,7 @@ fun SportsDestinationScreen(
         try {
             withContext(Dispatchers.IO) {
                 val provider = app.plugins.sports(pluginId)
-                provider.leagues()
+                provider.ensureReady()
                 if (matchId != null) {
                     val hasMatchCapability = provider.supports("match")
                     showLinePicker = hasMatchCapability && provider.supports("play")
@@ -251,7 +251,7 @@ fun SportsDestinationScreen(
                     matches = emptyList()
                     lines = if (showLinePicker) match.lines else emptyList()
                 } else {
-                    title = provider.leagues().firstOrNull { it.id == leagueId }?.name.orEmpty()
+                    title = provider.ensureReady().firstOrNull { it.id == leagueId }?.name.orEmpty()
                     matches = provider.matches(leagueId)
                     lines = emptyList()
                 }

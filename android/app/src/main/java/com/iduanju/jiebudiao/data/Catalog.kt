@@ -79,7 +79,7 @@ object Catalog {
     }
     fun sportsSeriesId(pluginId: String, matchId: String): String = PluginVideo.sid(pluginId, "sports|$matchId")
 
-    private fun parseSportsSeries(sid: String): Pair<String, String>? {
+    internal fun parseSportsSeries(sid: String): Pair<String, String>? {
         val (pluginId, rawId) = PluginVideo.parseSid(sid) ?: return null
         return rawId.removePrefix("sports|").takeIf { rawId.startsWith("sports|") }?.let { pluginId to it }
     }
@@ -218,7 +218,7 @@ object Catalog {
             val (pluginId, matchId, lineId) = requireNotNull(parseSportsEpisode(ep.vid))
             val provider = IdjApp.instance.plugins.sports(pluginId)
             friendly {
-                provider.leagues()
+                provider.ensureReady()
                 val match = if (provider.supports("match")) provider.match(matchId) else {
                     provider.matches().firstOrNull { it.id == matchId }
                         ?: throw PluginException("E_NOT_FOUND", "比赛不存在或已结束")
@@ -267,7 +267,7 @@ object Catalog {
     private fun sportsDetail(sid: String, identity: Pair<String, String>): HGSeriesDetail {
         val (pluginId, matchId) = identity
         val provider = IdjApp.instance.plugins.sports(pluginId)
-        provider.leagues()
+        provider.ensureReady()
         val match = if (provider.supports("match")) provider.match(matchId) else {
             provider.matches().firstOrNull { it.id == matchId }
                 ?: throw PluginException("E_NOT_FOUND", "比赛不存在或已结束")
@@ -288,7 +288,7 @@ object Catalog {
             totalEps = if (selected == null) 0 else 1,
             episodes = selected?.episodes.orEmpty(),
             lines = lines,
-            isLive = match.status == "live",
+            isLive = match.isLive,
             source = source,
         )
     }

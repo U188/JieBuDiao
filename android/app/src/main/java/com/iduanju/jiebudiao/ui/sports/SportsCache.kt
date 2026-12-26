@@ -30,6 +30,7 @@ enum class SportsCacheKind {
     TEAMS,
     MATCH_DETAIL,
     NEWS,
+    NEWS_ARTICLE,
     PLAY,
 }
 
@@ -63,6 +64,9 @@ data class SportsCacheKey(
         }
 
     companion object {
+        fun scoped(kind: SportsCacheKind, pluginId: String, version: String, entryHash: String?, vararg args: Pair<String, String?>) =
+            of(kind, pluginId, "pluginVersion" to version, "entryHash" to entryHash, *args)
+
         fun of(kind: SportsCacheKind, pluginId: String, vararg args: Pair<String, String?>): SportsCacheKey =
             SportsCacheKey(kind, pluginId, args.toList())
     }
@@ -182,6 +186,7 @@ class SportsCache private constructor(
         const val TEAMS_TTL_MS = 30 * 60 * 1000L
         const val FINISHED_MATCH_TTL_MS = 24 * 60 * 60 * 1000L
         const val NEWS_TTL_MS = 10 * 60 * 1000L
+        const val REPLAY_PREVIEW_TTL_MS = 30 * 60 * 1000L
 
         @Volatile private var sharedInstance: SportsCache? = null
 
@@ -197,15 +202,15 @@ class SportsCache private constructor(
                 SportsCacheKind.LEAGUES -> LEAGUES_TTL_MS
                 SportsCacheKind.MATCHES -> {
                     val matches = value as? List<*> ?: return 0L
-                    if (matches.any { it is SportsMatch && (it.status == "live" || it.hasLive) }) 0L else MATCHES_TTL_MS
+                    if (matches.any { it is SportsMatch && (it.isLive || it.hasLive) }) 0L else MATCHES_TTL_MS
                 }
                 SportsCacheKind.STANDINGS -> STANDINGS_TTL_MS
                 SportsCacheKind.TEAMS -> TEAMS_TTL_MS
                 SportsCacheKind.MATCH_DETAIL -> {
                     val match = (value as? SportsMatchDetail)?.match ?: return 0L
-                    if (match.status == "finished") FINISHED_MATCH_TTL_MS else 0L
+                    if (match.phase == SportsPhase.FINISHED) FINISHED_MATCH_TTL_MS else 0L
                 }
-                SportsCacheKind.NEWS -> NEWS_TTL_MS
+                SportsCacheKind.NEWS, SportsCacheKind.NEWS_ARTICLE -> NEWS_TTL_MS
                 SportsCacheKind.PLAY -> 0L
             }
         }
@@ -220,6 +225,7 @@ private object SportsModelCodec {
         SportsCacheKind.TEAMS -> JSONArray().apply { (value as List<*>).filterIsInstance<SportsTeam>().forEach { put(team(it)) } }
         SportsCacheKind.MATCH_DETAIL -> matchDetail(value as SportsMatchDetail)
         SportsCacheKind.NEWS -> newsPage(value as SportsNewsPage)
+        SportsCacheKind.NEWS_ARTICLE -> news(value as SportsNews)
         SportsCacheKind.PLAY -> throw IllegalArgumentException("play is never cached")
     }
 
@@ -231,6 +237,7 @@ private object SportsModelCodec {
             SportsCacheKind.TEAMS -> array(value).objects(::decodeTeam)
             SportsCacheKind.MATCH_DETAIL -> decodeMatchDetail(jsonObject(value))
             SportsCacheKind.NEWS -> decodeNewsPage(jsonObject(value))
+            SportsCacheKind.NEWS_ARTICLE -> decodeNews(jsonObject(value))
             SportsCacheKind.PLAY -> null
         }
     }.getOrNull()
@@ -257,6 +264,8 @@ private object SportsModelCodec {
         .putNullable("leagueName", value.leagueName).putNullable("period", value.period).putNullable("venue", value.venue)
         .putNullable("cover", value.cover).put("hasLive", value.hasLive).put("hasReplay", value.hasReplay)
         .putNullable("round", value.round).putNullable("note", value.note)
+        .putNullable("sport", value.sport).putNullable("globalId", value.globalId).putNullable("updatedAt", value.updatedAt)
+        .putNullable("replayDate", value.replayDate)
 
     private fun column(value: SportsColumn) = JSONObject()
         .put("key", value.key).put("label", value.label).put("align", value.align)
@@ -279,6 +288,7 @@ private object SportsModelCodec {
     private fun team(value: SportsTeam) = JSONObject()
         .put("id", value.id).put("name", value.name).putNullable("shortName", value.shortName)
         .putNullable("logo", value.logo).putNullable("record", value.record).putNullable("rank", value.rank)
+        .putNullable("group", value.group).putNullable("winPercent", value.winPercent)
 
     private fun player(value: SportsPlayer) = JSONObject()
         .put("id", value.id).put("name", value.name).putNullable("avatar", value.avatar)
@@ -306,6 +316,7 @@ private object SportsModelCodec {
 
     private fun matchDetail(value: SportsMatchDetail) = JSONObject()
         .put("match", match(value.match)).putNullable("periodScores", value.periodScores?.let { JSONObject(it.toString()) })
+        .put("events", JSONArray().apply { value.events.forEach { put(it) } })
         .put("stats", JSONArray().apply { value.stats.forEach { put(JSONObject(it.toString())) } })
         .put("homeRoster", JSONArray().apply { value.homeRoster.forEach { put(player(it)) } })
         .put("awayRoster", JSONArray().apply { value.awayRoster.forEach { put(player(it)) } })
@@ -337,7 +348,9 @@ private object SportsModelCodec {
         return SportsMatch(id, value.nullableString("leagueId"), title, status, value.optLong("kickoffMs"), value.optString("home"), value.optString("away"),
             value.arrayOrEmpty("lines").objects(::decodeLine), decodeSide(value.optObject("homeSide")), decodeSide(value.optObject("awaySide")),
             value.nullableString("leagueName"), value.nullableString("period"), value.nullableString("venue"), value.nullableString("cover"),
-            value.optBoolean("hasLive"), value.optBoolean("hasReplay"), value.nullableString("round"), value.nullableString("note"))
+            value.optBoolean("hasLive"), value.optBoolean("hasReplay"), value.nullableString("round"), value.nullableString("note"),
+            value.nullableString("sport"), value.nullableString("globalId"), value.optLong("updatedAt").takeIf { it > 0 },
+            value.nullableString("replayDate"))
     }
 
     private fun decodeColumn(value: JSONObject): SportsColumn? = SportsColumn(
@@ -359,12 +372,13 @@ private object SportsModelCodec {
     )
 
     private fun decodeTeam(value: JSONObject): SportsTeam? = SportsTeam(
-        value.requiredString("id") ?: return null, value.requiredString("name") ?: return null,
+        value.nullableString("id").orEmpty(), value.requiredString("name") ?: return null,
         value.nullableString("shortName"), value.nullableString("logo"), value.nullableString("record"), value.nullableInt("rank"),
+        value.nullableString("group"), value.nullableString("winPercent"),
     )
 
     private fun decodePlayer(value: JSONObject): SportsPlayer? = SportsPlayer(
-        value.requiredString("id") ?: return null, value.requiredString("name") ?: return null,
+        value.nullableString("id").orEmpty(), value.requiredString("name") ?: return null,
         value.nullableString("avatar"), value.nullableString("position"), value.nullableString("number"),
     )
 
@@ -398,6 +412,7 @@ private object SportsModelCodec {
         value.optObject("periodScores"), value.arrayOrEmpty("stats").objects { it },
         value.arrayOrEmpty("homeRoster").objects(::decodePlayer), value.arrayOrEmpty("awayRoster").objects(::decodePlayer),
         value.arrayOrEmpty("news").objects(::decodeNews), value.arrayOrEmpty("blocks").objects(::decodeBlock),
+        value.arrayOrEmpty("events").objects { it },
     )
 
     private fun strings(values: List<String>) = JSONArray().apply { values.forEach(::put) }

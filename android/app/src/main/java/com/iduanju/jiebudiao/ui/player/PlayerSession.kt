@@ -489,6 +489,7 @@ class PlayerSession internal constructor(
     // Automatic switching, per episode.
     private var autoSwitches = 0
     private val triedStreams = HashSet<RecoveryIdentity>()
+    private val sportsIdentity = com.iduanju.jiebudiao.data.Catalog.parseSportsSeries(seriesId)
     private val triedLines = HashSet<Int>()
     private var refreshed = false
     private var resniffed = false
@@ -825,7 +826,7 @@ class PlayerSession internal constructor(
         if (target.episodes[next].vid != episode?.vid) liveDanmaku = null
         val at = if (episode?.ep == episodeNumber) resumeAnchor() else null
         recordProgress(force = true)
-        lib.setPreferredLine(seriesId, target.id)
+        if (sportsIdentity == null) lib.setPreferredLine(seriesId, target.id)
         lineIndex = index
         hint = "线路：${target.name}"
         moveTo(next, at ?: 0L)
@@ -835,7 +836,7 @@ class PlayerSession internal constructor(
     fun selectLine(index: Int) {
         if (index == lineIndex && error == null) return
         val target = lines.getOrNull(index)?.takeIf { it.episodes.isNotEmpty() } ?: return
-        lib.setPreferredLine(seriesId, target.id)
+        if (sportsIdentity == null) lib.setPreferredLine(seriesId, target.id)
         val at = resumeAnchor()
         val before = epIndex
         val beforeNumber = episode?.ep
@@ -982,7 +983,7 @@ class PlayerSession internal constructor(
                 val freshLiveRoom = live && switching && liveDanmaku == null &&
                     com.iduanju.jiebudiao.core.plugin.PluginVideo.isPlugin(seriesId)
                 val r = if (program != null) withContext(Dispatchers.IO) { IdjApp.instance.tvbox.catchup(ep, program) } ?: throw IllegalStateException("这个频道不支持回看")
-                    else resolvedHit?.takeIf { prepared != null && !forceResolve } ?: EpisodeCache.resolve(ep, forceResolve || freshLiveRoom).await()
+                    else resolvedHit?.takeIf { prepared != null && !forceResolve } ?: EpisodeCache.resolve(ep, forceResolve || freshLiveRoom || sportsIdentity != null).await()
                 currentCoroutineContext().ensureActive()
                 liveDanmaku = if (live && current === this@PlayerSession && !released) r.liveDanmaku else null
                 trace.resolveMs = StartupLog.now() - resolveStart
@@ -1136,6 +1137,7 @@ class PlayerSession internal constructor(
         }.getOrNull()
         StartupLog.markFirstFrame(startupGen, src, bufferedMs)?.let { StartupLog.emitStartup(it) }
         handoff = null
+        if (!firstFrame && sportsIdentity != null) line?.let { lib.setPreferredLine(seriesId, it.id) }
         firstFrame = true
         shade = false
         // Not unconditionally false: a seek's target frame can render while still BUFFERING,

@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.ui
 
 import android.net.Uri
 import com.iduanju.jiebudiao.data.WatchProgress
+import org.json.JSONObject
 
 /**
  * Route strings. Series ids are URI-encoded: TVBox ids (`tvb:<uid>:<vod_id>`) may contain slashes, `?` or whole URLs,
@@ -21,6 +22,19 @@ object Routes {
 
     fun sportsLeague(pluginId: String, leagueId: String): String =
         "sports/league/${Uri.encode(pluginId)}/${Uri.encode(leagueId)}"
+
+    fun sportsStandings(pluginId: String, leagueId: String): String = sportsLeague(pluginId, leagueId) + "?tab=standings"
+
+    fun sportsNewsList(pluginId: String, leagueId: String): String = sportsLeague(pluginId, leagueId) + "?tab=news"
+
+    fun sportsSchedule(ids: Map<String, String>): String = "sports/schedule?leagues=${Uri.encode(JSONObject(ids).toString())}"
+
+    fun sportsReplays(ids: Map<String, String>): String = "sports/replays?leagues=${Uri.encode(JSONObject(ids).toString())}"
+
+    fun sportsLeagueIds(value: String?): Map<String, String> = runCatching {
+        val ids = JSONObject(value ?: "{}")
+        ids.keys().asSequence().associateWith { ids.getString(it) }.filterValues { it.isNotBlank() }
+    }.getOrDefault(emptyMap())
 
     fun sportsMatch(pluginId: String, matchId: String, leagueId: String? = null): String =
         "sports/match/${Uri.encode(pluginId)}/${Uri.encode(matchId)}" +

@@ -91,7 +91,7 @@ object SportsGlobalSearch {
         val results = LinkedHashMap<String, SportsGlobalSearchResult>()
         val failures = ArrayList<String>()
 
-        val leagues = runCatching { provider.leagues() }.getOrElse {
+        val leagues = runCatching { provider.ensureReady() }.getOrElse {
             return SportsGlobalSearchAggregation(emptyList(), listOf("leagues"))
         }
         leagues.filter { matchesQuery(needle, it.name, it.id) }.forEach { league ->
@@ -118,7 +118,7 @@ object SportsGlobalSearch {
             leagues.forEach { league ->
                 runCatching { provider.teams(league.id) }
                     .onSuccess { teams ->
-                        teams.filter { matchesQuery(needle, it.name, it.id) }.forEach { team ->
+                        teams.filter { it.id.isNotBlank() && matchesQuery(needle, it.name, it.id) }.forEach { team ->
                             results.putIfAbsent(
                                 stableId(pluginId, SportsSearchEntityKind.TEAM, team.id),
                                 teamResult(pluginId, sourceName, team, league.id),

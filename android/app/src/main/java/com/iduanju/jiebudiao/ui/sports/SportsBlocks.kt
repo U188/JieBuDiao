@@ -99,8 +99,8 @@ private const val MAX_TEXT_LENGTH = 1200
 private const val MAX_TITLE_LENGTH = 160
 private const val MAX_ITEMS = 24
 
-private data class StatItem(val label: String, val value: String, val sub: String?)
-private data class PeriodScore(val label: String, val home: String, val away: String)
+internal data class StatItem(val label: String, val value: String, val sub: String?)
+internal data class PeriodScore(val label: String, val home: String, val away: String)
 private data class NewsSummary(val title: String, val summary: String?, val source: String?)
 
 private object TextBlockRenderer : SportsBlockRenderer {
@@ -227,7 +227,7 @@ private fun BlockSurface(title: String, content: @Composable () -> Unit) {
     }
 }
 
-private fun readStatItems(raw: JSONObject): List<StatItem> {
+internal fun readStatItems(raw: JSONObject): List<StatItem> {
     val rows = firstArray(raw, "stats", "items", "values")
     val result = if (rows != null) {
         (0 until minOf(rows.length(), MAX_ITEMS)).mapNotNull { index ->
@@ -250,7 +250,18 @@ private fun readStatItems(raw: JSONObject): List<StatItem> {
     return result
 }
 
-private fun readPeriodScores(raw: JSONObject): List<PeriodScore> {
+internal fun readPeriodScores(raw: JSONObject): List<PeriodScore> {
+    val columns = raw.optJSONArray("columns")
+    val homeScores = raw.optJSONArray("home")
+    val awayScores = raw.optJSONArray("away")
+    if (columns != null && homeScores != null && awayScores != null) {
+        return (0 until minOf(columns.length(), MAX_ITEMS)).mapNotNull { index ->
+            val label = safeString(columns.opt(index)) ?: return@mapNotNull null
+            val home = safeString(homeScores.opt(index)) ?: return@mapNotNull null
+            val away = safeString(awayScores.opt(index)) ?: return@mapNotNull null
+            PeriodScore(label, home, away)
+        }
+    }
     val rows = firstArray(raw, "periods", "scores", "periodScores")
     if (rows != null) {
         return (0 until minOf(rows.length(), MAX_ITEMS)).mapNotNull { index ->
@@ -288,7 +299,7 @@ private fun readNewsSummary(block: SportsBlock): NewsSummary? {
 private fun firstArray(raw: JSONObject, vararg keys: String): JSONArray? =
     keys.asSequence().mapNotNull { key -> raw.optJSONArray(key) }.firstOrNull()
 
-private fun firstString(raw: JSONObject, vararg keys: String): String? =
+internal fun firstString(raw: JSONObject, vararg keys: String): String? =
     keys.asSequence().mapNotNull { key -> safeString(raw.opt(key)) }.firstOrNull()
 
 private fun safeString(value: Any?): String? {

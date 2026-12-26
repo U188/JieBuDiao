@@ -4,11 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 data class SportsEntityKey(
     val pluginId: String,
     val entityId: String,
+    val leagueId: String? = null,
 ) {
     init {
         require(pluginId.isNotBlank()) { "pluginId must not be blank" }
@@ -16,29 +16,27 @@ data class SportsEntityKey(
     }
 }
 
+internal fun Set<SportsEntityKey>.follows(key: SportsEntityKey): Boolean =
+    key in this || (key.leagueId != null && key.copy(leagueId = null) in this)
+
 class SportsFollowStore(
     private val preferences: SharedPreferences,
     private val preferenceKey: String = DEFAULT_KEY,
 ) {
-    constructor(context: Context) : this(
-        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+    constructor(context: Context, kind: String = DEFAULT_KEY) : this(
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE), kind,
     )
 
     @Synchronized
-    fun isFollowing(key: SportsEntityKey): Boolean = load().contains(key)
+    fun isFollowing(key: SportsEntityKey): Boolean = load().follows(key)
+
+    fun toggle(key: SportsEntityKey): Boolean = key in update { keys ->
+        if (keys.follows(key)) keys - key - key.copy(leagueId = null) else keys + key
+    }
 
     @Synchronized
-    fun toggle(key: SportsEntityKey): Boolean {
-        val next = load().toMutableSet()
-        val following = if (next.add(key)) {
-            true
-        } else {
-            next.remove(key)
-            false
-        }
-        save(next)
-        return following
-    }
+    internal fun update(transform: (Set<SportsEntityKey>) -> Set<SportsEntityKey>): Set<SportsEntityKey> =
+        transform(load()).also(::save)
 
     @Synchronized
     fun followedKeys(): Set<SportsEntityKey> = load()
@@ -51,7 +49,7 @@ class SportsFollowStore(
                 val pluginId = row.optString("pluginId").trim()
                 val entityId = row.optString("entityId").trim()
                 if (pluginId.isBlank() || entityId.isBlank()) continue
-                add(SportsEntityKey(pluginId, entityId))
+                add(SportsEntityKey(pluginId, entityId, (row.opt("leagueId") as? String)?.takeIf(String::isNotBlank)))
             }
         }
     }.getOrDefault(emptySet())
@@ -63,6 +61,7 @@ class SportsFollowStore(
                 rows.put(
                     JSONObject()
                         .put("pluginId", key.pluginId)
+                        .put("leagueId", key.leagueId)
                         .put("entityId", key.entityId),
                 )
             }
@@ -79,6 +78,7 @@ data class SportsReminderMatch(
     val key: SportsEntityKey?,
     val kickoffMs: Long,
     val status: String,
+    val hasTeam: Boolean = true,
     val matchId: String = key?.entityId.orEmpty(),
     val leagueId: String? = null,
     val title: String? = null,
@@ -97,6 +97,29 @@ data class SportsReminderCandidate(
 object SportsReminderPlanner {
     private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
 
+    internal fun update(previous: List<SportsReminderMatch>, sources: Collection<SportsHomeSource>, nowMs: Long): List<SportsReminderMatch> {
+        val snapshots = sources.filter { source ->
+            val matches = source.matches
+            source.activeLeagueId != null && matches.data != null && !matches.loading &&
+                matches.error == null && !matches.stale && !matches.offline
+        }
+        val replaced = snapshots.map { it.pluginId to it.activeLeagueId }.toSet()
+        val retained = previous.filter { (it.key?.pluginId to it.leagueId) !in replaced }
+        val incoming = snapshots.flatMap { source ->
+            source.matches.data.orEmpty().filter { it.leagueId == source.activeLeagueId && !it.isCarried }.flatMap { match ->
+                val teams = listOfNotNull(match.homeSide?.id, match.awaySide?.id).filter(String::isNotBlank).distinct()
+                teams.ifEmpty { listOf(match.id) }.map { teamId ->
+                    SportsReminderMatch(
+                        key = SportsEntityKey(source.pluginId, teamId), kickoffMs = match.kickoffMs,
+                        status = match.forDisplay(nowMs).status, matchId = match.id, leagueId = match.leagueId,
+                        title = match.title, pluginName = source.pluginName, hasTeam = teams.isNotEmpty(),
+                    )
+                }
+            }
+        }
+        return (incoming + retained).filter { it.kickoffMs > nowMs }.sortedBy { it.kickoffMs }.take(5000)
+    }
+
     fun plan(matches: Iterable<SportsReminderMatch>, nowMs: Long): List<SportsReminderCandidate> {
         val deadlineMs = nowMs + SEVEN_DAYS_MS
         return matches
@@ -107,7 +130,7 @@ object SportsReminderPlanner {
                     match.kickoffMs > 0L &&
                     match.kickoffMs > nowMs &&
                     match.kickoffMs <= deadlineMs &&
-                    !match.status.trim().lowercase(Locale.ROOT).let { it == "cancelled" || it == "canceled" }
+                    SportsPhase.parse(match.status) == SportsPhase.UPCOMING
             }
             .map { match ->
                 SportsReminderCandidate(

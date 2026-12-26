@@ -21,17 +21,31 @@ class SportsReminderScheduler(private val context: Context) {
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val alarms get() = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-    fun reschedule(matches: Iterable<SportsReminderMatch>, nowMs: Long = System.currentTimeMillis()) {
-        val rows = matches.toList()
-        preferences.edit().putString(KEY_MATCHES, encode(rows)).apply()
-        rescheduleStored(nowMs)
+    fun reschedule(sources: Collection<SportsHomeSource>, nowMs: Long = System.currentTimeMillis()) {
+        val previous = decode(preferences.getString(KEY_MATCHES, "[]"))
+        val rows = SportsReminderPlanner.update(previous, sources, nowMs)
+        val changed = previous != rows
+        if (changed) preferences.edit().putString(KEY_MATCHES, encode(rows)).apply()
+        scheduleRows(rows, nowMs, changed)
     }
 
     fun rescheduleStored(nowMs: Long = System.currentTimeMillis()) {
-        cancelScheduled()
-        val followed = SportsFollowStore(appContext).followedKeys()
         val rows = decode(preferences.getString(KEY_MATCHES, "[]"))
-        val candidates = SportsReminderPlanner.plan(rows.filter { it.key?.let(followed::contains) == true }, nowMs)
+        scheduleRows(rows, nowMs, true)
+    }
+
+    private fun scheduleRows(rows: List<SportsReminderMatch>, nowMs: Long, force: Boolean) {
+        val followed = SportsFollowStore(appContext).followedKeys()
+        val matches = SportsFollowStore(appContext, "matches").followedKeys()
+        val leagues = SportsFollowStore(appContext, "leagues").followedKeys()
+        val candidates = SportsReminderPlanner.plan(rows.filter { row ->
+            val key = row.key ?: return@filter false
+            (row.hasTeam && followed.follows(key.copy(leagueId = row.leagueId))) ||
+                (row.matchId.isNotBlank() && SportsEntityKey(key.pluginId, row.matchId) in matches) ||
+                row.leagueId?.takeIf(String::isNotBlank)?.let { SportsEntityKey(key.pluginId, it) in leagues } == true
+        }, nowMs).take(100)
+        if (!force && candidates.map(::alarmId).toSet() == preferences.getStringSet(KEY_ALARM_IDS, emptySet())) return
+        cancelScheduled()
         val scheduledIds = candidates.mapTo(linkedSetOf()) { schedule(it, nowMs) }
         preferences.edit().putStringSet(KEY_ALARM_IDS, scheduledIds).apply()
     }
@@ -91,7 +105,7 @@ class SportsReminderScheduler(private val context: Context) {
                 .put("pluginId", key.pluginId)
                 .put("entityId", key.entityId)
                 .put("kickoffMs", row.kickoffMs)
-                .put("status", row.status)
+                .put("status", row.status).put("hasTeam", row.hasTeam)
                 .put("matchId", row.matchId)
                 .put("leagueId", row.leagueId ?: JSONObject.NULL)
                 .put("title", row.title ?: JSONObject.NULL)
@@ -112,6 +126,7 @@ class SportsReminderScheduler(private val context: Context) {
                     key = SportsEntityKey(pluginId, entityId),
                     kickoffMs = row.optLong("kickoffMs"),
                     status = row.optString("status"),
+                    hasTeam = row.optBoolean("hasTeam", true),
                     matchId = row.optString("matchId").ifBlank { entityId },
                     leagueId = row.optString("leagueId").takeUnless { it.isBlank() || it == "null" },
                     title = row.optString("title").takeUnless { it.isBlank() || it == "null" },

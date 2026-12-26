@@ -1,0 +1,215 @@
+package com.iduanju.jiebudiao.ui.sports
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.core.plugin.SportsLine
+import com.iduanju.jiebudiao.core.plugin.SportsMatch
+import com.iduanju.jiebudiao.data.Catalog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal data class SportsChoice(val plugin: String, val match: String, val line: SportsLine, val source: String)
+internal data class SportsCenterRow(val source: SportsHomeSource, val match: SportsMatch) {
+    val key get() = SportsEntityKey(source.pluginId, match.id)
+    val category get() = when (match.sport?.lowercase()) {
+        "football", "soccer", "足球" -> "足球"
+        "basketball", "篮球" -> "篮球"
+        "esports", "e-sports", "电竞" -> "电竞"
+        else -> "更多"
+    }
+
+    fun matchesQuery(query: String): Boolean {
+        val league = source.leagues.data?.find { it.id == match.leagueId }?.name
+        return listOfNotNull(match.title, match.home, match.away, match.leagueName, league).any { it.contains(query, true) }
+    }
+}
+
+internal fun SportsMatch.hasFollowedTeam(pluginId: String, teams: Set<SportsEntityKey>): Boolean =
+    listOfNotNull(homeSide?.id, awaySide?.id).any { it.isNotBlank() && teams.follows(SportsEntityKey(pluginId, it, leagueId)) }
+
+internal data class SportsCluster(val primary: SportsCenterRow, val members: List<SportsCenterRow>) {
+    fun isStarred(stars: Set<SportsEntityKey>) = members.any { it.key in stars }
+
+    fun toggleStar(stars: Set<SportsEntityKey>): Set<SportsEntityKey> =
+        if (isStarred(stars)) stars - members.map { it.key }.toSet() else stars + primary.key
+
+    fun hasFollowedTeam(teams: Set<SportsEntityKey>) = members.any { it.match.hasFollowedTeam(it.source.pluginId, teams) }
+
+    fun followed(teams: Set<SportsEntityKey>, stars: Set<SportsEntityKey>, pinned: Set<SportsEntityKey>): Boolean =
+        isStarred(stars) || hasFollowedTeam(teams) || members.any { row ->
+            row.match.leagueId?.takeIf(String::isNotBlank)?.let { SportsEntityKey(row.source.pluginId, it) in pinned } == true
+        }
+
+    fun matchesQuery(query: String) = query.isBlank() || members.any { it.matchesQuery(query) }
+
+    val choices get() = members.flatMap { row ->
+        if (!row.source.canPlay) emptyList() else row.match.playbackLines().map {
+            SportsChoice(row.source.pluginId, row.match.id, it, row.source.pluginName)
+        }
+    }.sortedBy { (it.line.kind == "live") != primary.match.isLive }
+
+    val availableChoices get() = choices.filter { choice ->
+        members.any { it.source.pluginId == choice.plugin && choice.line in it.match.availablePlaybackLines() }
+    }
+}
+
+private const val FIXTURE_WINDOW_MS = 600_000L
+private data class SharedFixture(val sport: String, val id: String)
+
+private fun SportsMatch.sharedFixture(): SharedFixture? {
+    if (kickoffMs <= 0) return null
+    val sportKey = sport?.trim()?.takeIf { it.length in 1..50 } ?: return null
+    val id = globalId?.trim()?.takeIf { it.length in 3..200 } ?: return null
+    if (id.substringBefore(':').isBlank() || id.substringAfter(':', "").isBlank()) return null
+    return SharedFixture(sportKey.lowercase(), id)
+}
+
+internal fun sportsClusters(rows: List<SportsCenterRow>): List<SportsCluster> {
+    val keyed = rows.distinctBy { it.key }.groupBy { it.match.sharedFixture() }
+    val windows = keyed.flatMap { (fixture, candidates) ->
+        if (fixture == null || candidates.size == 1) return@flatMap candidates.map { listOf(it) }
+        val groups = mutableListOf<MutableList<SportsCenterRow>>()
+        for (row in candidates.sortedBy { it.match.kickoffMs }) {
+            val current = groups.lastOrNull()
+            if (current == null || row.match.kickoffMs - current.first().match.kickoffMs > FIXTURE_WINDOW_MS) {
+                groups += mutableListOf(row)
+            } else current += row
+        }
+        groups.flatMap { group ->
+            val sources = hashSetOf<String>()
+            if (group.all { sources.add(it.source.pluginId) }) listOf(group) else group.map { listOf(it) }
+        }
+    }
+    return windows.map { members ->
+        val best = members.maxWith(compareBy<SportsCenterRow> { !it.source.matches.offline && !it.source.matches.stale }
+            .thenBy { it.match.homeSide?.displayScore() != null && it.match.awaySide?.displayScore() != null }
+            .thenBy { it.match.updatedAt ?: it.source.matches.fetchedAtMs ?: 0L })
+        SportsCluster(best, members)
+    }
+}
+
+internal fun SportsMatch.availablePlaybackLines(now: Long = System.currentTimeMillis()) = forDisplay(now).run {
+    playbackLines().filter {
+        when (it.kind) {
+            "live" -> isLive
+            "replay" -> phase == SportsPhase.FINISHED || (phase == SportsPhase.UNKNOWN && hasReplay)
+            else -> false
+        }
+    }
+}
+
+internal val SportsCluster.playKind: String? get() = when {
+    primary.match.isLive -> "live"
+    primary.match.phase == SportsPhase.FINISHED -> "replay"
+    else -> null
+}
+
+internal fun SportsCenterRow.offers(kind: String?): Boolean = when (kind) {
+    "live" -> match.isLive && (source.canLoadMatch && match.hasLive || match.playbackLines().any { it.kind == "live" })
+    "replay" -> match.phase == SportsPhase.FINISHED && (source.canLoadMatch && match.hasReplay || match.playbackLines().any { it.kind == "replay" })
+    else -> false
+}
+
+internal val SportsCluster.playableRows get() = members.filter { it.source.canPlay && it.offers(playKind) }
+
+internal fun SportsCluster.resolveChoices(detail: (SportsCenterRow) -> SportsMatch): List<SportsChoice> =
+    playableRows.flatMap { row ->
+        val match = row.match
+        val lines = match.availablePlaybackLines().filter { it.kind == playKind }.ifEmpty {
+            val result = detail(row)
+            if (result.id != match.id || result.leagueId != null && result.leagueId != match.leagueId) return@flatMap emptyList()
+            result.availablePlaybackLines().filter { it.kind == playKind }
+        }
+        lines.map { SportsChoice(row.source.pluginId, match.id, it, row.source.pluginName) }
+    }
+
+@Composable
+internal fun rememberGamePlayback(play: (String, String, String) -> Unit): (SportsCluster) -> Unit {
+    var target by remember { mutableStateOf<SportsCluster?>(null) }
+    target?.let { game ->
+        var choices by remember(game) { mutableStateOf(emptyList<SportsChoice>()) }
+        var error by remember(game) { mutableStateOf<String?>(null) }
+        var attempt by remember(game) { mutableIntStateOf(0) }
+        LaunchedEffect(game, attempt) {
+            error = null
+            val resolved = withContext(Dispatchers.IO) {
+                game.resolveChoices { row ->
+                    try {
+                        val api = IdjApp.instance.plugins.sports(row.source.pluginId)
+                        api.ensureReady()
+                        check(api.supports("play"))
+                        api.match(row.match.id, row.match.leagueId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        row.match
+                    }
+                }
+            }
+            when (resolved.size) {
+                0 -> error = "未能获取可用线路，请重试或查看比赛详情"
+                1 -> {
+                    target = null
+                    resolved.single().let { play(it.plugin, it.match, it.line.id) }
+                }
+                else -> choices = resolved
+            }
+        }
+        SportsChoiceDialog(game.primary.match, choices, { target = null }, play, error, { attempt++ })
+    }
+    return { game ->
+        val direct = game.availableChoices.singleOrNull { it.line.kind == game.playKind }
+        if (direct != null && game.playableRows.size == 1) play(direct.plugin, direct.match, direct.line.id)
+        else target = game
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SportsChoiceDialog(match: SportsMatch, choices: List<SportsChoice>, dismiss: () -> Unit,
+    play: (String, String, String) -> Unit, error: String? = null, retry: (() -> Unit)? = null) {
+    fun preferred(choice: SportsChoice) = IdjApp.instance.library.preferredLine(Catalog.sportsSeriesId(choice.plugin, choice.match)) == choice.line.id
+    val ranked = choices.sortedByDescending { preferred(it) }
+    fun select(choice: SportsChoice) {
+        dismiss()
+        play(choice.plugin, choice.match, choice.line.id)
+    }
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = Ink, contentColor = Ivory,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Gutter).navigationBarsPadding()) {
+            Text("选择播放线路", color = Gold, fontSize = 13.sp)
+            Text(match.nbaTitle(false), fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(vertical = 10.dp))
+            if (choices.isEmpty()) SportsNotice(error ?: "正在获取播放线路…", loading = error == null, onAction = retry)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                ranked.forEach { choice ->
+                    HorizontalDivider(color = Rule, thickness = .5.dp)
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { select(choice) }
+                        .heightIn(min = 56.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(choice.line.name, fontWeight = FontWeight.SemiBold)
+                            val source = choice.source.ifBlank { IdjApp.instance.plugins.plugins.find { it.id == choice.plugin }?.name ?: choice.plugin }
+                            val quality = choice.line.quality?.trim()?.takeUnless { it.startsWith('{') || it.startsWith('[') || it == "null" }
+                            Text(listOfNotNull(source, quality).joinToString(" · "), color = Sand, fontSize = 12.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (preferred(choice)) Text("上次成功", color = Sand, fontSize = 12.sp)
+                            Text("${choice.line.playLabel}  ›", color = Gold, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
