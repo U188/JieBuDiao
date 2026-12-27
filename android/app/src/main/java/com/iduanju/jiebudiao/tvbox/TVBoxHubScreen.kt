@@ -437,11 +437,18 @@ private fun LiveSection(pane: LivePane, live: TVBoxLiveRef, onPlay: (String, Int
     val unlocked = store.state.unlocked[pane.uid]
     LaunchedEffect(unlocked) { pane.show() }
     val groups = remember(pane.data) { listOf(LivePane.ALL, LivePane.FAVORITES) + pane.data?.list?.groups.orEmpty().map { it.name } }
-    val favorites = store.state.favorites
-    val shown = remember(pane.rows, pane.group, favorites, query) {
+    val state = store.state
+    fun starred(row: LiveRow) = state.isFavorite(pane.uid, row.group.name, row.channel.name)
+    fun toggle(row: LiveRow) = store.toggleFavorite(pane.uid, row.group.name, row.channel.name, row.number, row.channel.logo)
+    val shown = remember(pane.uid, pane.rows, pane.group, state.favorites, state.channelStars, query) {
         val q = query.trim()
         pane.rows.filter { r ->
-            r.number > 0 && (if (q.isNotEmpty()) r.channel.name.contains(q, true) else when (pane.group) { LivePane.ALL -> true; LivePane.FAVORITES -> r.channel.name in favorites; else -> r.group.name == pane.group })
+            r.number > 0 && when {
+                q.isNotEmpty() -> r.channel.name.contains(q, true)
+                pane.group == LivePane.ALL -> true
+                pane.group == LivePane.FAVORITES -> starred(r) || r.channel.name in state.favorites
+                else -> r.group.name == pane.group
+            }
         }
     }
     Column(Modifier.fillMaxSize()) {
@@ -465,7 +472,7 @@ private fun LiveSection(pane: LivePane, live: TVBoxLiveRef, onPlay: (String, Int
                         pair.forEach { row ->
                             if (epg) LaunchedEffect(row.key) { pane.nowPlaying(row) }
                             Box(Modifier.weight(1f)) {
-                                ChannelRow(row, pane.now[row.key]?.text.orEmpty(), row.channel.name in favorites, live.live.logo, onFavorite = { store.toggleFavorite(row.channel.name) }) {
+                                ChannelRow(row, pane.now[row.key]?.text.orEmpty(), starred(row), live.live.logo, onFavorite = { toggle(row) }) {
                                     Catalog.rememberChannel(TVBoxId.live(pane.uid), LiveKey(row.number, row.group.name, row.channel.name, row.channel.urls.firstOrNull().orEmpty()))
                                     onPlay(TVBoxId.live(pane.uid), row.number)
                                 }
@@ -477,7 +484,7 @@ private fun LiveSection(pane: LivePane, live: TVBoxLiveRef, onPlay: (String, Int
             } else {
                 items(shown, key = { it.key }, contentType = { "channel" }) { row ->
                     if (epg) LaunchedEffect(row.key) { pane.nowPlaying(row) }
-                    ChannelRow(row, pane.now[row.key]?.text.orEmpty(), row.channel.name in favorites, live.live.logo, onFavorite = { store.toggleFavorite(row.channel.name) }) {
+                    ChannelRow(row, pane.now[row.key]?.text.orEmpty(), starred(row), live.live.logo, onFavorite = { toggle(row) }) {
                         Catalog.rememberChannel(TVBoxId.live(pane.uid), LiveKey(row.number, row.group.name, row.channel.name, row.channel.urls.firstOrNull().orEmpty()))
                         onPlay(TVBoxId.live(pane.uid), row.number)
                     }

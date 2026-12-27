@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,12 +15,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +37,40 @@ import com.iduanju.jiebudiao.ui.components.DesignTokens.Editorial
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import java.util.Locale
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun VideoSectionHeader(
+    title: String,
+    note: String? = null,
+    inset: Dp = LocalLayoutMetrics.current.pagePadding,
+    modifier: Modifier = Modifier,
+    marker: Color? = null,
+    trailing: @Composable () -> Unit = {},
+) {
+    val colors = IdjThemeColors
+    Row(modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        DoodleSparkle(if (marker == null) colors.accent else colors.text)
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column {
+                Text(title, modifier = Modifier.semantics { heading() }, style = IdjType.sectionTitle,
+                    color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Canvas(Modifier.size(24.dp, 4.dp)) {
+                    val underline = Path().apply {
+                        moveTo(1f, size.height * 0.7f)
+                        quadraticTo(size.width * 0.5f, size.height * 0.1f, size.width - 1f, size.height * 0.5f)
+                    }
+                    drawPath(underline, marker ?: colors.accent.copy(alpha = 0.65f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+                }
+            }
+            if (!note.isNullOrBlank()) {
+                Text(note, Modifier.align(Alignment.CenterVertically), style = IdjType.meta, color = colors.secondary)
+            }
+        }
+        trailing()
+    }
+}
 
 fun Modifier.editorialContent(): Modifier = fillMaxWidth().wrapContentWidth()
     .padding(horizontal = Editorial.homePadding)

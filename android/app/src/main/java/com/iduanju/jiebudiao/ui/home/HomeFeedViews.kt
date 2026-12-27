@@ -549,7 +549,7 @@ private fun BoardShelf(b: BoardSpec, first: Boolean, onOpen: (String) -> Unit) {
     val cell = metrics.shelfCardWidth
     val gap = if (metrics.tier == SizeTier.Compact) 10.dp else 14.dp
     Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HomeSectionHeader(b.title, if (failed) "加载失败，下拉重试" else null, inset = metrics.pagePadding) { MoreLink { go(b.route) } }
+        VideoSectionHeader(b.title, if (failed) "加载失败，下拉重试" else null) { MoreLink { go(b.route) } }
         if (!failed) {
             if (useTabletMatrix) {
                 val cols = metrics.posterCols
@@ -641,7 +641,7 @@ internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, on
     val metrics = LocalLayoutMetrics.current
     val play: (WatchProgress) -> Unit = onPlay ?: { p -> go(Routes.resume(p)) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HomeSectionHeader("继续观看", inset = metrics.pagePadding) { MoreLink { go("library/history") } }
+        VideoSectionHeader("继续观看") { MoreLink { go("library/history") } }
         if (metrics.continueGridCols > 0) {
             val cols = metrics.continueGridCols
             val visible = list.take(cols)
@@ -737,26 +737,5 @@ private fun ContinueCard(p: WatchProgress, onOpen: (String) -> Unit, onPlay: (Wa
         GlassMenu(menu, { menu = false }) {
             GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true) { menu = false; IdjApp.instance.library.removeProgress(p.seriesId) }
         }
-    }
-}
-
-@Composable
-private fun HomeSectionHeader(title: String, note: String? = null, inset: Dp = 16.dp, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
-    val c = IdjThemeColors
-    Row(modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        DoodleSparkle(c.accent, size = 11.dp)
-        Column {
-            Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-            androidx.compose.foundation.Canvas(Modifier.size(24.dp, 4.dp)) {
-                val path = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(1f, size.height * 0.7f)
-                    quadraticTo(size.width * 0.5f, size.height * 0.1f, size.width - 1f, size.height * 0.5f)
-                }
-                drawPath(path, color = c.accent.copy(alpha = 0.65f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-            }
-        }
-        if (note != null) Text(note, color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp))
-        Spacer(Modifier.weight(1f))
-        trailing()
     }
 }

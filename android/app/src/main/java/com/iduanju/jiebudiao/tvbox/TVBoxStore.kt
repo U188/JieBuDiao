@@ -16,6 +16,7 @@ import com.iduanju.jiebudiao.core.tvbox.BridgeHandler
 import com.iduanju.jiebudiao.core.tvbox.ConfigLoader
 import com.iduanju.jiebudiao.core.tvbox.DepotRecord
 import com.iduanju.jiebudiao.core.tvbox.LenientJson
+import com.iduanju.jiebudiao.core.tvbox.ChannelStar
 import com.iduanju.jiebudiao.core.tvbox.LiveParser
 import com.iduanju.jiebudiao.core.tvbox.LocalServer
 import com.iduanju.jiebudiao.core.tvbox.ParsedConfig
@@ -556,8 +557,21 @@ class TVBoxStore(private val ctx: Context) {
     fun setDoh(name: String) = update(push = true) { it.copy(doh = name) }
     fun setLastSite(repoId: String, uid: String) = update { it.copy(lastSite = it.lastSite + (repoId to uid)) }
     fun setLastLive(repoId: String, uid: String) = update { it.copy(lastLive = it.lastLive + (repoId to uid)) }
-    fun isFavorite(channel: String) = channel in state.favorites
-    fun toggleFavorite(channel: String) = update { s -> s.copy(favorites = if (channel in s.favorites) s.favorites - channel else listOf(channel) + s.favorites) }
+    fun toggleFavorite(uid: String, group: String, name: String, number: Int, logo: String) = update { current ->
+        val star = ChannelStar(uid, group, name, number, System.currentTimeMillis(), logo)
+        val stars = current.channelStars
+        current.copy(channelStars = if (star.id in stars) stars - star.id else stars + (star.id to star))
+    }
+
+    fun removeChannelFavorites(ids: Set<String>) = update { current ->
+        current.copy(channelStars = current.channelStars - ids,
+            favorites = current.favorites.filterNot { ChannelStar.id("", "", it) in ids })
+    }
+
+    fun linkChannelFavorite(star: ChannelStar) = update { current ->
+        current.copy(favorites = current.favorites - star.name,
+            channelStars = current.channelStars + (star.id to (current.channelStars[star.id] ?: star)))
+    }
     fun unlocked(liveUid: String): Set<String> = state.unlocked[liveUid].orEmpty()
     fun unlock(liveUid: String, group: String) = update { it.copy(unlocked = it.unlocked + (liveUid to (it.unlocked[liveUid].orEmpty() + group))) }
 

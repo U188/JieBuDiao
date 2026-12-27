@@ -45,7 +45,7 @@ internal object EpisodeSwipe {
  * recomposing.
  */
 @Composable
-internal fun PlayerSurface(session: PlayerSession, ui: PlayerUi, enhance: EnhanceState, aspect: Float, height: Float, nextDrama: NextDramaController, modifier: Modifier = Modifier) {
+internal fun PlayerSurface(session: PlayerSession, ui: PlayerUi, enhance: EnhanceState, aspect: Float, height: Float, nextDrama: NextDramaController, subtitleBottom: Float, modifier: Modifier = Modifier) {
     // 画面比例 铺满: a Compose-side zoom of the FIT-sized video. PlayerView.resizeMode = ZOOM only re-lays out the inner
     // AspectRatioFrameLayout, which the AndroidView holder often skips (outer size unchanged), and does nothing visible
     // for 9:16 sources that already match the screen or carry baked-in letterbox bars.
@@ -58,7 +58,7 @@ internal fun PlayerSurface(session: PlayerSession, ui: PlayerUi, enhance: Enhanc
         Box(Modifier.fillMaxSize().graphicsLayer { translationY = ui.dragY }) {
             val dvSurface = session.dvOnExoSurface
             key(dvSurface) {
-                VideoView(session, enhance, dvSurface, Modifier.fillMaxSize().clipToBounds().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value })
+                VideoView(session, enhance, dvSurface, subtitleBottom, Modifier.fillMaxSize().clipToBounds().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value })
             }
         }
         if (session.shade) Box(Modifier.fillMaxSize().background(Color.Black))
@@ -74,7 +74,7 @@ internal fun PlayerSurface(session: PlayerSession, ui: PlayerUi, enhance: Enhanc
 }
 
 @Composable
-private fun VideoView(session: PlayerSession, enhance: EnhanceState, dvSurface: Boolean, modifier: Modifier) {
+private fun VideoView(session: PlayerSession, enhance: EnhanceState, dvSurface: Boolean, subtitleBottom: Float, modifier: Modifier) {
     AndroidView(
         factory = {
             val layout = if (dvSurface) com.iduanju.jiebudiao.R.layout.player_surface_view else com.iduanju.jiebudiao.R.layout.player_texture_view
@@ -102,6 +102,7 @@ private fun VideoView(session: PlayerSession, enhance: EnhanceState, dvSurface: 
             // Re-run on every new video size: the aspect-ratio frame inside must be laid out again.
             session.videoAspect
             if (view.player !== session.active) view.player = session.active
+            view.subtitleView?.setBottomPaddingFraction(subtitleBottom)
             view.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_content_frame)?.requestLayout()
             val tv = view.videoSurfaceView as? android.view.TextureView
             tv?.isOpaque = true

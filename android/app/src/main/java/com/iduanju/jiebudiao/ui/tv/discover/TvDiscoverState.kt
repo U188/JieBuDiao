@@ -60,6 +60,7 @@ class TvDiscoverState : androidx.lifecycle.ViewModel() {
     private var panelKey by mutableStateOf<Pair<TvSource, String>?>(null)
     private var filterKey by mutableStateOf<Pair<TvSource, List<String>>?>(null)
     private var filterOffset: Int? by mutableStateOf(null)
+    private var filterPage = 1
     private var filterSession: String? = null
     private var filterGeneration = 0
     var panelLoading by mutableStateOf(false)
@@ -142,6 +143,7 @@ class TvDiscoverState : androidx.lifecycle.ViewModel() {
             filterKey = requestKey
             filterItems = emptyList()
             filterOffset = 0
+            filterPage = 1
             filterSession = null
         }
         val offset = filterOffset ?: return
@@ -149,11 +151,14 @@ class TvDiscoverState : androidx.lifecycle.ViewModel() {
         filterLoading = true
         filterError = null
         try {
-            val page = source.filteredList(ids, offset, filterSession, filterItems.map { it.seriesId })
+            val page = source.filteredList(ids, offset, filterSession, filterItems.map { it.seriesId }, filterPage)
             if (generation != filterGeneration || filterIds() != ids) return
-            filterItems = (filterItems + page.items).distinctBy { it.seriesId }
+            val seen = filterItems.mapTo(hashSetOf()) { it.seriesId }
+            val fresh = page.items.filter { seen.add(it.seriesId) }
+            filterItems = filterItems + fresh
+            filterPage++
             val nextOffset = page.nextOffset ?: (offset + page.items.size)
-            filterOffset = nextOffset.takeIf { page.hasMore && it > offset }
+            filterOffset = nextOffset.takeIf { page.hasMore && fresh.isNotEmpty() }
             filterSession = page.sessionId ?: filterSession
         } catch (e: CancellationException) {
             throw e

@@ -1,228 +1,281 @@
 package com.iduanju.jiebudiao.ui.library
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.unit.IntOffset
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.data.WatchProgress
-import com.iduanju.jiebudiao.ui.components.*
-import com.iduanju.jiebudiao.ui.profile.SubPage
-import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
+import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.ui.LocalBottomInset
+import com.iduanju.jiebudiao.ui.components.*
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import kotlinx.coroutines.launch
 
-/**
- * iOS LibraryListView parity:
- * - 我的收藏: long-press menu (立即播放 / 查看详情 / 移出收藏) + top-right 管理 mode with multi-select, corner ✕ delete,
- *   and floating glass batch action dock (全选 / 删除所选 / 清空).
- * - 观看历史: rows with progress; ✕ or long press removes a record.
- */
+private enum class ShelfFilter(val title: String) { All("全部"), Live("直播"), Unwatched("未看"), Watching("在看") }
+
 @Composable
-fun LibraryListScreen(
-    kind: String,
-    onBack: () -> Unit,
-    onOpenDetail: (String) -> Unit,
-    onPlay: (String, Int) -> Unit = { sid, _ -> onOpenDetail(sid) },
-) {
-    val c = IdjThemeColors
-    val lib = IdjApp.instance.library
-    val fav = kind == "favorites"
+fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay: (String, Int) -> Unit) {
+    val colors = IdjThemeColors
+    val app = IdjApp.instance
     val haptics = rememberHaptics()
     val reduceMotion = LocalReduceMotion.current
-    var confirmClear by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
-    val selected = remember { mutableStateListOf<String>() }
+    val scope = rememberCoroutineScope()
+    val bottom = LocalBottomInset.current
+    val focus = LocalFocusManager.current
     val grid = rememberLazyGridState()
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottom = navBottom + if (fav && editing) 92.dp else 24.dp
-
-    val favItems by remember {
-        derivedStateOf { lib.favorites.entries.sortedByDescending { it.value.third }.map { Triple(it.key, it.value.first, it.value.second) } }
-    }
-    LaunchedEffect(favItems.size) {
-        if (favItems.isEmpty() && editing) {
-            editing = false
-            selected.clear()
-        } else {
-            val valid = favItems.map { it.first }.toHashSet()
-            selected.removeAll { it !in valid }
+    val films by remember { derivedStateOf { app.shelfFilms() } }
+    var filter by rememberSaveable { mutableStateOf(ShelfFilter.All) }
+    var flat by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+    var pending by remember { mutableStateOf(emptySet<String>()) }
+    var clearAll by remember { mutableStateOf(false) }
+    var draw by remember { mutableStateOf<String?>(null) }
+    var linking by remember { mutableStateOf<ShelfFilm?>(null) }
+    val visible = remember(films, filter, query) {
+        val word = query.trim()
+        films.filter { film ->
+            val matches = when (filter) {
+                ShelfFilter.All -> true
+                ShelfFilter.Live -> film.live
+                ShelfFilter.Unwatched -> !film.live && film.progress == null
+                ShelfFilter.Watching -> !film.live && film.progress != null
+            }
+            matches && (word.isEmpty() || film.title.contains(word, true) || film.source.contains(word, true))
         }
     }
-
-    if (confirmClear) GlassConfirm(
-        onDismissRequest = { confirmClear = false },
-        title = if (fav) "清空全部收藏？" else "清空全部观看记录？",
-        message = if (fav) "将移出全部 ${lib.favorites.size} 部已收藏作品，观看历史不受影响。" else "只删除本机的观看进度，收藏不受影响。",
-        confirmText = if (fav) "清空 ${lib.favorites.size} 部收藏" else "清空 ${lib.history.size} 条记录",
-        destructive = true,
-        onConfirm = {
-            if (fav) {
-                lib.clearFavorites()
-                editing = false
-                selected.clear()
-                GlassToast.show("已清空我的收藏")
-            } else {
-                lib.clearHistory()
-            }
-            confirmClear = false
-        },
-    )
-
-    SubPage(
-        title = if (fav) "我的收藏" else "观看历史",
-        onBack = onBack,
-        pinned = { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 4 },
-        trailing = {
-            if (fav && favItems.isNotEmpty()) {
-                GlassTextButton(if (editing) "完成" else "管理", color = if (editing) c.accent else c.text) {
-                    editing = !editing
-                    if (!editing) selected.clear()
+    val (rooms, videos) = remember(visible) { visible.partition { it.live } }
+    fun open(film: ShelfFilm, play: Boolean) {
+        film.open(play, onPlay, onOpenDetail) { linking = it }
+    }
+    fun back() {
+        when {
+            editing -> { editing = false; selectedIds = emptySet() }
+            searching -> { searching = false; query = "" }
+            else -> return onBack()
+        }
+        grid.requestScrollToItem(0)
+    }
+    BackHandler(editing || searching) { back() }
+    LaunchedEffect(films, visible) {
+        if (films.isEmpty()) {
+            editing = false
+            searching = false
+            query = ""
+            filter = ShelfFilter.All
+        }
+        if (visible.isEmpty()) editing = false
+        if (selectedIds.isNotEmpty()) selectedIds = selectedIds.intersect(visible.map { it.id }.toSet())
+    }
+    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 1020.dp).fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", iconSize = 19.dp, onClick = ::back)
+                if (searching) {
+                    val requester = remember { FocusRequester() }
+                    GlassSearchField(query, { query = it; grid.requestScrollToItem(0) }, Modifier.weight(1f),
+                        placeholder = "搜片名、直播间或来源", minHeight = 44.dp, fieldModifier = Modifier.focusRequester(requester),
+                        onSearch = { focus.clearFocus() })
+                    GlassTextButton("取消", onClick = ::back)
+                    LaunchedEffect(Unit) { requester.requestFocus() }
+                } else {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (editing) "已选 ${selectedIds.size} / ${visible.size}" else "我的收藏", Modifier.weight(1f, fill = false),
+                            color = colors.text, fontWeight = FontWeight.ExtraBold, fontSize = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!editing) Text("${films.size}", Modifier.padding(start = 7.dp), color = colors.secondary, fontSize = 13.sp)
+                    }
+                    if (films.isNotEmpty()) {
+                        if (!editing) PlainIconButton(Icons.Rounded.Search, "搜索收藏") { searching = true }
+                        if (visible.isNotEmpty()) GlassTextButton(if (editing) "完成" else "管理") {
+                            if (editing) back() else { editing = true; grid.requestScrollToItem(0) }
+                        }
+                    }
                 }
-            } else if (!fav && lib.history.isNotEmpty()) {
-                GlassTextButton("清空") { confirmClear = true }
             }
-        },
-    ) { top ->
-        if (fav) {
-            if (favItems.isEmpty()) {
-                EmptyState("还没有收藏", Modifier.padding(top = top + 80.dp), icon = Icons.Outlined.FavoriteBorder)
-            } else {
-                Box(Modifier.fillMaxSize()) {
-                    LazyVerticalGrid(
-                        GridCells.Fixed(LocalLayoutMetrics.current.posterCols),
-                        Modifier.fillMaxSize(),
-                        grid,
-                        PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = bottom),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val inset = when {
+                    maxWidth >= 520.dp -> 24.dp
+                    maxWidth < 346.dp -> 13.dp
+                    else -> 16.dp
+                }
+                val liveOnly = !editing && videos.isEmpty()
+                val liveRail = !editing && rooms.isNotEmpty() && videos.isNotEmpty()
+                val wall = editing || (flat && !liveOnly)
+                val edge = if (wall) inset else inset + 2.dp
+                val cardWidth = (maxWidth - edge * 2 - if (rooms.size > 1) 22.dp else 0.dp).coerceAtMost(360.dp)
+                val columns = if (wall) LocalLayoutMetrics.current.posterCols else if (maxWidth >= 690.dp) 2 else 1
+                val shelfWidth = (maxWidth - (inset + 2.dp) * 2 - 34.dp * (columns - 1)) / columns
+                val poster = (shelfWidth * .41f).coerceIn(110.dp, 159.dp)
+                val slots = (1 + ((shelfWidth - poster) / 49.dp).toInt()).coerceIn(3, 7)
+                val shelves = remember(videos, slots, wall) { if (wall) emptyList() else videos.chunked(slots) }
+                val compact = maxWidth < 375.dp
+                Column(Modifier.fillMaxSize()) {
+                    if (!editing) {
+                        Row(Modifier.fillMaxWidth().padding(start = inset - 5.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                                ShelfFilter.entries.forEach { choice ->
+                                    val active = filter == choice
+                                    Column(Modifier.widthIn(min = 46.dp).heightIn(min = 44.dp).semantics { selected = active }.pressClick {
+                                        filter = choice
+                                        grid.requestScrollToItem(0)
+                                    }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                        Text(choice.title, Modifier.padding(horizontal = 7.dp), color = if (active) colors.text else colors.secondary, fontSize = 15.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                                        Spacer(Modifier.padding(top = 4.dp).size(27.dp, 2.dp).background(if (active) colors.liveDot else Color.Transparent, CircleShape))
+                                    }
+                                }
+                            }
+                            if (videos.isNotEmpty()) Row(Modifier.heightIn(min = 44.dp).pressClick(label = "抽一部影片") {
+                                focus.clearFocus()
+                                val last = videos.indexOfFirst { it.id == draw }
+                                val pick = if (last < 0 || videos.size == 1) videos.indices.random()
+                                else (last + (1 until videos.size).random()) % videos.size
+                                val film = videos[pick]
+                                val target = (if (wall) pick else pick / slots) + if (liveRail) 1 else 0
+                                haptics.select()
+                                draw = film.id
+                                scope.launch {
+                                    if (reduceMotion) grid.scrollToItem(target) else grid.animateScrollToItem(target)
+                                }
+                                GlassToast.show("抽到《${film.title}》")
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.background(colors.selectionFill, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Outlined.Casino, null, Modifier.size(17.dp), tint = colors.accent)
+                                    if (!compact) Text("抽一部", color = colors.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                                }
+                            }
+                            if (videos.isNotEmpty()) PlainIconButton(if (flat) Icons.Outlined.VideoLibrary else Icons.Filled.GridView,
+                                if (flat) "切换影架" else "切换海报墙", tint = colors.secondary) {
+                                flat = !flat
+                                grid.requestScrollToItem(0)
+                            }
+                        }
+                    }
+                    if (visible.isEmpty()) {
+                        val liveEmpty = filter == ShelfFilter.Live && query.isBlank()
+                        val empty = films.isEmpty()
+                        EmptyState(when { liveEmpty -> "还没有收藏直播"; empty -> "影架还是空的"; else -> "没有匹配的收藏" }, Modifier.padding(top = 48.dp),
+                            note = when {
+                                liveEmpty -> "在直播播放器点星标，收藏直播间或频道。"
+                                empty -> "在详情页点爱心收藏影片，在直播时点星标收藏频道。"
+                                else -> "试试别的名称或来源"
+                            },
+                            icon = if (liveEmpty) Icons.Outlined.LiveTv else Icons.Outlined.FavoriteBorder, actionText = if (empty) null else "查看全部收藏") {
+                            filter = ShelfFilter.All; query = ""; searching = false
+                        }
+                    } else LazyVerticalGrid(
+                        GridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
+                        contentPadding = PaddingValues(start = edge, end = edge, top = if (wall) 10.dp else 18.dp,
+                            bottom = bottom + if (editing) 86.dp else 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (wall) 10.dp else 34.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (liveOnly) 12.dp else if (wall) 16.dp else 22.dp),
                     ) {
-                        items(favItems, key = { it.first }, contentType = { "poster" }) { (sid, title, cover) ->
-                            val isSel = sid in selected
-                            FavoriteManageCell(
-                                title = title,
-                                cover = cover,
-                                seriesId = sid,
-                                editing = editing,
-                                selected = isSel,
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.MEDIUM, easing = Motion.ContinuityEase),
-                                    fadeOutSpec = tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.SHORT, easing = Motion.ContinuityEase),
-                                    placementSpec = if (reduceMotion) null else tween<IntOffset>(Motion.MENU_DRAWER, easing = Motion.ContinuityEase),
-                                ),
+                        if (liveRail) item("live-rail", span = { GridItemSpan(maxLineSpan) }) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(rooms, key = { it.id }) { room ->
+                                    LiveFavoriteRow(room, Modifier.width(cardWidth), ::open) { pending = setOf(room.id) }
+                                }
+                            }
+                        }
+                        if (liveOnly) items(rooms, key = { it.id }) { room ->
+                            LiveFavoriteRow(room, Modifier.fillMaxWidth(), ::open) { pending = setOf(room.id) }
+                        }
+                        if (wall) items(if (editing) visible else videos, key = { it.id }) { film ->
+                            val chosen = film.id in selectedIds
+                            FavoriteManageCell(film.title, film.cover, film.id, editing, chosen,
+                                modifier = Modifier.then(if (!editing && draw == film.id) Modifier.border(2.dp, colors.accent, PosterShape) else Modifier),
+                                source = film.source, status = film.status, live = film.live,
                                 onOpenDetail = {
                                     if (editing) {
                                         haptics.tick()
-                                        if (isSel) selected.remove(sid) else selected.add(sid)
-                                    } else onOpenDetail(sid)
+                                        selectedIds = if (chosen) selectedIds - film.id else selectedIds + film.id
+                                    } else open(film, false)
                                 },
-                                onPlay = {
-                                    val ep = lib.progress(sid)?.episodeNumber ?: 1
-                                    onPlay(sid, ep)
-                                },
-                                onRemove = {
-                                    haptics.tick()
-                                    selected.remove(sid)
-                                    lib.removeFavorite(sid)
-                                    GlassToast.show("已移出收藏")
-                                },
-                            )
+                                onPlay = { open(film, true) }, onRemove = { pending = setOf(film.id) })
+                        } else items(shelves.size, key = { "shelf:${shelves[it].first().id}" }) { index ->
+                            FavoriteShelf(shelves[index], index, slots, poster, draw,
+                                onOpen = ::open, onRemove = { pending = setOf(it.id) })
                         }
                     }
-
-                    // Floating glass management dock
-                    AnimatedVisibility(
-                        visible = editing && favItems.isNotEmpty(),
-                        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
-                        enter = Motion.riseEnter(reduceMotion),
-                        exit = Motion.riseExit(reduceMotion),
-                    ) {
-                        val allSelected = selected.size == favItems.size && favItems.isNotEmpty()
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .glassSurface(RoundedCornerShape(28.dp), shadowRadius = 18.dp, fallbackAlpha = if (c.dark) 0.90f else 0.94f)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            GlassTextButton(if (allSelected) "取消全选" else "全选", color = c.text) {
-                                haptics.tick()
-                                if (allSelected) selected.clear()
-                                else {
-                                    selected.clear()
-                                    selected.addAll(favItems.map { it.first })
-                                }
-                            }
-                            Spacer(Modifier.weight(1f))
-                            GlassTextButton("清空", color = c.secondary) { confirmClear = true }
-                            GlassButton(
-                                text = if (selected.isEmpty()) "删除所选" else "删除 (${selected.size})",
-                                tone = ButtonTone.Danger,
-                                size = ButtonSize.Small,
-                                enabled = selected.isNotEmpty(),
-                            ) {
-                                val count = selected.size
-                                lib.removeFavorites(selected.toList())
-                                selected.clear()
-                                haptics.confirm()
-                                GlassToast.show("已移出 $count 部收藏")
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            val items by remember { derivedStateOf { lib.continueWatching } }
-            if (items.isEmpty()) EmptyState("还没有观看记录", Modifier.padding(top = top + 80.dp), icon = Icons.Outlined.Schedule)
-            else LazyVerticalGrid(
-                GridCells.Fixed(LocalLayoutMetrics.current.listCols),
-                Modifier.fillMaxSize(),
-                grid,
-                PaddingValues(start = 16.dp, end = 8.dp, top = top + 8.dp, bottom = bottom),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(items, key = { it.seriesId }, contentType = { "history" }) { p ->
-                    HistoryRow(
-                        p,
-                        onOpenDetail,
-                        { lib.removeProgress(it) },
-                        Modifier.animateItem(
-                            fadeInSpec = tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.MEDIUM, easing = Motion.ContinuityEase),
-                            fadeOutSpec = tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.SHORT, easing = Motion.ContinuityEase),
-                            placementSpec = if (reduceMotion) null else tween<IntOffset>(Motion.MENU_DRAWER, easing = Motion.ContinuityEase),
-                        ),
-                    )
                 }
             }
         }
+        if (editing) {
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = bottom).widthIn(max = 540.dp).fillMaxWidth()
+                .padding(horizontal = 12.dp).glassSurface(CircleShape, shadowRadius = 16.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val all = selectedIds.size == visible.size
+                GlassTextButton(if (all) "取消全选" else "全选", color = colors.text) {
+                    haptics.tick()
+                    selectedIds = if (all) emptySet() else visible.map { it.id }.toSet()
+                }
+                Spacer(Modifier.weight(1f))
+                if (filter == ShelfFilter.All) GlassTextButton("清空", color = colors.secondary) { clearAll = true }
+                GlassButton(if (selectedIds.isEmpty()) "移出所选" else "移出 (${selectedIds.size})", tone = ButtonTone.Danger,
+                    size = ButtonSize.Small, enabled = selectedIds.isNotEmpty()) { pending = selectedIds }
+            }
+        }
+    }
+    linking?.let { LiveFavoriteLinkSheet(it) { linking = null } }
+    if (clearAll || pending.isNotEmpty()) {
+        val count = if (clearAll) films.size else pending.size
+        val verb = if (clearAll) "清空" else "移出"
+        GlassConfirm(onDismissRequest = { clearAll = false; pending = emptySet() },
+            title = if (clearAll) "清空全部收藏？" else "移出收藏？",
+            message = "将$verb $count 项收藏，观看历史不受影响。", confirmText = "$verb $count 项", destructive = true,
+            onConfirm = {
+                app.removeShelfFavorites(if (clearAll) films.map { it.id }.toSet() else pending, clearAll)
+                selectedIds = selectedIds - pending
+                clearAll = false
+                pending = emptySet()
+                haptics.confirm()
+                GlassToast.show("已$verb $count 项收藏")
+            })
     }
 }
 
@@ -235,6 +288,10 @@ internal fun FavoriteManageCell(
     editing: Boolean = false,
     selected: Boolean = false,
     modifier: Modifier = Modifier,
+    source: String? = null,
+    status: String? = null,
+    live: Boolean = false,
+    channelAction: String? = null,
     onOpenDetail: () -> Unit,
     onPlay: () -> Unit,
     onRemove: () -> Unit,
@@ -248,7 +305,7 @@ internal fun FavoriteManageCell(
                 label = title,
                 longLabel = "收藏操作",
                 onLongClick = { if (!editing) menu = true },
-                onClick = onOpenDetail,
+                onClick = if (live && !editing) onPlay else onOpenDetail,
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -258,7 +315,16 @@ internal fun FavoriteManageCell(
                     .clip(PosterShape).background(c.glass)
                     .then(if (editing && selected) Modifier.border(2.dp, c.accent, PosterShape) else Modifier),
             ) {
-                AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (live) EditorialCover(cover, Modifier.matchParentSize(), aspect = .75f, placeholder = Icons.Outlined.LiveTv)
+                else if (source == null) AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else EditorialCover(cover, Modifier.matchParentSize(), aspect = .75f)
+                if (live && editing) Text("直播", Modifier.align(Alignment.BottomStart).padding(5.dp).background(Color.Black.copy(.64f), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp), color = Color.White, fontSize = 11.sp)
+                if (!editing && status != null) {
+                    Text(status, Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(.64f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 5.dp, vertical = 2.dp), color = Color.White, fontSize = 11.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 if (editing) {
                     // Selection indicator (top-left)
                     Box(
@@ -270,50 +336,26 @@ internal fun FavoriteManageCell(
                     ) {
                         if (selected) Icon(Icons.Filled.Check, null, tint = c.onAccent, modifier = Modifier.size(14.dp))
                     }
-                    // Quick one-tap remove button (top-right)
-                    Box(
-                        Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(0.62f))
-                            .pressClick(0.90f, label = "移出收藏", onClick = onRemove),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    Box(Modifier.align(Alignment.TopEnd).size(44.dp).pressClick(label = "移出收藏", onClick = onRemove)
+                        .padding(6.dp), contentAlignment = Alignment.TopEnd) {
+                        Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(22.dp)
+                            .background(Color.Black.copy(.62f), CircleShape).padding(4.dp))
                     }
                 }
             }
             Text(title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (source != null) Text(source, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        GlassMenu(menu, { menu = false }) {
-            GlassMenuItem("立即播放", icon = Icons.Outlined.PlayArrow, staggerIndex = 0) { menu = false; onPlay() }
-            GlassMenuItem("查看详情", icon = Icons.Outlined.Info, staggerIndex = 1) { menu = false; onOpenDetail() }
-            GlassMenuItem("移出收藏", icon = Icons.Outlined.Delete, destructive = true, staggerIndex = 2) { menu = false; onRemove() }
-        }
+        FavoriteActions(menu, { menu = false }, onPlay, if (channelAction == null) onOpenDetail else null,
+            onRemove, channelAction ?: "立即播放")
     }
 }
 
 @Composable
-private fun HistoryRow(p: WatchProgress, onOpen: (String) -> Unit, onRemove: (String) -> Unit, modifier: Modifier) {
-    val c = IdjThemeColors
-    var menu by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Row(
-            Modifier.fillMaxWidth().pressLongClick(0.98f, longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.size(64.dp, 86.dp).continuitySharedElement("poster-${p.seriesId}").clip(RoundedCornerShape(8.dp)).background(c.glass)) {
-                AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(p.title, color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val s = p.seconds.toInt()
-                Text("${p.resumeLabel} · ${s / 60}:${"%02d".format(s % 60)}", color = c.secondary, fontSize = 12.sp)
-                GlassProgressBar({ p.fraction }, height = 4.dp)
-            }
-            PlainIconButton(Icons.Rounded.Close, "删除观看记录", tint = c.secondary, iconSize = 18.dp) { onRemove(p.seriesId) }
-        }
-        GlassMenu(menu, { menu = false }) {
-            GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true, staggerIndex = 0) { menu = false; onRemove(p.seriesId) }
-        }
+internal fun FavoriteActions(open: Boolean, close: () -> Unit, play: () -> Unit, detail: (() -> Unit)?, remove: () -> Unit, playLabel: String = "立即播放") {
+    GlassMenu(open, close) {
+        GlassMenuItem(playLabel, icon = Icons.Outlined.PlayArrow, staggerIndex = 0) { close(); play() }
+        if (detail != null) GlassMenuItem("查看详情", icon = Icons.Outlined.Info, staggerIndex = 1) { close(); detail() }
+        GlassMenuItem("移出收藏", icon = Icons.Outlined.Delete, destructive = true, staggerIndex = 2) { close(); remove() }
     }
 }

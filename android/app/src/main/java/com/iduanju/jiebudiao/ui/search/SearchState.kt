@@ -130,7 +130,7 @@ class SearchState : ViewModel() {
     val items = mutableStateListOf<HGSeries>()
     val itemSources = mutableStateMapOf<String, String>()
     val groupSameTitle = mutableStateOf(true)
-    val cursor = mutableStateOf<String?>(null)
+    var nextCursors: Map<String, String?> = emptyMap()
     val hasMore = mutableStateOf(false)
     val loading = mutableStateOf(false)
     val err = mutableStateOf<String?>(null)

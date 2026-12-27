@@ -362,6 +362,9 @@ class PlayerSession internal constructor(
     /** Episodes of the current line (the default line's when the title has one). */
     val episodes: List<HGEpisode> get() = line?.episodes?.takeIf { it.isNotEmpty() } ?: detail?.episodes.orEmpty()
     val episode: HGEpisode? get() = episodes.getOrNull(epIndex)
+    private val startChannel = if (com.iduanju.jiebudiao.data.Catalog.isLive(seriesId)) {
+        com.iduanju.jiebudiao.data.Catalog.channel(seriesId, startEp)
+    } else null
     /** A live channel list: episodes are channels, navigation wraps around, nothing is resumed. */
     val channelList: Boolean get() = detail?.isLive == true
     /** 回看: the finished programme being played instead of the live signal. */
@@ -696,21 +699,25 @@ class PlayerSession internal constructor(
                 val d = PlayerNextDrama.takeDetail(seriesId) ?: com.iduanju.jiebudiao.data.Catalog.load(seriesId)
                 currentCoroutineContext().ensureActive()
                 if (d.episodes.isEmpty() && (!tvPlayback || d.lines.none { it.episodes.isNotEmpty() })) throw IllegalStateException("empty")
-                detail = d
                 chooseStartLine(d)
+                val startEpisodes = d.lines.getOrNull(lineIndex)?.episodes?.takeIf { it.isNotEmpty() } ?: d.episodes
                 val at = if (d.isLive) {
-                    com.iduanju.jiebudiao.data.Catalog.channel(seriesId, startEp).find(episodes)
+                    val channel = startChannel ?: com.iduanju.jiebudiao.data.Catalog.channel(seriesId, startEp)
+                    val index = channel.find(startEpisodes)
+                    if (index < 0 && channel.exact) throw com.iduanju.jiebudiao.core.util.ProviderException.unsupported("收藏的频道已移除或分组未解锁")
+                    index
                 } else {
-                    val byEp = episodes.indexOfFirst { it.ep == startEp }
+                    val byEp = startEpisodes.indexOfFirst { it.ep == startEp }
                     if (byEp >= 0) byEp
                     else if (tvPlayback) {
-                        val fallback = lines.indexOfFirst { line -> line.episodes.any { it.ep == startEp } }
+                        val fallback = d.lines.indexOfFirst { line -> line.episodes.any { it.ep == startEp } }
                         if (fallback < 0) 0 else {
                             lineIndex = fallback
-                            episodes.indexOfFirst { it.ep == startEp }
+                            d.lines[fallback].episodes.indexOfFirst { it.ep == startEp }
                         }
-                    } else lib.progress(seriesId)?.episodeIndex?.takeIf { it in episodes.indices } ?: 0
+                    } else lib.progress(seriesId)?.episodeIndex?.takeIf { it in startEpisodes.indices } ?: 0
                 }
+                detail = d
                 moveTo(at.takeIf { it >= 0 } ?: 0)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -832,19 +839,17 @@ class PlayerSession internal constructor(
         moveTo(next, at ?: 0L)
     }
 
-    /** Keeps the episode index and the position; remembered for the series. */
     fun selectLine(index: Int) {
         if (index == lineIndex && error == null) return
         val target = lines.getOrNull(index)?.takeIf { it.episodes.isNotEmpty() } ?: return
         if (sportsIdentity == null) lib.setPreferredLine(seriesId, target.id)
         val at = resumeAnchor()
-        val before = epIndex
         val beforeNumber = episode?.ep
         switchLine(index)
         hint = "线路：${target.name}"
         autoSwitches = 0; triedLines.clear(); triedStreams.clear(); refreshed = false
         // A shorter line may not have this episode: its last one then starts from its own progress.
-        load(positionMs = at.takeIf { if (tvPlayback) episode?.ep == beforeNumber else epIndex == before })
+        load(positionMs = at.takeIf { episode?.ep == beforeNumber })
     }
 
     private fun switchLine(index: Int) {
@@ -863,8 +868,7 @@ class PlayerSession internal constructor(
     }
 
     private fun episodeIndexOnLine(index: Int, number: Int?): Int {
-        val eps = lines[index].episodes
-        return if (tvPlayback) eps.indexOfFirst { it.ep == number } else epIndex.takeIf { it in eps.indices } ?: -1
+        return lines[index].episodes.indexOfFirst { it.ep == number }
     }
 
     fun selectStream(s: HGStream) {
@@ -899,7 +903,7 @@ class PlayerSession internal constructor(
     private fun resumeFor(index: Int): Long {
         if (forceStartFromBeginning) return 0L
         val r = lib.progress(seriesId) ?: return 0L
-        val sameEpisode = if (tvPlayback) episodes.getOrNull(index)?.ep == r.episodeNumber else r.episodeIndex == index
+        val sameEpisode = if (r.episodeNumber > 0) episodes.getOrNull(index)?.ep == r.episodeNumber else r.episodeIndex == index
         return if (sameEpisode && r.seconds > 3 && r.fraction < 0.95f) (r.seconds * 1000).toLong() else 0L
     }
 

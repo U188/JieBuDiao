@@ -33,9 +33,10 @@ data class LiveList(val groups: List<LiveGroup>, val epg: String = "", val catch
 }
 
 /** What identifies a channel: lists are refreshed between two looks at them, so its [number] (`HGEpisode.ep`) alone may point at another one. */
-data class LiveKey(val number: Int, val group: String, val name: String, val url: String = "") {
+data class LiveKey(val number: Int, val group: String, val name: String, val url: String = "", val exact: Boolean = false) {
     /** Index in [channels]: group + name (+ first address), then the name alone, then the number. -1 = none of them. */
     fun find(channels: List<HGEpisode>): Int {
+        if (exact) return channels.indexOfFirst { it.page.orEmpty() == group && it.title == name }
         val byNumber = channels.indexOfFirst { it.ep == number }
         val named = if (name.isEmpty()) emptyList() else channels.indices.filter { channels[it].title == name }
         if (named.isEmpty()) return byNumber

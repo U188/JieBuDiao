@@ -9,6 +9,8 @@ import org.json.JSONObject
  * which would otherwise split the path. Navigation decodes the argument again.
  */
 object Routes {
+    fun category(source: String): String = "category?source=${Uri.encode(source)}"
+
     fun detail(sid: String): String = "detail/${Uri.encode(sid)}"
 
     /** [ep] = `HGEpisode.ep` (1-based; the channel number of live lists). */

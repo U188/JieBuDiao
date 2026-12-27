@@ -1,21 +1,19 @@
 package com.iduanju.jiebudiao.ui.profile
 
+import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -25,126 +23,122 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.core.hongguo.*
+import com.iduanju.jiebudiao.core.hongguo.HGActorProfile
+import com.iduanju.jiebudiao.core.hongguo.HGActorWorks
+import com.iduanju.jiebudiao.core.hongguo.HGCelebrity
+import com.iduanju.jiebudiao.data.Catalog
+import com.iduanju.jiebudiao.ui.LocalBottomInset
 import com.iduanju.jiebudiao.ui.LocalNavigate
-import com.iduanju.jiebudiao.ui.components.ErrorState
-import com.iduanju.jiebudiao.ui.components.GlassButton
-import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
-import com.iduanju.jiebudiao.ui.components.PosterSkeleton
-import com.iduanju.jiebudiao.ui.components.pressClick
-import com.iduanju.jiebudiao.ui.home.HomePosterCard
+import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Kept per page so coming back from a drama shows the same list without a reload. */
 class ActorProfileState : ViewModel() {
-    val profile = mutableStateOf<HGActorProfile?>(null)
-    val works = mutableStateOf<HGActorWorks?>(null)
+    var result by mutableStateOf<Pair<HGActorProfile, HGActorWorks>?>(null)
 }
 
 @Composable
 fun ActorProfileScreen(actor: HGCelebrity, onBack: () -> Unit, onOpen: (String) -> Unit) {
-    val ia = IdjApp.instance
-    val vm: ActorProfileState = viewModel()
-    var profile by vm.profile
-    var works by vm.works
-    var error by remember(actor.id) { mutableStateOf<String?>(null) }
-    var attempt by remember(actor.id) { mutableIntStateOf(0) }
-    LaunchedEffect(actor.id, actor.pluginId, attempt) {
-        error = null
-        if (works != null && profile != null) return@LaunchedEffect
-        val pid = actor.pluginId?.takeIf { it.isNotBlank() && ia.plugins.hasCapability(it, "person") }
-            ?: ia.plugins.videoPlugins(ia.cms.adultUnlocked, "person").firstOrNull()?.id
-        if (pid == null) {
-            error = "暂未安装支持演员详情的插件"
-            return@LaunchedEffect
-        }
+    val app = IdjApp.instance
+    val navigate = LocalNavigate.current
+    val colors = IdjThemeColors
+    val metrics = LocalLayoutMetrics.current
+    val inset = metrics.pagePadding
+    val plugins = app.plugins.videoPlugins(app.cms.adultUnlocked)
+    val source = if (actor.pluginId.isNullOrBlank()) plugins.firstOrNull { app.plugins.hasCapability(it.id, "person") }
+        else plugins.find { it.id == actor.pluginId }
+    val pluginId = source?.id
+    val supported = pluginId != null && actor.id.isNotBlank() && app.plugins.hasCapability(pluginId, "person")
+    val state: ActorProfileState = viewModel(key = "actor:$pluginId:${actor.id}")
+    var failed by remember(pluginId) { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(actor.id, pluginId, supported, attempt) {
+        if (!supported || state.result != null) return@LaunchedEffect
+        failed = false
         try {
-            val (p, w) = withContext(Dispatchers.IO) { ia.plugins.video(pid).person(actor.id) }
-            profile = p
-            works = w
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message ?: "作品加载失败" }
+            state.result = withContext(Dispatchers.IO) { app.plugins.video(pluginId).person(actor.id) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
     }
-    val c = IdjThemeColors
-    val go = LocalNavigate.current
+
+    val result = state.result.takeIf { supported }
+    val profile = result?.first
+    val works = result?.second
     val name = profile?.actor?.name.orEmpty().ifBlank { actor.name }
     val intro = profile?.actor?.intro.orEmpty().ifBlank { actor.intro }
-    val searchRoute = remember(name, actor.pluginId) {
-        val src = actor.pluginId?.takeIf { it.isNotBlank() }?.let { "plugin:$it" }.orEmpty()
-        if (src.isNotEmpty()) "actorSearch/${android.net.Uri.encode(name)}?source=${android.net.Uri.encode(src)}"
-        else "actorSearch/${android.net.Uri.encode(name)}"
-    }
-    val cols = LocalLayoutMetrics.current.posterCols
+    val avatar = profile?.actor?.avatar.orEmpty().ifBlank { actor.avatar }
+    val role = actor.role.ifBlank { profile?.actor?.role.orEmpty() }
+    val related = remember(profile) { profile?.related.orEmpty().filterNot { it.id == actor.id }.distinctBy { it.id } }
     val grid = rememberLazyGridState()
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var rows by rememberSaveable { mutableStateOf(false) }
+    val columns = if (rows) (if (metrics.widthDp >= 600) 2 else 1) else metrics.posterCols
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    SubPage(name, onBack, { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 4 }) { top ->
-        LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize(), grid, PaddingValues(start = 16.dp, end = 16.dp, top = top + 12.dp, bottom = bottom + 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item("actor", full, "actor") {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActorAvatar(profile?.actor?.avatar.orEmpty().ifBlank { actor.avatar }, 104.dp)
-                    Text(name, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = c.text, modifier = Modifier.semantics { heading() })
-                    if (actor.role.isNotBlank()) Text(actor.role, color = c.secondary, fontSize = 14.sp)
-                    if (name.isNotBlank()) {
-                        Row(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(c.accentSoft)
-                                .border(0.8.dp, c.accent.copy(alpha = 0.45f), CircleShape)
-                                .pressClick(label = "搜索全站作品") { go(searchRoute) }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(Icons.Filled.Search, null, Modifier.size(14.dp), tint = c.accent)
-                            Text("搜索全站作品", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
+    val bottom = LocalBottomInset.current
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val pinned by remember {
+        derivedStateOf {
+            val heroHeight = grid.layoutInfo.visibleItemsInfo.firstOrNull()?.size?.height ?: 0
+            grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > heroHeight * .65f
+        }
+    }
+    Box(Modifier.fillMaxSize().background(colors.bg), contentAlignment = Alignment.TopCenter) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns), modifier = Modifier.widthIn(max = 1000.dp).fillMaxSize(), state = grid,
+            contentPadding = PaddingValues(start = inset, end = inset, bottom = bottom + 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item("actor", span = full) {
+                ActorPortrait(name, avatar, role, source?.name.orEmpty(), inset, status) {
+                    val scope = source?.let { "?source=${Uri.encode("plugin:${it.id}")}" }.orEmpty()
+                    navigate("actorSearch/${Uri.encode(name)}$scope")
+                }
+            }
+            if (intro.isNotBlank()) item("intro", span = full) { ActorIntroduction(intro) }
+            if (related.isNotEmpty()) item("cast", span = full) {
+                ActorPartners(related) { navigate(actorRoute(it)) }
+            }
+            item("works", span = full) {
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp)
+                    .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("参演作品", Modifier.semantics { heading() }, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.text)
+                    works?.total?.takeIf { it > 0 }?.let { total ->
+                        Text("$total", Modifier.padding(start = 7.dp), fontSize = 14.sp, color = colors.secondary)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (!works?.items.isNullOrEmpty()) PlainIconButton(
+                        if (rows) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.List,
+                        if (rows) "切换为海报" else "切换为列表", tint = colors.accent,
+                    ) { rows = !rows }
+                }
+            }
+            when {
+                !supported -> item("unavailable", span = full) {
+                    val reason = if (source == null && !actor.pluginId.isNullOrBlank()) "原片源已停用或移除" else "当前片源不支持演员详情"
+                    ErrorState(reason, note = "可按演员姓名搜索其他片源。", retryText = null)
+                }
+                failed -> item("failed", span = full) { ErrorState("作品加载失败", retryText = "重新加载") { attempt++ } }
+                works == null -> items(columns * 2, contentType = { "loading" }) { PosterSkeleton(Modifier.padding(vertical = 8.dp)) }
+                works.items.isEmpty() -> item("empty", span = full) {
+                    Text("暂未收录作品", Modifier.padding(vertical = 32.dp), color = colors.secondary, fontSize = 15.sp)
+                }
+                else -> items(works.items, key = { "work:${it.seriesId}" }, contentType = { rows }) { film ->
+                    ActorWork(film, rows, Modifier.padding(bottom = 16.dp)) {
+                        Catalog.rememberPreview(film.seriesId, film.title, film.cover)
+                        onOpen(film.seriesId)
                     }
                 }
             }
-            if (intro.isNotBlank()) item("intro", full, "intro") {
-                SelectionContainer { Text(intro, color = c.secondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
-            }
-            val related = profile?.related.orEmpty()
-            if (related.isNotEmpty()) item("related", full, "related") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("合作演员", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(related, key = { it.id }, contentType = { "actor" }) { other ->
-                            Column(Modifier.width(68.dp).pressClick(label = other.name) { go(actorRoute(other)) }, horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ActorAvatar(other.avatar, 56.dp)
-                                Text(other.name, color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-            item("works", full, "header") {
-                Text(works?.total?.takeIf { it > 0 }?.let { "参演作品 · $it" } ?: "参演作品", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.semantics { heading() })
-            }
-            items(works?.items.orEmpty(), key = { it.seriesId }, contentType = { "poster" }) { HomePosterCard(it, onOpen) }
-            if (works?.items.isNullOrEmpty()) when {
-                error != null -> item("error", full, "state") {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ErrorState("加载失败", note = error) { attempt++ }
-                        if (name.isNotBlank()) GlassButton("改为搜索「$name」") { go(searchRoute) }
-                    }
-                }
-                works == null -> items(cols * 2, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton() }
-                else -> item("empty", full, "state") {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("暂无作品", color = c.secondary, fontSize = 15.sp)
-                        if (name.isNotBlank()) GlassButton("去搜索「$name」") { go(searchRoute) }
-                    }
-                }
-            }
+        }
+        Box(Modifier.fillMaxWidth().background(if (pinned) colors.bg.copy(alpha = .96f) else androidx.compose.ui.graphics.Color.Transparent)
+            .padding(top = status).height(60.dp).padding(horizontal = inset - 6.dp), contentAlignment = Alignment.CenterStart) {
+            if (pinned) Text(name, Modifier.align(Alignment.Center).padding(horizontal = 48.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.background(colors.glass, CircleShape), onClick = onBack)
         }
     }
 }

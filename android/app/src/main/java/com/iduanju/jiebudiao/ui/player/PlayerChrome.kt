@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.core.tvbox.TVBoxId
 import com.iduanju.jiebudiao.ui.components.ButtonSize
 import com.iduanju.jiebudiao.ui.components.ButtonTone
 import com.iduanju.jiebudiao.ui.components.DS
@@ -50,6 +51,7 @@ import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.components.GlassBackdropState
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
 private val titleShadow = TextStyle(shadow = Shadow(Color.Black.copy(0.65f), blurRadius = 6f))
 
@@ -76,9 +78,10 @@ internal fun rememberEpisodeLabel(session: PlayerSession, startEp: Int): String 
 
 /** Dark gradients behind the top bar and the console; alpha is read in the layer block. */
 @Composable
-internal fun BoxScope.ChromeScrims(alpha: () -> Float, bottom: () -> Float, dims: PlayerDimens) {
+internal fun BoxScope.ChromeScrims(alpha: () -> Float, bottom: (() -> Float)?, dims: PlayerDimens) {
     Box(Modifier.fillMaxWidth().height(if (dims.wide) 120.dp else 110.dp).graphicsLayer { this.alpha = alpha() }
         .background(Brush.verticalGradient(listOf(Color.Black.copy(0.55f), Color.Black.copy(0.18f), Color.Transparent))))
+    if (bottom == null) return
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (dims.wide) 170.dp else 210.dp).graphicsLayer { this.alpha = bottom() }
         .background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Black.copy(0.18f), 1f to Color.Black.copy(0.6f))))
 }
@@ -93,13 +96,30 @@ internal fun TopBar(
     val lib = IdjApp.instance.library
     val pc = IdjDarkColors
     val nativeRange = if (session.nativeHdr) session.tags.range else null
-    Column(modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = dims.pad).padding(top = if (dims.landscape) 12.dp else 6.dp).graphicsLayer { this.alpha = alpha() }) {
+    val shuttle = session.shuttle
+    val edge = if (shuttle) Modifier.displayCutoutPadding().padding(horizontal = if (dims.landscape) 14.dp else 6.dp) else Modifier.padding(horizontal = dims.pad)
+    val buttonSize = if (shuttle && !dims.tablet) 40.dp else dims.button
+    Column(modifier.fillMaxWidth().statusBarsPadding().then(edge).padding(top = if (dims.landscape && !shuttle) 12.dp else 6.dp).graphicsLayer { this.alpha = alpha() }) {
         Row(Modifier.fillMaxWidth().heightIn(min = dims.button), verticalAlignment = Alignment.CenterVertically) {
-            CircleBtn(Icons.AutoMirrored.Filled.ArrowBackIos, "返回", enabled, dims.button, dims.buttonIcon, onClick = onBack)
+            CircleBtn(Icons.AutoMirrored.Filled.ArrowBackIos, "返回", enabled, buttonSize, dims.buttonIcon, plain = shuttle, onClick = onBack)
             if (session.channelList) {
                 Spacer(Modifier.width(12.dp))
                 LiveHeading(session, dims, Modifier.weight(1f))
                 Spacer(Modifier.width(12.dp))
+            } else if (shuttle) {
+                val season = remember(d) {
+                    val related = d?.relatedSeries.orEmpty()
+                    if (related.size > 1) related.firstOrNull { it.seriesId == d?.seriesId }?.let {
+                        com.iduanju.jiebudiao.core.hongguo.SeasonParser.seasonNo(it.title)
+                    } else null
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Text(d?.title.orEmpty(), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleShadow)
+                    if (label.isNotBlank()) Text(listOfNotNull(season?.let { "第 $it 季" }, label.substringBefore(" / 共 ")).joinToString(" · "),
+                        color = Color.White.copy(.94f), fontSize = 12.sp, style = titleShadow, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (dims.landscape) PlayerDeviceInfo()
             } else if (dims.wide) {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -116,32 +136,32 @@ internal fun TopBar(
                 }
                 Spacer(Modifier.width(12.dp))
             } else Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(if (dims.tablet) 10.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircleBtn(Icons.Filled.Cast, if (castActive) "投屏中，管理投屏" else "投屏", enabled, dims.button, dims.buttonIcon,
-                    tint = if (castActive) pc.accent else Color.White, onClick = onCast)
-                CircleBtn(Icons.Filled.PictureInPictureAlt, "画中画", enabled, dims.button, dims.buttonIcon, onClick = onPip)
+            Row(horizontalArrangement = Arrangement.spacedBy(when { shuttle -> 0.dp; dims.tablet -> 10.dp; else -> 8.dp }), verticalAlignment = Alignment.CenterVertically) {
+                CircleBtn(Icons.Filled.Cast, if (castActive) "投屏中，管理投屏" else "投屏", enabled, buttonSize, dims.buttonIcon,
+                    tint = if (!castActive) Color.White else if (shuttle) Color(0xFFAFE4FF) else pc.accent, plain = shuttle, onClick = onCast)
+                CircleBtn(Icons.Filled.PictureInPictureAlt, "画中画", enabled, buttonSize, dims.buttonIcon, plain = shuttle, onClick = onPip)
                 if (!session.queued) {
                     if (session.channelList) {
-                        val tv = IdjApp.instance.tvbox
-                        val name = session.episode?.title.orEmpty()
-                        val fav = tv.isFavorite(name)
-                        CircleBtn(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "取消收藏频道" else "收藏频道", enabled && name.isNotEmpty(), dims.button, dims.buttonIcon,
+                        val channel = session.episode
+                        val fav = channel != null && session.isLiveFavorite(channel)
+                        val target = if (TVBoxId.isLive(session.seriesId)) "频道" else "直播间"
+                        CircleBtn(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "取消收藏$target" else "收藏$target", enabled && channel != null, dims.button, dims.buttonIcon,
                             tint = if (fav) pc.accent else Color.White) {
-                            tv.toggleFavorite(name)
-                            session.hint = if (fav) "已取消收藏" else "已收藏频道"
+                            channel?.let { session.toggleLiveFavorite(it) }
+                            session.hint = if (fav) "已取消收藏" else "已收藏$target"
                         }
                     } else {
                         val fav = lib.isFavorite(session.seriesId)
-                        CircleBtn(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) "取消收藏" else "收藏", enabled, dims.button, dims.buttonIcon,
-                            tint = if (fav) pc.favorite else Color.White) { d?.let { lib.toggleFavorite(session.seriesId, it.title, it.cover) } }
+                        CircleBtn(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) "取消收藏" else "收藏", enabled, buttonSize, dims.buttonIcon,
+                            tint = if (fav) Color(0xFFFFAE8D) else Color.White, plain = true) { d?.let { lib.toggleFavorite(session.seriesId, it.title, it.cover) } }
                     }
                 }
                 if (padSplit) CircleBtn(Icons.Filled.GridView, if (ui.padDrawerOpen) "收起选集" else "展开选集", enabled, dims.button, dims.buttonIcon,
-                    tint = if (ui.padDrawerOpen) pc.accent else Color.White) { ui.padDrawerOpen = !ui.padDrawerOpen }
-                CircleBtn(Icons.Filled.MoreHoriz, "更多", enabled, dims.button, dims.buttonIcon) { ui.toggle(PlayerPanel.More) }
+                    tint = if (ui.padDrawerOpen) Color(0xFFAFE4FF) else Color.White, plain = shuttle) { ui.padDrawerOpen = !ui.padDrawerOpen }
+                CircleBtn(Icons.Filled.MoreHoriz, "更多", enabled, buttonSize, dims.buttonIcon, plain = shuttle) { ui.toggle(PlayerPanel.More) }
             }
         }
-        if (!dims.wide && !session.channelList) Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+        if (!dims.wide && session.queued) Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
             StatusBadges(session.tags, enhance.enhanceOn, enhance.hdrOn, nativeRange, enabled, { ui.toggle(PlayerPanel.More) })
         }
         if (ui.showTech) TechStrip(session.tags, Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
@@ -177,6 +197,10 @@ internal fun BottomConsole(
     session: PlayerSession, ui: PlayerUi, dims: PlayerDimens, label: String, enabled: Boolean, seekPreview: SeekPreviewState, backdrop: GlassBackdropState?,
     alpha: () -> Float, canToggleOrientation: Boolean, onOrientation: () -> Unit, modifier: Modifier = Modifier,
 ) {
+    if (session.shuttle) {
+        ShuttleConsole(session, ui, dims.landscape, enabled, seekPreview, alpha, canToggleOrientation, onOrientation, modifier)
+        return
+    }
     val d = session.detail
     Column(modifier.navigationBarsPadding().padding(horizontal = dims.pad).padding(bottom = if (dims.wide) 16.dp else 10.dp)
         .then(if (dims.wide) Modifier.widthIn(max = 860.dp) else Modifier).fillMaxWidth().graphicsLayer { this.alpha = alpha() }) {
@@ -406,7 +430,7 @@ private fun VodControls(session: PlayerSession, ui: PlayerUi, dims: PlayerDimens
 }
 
 @Composable
-private fun SkipIntro(session: PlayerSession, enabled: Boolean) {
+internal fun SkipIntro(session: PlayerSession, enabled: Boolean) {
     // derivedStateOf: recomposes only when the chip appears / disappears, not every tick.
     val show by remember(session) { derivedStateOf { session.clock.pos < 15_000 && session.clock.dur > 45_000 } }
     if (show) LandChip(Icons.Filled.SkipNext, "跳过片头", null, false, enabled) { session.seekTo(15_000) }
@@ -477,16 +501,16 @@ internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdr
     // Slim top-pinned speed boost pill (never blocks the center of the video, matches iOS PlayerSpeedHUD).
     AnimatedVisibility(
         visible = session.holding || session.holdLocked,
-        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
+        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (session.shuttle && session.holdLocked) 66.dp else 8.dp),
         enter = Motion.modalEnter,
         exit = Motion.modalExit,
     ) {
-        val pc = IdjDarkColors
+        val pc = IdjThemeColors
         val locked = session.holdLocked && !session.holding
         Row(
             Modifier.height(34.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF14161B).copy(alpha = 0.84f))
+                .background(if (session.shuttle) pc.surface else Color(0xFF14161B).copy(alpha = 0.84f))
                 .border(0.7.dp, if (locked) pc.accent.copy(0.45f) else Color.White.copy(0.14f), CircleShape)
                 .then(if (locked) Modifier.pressClick(0.95f, label = "恢复正常倍速") { session.endHold(force = true) } else Modifier)
                 .padding(horizontal = 14.dp),
@@ -496,14 +520,14 @@ internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdr
             Icon(Icons.Filled.FastForward, null, tint = pc.accent, modifier = Modifier.size(16.dp))
             Text(
                 speedText(session.holdSpeed),
-                color = Color.White,
+                color = pc.accent,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
             Text(
                 if (locked) "已锁定 · 点此恢复" else "左右微调 · 上滑锁定",
-                color = Color.White.copy(0.62f),
+                color = pc.secondary,
                 fontSize = 11.sp,
                 maxLines = 1,
             )
@@ -528,30 +552,30 @@ private fun Hint(session: PlayerSession, modifier: Modifier) {
 
 @Composable
 private fun ErrorCard(session: PlayerSession, message: String, backdrop: GlassBackdropState?, modifier: Modifier) {
-    val pc = IdjDarkColors
+    val pc = IdjThemeColors
     Column(
         modifier.padding(28.dp).widthIn(max = 320.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFF1A1C22).copy(alpha = 0.92f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+            .background(if (session.shuttle) pc.bg else Color(0xFF1A1C22).copy(alpha = 0.92f))
+            .border(0.5.dp, pc.text.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(horizontal = 22.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(Icons.Filled.ErrorOutline, null, Modifier.size(28.dp), tint = pc.accentWarm)
-        Text(message, color = Color.White.copy(0.92f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center,
+        Text(message, color = pc.text.copy(0.92f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Assertive })
-        session.line?.name?.takeIf { session.multiLine && it.isNotBlank() }?.let { Text("当前线路：$it", color = Color.White.copy(0.55f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+        session.line?.name?.takeIf { session.multiLine && it.isNotBlank() }?.let { Text("当前线路：$it", color = pc.text.copy(0.55f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (session.canSwitchSource) {
                 Box(
-                    Modifier.heightIn(min = 40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
+                    Modifier.heightIn(min = 40.dp).clip(CircleShape).background(pc.text.copy(alpha = 0.12f))
                         .pressClick(0.94f, label = "换线路") { session.switchSource() }
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("换线路", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("换线路", color = pc.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             GlassButton("重试", tone = ButtonTone.Primary, size = ButtonSize.Regular, colors = pc) { session.retry() }
@@ -563,12 +587,12 @@ private fun ErrorCard(session: PlayerSession, message: String, backdrop: GlassBa
 
 /** Clean translucent player icon button over video scrim: no harsh glass rim or fake specular glare. */
 @Composable
-internal fun CircleBtn(icon: ImageVector, label: String, enabled: Boolean = true, size: Dp = 40.dp, iconSize: Dp = 21.dp, tint: Color = Color.White, onClick: () -> Unit) {
+internal fun CircleBtn(icon: ImageVector, label: String, enabled: Boolean = true, size: Dp = 40.dp, iconSize: Dp = 21.dp, tint: Color = Color.White, plain: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.28f))
+            .background(if (plain) Color.Transparent else Color.Black.copy(alpha = 0.28f))
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .pressClick(0.90f, enabled = enabled, label = label, onClick = onClick),
         contentAlignment = Alignment.Center,

@@ -71,7 +71,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** The root tab pages: they cross-fade, everything else is pushed. */
-private val RootRoutes = setOf("home", "tvbox", "category", "music", "novel", "audiobook", "sports", "profile")
+private val RootRoutes = setOf("home", "tvbox", "music", "novel", "audiobook", "sports", "profile")
 
 /** How a bottom-tab tap should be served; see [decideTabAction]. */
 enum class TabAction { PopToTarget, TabNavigate }
@@ -287,7 +287,10 @@ fun RootScreen(initialRoute: String? = null) {
             return (musicOverlayOpenProgress * (1f - dismiss)).coerceIn(0f, 1f)
         }
 
-        val chromeColors = if (route == "home" || route == "music" || route.startsWith("music/")) musicColors else IdjThemeColors
+        val chromeColors = when (route.substringBefore('/').substringBefore('?')) {
+            "home", "detail", "search", "actor", "actorSearch", "category", "music", "library" -> musicColors
+            else -> IdjThemeColors
+        }
         val rootBg = chromeColors.bg
         val rootBackdrop = rememberGlassBackdrop(rootBg)
 
@@ -439,28 +442,49 @@ fun RootScreen(initialRoute: String? = null) {
                             composable("tvbox/config") { com.iduanju.jiebudiao.tvbox.TVBoxConfigScreen(onBack = { nav.popBackStack() }) }
                             composable("search") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    SearchScreen(
-                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                        onBack = { nav.popBackStack() },
-                                    )
+                                    MusicTheme {
+                                        SearchScreen(
+                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                            onBack = { nav.popBackStack() },
+                                        )
+                                    }
                                 }
                             }
-                            composable("category") {
+                            composable(
+                                "category?source={source}",
+                                arguments = listOf(navArgument("source") { defaultValue = "" }),
+                            ) {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    CategoryScreen(
-                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                        onSearch = { nav.navigate("search") },
-                                    )
+                                    MusicTheme {
+                                        CategoryScreen(
+                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                            onSearch = { nav.navigate("search") },
+                                            onBack = { nav.popBackStack() },
+                                        )
+                                    }
                                 }
                             }
-                            composable("library/{kind}") { e ->
+                            composable("library/history") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    com.iduanju.jiebudiao.ui.library.LibraryListScreen(
-                                        kind = e.arguments!!.getString("kind")!!,
-                                        onBack = { nav.popBackStack() },
-                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                        onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
-                                    )
+                                    MusicTheme {
+                                        com.iduanju.jiebudiao.ui.library.WatchHistoryScreen(
+                                            onBack = { nav.popBackStack() },
+                                            onHome = goHome,
+                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                            onPlay = { nav.navigate(Routes.resume(it)) },
+                                        )
+                                    }
+                                }
+                            }
+                            composable("library/favorites") {
+                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                    MusicTheme {
+                                        com.iduanju.jiebudiao.ui.library.LibraryListScreen(
+                                            onBack = { nav.popBackStack() },
+                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                            onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
+                                        )
+                                    }
                                 }
                             }
                         composable("profile") { ProfileScreen(onOpenDetail = { nav.navigate(Routes.detail(it)) }) }
@@ -682,19 +706,25 @@ fun RootScreen(initialRoute: String? = null) {
                                 args.getString("role").orEmpty(), args.getString("intro").orEmpty(),
                                 pluginId = args.getString("pluginId").orEmpty().ifEmpty { null },
                             )
-                            com.iduanju.jiebudiao.ui.profile.ActorProfileScreen(actor, onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.detail(it)) })
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                MusicTheme {
+                                    com.iduanju.jiebudiao.ui.profile.ActorProfileScreen(actor, onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.detail(it)) })
+                                }
+                            }
                         }
                         composable(
                             "actorSearch/{name}?source={source}",
                             arguments = listOf(navArgument("source") { defaultValue = "" }),
                         ) { e ->
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                SearchScreen(
-                                    onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                    initialQuery = e.arguments!!.getString("name")!!,
-                                    initialSource = e.arguments?.getString("source").orEmpty(),
-                                    onBack = { nav.popBackStack() },
-                                )
+                                MusicTheme {
+                                    SearchScreen(
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        initialQuery = e.arguments!!.getString("name")!!,
+                                        initialSource = e.arguments?.getString("source").orEmpty(),
+                                        onBack = { nav.popBackStack() },
+                                    )
+                                }
                             }
                         }
                         composable("board/{genre}/{sub}") { e ->
@@ -724,13 +754,15 @@ fun RootScreen(initialRoute: String? = null) {
                         composable("detail/{sid}", arguments = listOf(navArgument("sid") { type = NavType.StringType })) { e ->
                             val sid = e.arguments!!.getString("sid")!!
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                DetailScreen(
-                                    seriesId = sid,
-                                    onBack = { nav.popBackStack() },
-                                    onPlay = { s, ep -> nav.navigate(Routes.player(s, ep)) },
-                                    onPlayFromBeginning = { s, ep -> nav.navigate(Routes.fromBeginning(s, ep)) },
-                                    onOpenSeries = { nav.navigate(Routes.detail(it)) },
-                                )
+                                MusicTheme {
+                                    DetailScreen(
+                                        seriesId = sid,
+                                        onBack = { nav.popBackStack() },
+                                        onPlay = { s, ep -> nav.navigate(Routes.player(s, ep)) },
+                                        onPlayFromBeginning = { s, ep -> nav.navigate(Routes.fromBeginning(s, ep)) },
+                                        onOpenSeries = { nav.navigate(Routes.detail(it)) },
+                                    )
+                                }
                             }
                         }
                         composable("manga/{id}") { e -> com.iduanju.jiebudiao.manga.MangaDetailScreen(e.arguments!!.getString("id")!!, onBack = { nav.popBackStack() },

@@ -205,7 +205,7 @@ internal fun PlayerWindowEffects(
         }
     }
     BackHandler(enabled = !ui.locked && landscape && ui.manualLandscape == true) { setLandscape(activity, ui, false, lockPortraitAutoRotate) }
-    BackHandler(enabled = ui.panel != null) { ui.panel = null }
+    BackHandler(enabled = ui.panel != null) { ui.backPanel() }
     BackHandler(enabled = ui.channelDrawer) { ui.channelDrawer = false }
     val hideBars = landscape || (!ui.showChrome && ui.panel == null)
     LaunchedEffect(hideBars) {

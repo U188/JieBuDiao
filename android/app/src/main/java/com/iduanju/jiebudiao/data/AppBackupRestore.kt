@@ -164,6 +164,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
                             repos = mergedRepos,
                             depots = mergedDepots,
                             favorites = mergedFavs,
+                            channelStars = curState.mergeChannelStars(incState),
                             lastSite = mergedLastSite,
                             lastLive = mergedLastLive,
                             aliases = mergedAliases,

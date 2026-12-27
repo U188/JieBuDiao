@@ -6,20 +6,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.ui.graphics.graphicsLayer
-import com.iduanju.jiebudiao.core.hongguo.HGFilterOption
 import com.iduanju.jiebudiao.core.hongguo.HGFilterRow
 import com.iduanju.jiebudiao.ui.components.*
 import androidx.compose.foundation.layout.*
@@ -34,7 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -43,8 +37,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGPanel
-import com.iduanju.jiebudiao.core.hongguo.HGRankGenre
-import com.iduanju.jiebudiao.core.hongguo.HGRankSub
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
@@ -55,11 +47,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewModelScope
 
-/** ui-redesign 01–03 (iOS CategoryView twin): 榜单 = segmented 剧种 + chips + top-3 posters + ranked rows;
- *  筛选找片 = card panel that collapses into a sticky glass strip. */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = null) {
+fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit, onBack: () -> Unit) {
     val c = IdjThemeColors
     val ia = IdjApp.instance
     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
@@ -74,7 +64,9 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     var panel by vm.panel
     var panelErr by vm.panelErr
     val selected = vm.selected
-    val names = vm.names
+    var showFilters by remember { mutableStateOf(false) }
+    var activeType by rememberSaveable(selectedFilterPluginId) { mutableStateOf<String?>(null) }
+    var panelRetry by remember { mutableIntStateOf(0) }
     val items = vm.items
     var nextOffset by vm.nextOffset
     var session by vm.session
@@ -82,7 +74,6 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     var loading by vm.loading
     var err by vm.err
     var gen by vm.gen
-    var panelGen by vm.panelGen
 
     val adult = ia.cms.adultUnlocked
     val videoPlugins by remember(adult) {
@@ -158,6 +149,7 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
         val selectedIds = FilterSelection.flatten(selected)
         val seenIds = items.mapNotNull { com.iduanju.jiebudiao.core.plugin.PluginVideo.parseSid(it.seriesId)?.second }
         val requestOffset = nextOffset
+        val requestPage = if (reset) 1 else vm.nextPage
         val requestSession = session
         val rPid = activeRankPlugin?.id
         val fPid = activeFilterPlugin?.id
@@ -170,25 +162,27 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                 val p = withContext(Dispatchers.IO) {
                     if (!isFilter) {
                         val prov = ia.plugins.video(rPid!!)
-                        val pageNo = if (reset) 1 else maxOf(2, seenIds.size / 12 + 1)
-                        val res = prov.listBoard(catId, page = pageNo, offset = if (reset) null else requestOffset, sessionId = requestSession, seenIds = seenIds)
+                        val res = prov.listBoard(catId, page = requestPage, offset = if (reset) null else requestOffset, sessionId = requestSession, seenIds = seenIds)
                         if (rankCats.isEmpty() && prov.categories.isNotEmpty()) {
                             withContext(Dispatchers.Main) {
-                                rankCats.clear()
-                                rankCats.addAll(prov.categories)
+                                if (myGen == gen) {
+                                    rankCats.clear()
+                                    rankCats.addAll(prov.categories)
+                                }
                             }
                         }
                         res
                     } else {
-                        ia.plugins.video(fPid!!).filteredList(selectedIds, requestOffset, requestSession, seenIds)
+                        ia.plugins.video(fPid!!).filteredList(selectedIds, requestOffset, requestSession, seenIds, requestPage)
                     }
                 }
                 if (myGen != gen) return@launch
                 val seen = items.mapTo(HashSet()) { it.seriesId }
                 val fresh = p.items.filter { seen.add(it.seriesId) }
                 items.addAll(fresh)
-                nextOffset = p.nextOffset ?: (nextOffset + fresh.size)
-                session = p.sessionId
+                vm.nextPage = requestPage + 1
+                nextOffset = p.nextOffset ?: (requestOffset + p.items.size)
+                session = p.sessionId ?: requestSession
                 hasMore = p.hasMore && fresh.isNotEmpty()
             } catch (e: Exception) { if (myGen == gen) err = e.message ?: "加载失败" }
             if (myGen == gen) loading = false
@@ -226,117 +220,118 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
         if (subs.isNotEmpty() && subs.none { it.id == selectedCatId }) selectedCatId = subs.first().id
     }
 
-    suspend fun loadPanel() {
-        val fPid = activeFilterPlugin?.id ?: run { panel = null; return }
-        val selectedGenre = selected["genre"]?.firstOrNull().orEmpty()
-        val token = ++panelGen
+    fun chooseFilterSource(id: String) {
+        selectedFilterPluginId = id
+        selected.clear()
+        panel = null
         panelErr = null
-        try {
-            val fresh = withContext(Dispatchers.IO) { ia.plugins.video(fPid).filterPanel(selectedGenre) }
-            if (token == panelGen && selectedGenre == selected["genre"]?.firstOrNull().orEmpty()) panel = fresh
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { if (token == panelGen) panelErr = e.message }
     }
-
-    LaunchedEffect(activeRankPlugin?.id) {
-        val pid = activeRankPlugin?.id ?: return@LaunchedEffect
-        if (selectedRankPluginId != pid) {
-            selectedRankPluginId = pid
-            selectedGroup = ""
-            selectedCatId = ""
-            rankCats.clear()
-            vm.loadedKey = null
-        }
-        if (rankCats.isEmpty()) ensureRankCategories(pid)
-    }
-
-    LaunchedEffect(activeFilterPlugin?.id) {
-        val pid = activeFilterPlugin?.id ?: return@LaunchedEffect
-        if (selectedFilterPluginId != pid) {
-            selectedFilterPluginId = pid
-            selected.clear(); names.clear(); panel = null
-            vm.loadedKey = null
-        }
-    }
-
-    LaunchedEffect(filterMode, activeRankPlugin?.id, activeFilterPlugin?.id, selectedGroup, activeRankCat?.id) {
-        val activePid = if (filterMode) activeFilterPlugin?.id else activeRankPlugin?.id
-        if (activePid == null) return@LaunchedEffect
-        val key = "$filterMode/$activePid/$selectedGroup/${activeRankCat?.id}"
-        if (vm.loadedKey == key && (items.isNotEmpty() || loading)) return@LaunchedEffect
-        if (!filterMode && rankCats.isEmpty()) ensureRankCategories(activePid)
-        if (filterMode && panel == null) loadPanel()
-        if (!filterMode || panel != null) {
-            vm.loadedKey = "$filterMode/$activePid/$selectedGroup/${activeRankCat?.id}"
-            load(true)
-        }
-    }
-    val grid = vm.grid
-    LaunchedEffect(grid) {
-        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last ->
-            if (hasMore && !loading && last >= grid.layoutInfo.totalItemsCount - 4) load(false)
-        }
-    }
-    val scrolled by remember { derivedStateOf { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 6 } }
-    val collapsed by remember { derivedStateOf { filterMode && panel != null && grid.firstVisibleItemIndex >= 2 } }
 
     fun selectOption(row: HGFilterRow, value: String) {
         val current = selected[row.type].orEmpty()
         val next = FilterSelection.toggle(current, value, FilterSelection.isMulti(row.selectType, row.type))
         if (row.type == "genre") {
             if (current == next && selected.size <= 1) return
-            selected.clear(); names.clear()
-            if (next.isNotEmpty()) { selected["genre"] = next; names["genre"] = row.items.firstOrNull { it.id == value }?.name ?: "" }
-            gen++; items.clear(); hasMore = false; panel = null
-            scope.launch { loadPanel(); if (panel != null) load(true) }
-        } else {
-            if (current == next) return
-            if (next.isEmpty()) { selected.remove(row.type); names.remove(row.type) }
-            else {
-                selected[row.type] = next
-                names[row.type] = next.mapNotNull { id -> row.items.firstOrNull { it.id == id }?.name }.joinToString(" · ")
-            }
-            load(true)
+            selected.clear()
+            panel = null
         }
+        if (next.isEmpty()) selected.remove(row.type) else selected[row.type] = next
     }
-    fun resetAll() { selected.clear(); names.clear(); gen++; items.clear(); panel = null; scope.launch { loadPanel(); if (panel != null) load(true) } }
+
+    fun resetAll() {
+        if (selected.containsKey("genre")) panel = null
+        selected.clear()
+    }
+
+    val grid = vm.grid
+    val activeId = if (filterMode) activeFilterPlugin?.id else activeRankPlugin?.id
+    val genre = selected["genre"]?.firstOrNull().orEmpty()
+    val selectedIds = FilterSelection.flatten(selected)
+    val requestKey = if (filterMode) listOf("filter", activeId, genre) + selectedIds
+        else listOf("rank", activeId, selectedGroup, activeRankCat?.id)
+    LaunchedEffect(requestKey, panelRetry) {
+        if (vm.loadedKey == requestKey) return@LaunchedEffect
+        gen++
+        vm.loadedKey = null
+        items.clear()
+        loading = activeId != null && filterMode && panel != null
+        hasMore = false
+        err = null
+        panelErr = null
+        vm.frame.intValue = 0
+        grid.scrollToItem(0)
+        if (activeId == null) return@LaunchedEffect
+        if (filterMode) {
+            if (selectedFilterPluginId != activeId) {
+                chooseFilterSource(activeId)
+                if (selectedIds.isNotEmpty()) return@LaunchedEffect
+            }
+            if (panel == null) {
+                try {
+                    panel = withContext(Dispatchers.IO) { ia.plugins.video(activeId).filterPanel(genre) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    panelErr = error.message ?: "筛选条件加载失败"
+                    showFilters = false
+                    return@LaunchedEffect
+                }
+            }
+        } else {
+            if (selectedRankPluginId != activeId) {
+                selectedRankPluginId = activeId
+                selectedGroup = ""
+                selectedCatId = ""
+                rankCats.clear()
+            }
+            if (rankCats.isEmpty()) {
+                ensureRankCategories(activeId)
+                if (rankCats.isNotEmpty()) return@LaunchedEffect
+            }
+        }
+        vm.loadedKey = requestKey
+        load(true)
+    }
+    LaunchedEffect(grid, requestKey) {
+        snapshotFlow {
+            val layout = grid.layoutInfo
+            hasMore && !loading && err == null && layout.visibleItemsInfo.isNotEmpty() &&
+                layout.visibleItemsInfo.last().index >= layout.totalItemsCount - 4
+        }.collect { nearEnd -> if (nearEnd && vm.loadedKey == requestKey) load(false) }
+    }
+    val scrolled by remember { derivedStateOf { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 6 } }
+    val collapsed by remember { derivedStateOf { filterMode && panel != null && grid.firstVisibleItemIndex >= 2 } }
     val picks by remember { derivedStateOf {
-        panel?.rows?.flatMap { r -> selected[r.type].orEmpty().mapNotNull { id -> r.items.firstOrNull { it.id == id }?.name?.let { (r.type to id) to it } } } ?: emptyList()
+        panel?.rows.orEmpty().flatMap { row ->
+            selected[row.type].orEmpty().mapNotNull { id ->
+                row.items.firstOrNull { it.id == id }?.let { FilterPick(row, it) }
+            }
+        }
     } }
-    val cols = LocalLayoutMetrics.current.posterCols
+    val metrics = LocalLayoutMetrics.current
+    val cols = metrics.posterCols
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     val pageColor = c.bg
     val gridBackdrop = rememberGlassBackdrop(pageColor)
 
-    DSPage(glow = !scrolled) {
+    val reduced = LocalReduceMotion.current
+    DSPage(glow = !filterMode && !scrolled) {
         LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize().statusBarsPadding().then(if (filterMode) Modifier.glassBackdropSource(gridBackdrop) else Modifier), state = grid,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = rootBottomInset()),
+            contentPadding = PaddingValues(start = metrics.pagePadding, end = metrics.pagePadding, bottom = rootBottomInset()),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             item("tabs", full, "tabs") {
-                val switcherPlugins = if (filterMode) filterPlugins else rankPlugins
-                val currentPlugin = if (filterMode) activeFilterPlugin else activeRankPlugin
-                var menuOpen by remember { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UnderlineTabs(listOf(false, true), filterMode, { if (it) "筛选找片" else "榜单" }, onSelect = { if (it != filterMode) filterMode = it },
-                        modifier = Modifier.padding(start = 4.dp).weight(1f))
-                    if (switcherPlugins.size > 1 && currentPlugin != null) {
-                        Box {
-                            GlassButton(currentPlugin.name + " ▾", tone = ButtonTone.Glass, size = ButtonSize.Small) { menuOpen = true }
-                            androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                switcherPlugins.forEach { p ->
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = { Text(if (p.id == currentPlugin.id) "✓ ${p.name}" else p.name) },
-                                        onClick = {
-                                            menuOpen = false
-                                            if (filterMode) selectedFilterPluginId = p.id else { selectedRankPluginId = p.id; rankCats.clear() }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (onSearch != null) RoundIconButton(Icons.Rounded.Search, "搜索", size = 40.dp, onClick = onSearch)
-                }
+                CategoryHeader(
+                    filtering = filterMode,
+                    sources = if (filterMode) filterPlugins else rankPlugins,
+                    current = if (filterMode) activeFilterPlugin else activeRankPlugin,
+                    onSource = { id ->
+                        if (filterMode) chooseFilterSource(id)
+                        else { selectedRankPluginId = id; rankCats.clear() }
+                    },
+                    onSwitch = { filterMode = !filterMode },
+                    onBack = onBack,
+                    onSearch = onSearch,
+                )
             }
             val count = items.size
             if (!filterMode) {
@@ -396,22 +391,19 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                     }
                 } else {
                     item("panel", full, "panel") {
-                        Column(Modifier.padding(top = 22.dp, bottom = 16.dp)) {
-                            val p = panel
+                        Column(Modifier.fillMaxWidth()) {
+                            val currentPanel = panel
                             when {
-                            p != null -> FilterPanel(p, selected, picks, ::selectOption, onRemove = { type, id ->
-                                p.rows.firstOrNull { it.type == type }?.let { row ->
-                                    if (type == "genre") {
-                                        selectOption(row, "")
-                                    } else {
-                                        val remaining = selected[type].orEmpty() - id
-                                        if (remaining.isEmpty()) { selected.remove(type); names.remove(type) }
-                                        else { selected[type] = remaining; names[type] = row.items.filter { it.id in remaining }.joinToString(" · ") { it.name } }
-                                        load(true)
+                                currentPanel != null -> {
+                                    if (err == null || items.isNotEmpty()) {
+                                        CategoryViewfinder(items, vm.frame.intValue, loading,
+                                            onStep = { shift -> vm.frame.intValue = (vm.frame.intValue + shift).mod(count) },
+                                            onReset = ::resetAll, onOpen = onOpenDetail)
                                     }
+                                    CategoryFilters(currentPanel, selected, picks, activeType, { activeType = it },
+                                        ::selectOption, ::resetAll) { showFilters = true }
                                 }
-                            }, onReset = ::resetAll)
-                                panelErr != null -> ErrorState("加载失败", note = panelErr) { scope.launch { loadPanel(); if (panel != null) load(true) } }
+                                panelErr != null -> ErrorState("筛选条件加载失败", note = panelErr) { panelRetry++ }
                                 else -> SkeletonBlock(Modifier.fillMaxWidth().height(230.dp), 20.dp)
                             }
                         }
@@ -434,83 +426,37 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                 }
             }
         }
-        // `.topfade`
         Box(Modifier.statusBarsPadding().fillMaxWidth().height(if (collapsed) 70.dp else 24.dp).graphicsLayer { alpha = if (scrolled) 1f else 0f }
             .background(remember(c.bg) { Brush.verticalGradient(0f to c.bg, 0.42f to c.bg, 1f to c.bg.copy(alpha = 0f)) }))
         AnimatedVisibility(collapsed, Modifier.statusBarsPadding().padding(horizontal = 12.dp).padding(top = 2.dp),
-            enter = slideInVertically(DS.panel()) { -it } + fadeIn(Motion.fade()), exit = slideOutVertically(DS.panel()) { -it } + fadeOut(Motion.fade())) {
-            StickyStrip(picks.map { it.second }, gridBackdrop) { scope.launch { grid.animateScrollToItem(0) } }
+            enter = if (reduced) androidx.compose.animation.EnterTransition.None else slideInVertically(DS.panel()) { -it } + fadeIn(Motion.fade()),
+            exit = if (reduced) androidx.compose.animation.ExitTransition.None else slideOutVertically(DS.panel()) { -it } + fadeOut(Motion.fade())) {
+            StickyStrip(picks.map { it.option.name }, gridBackdrop) {
+                scope.launch { if (reduced) grid.scrollToItem(0) else grid.animateScrollToItem(0) }
+            }
         }
     }
-}
-
-@Composable
-private fun FilterPanel(p: HGPanel, selected: Map<String, List<String>>, picks: List<Pair<Pair<String, String>, String>>, onSelect: (HGFilterRow, String) -> Unit,
-                        onRemove: (String, String) -> Unit, onReset: () -> Unit) {
-    val c = IdjThemeColors
-    Column(Modifier.fillMaxWidth().dsCard(20.dp).padding(start = 14.dp, top = 14.dp)) {
-        p.rows.firstOrNull { it.type == "genre" }?.let { row ->
-            val opts = listOf(HGFilterOption("", "全部")) + row.items
-            SegmentedTabs(opts, opts.firstOrNull { it.id == selected["genre"]?.firstOrNull().orEmpty() } ?: opts[0], { it.name }, { onSelect(row, it.id) },
-                Modifier.padding(end = 14.dp, bottom = 8.dp))
+    if (showFilters) {
+        val resultLabel = when {
+            panel == null || loading || hasMore || err != null -> "查看片单"
+            items.isEmpty() -> "暂无匹配影片"
+            else -> "查看 " + items.size + " 部"
         }
-        p.rows.filter { it.type != "genre" }.forEach { row ->
-            val opts = listOf(HGFilterOption("", "全部")) + row.items
-            Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(row.name, color = c.tertiary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.widthIn(min = 36.dp).padding(end = 6.dp))
-                if (FilterSelection.isMulti(row.selectType, row.type)) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        opts.forEach { option ->
-                            val isSelected = if (option.id.isEmpty()) selected[row.type].isNullOrEmpty() else option.id in selected[row.type].orEmpty()
-                            ToneChip(option.name, isSelected, neutral = option.id.isEmpty()) { onSelect(row, option.id) }
-                        }
-                    }
-                } else {
-                    ChipRow(opts, opts.firstOrNull { it.id == selected[row.type]?.firstOrNull().orEmpty() } ?: opts[0], { it.name }, { onSelect(row, it.id) },
-                        neutral = { it.id.isEmpty() }, start = 0.dp)
-                }
-            }
-        }
-        Hairline(Modifier.padding(top = 6.dp))
-        Row(Modifier.heightIn(min = 48.dp).padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text("已选", color = c.tertiary, fontSize = 13.sp)
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                if (picks.isEmpty()) Text("全部剧集", color = c.tertiary, fontSize = 13.sp)
-                picks.forEach { (key, name) ->
-                    val (type, id) = key
-                    Row(Modifier.heightIn(min = 28.dp).clip(CircleShape).background(c.glass).testTag("filter.pick.$name").pressClick(label = "移除 $name") { onRemove(type, id) }
-                        .padding(start = 9.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(name, color = c.text, fontSize = 12.sp)
-                        Icon(Icons.Rounded.Close, null, Modifier.size(10.dp), tint = c.tertiary)
-                    }
-                }
-            }
-            Row(Modifier.graphicsLayer { alpha = if (picks.isEmpty()) 0.4f else 1f }.testTag("filter.reset").pressClick(enabled = picks.isNotEmpty(), label = "重置", onClick = onReset)
-                .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(Icons.Rounded.Refresh, null, Modifier.size(14.dp), tint = c.accent)
-                Text("重置", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
+        CategoryFilterSheet(panel, selected, ::selectOption, ::resetAll, resultLabel) { showFilters = false }
     }
 }
 
 @Composable
 private fun StickyStrip(names: List<String>, backdrop: GlassBackdropState, onExpand: () -> Unit) {
     val c = IdjThemeColors
-    Row(Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(23.dp), backdrop = backdrop, shadowRadius = 15.dp).pointerInput(Unit) {}.heightIn(min = 46.dp).padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(23.dp), backdrop = backdrop, shadowRadius = 15.dp)
+        .testTag("filter.expand").pressClick(onClick = onExpand).heightIn(min = 46.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Rounded.FilterList, null, Modifier.size(17.dp), tint = c.accent)
-        Text(if (names.isEmpty()) "全部剧集" else names.joinToString(" · "), Modifier.weight(1f, fill = false), color = c.text, fontSize = 15.sp,
+        Icon(Icons.Rounded.Tune, null, Modifier.size(17.dp), tint = c.accent)
+        Text(if (names.isEmpty()) "全部剧集" else names.joinToString(" · "), Modifier.weight(1f), color = c.text, fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (names.isNotEmpty()) Box(Modifier.defaultMinSize(18.dp, 18.dp).clip(CircleShape).background(c.accent).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
-            Text("${names.size}", color = c.onAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.weight(1f))
-        Row(Modifier.heightIn(min = 32.dp).clip(CircleShape).background(c.glass).testTag("filter.expand").pressClick(label = "展开筛选", onClick = onExpand).padding(start = 12.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("展开", color = c.secondary, fontSize = 13.sp)
-            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp), tint = c.secondary)
-        }
+        Text("展开筛选", color = c.accent, fontSize = 13.sp)
+        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp), tint = c.accent)
     }
 }
 
@@ -562,26 +508,26 @@ internal fun RankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
 internal fun NumberedPosterCell(s: HGSeries, rank: Int?, onOpen: (String) -> Unit) = PosterCell(s, rank, null, onOpen, Modifier.padding(bottom = 16.dp))
 
 
-class CategoryState : androidx.lifecycle.ViewModel() {
+class CategoryState(savedState: androidx.lifecycle.SavedStateHandle) : androidx.lifecycle.ViewModel() {
     val scope get() = viewModelScope
-    val filterMode = mutableStateOf(com.iduanju.jiebudiao.BuildConfig.DEBUG && com.iduanju.jiebudiao.ui.UiEvidence.page == "filter")
+    val filterMode = mutableStateOf(true)
     val rankPluginId = mutableStateOf("")
-    val filterPluginId = mutableStateOf("")
+    val filterPluginId = mutableStateOf(savedState.get<String>("source").orEmpty())
+    val frame = mutableIntStateOf(0)
     val selectedGroup = mutableStateOf("")
     val selectedCatId = mutableStateOf("")
     val rankCats = androidx.compose.runtime.mutableStateListOf<com.iduanju.jiebudiao.core.cms.CMSCategory>()
     val panel = mutableStateOf<HGPanel?>(null)
     val panelErr = mutableStateOf<String?>(null)
     val selected = androidx.compose.runtime.mutableStateMapOf<String, List<String>>()
-    val names = androidx.compose.runtime.mutableStateMapOf<String, String>()
     val items = androidx.compose.runtime.mutableStateListOf<HGSeries>()
     val nextOffset = androidx.compose.runtime.mutableIntStateOf(0)
+    var nextPage = 1
     val session = mutableStateOf<String?>(null)
     val hasMore = mutableStateOf(false)
     val loading = mutableStateOf(false)
     val err = mutableStateOf<String?>(null)
     val gen = androidx.compose.runtime.mutableIntStateOf(0)
-    val panelGen = androidx.compose.runtime.mutableIntStateOf(0)
-    var loadedKey: String? = null
+    var loadedKey: List<String?>? = null
     val grid = androidx.compose.foundation.lazy.grid.LazyGridState()
 }

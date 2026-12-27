@@ -184,7 +184,7 @@ internal fun allManageableHomePages(): List<HomePageRef> {
         if (app.settings.showMangaTab) add(built(HomeSource.manga, HomePageKind.FEATURE))
     }
     val byKey = raw.associateBy { it.key }
-    return app.settings.orderedKeys(raw.map { it.key }).mapNotNull { byKey[it] }
+    return app.settings.orderedKeys(byKey.keys.toList()).mapNotNull { byKey[it] }
 }
 
 internal fun homePages(): List<HomePageRef> {

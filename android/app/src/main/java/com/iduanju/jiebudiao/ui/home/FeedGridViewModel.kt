@@ -14,6 +14,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -23,6 +26,7 @@ import kotlinx.coroutines.withContext
  */
 internal class FeedGridViewModel : ViewModel() {
     private var bucket: FeedGridCache.Bucket? = null
+    private var request: Job? = null
     val items = mutableStateListOf<HGSeries>()
     var page by mutableIntStateOf(1)
     var hasMore by mutableStateOf(true)
@@ -35,7 +39,8 @@ internal class FeedGridViewModel : ViewModel() {
     fun bind(b: FeedGridCache.Bucket) {
         if (bucket === b) return
         // One instance per site: switching category cancels the old category's request first.
-        viewModelScope.coroutineContext[Job]?.children?.forEach { it.cancel() }
+        request?.cancel()
+        request = null
         loading = false; refreshing = false; error = null; verify = null
         bucket = b
         items.clear()
@@ -46,10 +51,11 @@ internal class FeedGridViewModel : ViewModel() {
 
     fun launch(block: suspend CoroutineScope.() -> Unit): Job = viewModelScope.launch(block = block)
 
-    suspend fun more(load: (String, Int) -> HGPage, cat: String, reset: Boolean = false) {
-        val b = bucket ?: return
-        if (loading) return
+    suspend fun more(target: FeedGridCache.Bucket, load: (String, Int) -> HGPage, cat: String, reset: Boolean = false) {
+        if (bucket !== target || loading) return
         if (!reset && !hasMore) return
+        val current = currentCoroutineContext().job
+        request = current
         loading = true
         if (reset) refreshing = true
         try {
@@ -57,27 +63,32 @@ internal class FeedGridViewModel : ViewModel() {
             val p = withContext(Dispatchers.IO) { load(cat, targetPage) }
             if (reset) {
                 items.clear()
-                b.items.clear()
-                b.firstIndex = 0
-                b.firstOffset = 0
+                target.items.clear()
+                target.firstIndex = 0
+                target.firstOffset = 0
             }
             val seen = items.map { it.seriesId }.toHashSet()
             val fresh = p.items.filter { seen.add(it.seriesId) }
             items.addAll(fresh)
-            b.items.addAll(fresh)
+            target.items.addAll(fresh)
             hasMore = p.hasMore
             page = targetPage + 1
-            b.hasMore = hasMore
-            b.page = page
-            b.loaded = true
+            target.hasMore = hasMore
+            target.page = page
+            target.loaded = true
             error = null
             verify = null
         } catch (e: CancellationException) { throw e }
-        catch (e: VerificationRequiredException) { verify = e; error = "需要验证" }
-        catch (e: Exception) { error = e.message ?: "加载失败" }
-        finally {
-            loading = false
-            refreshing = false
+        catch (e: Exception) {
+            current.ensureActive()
+            verify = e as? VerificationRequiredException
+            error = if (verify != null) "需要验证" else e.message ?: "加载失败"
+        } finally {
+            if (request === current) {
+                request = null
+                loading = false
+                refreshing = false
+            }
         }
     }
 }

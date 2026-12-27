@@ -1,16 +1,14 @@
 package com.iduanju.jiebudiao.ui.detail
 
 import android.content.Intent
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -18,449 +16,246 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGSeriesDetail
+import com.iduanju.jiebudiao.data.Catalog
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import coil.compose.AsyncImage
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import com.iduanju.jiebudiao.ui.theme.IdjType
 
-/** High-contrast primary CTA pill: crisp deep ink on light / luminous white on dark, with embedded resume progress line. */
+internal val detailBarHeight = 50.dp
+internal val detailMarker: Color
+    @Composable get() = if (IdjThemeColors.dark) Color(0xFFEC946E) else Color(0xFFC66B46)
+
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 internal fun PrimaryPlayButton(
     title: String,
     resumeFraction: Float,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    height: Dp = 50.dp,
-    onLongClick: (() -> Unit)? = null,
+    compact: Boolean,
+    onLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val c = IdjThemeColors
-    val bg = if (c.dark) Color.White else Color(0xFF14171F)
-    val fg = if (c.dark) Color(0xFF111317) else Color.White
+    val colors = IdjThemeColors
+    val ringSize = if (compact) 17.dp else 19.dp
     Box(
-        modifier
-            .height(height)
-            .clip(CircleShape)
-            .background(bg)
-            .combinedClickable(enabled = enabled, onClick = onClick, onLongClickLabel = onLongClick?.let { "从头观看" }, onLongClick = onLongClick)
-            .semantics { contentDescription = if (onLongClick == null) title else "$title，长按从头观看" },
+        Modifier.heightIn(min = 46.dp).pressLongClick(
+            label = title, longLabel = "从头观看", onLongClick = onLongClick, onClick = onClick,
+        ),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            Modifier.clip(CircleShape).background(colors.accent)
+                .heightIn(min = if (compact) 28.dp else 32.dp)
+                .padding(start = if (compact) 6.dp else 8.dp, end = if (compact) 10.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp), tint = fg)
-            Text(title, color = fg, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (resumeFraction > 0.02f) {
-            val barColor = c.accent
-            Box(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.5.dp).background(barColor.copy(alpha = 0.24f)),
-            ) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(resumeFraction.coerceIn(0.06f, 1f)).background(barColor))
+            Box(Modifier.size(ringSize), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize().padding(1.dp)) {
+                    val stroke = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(colors.onAccent.copy(alpha = .28f), style = stroke)
+                    if (resumeFraction > 0f) {
+                        drawArc(colors.onAccent, -90f, 360f * resumeFraction.coerceAtMost(1f), false, style = stroke)
+                    }
+                }
+                Icon(Icons.Filled.PlayArrow, null, Modifier.size(14.dp), tint = colors.onAccent)
             }
+            Text(title, color = colors.onAccent, fontSize = if (compact) 12.sp else 13.sp,
+                lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
-/** Cinema Editorial Hero: adapts between 3:4 portrait short dramas and 16:9 widescreen single-episode videos. */
 @Composable
 internal fun DetailHero(
-    d: HGSeriesDetail?,
+    detail: HGSeriesDetail?,
     sid: String,
-    coverHint: String = "",
-    titleHint: String = "",
-    collapseProgress: Float = 0f,
-    canSwitchSource: Boolean = false,
-    onSwitchSource: () -> Unit = {},
+    stacked: Boolean,
+    playButton: @Composable () -> Unit,
 ) {
-    val c = IdjThemeColors
-    val coverUrl = d?.cover?.takeIf { it.isNotEmpty() } ?: coverHint
-    val displayTitle = d?.title?.takeIf { it.isNotEmpty() } ?: titleHint
-    val isWidescreen = d != null && !d.isLive && d.episodes.size <= 1 && !com.iduanju.jiebudiao.data.Catalog.isHongguo(sid) && d.episodeLabel == "长视频"
-
-    if (isWidescreen && coverUrl.isNotEmpty()) {
-        // Apple TV+ style 16:9 widescreen hero (never crops horizontal long-video stills into a 3:4 box)
-        Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
-                AsyncImage(coverUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(0.42f),
-                            0.38f to Color.Transparent,
-                            0.80f to c.bg.copy(0.76f),
-                            1f to c.bg,
-                        ),
-                    ),
-                )
+    val colors = IdjThemeColors
+    val inset = LocalLayoutMetrics.current.pagePadding
+    val cover = detail?.cover?.takeIf { it.isNotBlank() } ?: remember(sid) { Catalog.peekCover(sid) }
+    val title = detail?.title?.takeIf { it.isNotBlank() } ?: remember(sid) { Catalog.peekTitle(sid) }
+    val wide = detail != null && !detail.isLive && detail.episodes.size <= 1 && !Catalog.isHongguo(sid) && detail.episodeLabel == "长视频"
+    var preview by remember(cover) { mutableStateOf(false) }
+    val artwork = Modifier.continuitySharedElement("poster-$sid").pressClick(.99f, label = "查看完整海报") { preview = true }
+    if (stacked || wide) {
+        Column(Modifier.fillMaxWidth().padding(top = if (stacked) 0.dp else detailBarHeight)) {
+            if (cover.isNotBlank()) {
+                AsyncImage(cover, null, Modifier.fillMaxWidth().padding(horizontal = inset)
+                    .aspectRatio(if (wide) 16f / 9f else 3f / 4f).then(artwork).clip(RoundedCornerShape(16.dp)),
+                    contentScale = ContentScale.Crop)
             }
-            Column(Modifier.padding(horizontal = 20.dp).offset(y = (-14).dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (d?.source?.isNotBlank() == true) {
-                    SourceBadgePill(d.source, canSwitchSource, onSwitchSource)
+            DetailInfo(detail, sid, title, Modifier.padding(horizontal = inset, vertical = 14.dp), 28, playButton)
+        }
+    } else {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = maxWidth
+            val titleSize = (width.value * .09f).toInt().coerceIn(31, 44)
+            if (cover.isNotBlank()) {
+                Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+                    AsyncImage(
+                        cover, null,
+                        Modifier.width((width * .71f).coerceAtMost(380.dp)).fillMaxHeight().then(artwork)
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(Brush.horizontalGradient(0f to colors.bg, .24f to colors.bg.copy(alpha = .9f), .57f to Color.Transparent))
+                                drawRect(Brush.verticalGradient(
+                                    0f to colors.bg, .18f to colors.bg.copy(alpha = .75f),
+                                    .36f to Color.Transparent, .78f to Color.Transparent, 1f to colors.bg,
+                                ))
+                            },
+                        contentScale = ContentScale.Crop,
+                        alpha = if (colors.dark) .74f else 1f,
+                    )
                 }
-                Text(
-                    displayTitle, color = c.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 28.sp,
-                    modifier = Modifier.copyOnLongPress(displayTitle),
-                )
-                val meta = listOfNotNull(d?.author?.ifEmpty { null }).joinToString(" · ")
-                if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 13.sp, maxLines = 1)
-                if (d != null) InlineStatsRow(d)
             }
-        }
-        return
-    }
-
-    Box(Modifier.fillMaxWidth()) {
-        if (coverUrl.isNotEmpty()) {
-            Box(Modifier.matchParentSize().clipToBounds()) { BlurredCover(coverUrl, Modifier.fillMaxSize().scale(1.14f)) }
-            Box(
-                Modifier.matchParentSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(0.32f),
-                        0.32f to Color.Black.copy(0.10f),
-                        0.74f to c.bg.copy(0.80f),
-                        1f to c.bg,
-                    ),
-                ),
-            )
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(114.dp, 152.dp)
-                    .continuitySharedElement("poster-$sid")
-                    .shadow(16.dp, RoundedCornerShape(14.dp), ambientColor = Color.Black.copy(0.42f), spotColor = Color.Black.copy(0.42f))
-                    .border(0.7.dp, Color.White.copy(if (c.dark) 0.16f else 0.45f), RoundedCornerShape(14.dp)),
-            ) {
-                PosterArt(coverUrl, Modifier.fillMaxSize(), corner = 14.dp)
-            }
-            Column(Modifier.weight(1f).padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val srcLabel = d?.source?.takeIf { it.isNotBlank() }
-                if (srcLabel != null) SourceBadgePill(srcLabel, canSwitchSource, onSwitchSource)
-                Text(
-                    displayTitle,
-                    color = c.text,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    lineHeight = 28.sp,
-                    modifier = Modifier
-                        .continuitySharedElement("title-$sid")
-                        .graphicsLayer {
-                            val t = collapseProgress.coerceIn(0f, 1f)
-                            val s = 1f - 0.14f * t
-                            transformOrigin = TransformOrigin(0f, 0.5f)
-                            scaleX = s
-                            scaleY = s
-                            translationY = -14f * t
-                            alpha = (1f - (t / 0.65f)).coerceIn(0f, 1f)
-                        }
-                        .copyOnLongPress(displayTitle),
-                )
-                val epsText = d?.let(::episodeCountText)?.takeIf { it.isNotEmpty() }
-                val meta = listOfNotNull(
-                    d?.let { if (it.episodeLabel.isEmpty()) epsText else DS.spaced(it.episodeLabel) },
-                    d?.author?.ifEmpty { null },
-                ).joinToString(" · ")
-                if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (d != null) InlineStatsRow(d)
+            Box(Modifier.fillMaxWidth().padding(top = detailBarHeight)
+                .heightIn(min = (width * .51f).coerceIn(178.dp, 254.dp))
+                .padding(horizontal = inset, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+                DetailInfo(detail, sid, title, Modifier.fillMaxWidth(if (cover.isBlank()) 1f else .6f), titleSize, playButton)
             }
         }
     }
+    if (preview) DetailImagePreview(cover) { preview = false }
 }
 
-/** Frameless high-density inline metrics row (replaces orphan 1/3-width Stats card; occupies 0 dp when empty). */
 @Composable
-internal fun InlineStatsRow(d: HGSeriesDetail, modifier: Modifier = Modifier) {
-    val c = IdjThemeColors
-    val hasAny = d.rating > 0 || d.hotText.isNotEmpty() || d.favoriteCount > 0
-    if (!hasAny) return
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (d.rating > 0) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Icon(Icons.Filled.Star, null, Modifier.size(13.dp), tint = c.accentWarm)
-                Text(String.format("%.1f", d.rating), color = c.accentWarm, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+private fun DetailInfo(
+    detail: HGSeriesDetail?,
+    sid: String,
+    title: String,
+    modifier: Modifier,
+    titleSize: Int,
+    playButton: @Composable () -> Unit,
+) {
+    val colors = IdjThemeColors
+    val label = detail?.episodeLabel.orEmpty()
+    val finished = label.contains("完结") && !label.contains("未完结")
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, modifier = Modifier.weight(1f, fill = false).continuitySharedElement("title-$sid").copyOnLongPress(title),
+                color = colors.text, fontSize = titleSize.sp, lineHeight = (titleSize * 1.22f).sp,
+                fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (finished) {
+                val ink = if (colors.dark) Color(0xFFF19A77) else Color(0xFFAA4E33)
+                Text("完\n结", Modifier.border(1.dp, ink, RoundedCornerShape(4.dp)).padding(2.dp),
+                    color = ink, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, lineHeight = 12.sp)
             }
         }
-        if (d.hotText.isNotEmpty()) {
-            if (d.rating > 0) Text("·", color = c.tertiary, fontSize = 12.sp)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Icon(Icons.Filled.LocalFireDepartment, null, Modifier.size(13.dp), tint = c.accentWarm)
-                Text(DS.spaced(d.hotText), color = c.secondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        if (detail != null) {
+            val tags = detail.tags.filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            if (tags.isNotEmpty()) {
+                Text(tags, color = colors.secondary, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+            val meta = listOfNotNull(
+                label.takeIf { !finished && it.isNotBlank() && !it.matches(Regex("""[共全]?\s*\d+\s*集""")) },
+                detail.author.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (meta.isNotEmpty()) Text(meta, color = colors.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            InlineStatsRow(detail)
+            playButton()
         }
-        if (d.favoriteCount > 0) {
-            if (d.rating > 0 || d.hotText.isNotEmpty()) Text("·", color = c.tertiary, fontSize = 12.sp)
-            Text("${DS.count(d.favoriteCount)} 收藏", color = c.secondary, fontSize = 12.5.sp)
-        }
-    }
-}
-
-/** Coral-red Heart button (`c.favorite` #FF5FA8 when active, matching iOS STVTheme.favorite). */
-@Composable
-internal fun Heart(sid: String, d: HGSeriesDetail, size: Dp, floating: Boolean = false) {
-    val c = IdjThemeColors
-    val lib = IdjApp.instance.library
-    val haptics = rememberHaptics()
-    val fav = lib.isFavorite(sid)
-    val s by animateFloatAsState(if (fav) 1f else 0.9f, DS.press(), label = "heart")
-    Box(
-        Modifier.size(size)
-            .then(
-                if (fav) {
-                    Modifier
-                        .clip(CircleShape)
-                        .background(c.favorite.copy(alpha = if (c.dark) 0.18f else 0.12f))
-                        .ymDashedRim(CircleShape, c.favorite.copy(alpha = 0.42f), strokeWidth = 1.1.dp, dashOn = 5.5.dp, dashOff = 3.8.dp)
-                } else {
-                    Modifier.ymControlSurface(CircleShape, floating = floating)
-                },
-            )
-            .pressClick(label = if (fav) "取消收藏" else "收藏") {
-                haptics.tick()
-                lib.toggleFavorite(sid, d.title, d.cover)
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-            null,
-            Modifier.size(22.dp).scale(s / 0.95f),
-            tint = if (fav) c.favorite else c.text,
-        )
-    }
-}
-
-@Composable
-internal fun SourceBadgePill(source: String, switchable: Boolean, onSwitch: () -> Unit) {
-    if (!switchable) {
-        DSStatus(source, StatusTone.Accent)
-        return
-    }
-    val c = IdjThemeColors
-    Row(
-        Modifier
-            .height(22.dp)
-            .clip(CircleShape)
-            .background(c.accentSoft)
-            .border(0.6.dp, c.accent.copy(alpha = 0.35f), CircleShape)
-            .pressClick(label = "$source，点击换源", onClick = onSwitch)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(Modifier.size(5.dp).clip(CircleShape).background(c.accent))
-        Text(source, color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Icon(Icons.Rounded.SwapHoriz, null, Modifier.size(12.dp), tint = c.accent)
-    }
-}
-
-@Composable
-internal fun SwitchSourceButton(size: Dp, floating: Boolean = false, onClick: () -> Unit) {
-    val c = IdjThemeColors
-    val haptics = rememberHaptics()
-    Box(
-        Modifier.size(size)
-            .ymControlSurface(CircleShape, floating = floating)
-            .pressClick(label = "换源") {
-                haptics.tick()
-                onClick()
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Icons.Rounded.SwapHoriz, null, Modifier.size(21.dp), tint = c.text)
-    }
-}
-
-@Composable
-internal fun ShareButton(title: String, size: Dp) {
-    val c = IdjThemeColors
-    val ctx = LocalContext.current
-    Box(
-        Modifier.size(size)
-            .ymControlSurface(CircleShape, floating = false)
-            .pressClick(label = "分享") {
-                if (title.isNotBlank()) {
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, title)
-                    }
-                    runCatching { ctx.startActivity(Intent.createChooser(intent, "分享剧名")) }
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Icons.Filled.Share, null, Modifier.size(19.dp), tint = c.text)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TabletPortraitHero(
-    d: HGSeriesDetail,
-    sid: String,
-    playTitle: String,
-    resumeFraction: Float,
-    startEp: Int,
-    canSwitchSource: Boolean = false,
-    onSwitchSource: () -> Unit = {},
-    onPlayFromBeginning: (String, Int) -> Unit = { _, _ -> },
-    onPlay: (String, Int) -> Unit,
-) {
-    val c = IdjThemeColors
-    val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
-    val epsLabel = episodeCountText(d)
-
-    Box(
-        Modifier
-            .fillMaxWidth(),
-    ) {
-        Box(Modifier.matchParentSize().clipToBounds()) {
-            BlurredCover(d.cover, Modifier.fillMaxSize().scale(1.12f), alpha = if (c.dark) 0.28f else 0.14f)
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to c.bg.copy(alpha = 0.16f),
-                            0.55f to c.bg.copy(alpha = 0.78f),
-                            1f to c.bg,
-                        ),
-                    ),
-            )
+private fun InlineStatsRow(detail: HGSeriesDetail) {
+    if (detail.rating <= 0 && detail.hotText.isBlank() && detail.favoriteCount <= 0) return
+    val colors = IdjThemeColors
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        if (detail.rating > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(Icons.Filled.Star, null, Modifier.size(15.dp), tint = colors.text)
+                Text("%.1f".format(detail.rating), color = colors.text, fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold)
+            }
         }
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 22.dp),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .width(176.dp)
-                    .aspectRatio(3f / 4f)
-                    .shadow(16.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(0.42f), spotColor = Color.Black.copy(0.42f)),
-            ) {
-                PosterArt(d.cover, Modifier.fillMaxSize(), corner = 16.dp)
+        if (detail.hotText.isNotBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Icon(Icons.Filled.LocalFireDepartment, null, Modifier.size(13.dp), tint = colors.secondary)
+                Text(DS.spaced(detail.hotText), color = colors.secondary, style = IdjType.meta)
             }
-
-            Column(
-                Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (d.source.isNotBlank()) SourceBadgePill(d.source, canSwitchSource, onSwitchSource)
-                    val epBadge = if (d.episodeLabel.isEmpty()) epsLabel else DS.spaced(d.episodeLabel)
-                    if (epBadge.isNotEmpty()) HeroStatChip(epBadge)
-                    if (d.author.isNotEmpty()) HeroStatChip(d.author)
-                }
-
-                Text(
-                    d.title,
-                    color = c.text,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 32.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                InlineStatsRow(d)
-
-                if (d.tags.isNotEmpty()) {
-                    Text(d.tags.distinct().take(6).joinToString(" · "), color = c.secondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-
-                if (d.cast.isEmpty() && d.actors.isNotEmpty()) {
-                    val actors = d.actors.filter { it.isNotBlank() }
-                    if (actors.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("主演", color = c.secondary, fontSize = 12.sp)
-                            actors.take(6).forEach { actorName ->
-                                Box(
-                                    Modifier.height(26.dp).clip(CircleShape).background(c.glass).border(0.6.dp, c.hairline, CircleShape)
-                                        .clickable { go(actorSearchRoute(actorName, sid)) }.padding(horizontal = 10.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) { Text(actorName, color = c.text, fontSize = 12.sp, maxLines = 1) }
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (d.blocks.isEmpty() && d.nestedItems.isEmpty()) {
-                        PrimaryPlayButton(playTitle, resumeFraction, d.episodes.isNotEmpty(), Modifier.weight(1f), height = 50.dp,
-                            onLongClick = { onPlayFromBeginning(sid, startEp) }) { onPlay(sid, startEp) }
-                    }
-                    Heart(sid, d, 50.dp)
-                    if (canSwitchSource) SwitchSourceButton(50.dp, onClick = onSwitchSource)
-                    ShareButton(d.title, 50.dp)
-                }
-            }
+        }
+        if (detail.favoriteCount > 0) {
+            Text("${DS.count(detail.favoriteCount)} 收藏", color = colors.secondary, style = IdjType.meta)
         }
     }
 }
 
 @Composable
-internal fun HeroStatChip(text: String) {
-    val c = IdjThemeColors
-    Box(
-        Modifier
-            .height(24.dp)
-            .clip(CircleShape)
-            .background(c.glass)
-            .border(0.6.dp, c.hairline, CircleShape)
-            .padding(horizontal = 9.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = c.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+internal fun DetailNavigation(
+    detail: HGSeriesDetail?,
+    sid: String,
+    pinned: Boolean,
+    switchable: Boolean,
+    onSwitch: () -> Unit,
+    onBack: () -> Unit,
+    playButton: @Composable () -> Unit,
+) {
+    val colors = IdjThemeColors
+    val context = LocalContext.current
+    val library = IdjApp.instance.library
+    val haptics = rememberHaptics()
+    val padding = LocalLayoutMetrics.current.pagePadding - 11.dp
+    Row(Modifier.fillMaxWidth().height(detailBarHeight).padding(horizontal = padding), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).pressClick(label = "返回", onClick = onBack), contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, null, Modifier.size(18.dp), tint = colors.text)
+        }
+        if (pinned && detail != null) {
+            Text(detail.title, Modifier.weight(1f).padding(end = 6.dp), color = colors.text, fontSize = 16.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.widthIn(max = 136.dp)) { playButton() }
+        } else {
+            val source = detail?.source.orEmpty().ifBlank { if (switchable) "换源" else "" }
+            Box(Modifier.weight(1f)) {
+                Row(Modifier.height(44.dp).then(if (switchable) Modifier.pressClick(label = "$source，切换片源", onClick = onSwitch) else Modifier),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(source, Modifier.weight(1f, fill = false), color = colors.text, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (switchable) Icon(Icons.Rounded.SwapHoriz, null, Modifier.size(16.dp), tint = colors.text)
+                }
+            }
+        }
+        if (detail != null) {
+            val favorite = library.isFavorite(sid)
+            Box(Modifier.size(44.dp).pressClick(label = if (favorite) "取消收藏" else "收藏") {
+                haptics.tick()
+                library.toggleFavorite(sid, detail.title, detail.cover)
+            }, contentAlignment = Alignment.Center) {
+                Icon(if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null,
+                    Modifier.size(21.dp), tint = if (favorite) detailMarker else colors.text)
+            }
+            if (detail.title.isNotBlank()) {
+                Box(Modifier.size(44.dp).pressClick(label = "分享") {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, detail.title)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(intent, "分享剧名")) }
+                }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Share, null, Modifier.size(20.dp), tint = colors.text)
+                }
+            }
+        }
     }
 }

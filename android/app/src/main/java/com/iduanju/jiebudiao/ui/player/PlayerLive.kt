@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGEpisode
 import com.iduanju.jiebudiao.core.tvbox.Programme
+import com.iduanju.jiebudiao.core.tvbox.TVBoxId
+import com.iduanju.jiebudiao.data.Catalog
 import com.iduanju.jiebudiao.ui.components.GlassSearchField
 import com.iduanju.jiebudiao.ui.components.GlassSpinner
 import com.iduanju.jiebudiao.ui.components.Motion
@@ -273,25 +275,44 @@ internal fun ChannelDrawer(session: PlayerSession, ui: PlayerUi, dims: PlayerDim
     }
 }
 
+internal fun PlayerSession.isLiveFavorite(channel: HGEpisode): Boolean {
+    val app = IdjApp.instance
+    return if (TVBoxId.isLive(seriesId)) {
+        app.tvbox.state.isFavorite(TVBoxId.liveUid(seriesId), channel.page.orEmpty(), channel.title)
+    } else app.library.isFavorite(seriesId)
+}
+
+internal fun PlayerSession.toggleLiveFavorite(channel: HGEpisode) {
+    val app = IdjApp.instance
+    if (TVBoxId.isLive(seriesId)) {
+        app.tvbox.toggleFavorite(TVBoxId.liveUid(seriesId), channel.page.orEmpty(), channel.title, channel.ep, ChannelMeta.of(channel).logo)
+    } else {
+        val room = detail ?: return
+        app.library.toggleFavorite(seriesId, room.title.ifBlank { Catalog.peekTitle(seriesId).ifBlank { channel.title } },
+            room.cover.ifBlank { Catalog.peekCover(seriesId) })
+    }
+}
+
 /** Groups · search · favourites · channels. Filtering runs only when the query, group or list changes. */
 @Composable
 internal fun ChannelList(session: PlayerSession, modifier: Modifier, onPick: (Int) -> Unit) {
     val pc = IdjDarkColors
-    val tv = IdjApp.instance.tvbox
     val channels = session.episodes
     val groups = remember(channels) { listOf(ALL, FAV) + channels.mapNotNull { it.page?.takeIf { p -> p.isNotBlank() } }.distinct() }
     var group by remember(channels) { mutableStateOf(session.episode?.page?.takeIf { it.isNotBlank() } ?: ALL) }
     var query by remember { mutableStateOf("") }
-    val favourites = tv.state.favorites
-    val shown = remember(channels, group, query, if (group == FAV) favourites else null) {
-        val q = query.trim()
-        channels.indices.filter { i ->
-            val c = channels[i]
-            when {
-                q.isNotEmpty() -> c.title.contains(q, ignoreCase = true) || c.page?.contains(q, ignoreCase = true) == true
-                group == ALL -> true
-                group == FAV -> c.title in favourites
-                else -> c.page == group
+    val shown by remember(session, channels) {
+        derivedStateOf {
+            val word = query.trim()
+            channels.indices.filter { index ->
+                val channel = channels[index]
+                when {
+                    word.isNotEmpty() -> channel.title.contains(word, ignoreCase = true) || channel.page?.contains(word, ignoreCase = true) == true
+                    group == ALL -> true
+                    group == FAV -> session.isLiveFavorite(channel) ||
+                        (TVBoxId.isLive(session.seriesId) && channel.title in IdjApp.instance.tvbox.state.favorites)
+                    else -> channel.page == group
+                }
             }
         }
     }
@@ -310,7 +331,7 @@ internal fun ChannelList(session: PlayerSession, modifier: Modifier, onPick: (In
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = state, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(shown, key = { it }, contentType = { 0 }) { i ->
                 val ep = channels[i]
-                ChannelRow(ep, i + 1, i == session.epIndex, ep.title in favourites, onStar = { tv.toggleFavorite(ep.title) }) { onPick(i) }
+                ChannelRow(ep, i + 1, i == session.epIndex, session.isLiveFavorite(ep), onStar = { session.toggleLiveFavorite(ep) }) { onPick(i) }
             }
         }
     }

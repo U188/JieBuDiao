@@ -313,12 +313,20 @@ class LibraryStore(ctx: Context) {
         save()
     }
 
-    fun removeProgress(sid: String) {
-        val nsid = normalizePortableSid(sid)
-        val existingAt = history.firstOrNull { it.seriesId == nsid || it.seriesId == sid }?.updatedAt ?: 0L
+    fun removeProgress(sid: String) = removeWatchRecords(setOf(sid))
+
+    fun removeWatchRecords(seriesIds: Set<String>) {
+        val timestamps = seriesIds.associate { normalizePortableSid(it) to 0L }.toMutableMap()
         val now = System.currentTimeMillis()
-        historyDeleted[nsid] = maxOf(now, existingAt + 1L, (historyDeleted[nsid] ?: 0L) + 1L)
-        history.removeAll { it.seriesId == sid || it.seriesId == nsid }
+        for (record in history) {
+            val sid = normalizePortableSid(record.seriesId)
+            val previous = timestamps[sid] ?: continue
+            timestamps[sid] = maxOf(previous, record.updatedAt)
+        }
+        for ((sid, timestamp) in timestamps) {
+            historyDeleted[sid] = maxOf(now, timestamp + 1L, (historyDeleted[sid] ?: 0L) + 1L)
+        }
+        history.removeAll { normalizePortableSid(it.seriesId) in timestamps }
         trimHistoryMeta()
         save()
     }

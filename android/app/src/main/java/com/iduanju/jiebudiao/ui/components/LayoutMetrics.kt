@@ -113,7 +113,8 @@ data class LayoutMetrics(
             widthDp >= 1180 -> 12
             widthDp >= 840 -> 10
             widthDp >= 600 -> 8
-            else -> 6
+            widthDp >= 336 -> 6
+            else -> 5
         }
 
     /** Horizontal shelf poster card width (home 热播榜 / 推荐榜 / 新剧榜 …). */

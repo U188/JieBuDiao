@@ -14,17 +14,21 @@ import com.iduanju.jiebudiao.ui.UiEvidence
 import com.iduanju.jiebudiao.ui.components.LayoutMetrics
 
 internal enum class PlayerPanel(val id: String) {
-    Episodes("episodes"), Speed("speed"), Quality("quality"), Tracks("audio"), More("more"), Danmaku("danmaku"), Channels("channels"), Guide("guide");
+    Episodes("episodes"), Speed("speed"), Quality("quality"), Tracks("audio"), More("more"), Danmaku("danmaku"), Channels("channels"), Guide("guide"), Gestures("gestures");
 
     companion object { fun of(id: String?) = entries.firstOrNull { it.id == id } }
 }
+
+internal val PlayerSession.shuttle: Boolean get() = !channelList && !queued
 
 /** View state of the player screen: chrome, the one open panel, lock, aspect, gestures. */
 @Stable
 internal class PlayerUi(private val ctx: Context) {
     var showChrome by mutableStateOf(true)
     /** One panel at a time. */
-    var panel by mutableStateOf(if (BuildConfig.DEBUG) PlayerPanel.of(UiEvidence.panel) else null)
+    var panelParent by mutableStateOf<PlayerPanel?>(null)
+        private set
+    var panel: PlayerPanel? by mutableStateOf(if (BuildConfig.DEBUG) PlayerPanel.of(UiEvidence.panel) else null)
     var locked by mutableStateOf(false)
     var danmaku by mutableStateOf(PlayerPrefs.getDanmaku(ctx))
         private set
@@ -41,7 +45,9 @@ internal class PlayerUi(private val ctx: Context) {
     /** Vertical offset (px) of the video while the centre zone is dragged; read in draw / layout only. */
     var dragY by mutableFloatStateOf(0f)
 
-    fun toggle(p: PlayerPanel) { panel = if (panel == p) null else p }
+    fun toggle(p: PlayerPanel) { panelParent = null; panel = if (panel == p) null else p }
+    fun subPanel(target: PlayerPanel) { panelParent = panel; panel = target }
+    fun backPanel() { panel = panelParent; panelParent = null }
     fun applyFill(on: Boolean) { fill = on; PlayerPrefs.setFillMode(ctx, on) }
     fun applyDanmaku(on: Boolean) { danmaku = on; PlayerPrefs.setDanmaku(ctx, on) }
 }

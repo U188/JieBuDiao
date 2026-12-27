@@ -1,26 +1,20 @@
 package com.iduanju.jiebudiao.ui.detail
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -194,72 +188,56 @@ internal fun SwitchSourceSheet(
 
     GlassBottomSheet(
         onDismissRequest = onDismiss,
-        title = "换源",
+        title = "切换片源",
         doneText = "关闭",
         scroll = true,
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(subText, color = c.secondary, fontSize = 12.5.sp)
+            Text(subText, color = c.secondary, style = IdjType.meta)
 
             if (loading && candidates.isEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassSpinner(size = 24.dp, stroke = 2.4.dp)
-                        Text("正在并发搜索「$currentTitle」…", color = c.secondary, fontSize = 13.sp)
+                        Text("正在搜索「$currentTitle」…", color = c.secondary, style = IdjType.action)
                     }
                 }
             } else if (candidates.isEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                    Text("已搜索 ${sources.size} 个已启用片源，未找到「$currentTitle」的相关片源", color = c.secondary, fontSize = 13.sp)
+                    Text("已搜索 ${sources.size} 个已启用片源，未找到「$currentTitle」的相关片源", color = c.secondary, style = IdjType.action)
                 }
             } else {
                 candidates.forEach { cand ->
                     val item = cand.series
                     val extraEps = if (currentEpCount > 0 && item.episodeCount > currentEpCount) item.episodeCount - currentEpCount else 0
+                    HorizontalDivider(color = c.hairline)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(c.card)
-                            .border(0.7.dp, c.cardBorder, RoundedCornerShape(14.dp))
                             .pressClick(0.98f, label = "${cand.sourceLabel} ${item.title}") { onSelect(cand) }
-                            .padding(12.dp),
+                            .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         PosterArt(item.cover, Modifier.size(54.dp, 72.dp), corner = 10.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(
-                                    Modifier.height(20.dp).clip(CircleShape).background(c.accentSoft).padding(horizontal = 7.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(cand.sourceLabel, color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                }
+                                Text(cand.sourceLabel, Modifier.weight(1f, fill = false), color = c.accent, style = IdjType.meta,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (extraEps > 0) {
-                                    Box(
-                                        Modifier.height(20.dp).clip(CircleShape).background(c.accent).padding(horizontal = 7.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text("多 $extraEps 集", color = c.onAccent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                    }
+                                    Text("· 多 $extraEps 集", color = c.accent, style = IdjType.meta, fontWeight = FontWeight.Bold)
                                 } else if (cand.tier == 0) {
-                                    Box(
-                                        Modifier.height(20.dp).clip(CircleShape).background(c.glass).padding(horizontal = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text("同名", color = c.secondary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                                    }
+                                    Text("· 同名", color = c.secondary, style = IdjType.meta)
                                 }
                             }
-                            Text(item.title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.title, color = c.text, style = IdjType.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val meta = listOfNotNull(
                                 if (item.episodeCount > 0) "共 ${item.episodeCount} 集" else null,
                                 item.subtitle?.takeIf { it.isNotBlank() },
                                 item.author?.takeIf { it.isNotBlank() },
                             ).joinToString(" · ")
                             if (meta.isNotEmpty()) {
-                                Text(meta, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(meta, color = c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.tertiary)

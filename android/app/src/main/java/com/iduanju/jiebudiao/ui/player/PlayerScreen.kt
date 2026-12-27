@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +37,10 @@ import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.MiniButton
 import com.iduanju.jiebudiao.ui.components.GlassBackdropState
 import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
-import com.iduanju.jiebudiao.ui.theme.IdjTheme
+import com.iduanju.jiebudiao.music.musicColors
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
+import com.iduanju.jiebudiao.ui.theme.materialScheme
 import kotlinx.coroutines.delay
 
 /**
@@ -48,12 +52,6 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession? = null, onSwitchSeries: (String) -> Unit = {}, forceStartFromBeginning: Boolean = false, startLineId: String? = null) {
-    // The player is dark in both themes.
-    IdjTheme(dark = true) { PlayerContent(seriesId, startEp, onBack, queue, onSwitchSeries, forceStartFromBeginning, startLineId) }
-}
-
-@Composable
-private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession?, onSwitchSeries: (String) -> Unit, forceStartFromBeginning: Boolean, startLineId: String?) {
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     val scope = rememberCoroutineScope()
@@ -66,7 +64,7 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
     val enhance = remember(session) { EnhanceState(ctx.applicationContext, session) }
     val nextDrama = remember(session) { NextDramaController(ctx.applicationContext, session) }
     val hud = remember { GestureHud() }
-    val seekPreview = remember { SeekPreviewState() }
+    val seekPreview = remember(session, session.episode?.vid, dims.landscape, inPip) { SeekPreviewState() }
     val cast = remember(session, scope, ctx) { DlnaCastState(ctx, session, scope) }
     val pip = remember(session, activity) { PlayerPip(ctx, activity, session, ui) }
     val switchSeries by rememberUpdatedState(onSwitchSeries)
@@ -123,7 +121,7 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
 
     // First-frame handoff never outlives two seconds.
     LaunchedEffect(session.handoff) { if (session.handoff != null) { delay(2_000); session.handoff = null } }
-    val scrubbing by remember { derivedStateOf { seekPreview.active } }
+    val scrubbing by remember(seekPreview) { derivedStateOf { seekPreview.active } }
     LaunchedEffect(ui.showChrome, session.playing, ui.panel, scrubbing, ui.channelDrawer) {
         if (ui.showChrome && session.playing && ui.panel == null && !scrubbing && !ui.channelDrawer && !(BuildConfig.DEBUG && UiEvidence.keepChrome)) { delay(4_000); ui.showChrome = false }
     }
@@ -133,17 +131,22 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
     LaunchedEffect(session.live) { if (session.live && ui.panel == PlayerPanel.Speed) ui.panel = null }
 
     val padCapable = !inPip && dims.tablet && dims.landscape && metrics.widthDp >= 840 && !session.channelList && isPortraitMedia(session) && session.detail != null
-    Row(Modifier.fillMaxSize().background(Color.Black)) {
-        PlayerStage(session, ui, enhance, nextDrama, hud, seekPreview, cast, dims, inPip, label, activity, padCapable, onBack, { pip.enter() }, onSwitchSeries, {
-            val text = if (session.channelList) session.episode?.title.orEmpty() else session.detail?.title.orEmpty()
-            if (text.isNotEmpty()) {
-                // 泛型 getSystemService(Class) 是 API 23 才有的，Android 5 上要用字符串版本
-                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("title", text))
-                session.hint = if (session.channelList) "已复制频道名" else "已复制剧名"
+    val palette = if (session.shuttle) musicColors else IdjDarkColors
+    CompositionLocalProvider(LocalIdjColors provides palette) {
+        MaterialTheme(colorScheme = remember(palette) { palette.materialScheme() }) {
+            Row(Modifier.fillMaxSize().background(Color.Black)) {
+                PlayerStage(session, ui, enhance, nextDrama, hud, seekPreview, cast, dims, inPip, label, activity, padCapable, onBack, { pip.enter() }, onSwitchSeries, {
+                    val text = if (session.channelList) session.episode?.title.orEmpty() else session.detail?.title.orEmpty()
+                    if (text.isNotEmpty()) {
+                        // 泛型 getSystemService(Class) 是 API 23 才有的，Android 5 上要用字符串版本
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("title", text))
+                        session.hint = if (session.channelList) "已复制频道名" else "已复制剧名"
+                    }
+                }, Modifier.weight(1f).fillMaxHeight())
+                if (padCapable && ui.padDrawerOpen) PadDrawer(session, ui, onSwitchSeries)
             }
-        }, Modifier.weight(1f).fillMaxHeight())
-        if (padCapable && ui.padDrawerOpen) PadDrawer(session, ui, onSwitchSeries)
+        }
     }
 }
 
@@ -175,25 +178,33 @@ private fun PlayerStage(
                     )
                 }
             }
-            PlayerSurface(session, ui, enhance, aspect, height, nextDrama, Modifier.fillMaxSize())
+            val subtitlesAboveConsole = session.shuttle && !inPip && !ui.locked && ui.showChrome && ui.panel == null && !session.holding
+            val subtitleBottom = if (subtitlesAboveConsole && height > 0f) with(LocalDensity.current) {
+                val controls = if (dims.landscape) 98.dp else 184.dp
+                ((controls.toPx() + WindowInsets.navigationBars.getBottom(this)) / height).coerceIn(.08f, .45f)
+            } else .08f
+            PlayerSurface(session, ui, enhance, aspect, height, nextDrama, subtitleBottom, Modifier.fillMaxSize())
             DanmakuLayer(session, ui, dims, inPip)
         }
-        GestureLayer(session, ui, hud, nextDrama, activity, inPip, dims.landscape, Modifier.fillMaxSize())
+        GestureLayer(session, ui, hud, nextDrama, seekPreview, activity, inPip, dims.landscape, Modifier.fillMaxSize())
         if (inPip) return@BoxWithConstraints
 
         PlayerStatus(session, backdrop)
         hud.Overlay(true, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (dims.landscape) 54.dp else 62.dp))
 
-        val chromeOn = ui.showChrome && !ui.locked
-        val fade = animateFloatAsState(if (ui.showChrome || ui.panel != null) 1f else 0f, DS.panel(), label = "chrome")
+        val visible = if (session.shuttle) ui.showChrome && ui.panel == null && !session.holding else ui.showChrome || ui.panel != null
+        val chromeOn = visible && !ui.locked
+        val fade = animateFloatAsState(if (visible) 1f else 0f, DS.panel(), label = "chrome")
         val alpha = { fade.value }
         // Composed only while visible or fading, so a hidden HUD costs nothing.
         val present by remember { derivedStateOf { fade.value > 0.005f } }
         if (present) {
             val locked by rememberUpdatedState(ui.locked)
             val danmakuOpen by rememberUpdatedState(ui.panel == PlayerPanel.Danmaku)
-            ChromeScrims({ if (locked) 0f else fade.value }, { if (locked || danmakuOpen) 0f else fade.value }, dims)
-            if (!ui.locked) TopBar(session, ui, enhance, dims, label, chromeOn, padCapable, alpha, onBack, onPip, cast.active != null, { if (cast.active != null) cast.dialog = true else cast.open() })
+            val bottomAlpha = { if (locked || danmakuOpen) 0f else fade.value }
+            ChromeScrims({ if (locked) 0f else fade.value }, if (session.shuttle) null else bottomAlpha, dims)
+            val scrubbing by remember(seekPreview) { derivedStateOf { seekPreview.active } }
+            if (!ui.locked && !(session.shuttle && scrubbing)) TopBar(session, ui, enhance, dims, label, chromeOn, padCapable, alpha, onBack, onPip, cast.active != null, { if (cast.active != null) cast.dialog = true else cast.open() })
             if (!ui.locked && ui.panel != PlayerPanel.Danmaku) BottomConsole(
                 session, ui, dims, label, chromeOn, seekPreview, backdrop, alpha,
                 // A tablet held in landscape has nothing to exit; only offer the toggle where it can act.
@@ -206,14 +217,14 @@ private fun PlayerStage(
         // rotated to phone portrait while locked, so it can always be undone).
         if ((dims.wide || ui.locked) && ui.panel == null && present) Box(Modifier.align(Alignment.CenterStart).padding(start = dims.pad).graphicsLayer { this.alpha = fade.value }) {
             CircleBtn(if (ui.locked) Icons.Filled.Lock else Icons.Filled.LockOpen, if (ui.locked) "解锁" else "锁屏", ui.showChrome, dims.button, dims.buttonIcon,
-                tint = if (ui.locked) IdjDarkColors.accent else Color.White) {
+                tint = if (!ui.locked) Color.White else if (session.shuttle) Color(0xFFA4DCFF) else IdjDarkColors.accent) {
                 ui.locked = !ui.locked
                 ui.showChrome = true
                 session.hint = if (ui.locked) "已锁定屏幕" else "已解锁"
             }
         }
         val ready = session.status.isEmpty() && session.error == null && session.firstFrame
-        CenterTransport(
+        if (!session.shuttle) CenterTransport(
             session,
             dims,
             ui.showChrome && ready && !session.centerSuppressed && !ui.locked && ui.panel == null && !ui.channelDrawer && !nextDrama.countdownOn && !session.holding,
@@ -223,7 +234,7 @@ private fun PlayerStage(
         // Immersive playback stays completely clean; timeline is shown only when full controls are visible.
         // Floating seek-bar thumbnail above the thumb while scrubbing; draw-only, no touches.
         if (!session.live) SeekPreviewOverlay(state = seekPreview, extractor = session.seekExtractor, durationProvider = { session.clock.dur },
-            coverUrl = session.detail?.cover.orEmpty(), portraitVideo = isPortraitMedia(session))
+            coverUrl = session.detail?.cover.orEmpty(), portraitVideo = isPortraitMedia(session), shuttle = session.shuttle)
         nextDrama.CountdownCard(!ui.locked, ui.panel != null, backdrop, Modifier.align(Alignment.Center).padding(horizontal = 24.dp))
         if (session.channelList) ChannelDrawer(session, ui, dims, ui.channelDrawer && !ui.locked, backdrop, Modifier.align(Alignment.CenterEnd))
         PanelHost(session, ui, enhance, nextDrama, dims, inPip, null, onSwitchSeries, onCopyTitle)
@@ -268,37 +279,33 @@ private fun DanmakuLayer(session: PlayerSession, ui: PlayerUi, dims: PlayerDimen
     ) { android.util.Log.i("IDJ", "danmaku: $it") }
 }
 
-/** Large tablets in landscape with a portrait drama: frameless smoked-glass side drawer beside the ambient stage. */
 @Composable
 private fun PadDrawer(session: PlayerSession, ui: PlayerUi, onSwitchSeries: (String) -> Unit) {
     val d = session.detail ?: return
-    val pc = IdjDarkColors
-    Box(Modifier.width(340.dp).fillMaxHeight().background(Color(0xFF0E1015))) {
-        if (d.cover.isNotEmpty()) {
-            com.iduanju.jiebudiao.ui.components.BlurredCover(d.cover, Modifier.fillMaxSize().scale(1.25f), alpha = 0.14f)
-        }
-        Box(Modifier.align(Alignment.CenterStart).width(1.dp).fillMaxHeight().background(Color.White.copy(0.10f)))
+    val pc = IdjThemeColors
+    Box(Modifier.width(340.dp).fillMaxHeight().background(pc.bg)) {
+        Box(Modifier.align(Alignment.CenterStart).width(1.dp).fillMaxHeight().background(pc.hairline))
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(d.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(d.title, color = pc.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val cur = (session.episode?.ep ?: 1)
                     val total = d.episodes.size
                     if (total > 1) {
-                        Text("第 $cur / $total 集", color = Color.White.copy(0.56f), fontSize = 12.sp, maxLines = 1)
+                        Text("第 $cur / $total 集", color = pc.secondary, fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 Spacer(Modifier.width(8.dp))
                 MiniButton("收起") { ui.padDrawerOpen = false }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(0.08f)))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(pc.hairline))
             Column(Modifier.weight(1f)) { EpisodesPanel(session, onPick = { session.select(it) }, onSeason = onSwitchSeries) }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(0.08f)))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(pc.hairline))
             Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("当前解码与音轨", color = Color.White.copy(0.54f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                Text("当前解码与音轨", color = pc.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                 val t = session.tags
                 Text(
                     listOfNotNull(t.res, t.range, t.codec, t.audio).joinToString(" · ").ifEmpty { "Media3 + FFmpeg 软解就绪" },

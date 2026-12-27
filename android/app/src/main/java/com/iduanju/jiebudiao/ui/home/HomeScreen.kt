@@ -50,7 +50,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FilterAltOff
 import androidx.compose.material.icons.outlined.LiveTv
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Widgets
@@ -251,7 +251,7 @@ internal fun folderIconVector(icon: String, locked: Boolean): ImageVector = when
     icon == "film" -> Icons.Outlined.Movie
     icon == "server" -> Icons.Outlined.Dns
     icon == "live" -> Icons.Outlined.LiveTv
-    icon == "comic" -> Icons.Outlined.MenuBook
+    icon == "comic" -> Icons.AutoMirrored.Outlined.MenuBook
     else -> Icons.Outlined.Folder
 }
 
@@ -310,8 +310,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     val pager = rememberPagerState { pages.size }
     val reduced = LocalReduceMotion.current
     var editingFolder by remember { mutableStateOf<com.iduanju.jiebudiao.data.HomeFolder?>(null) }
-    var showCreateFolder by remember { mutableStateOf(false) }
-    var createFolderSeedKey by remember { mutableStateOf<String?>(null) }
+    var createFolderKeys by remember { mutableStateOf<List<String>?>(null) }
     var renamingPage by remember { mutableStateOf<HomePageRef?>(null) }
     var homeToast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(homeToast) {
@@ -524,14 +523,18 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         }
         Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
             if (!immersive) Column(Modifier.homeHeaderMotion(headerVisibility)) {
+                val filterSource = (current.target as? PluginStore.Installed)?.takeIf { plugin ->
+                    (plugin.type == "video" || plugin.type == "shortdrama") && IdjApp.instance.plugins.hasCapability(plugin.id, "filterPanel")
+                }
                 ChannelMasthead(
                     modifier = Modifier.padding(start = titleInset, end = metrics.pagePadding / 2),
                     entries = topEntries,
                     active = active,
                     menu = menu,
                     onEditFolder = { editingFolder = it },
-                    onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
+                    onNewFolderWithSource = { seedKey -> createFolderKeys = listOf(seedKey) },
                     onRenameSource = { renamingPage = it },
+                    onFind = filterSource?.let { plugin -> { navGo(Routes.category(plugin.id)) } },
                     onSearch = {
                         openSearch(activeFolderEntry?.token ?: activeGroupEntry?.let { "folder:${it.token}" }
                             ?: current.key.takeIf { current.kind.isImported })
@@ -577,76 +580,52 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         manageable = false,
                     )
                 }
-                editingFolder?.let { f ->
+                if (HomeChannelSheetOpen.value) ChannelSheet(
+                    entries = topEntries,
+                    allItems = allManageable,
+                    currentKey = current.key,
+                    onDismiss = { HomeChannelSheetOpen.value = false },
+                    onPick = { page ->
+                        val index = homePages().indexOfFirst { it.key == page.key }
+                        if (index >= 0) {
+                            HomeChannelSheetOpen.value = false
+                            jumpToPage(index)
+                        }
+                    },
+                    onFolderSensitive = ::withFolderAuth,
+                    onCreate = { createFolderKeys = it },
+                    onEdit = { editingFolder = it },
+                    onRename = { renamingPage = it },
+                    onManagePassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
+                    onPlugins = { HomeChannelSheetOpen.value = false; navGo("plugins") },
+                )
+                if (editingFolder != null || createFolderKeys != null) {
+                    val original = editingFolder
+                    val seedKeys = createFolderKeys.orEmpty()
+                    fun closeEditor() { editingFolder = null; createFolderKeys = null }
                     HomeFolderEditorDialog(
-                        initialFolder = f,
-                        allSources = allManageable,
-                        onDismiss = { editingFolder = null },
+                        initialFolder = original, seedSourceKeys = seedKeys, allSources = allManageable,
+                        onDismiss = ::closeEditor,
                         onSave = { updated ->
                             val save = {
-                                settings.updateFolder(updated)
-                                if (!updated.locked) settings.markFolderUnlocked(f.id, false)
-                                editingFolder = null
-                                homeToast = "已保存「${updated.name}」文件夹"
+                                if (original == null) {
+                                    settings.createFolder(updated.name, updated.icon, updated.sourceKeys, updated.locked, seedKeys.firstOrNull())
+                                } else {
+                                    settings.updateFolder(updated)
+                                    if (!updated.locked) settings.markFolderUnlocked(original.id, false)
+                                }
+                                closeEditor()
+                                if (!HomeChannelSheetOpen.value) homeToast = "已保存「${updated.name}」文件夹"
                             }
                             when {
-                                f.locked && !updated.locked -> withFolderAuth(f, save)
-                                !f.locked && updated.locked -> withLockPrerequisite(f, save)
+                                original?.locked == true -> withFolderAuth(original, save)
+                                updated.locked -> withLockPrerequisite(updated, save)
                                 else -> save()
                             }
                         },
-                        onDissolve = { withFolderAuth(f) { settings.dissolveFolder(f.id); editingFolder = null; homeToast = "已解散「${f.name}」文件夹" } },
-                        fallbackPasswordSet = FolderFallbackPassword.isSet(ctx),
-                        onManageFallbackPassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
-                        onBeforeDisableLock = { action -> withFolderAuth(f, action) },
                     )
                 }
-                if (showCreateFolder) {
-                    HomeFolderEditorDialog(
-                        initialFolder = null,
-                        seedSourceKey = createFolderSeedKey,
-                        allSources = allManageable,
-                        onDismiss = { showCreateFolder = false; createFolderSeedKey = null },
-                        onSave = { created ->
-                            val save = {
-                                val nf = settings.createFolder(
-                                name = created.name,
-                                icon = created.icon,
-                                sourceKeys = created.sourceKeys,
-                                locked = created.locked,
-                                insertNearKey = createFolderSeedKey,
-                                )
-                                showCreateFolder = false
-                                createFolderSeedKey = null
-                                homeToast = "已新建「${nf.name}」文件夹"
-                            }
-                            if (created.locked) withLockPrerequisite(created, save) else save()
-                        },
-                        fallbackPasswordSet = FolderFallbackPassword.isSet(ctx),
-                        onManageFallbackPassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
-                    )
-                }
-                renamingPage?.let { rp ->
-                    var draft by remember(rp.key) { mutableStateOf(settings.homeAliases[rp.key] ?: rp.rawLabel) }
-                    GlassDialog({ renamingPage = null }, title = "修改顶栏短别名") {
-                        Text("修改顶栏短别名", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(4.dp))
-                        Text("原名：${rp.rawLabel}（留空可恢复原名）", color = c.secondary, fontSize = 12.5.sp)
-                        Spacer(Modifier.height(10.dp))
-                        GlassTextField(draft, { draft = it }, placeholder = "输入顶栏短别名…")
-                        Spacer(Modifier.height(14.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            GlassButton("恢复原名", Modifier.weight(1f), ButtonTone.Glass) {
-                                settings.setSourceAlias(rp.key, null)
-                                renamingPage = null
-                            }
-                            GlassButton("保存", Modifier.weight(1f), ButtonTone.Tinted) {
-                                settings.setSourceAlias(rp.key, draft)
-                                renamingPage = null
-                            }
-                        }
-                    }
-                }
+                renamingPage?.let { page -> ChannelAliasEditor(page) { renamingPage = null } }
                 if (homeToast != null) {
                     Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
                         Text(
@@ -658,27 +637,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         )
                     }
                 }
-                if (HomeChannelSheetOpen.value) ChannelSheet(
-                    allItems = allManageable,
-                    visibleItems = pages,
-                    currentKey = current.key,
-                    onDismiss = { HomeChannelSheetOpen.value = false },
-                    onPickKey = { key, sub ->
-                        val settings = IdjApp.instance.settings
-                        if (settings.isHiddenOnHome(key)) settings.setHomeHidden(key, false)
-                        HomeChannelSheetOpen.value = false
-                        val updated = homePages()
-                        val idx = updated.indexOfFirst { it.key == key }
-                        if (idx >= 0) {
-                            if (sub != null) HomeSubSel.map[updated[idx].label] = sub
-                            jumpToPage(idx)
-                        }
-                    },
-                    onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
-                    onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
-                    fallbackPasswordSet = FolderFallbackPassword.isSet(ctx),
-                    onManageFallbackPassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
-                )
                 if (showOnboarding) MobileOnboardingSheet(
                     onDismiss = { dismissOnboarding() },
                     onGoPlugins = { dismissOnboarding(); navGo("plugins") },
@@ -708,7 +666,9 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     when (val target = page.target) {
                         "empty-plugins" -> HomePluginsEmptyPage()
                         is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
-                        is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
+                        is PluginStore.Installed -> if (target.type == "live") {
+                            PluginFeedPage(target, onOpenDetail, onPlayLive = onPlay)
+                        } else PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
                         HomeSource.huangguo -> com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpenDetail)
                         HomeSource.manga -> com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga)
                         HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })

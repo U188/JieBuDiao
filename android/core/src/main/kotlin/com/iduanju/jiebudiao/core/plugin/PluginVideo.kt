@@ -95,10 +95,10 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         )
     }
 
-    private fun page(v: Any?, p: Int): HGPage {
+    private fun page(v: Any?, p: Int, offset: Int? = null): HGPage {
         val o = v as? JSONObject ?: JSONObject()
         val items = PluginOut.objs(o.opt("items"), 500).mapNotNull(::series)
-        val nextOff = if (o.has("nextOffset") && !o.isNull("nextOffset")) o.optInt("nextOffset", p + 1) else p + 1
+        val nextOff = o.optInt("nextOffset", if (offset == null) p + 1 else offset + items.size)
         val nextCur = PluginOut.s(o.opt("nextCursor"), 500).ifEmpty { null }
         val sess = PluginOut.s(o.opt("sessionId"), 500).ifEmpty { null }
         return HGPage(items, o.optBoolean("hasMore") && items.isNotEmpty(), nextOff, nextCur, sess)
@@ -124,7 +124,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         if (offset != null && seenIds.isNotEmpty()) arg.put("offset", offset)
         if (!sessionId.isNullOrEmpty()) arg.put("sessionId", sessionId)
         if (seenIds.isNotEmpty()) arg.put("seenIds", JSONArray(seenIds.take(200)))
-        return page(inst.call("category", arg), page)
+        return page(inst.call("category", arg), page, offset ?: 0)
     }
 
     /** Optional multi-dimensional filter panel (`filterPanel({ genre })`). */
@@ -146,16 +146,18 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
     }
 
     /** Optional multi-dimensional filtered query (`category({ id: "__filter", filters, offset, sessionId, seenIds })`). */
-    fun filteredList(filterIds: List<String>, offset: Int = 0, sessionId: String? = null, seenIds: List<String> = emptyList()): HGPage {
-        val p = maxOf(1, offset / 12 + 1)
+    fun filteredList(
+        filterIds: List<String>, offset: Int = 0, sessionId: String? = null, seenIds: List<String> = emptyList(),
+        pageNumber: Int = 1,
+    ): HGPage {
         val arg = JSONObject()
             .put("id", "__filter")
-            .put("page", p)
+            .put("page", pageNumber)
             .put("filters", JSONArray(filterIds))
             .put("offset", offset)
             .put("seenIds", JSONArray(seenIds.take(200)))
         if (!sessionId.isNullOrEmpty()) arg.put("sessionId", sessionId)
-        return page(inst.call("category", arg), p)
+        return page(inst.call("category", arg), pageNumber, offset)
     }
 
     /** Optional search suggestions (`suggestions({ keyword, limit })`). */

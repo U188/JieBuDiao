@@ -109,7 +109,7 @@ internal fun systemBrightness(ctx: Context): Float {
  * Live: no seeking and no 2×; the centre swipe changes channel and wraps around.
  */
 @Composable
-internal fun GestureLayer(session: PlayerSession, ui: PlayerUi, hud: GestureHud, nextDrama: NextDramaController, activity: Activity?, inPip: Boolean, landscape: Boolean = false, modifier: Modifier = Modifier) {
+internal fun GestureLayer(session: PlayerSession, ui: PlayerUi, hud: GestureHud, nextDrama: NextDramaController, preview: SeekPreviewState, activity: Activity?, inPip: Boolean, landscape: Boolean = false, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
@@ -289,20 +289,29 @@ internal fun GestureLayer(session: PlayerSession, ui: PlayerUi, hud: GestureHud,
                     }
                 }
             }
-            .pointerInput(session) {
+            .pointerInput(session, preview) {
                 var start = 0L
                 var acc = 0f
                 var on = false
                 fun target(): Long = (start + (acc / size.width * 90_000).toLong()).coerceIn(0, session.clock.dur.coerceAtLeast(0))
                 detectHorizontalDragGestures(
-                    onDragStart = { on = !ui.locked && !session.live && !session.holding && ui.panel == null && session.clock.dur > 0; start = session.active.currentPosition; acc = 0f },
-                    onDragEnd = { if (on) session.seekTo(target()); if (on) session.hint = null },
-                    onDragCancel = { if (on) session.hint = null },
+                    onDragStart = {
+                        on = !pip && !ui.locked && !session.live && !session.holding && ui.panel == null && session.clock.dur > 0 && !preview.active
+                        start = session.active.currentPosition
+                        acc = 0f
+                        if (on && session.shuttle) {
+                            ui.showChrome = true
+                            preview.begin(start.toFloat() / session.clock.dur, start, rail = false)
+                        }
+                    },
+                    onDragEnd = { if (on) { session.seekTo(target()); preview.end(); session.hint = null } },
+                    onDragCancel = { if (on) { preview.end(); session.hint = null } },
                 ) { change, d ->
                     if (!on) return@detectHorizontalDragGestures
                     change.consume()
                     acc += d
-                    session.hint = fmtClock(target()) + " / " + fmtClock(session.clock.dur)
+                    if (session.shuttle) preview.update(target().toFloat() / session.clock.dur.coerceAtLeast(1L))
+                    else session.hint = fmtClock(target()) + " / " + fmtClock(session.clock.dur)
                 }
             },
     )

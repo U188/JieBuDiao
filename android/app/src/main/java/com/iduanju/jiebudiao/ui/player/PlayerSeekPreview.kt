@@ -9,7 +9,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -68,10 +70,21 @@ class SeekPreviewState {
         private set
 
     val active: Boolean get() = fraction != null
+    var fine by mutableStateOf(false)
+        private set
+    var fromRail by mutableStateOf(true)
+        private set
 
-    fun begin(f: Float, positionMs: Long) { startMs = positionMs; fraction = f.coerceIn(0f, 1f) }
-    fun update(f: Float) { if (fraction != null) fraction = f.coerceIn(0f, 1f) }
-    fun end() { fraction = null }
+    fun begin(f: Float, positionMs: Long, rail: Boolean = true) {
+        startMs = positionMs
+        fromRail = rail
+        fine = false
+        fraction = f.coerceIn(0f, 1f)
+    }
+    fun update(f: Float, precise: Boolean = false) {
+        if (active) { fraction = f.coerceIn(0f, 1f); fine = precise }
+    }
+    fun end() { fraction = null; fine = false }
 
     fun onTrackPositioned(c: LayoutCoordinates) {
         val b = c.boundsInRoot()
@@ -232,6 +245,7 @@ fun SeekPreviewOverlay(
     durationProvider: () -> Long,
     coverUrl: String,
     portraitVideo: Boolean,
+    shuttle: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -269,10 +283,11 @@ fun SeekPreviewOverlay(
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val margin = 12.dp.roundToPx()
                     val f = state.fraction ?: shownFraction[0]
-                    val thumbX = state.trackLeft - origin.x + state.trackWidth * f
+                    val thumbX = if (shuttle) constraints.maxWidth * .5f else state.trackLeft - origin.x + state.trackWidth * f
                     val maxX = (constraints.maxWidth - p.width - margin).coerceAtLeast(margin)
                     val x = (thumbX - p.width / 2f).toInt().coerceIn(margin, maxX)
-                    val y = (state.trackTop - origin.y - p.height - 4.dp.toPx()).toInt().coerceAtLeast(margin)
+                    val lift = if (shuttle && state.fine) 76.dp else 8.dp
+                    val y = (state.trackTop - origin.y - p.height - lift.toPx()).toInt().coerceAtLeast(margin)
                     p.place(x, y)
                 }
             },
@@ -282,8 +297,43 @@ fun SeekPreviewOverlay(
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)),
         ) {
             val dur = durationProvider().coerceAtLeast(0L)
-            val target = (shownFraction[0] * dur).toLong()
-            SeekPreviewCard(frame, coverUrl, imgW, imgH, cardW, target, dur, target - state.startMs)
+            val target = ((state.fraction ?: shownFraction[0]) * dur).toLong()
+            if (shuttle) ShuttlePreview(state, frame, coverUrl, portraitVideo, target)
+            else SeekPreviewCard(frame, coverUrl, imgW, imgH, cardW, target, dur, target - state.startMs)
+        }
+    }
+}
+
+@Composable
+private fun ShuttlePreview(state: SeekPreviewState, frame: ImageBitmap?, cover: String, portrait: Boolean, target: Long) {
+    val shape = RoundedCornerShape(17.dp)
+    val accent = Color(0xFFB9DFF6)
+    Row(Modifier.background(Color(0xDC101B24), shape).border(1.dp, Color(0x24FFFFFF), shape).padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(if (portrait) 64.dp else 100.dp, if (portrait) 84.dp else 64.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF52636F)), contentAlignment = Alignment.Center) {
+            if (frame != null) Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else if (cover.isNotBlank()) coil.compose.AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+        Column(Modifier.width(142.dp).padding(end = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(fmtPreview(target), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(fmtDelta(target - state.startMs), color = accent, fontSize = 12.sp, maxLines = 1)
+            }
+            Canvas(Modifier.fillMaxWidth().height(22.dp)) {
+                val step = 6.dp.toPx()
+                val shift = target % 5000 / 1000f * step
+                for (index in -14..18) {
+                    val horizontal = center.x + index * step - shift
+                    if (horizontal !in 0f..size.width) continue
+                    val major = index % 5 == 0
+                    val half = (if (major) 6.dp else 3.dp).toPx()
+                    drawLine(if (major) Color(0xFF90A7B8) else Color(0xFF52636F), Offset(horizontal, center.y - half), Offset(horizontal, center.y + half), 1.dp.toPx())
+                }
+                drawLine(accent, Offset(center.x, 2.dp.toPx()), Offset(center.x, size.height - 2.dp.toPx()), 2.dp.toPx())
+            }
+            Text(when { state.fine -> "精调中 · 1/5 灵敏度"; state.fromRail -> "上移手指，精细定位"; else -> "松开跳转" },
+                color = Color(0xFFD5DFE6), fontSize = 11.sp, maxLines = 1)
         }
     }
 }

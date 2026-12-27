@@ -44,8 +44,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -81,7 +80,6 @@ import com.iduanju.jiebudiao.ui.home.HomeTypeGroup
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
@@ -105,7 +103,6 @@ fun SearchScreen(
     val lib = ia.library
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val focusRequester = remember { FocusRequester() }
 
     val vm: SearchState = viewModel()
     val scope = vm.viewModelScope
@@ -114,10 +111,10 @@ fun SearchScreen(
     var hot by remember { mutableStateOf(HotCache.hot) }
     var hotErr by remember { mutableStateOf<String?>(null) }
     var seed by remember { mutableIntStateOf(0) }
+    var reelSlot by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf(false) }
 
     val items = vm.items
-    var cursor by vm.cursor
     var hasMore by vm.hasMore
     var loading by vm.loading
     var err by vm.err
@@ -270,26 +267,24 @@ fun SearchScreen(
     }
     val uiScope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        if (initialQuery.isBlank() && !vm.started) {
-            vm.started = true
-            delay(80)
-            runCatching { focusRequester.requestFocus(); keyboard?.show() }
-        }
-        if (hot.isEmpty()) loadHot()
-    }
-
     fun loadMore(reset: Boolean) {
-        if (loading && !reset) return
+        if (!reset && (loading || !hasMore)) return
         val q = submitted
         if (q.isEmpty()) return
-        val myGen = if (reset) ++searchGen else searchGen
+        if (reset) {
+            searchGen++
+            pageNo = 1
+            vm.nextCursors = emptyMap()
+            vm.itemSources.clear()
+            hasMore = false
+        }
+        val myGen = searchGen
+        val cursors = vm.nextCursors
         loading = true
         err = null
         verify = null
         scope.launch {
             try {
-                if (reset) pageNo = 1
                 val reqPage = pageNo
                 val resolvedSrc = when {
                     source == "__all__" || source.startsWith("folder:") -> source
@@ -304,15 +299,15 @@ fun SearchScreen(
                 }
                 if (source != resolvedSrc) source = resolvedSrc
                 val src = resolvedSrc
-                val p = withContext(Dispatchers.IO) {
+                val (results, srcPairs, nextCursors) = withContext(Dispatchers.IO) {
                     suspend fun searchSingle(targetId: String): com.iduanju.jiebudiao.core.hongguo.HGPage = when {
-                        targetId == "hongguo" -> ia.hongguo.search(q, cursor = if (reset) null else cursor)
+                        targetId == "hongguo" -> ia.hongguo.search(q, cursor = cursors[targetId])
                         targetId == "huangguo" -> com.iduanju.jiebudiao.core.hongguo.HGPage(ia.huangguo.search(q), false)
                         targetId.startsWith("cms:") -> ia.cms.site(targetId.removePrefix("cms:"))?.let {
                             com.iduanju.jiebudiao.core.cms.MacCMS.search(it, q, reqPage)
                         } ?: com.iduanju.jiebudiao.core.hongguo.HGPage(emptyList(), false)
                         else -> try {
-                            ia.plugins.video(targetId.removePrefix("plugin:")).search(q, reqPage, if (reset && src != "__all__" && !src.startsWith("folder:")) null else cursor)
+                            ia.plugins.video(targetId.removePrefix("plugin:")).search(q, reqPage, cursors[targetId])
                         } catch (e: com.iduanju.jiebudiao.core.plugin.PluginException) {
                             throw Exception(e.friendly)
                         }
@@ -336,41 +331,42 @@ fun SearchScreen(
                             val pinned = ia.settings.pinnedSearchSources.toSet()
                             sources.map { it.first }.sortedByDescending { it in pinned }.take(8)
                         }
-                        val pagesList = kotlinx.coroutines.coroutineScope {
-                            targets.map { tid -> async { tid to runCatching { searchSingle(tid) }.getOrNull() } }.awaitAll()
-                        }.filter { it.second != null }
+                        val pages = kotlinx.coroutines.coroutineScope {
+                            targets.filter { reset || it in cursors }.map { target ->
+                                async { target to runCatching { searchSingle(target) } }
+                            }.awaitAll()
+                        }
+                        if (pages.isNotEmpty() && pages.all { it.second.isFailure }) pages.first().second.getOrThrow()
                         val merged = ArrayList<HGSeries>()
                         val seenIds = HashSet<String>()
                         val srcPairs = ArrayList<Pair<String, String>>()
-                        var anyMore = false
-                        for ((tid, pg) in pagesList) {
-                            if (pg == null) continue
-                            if (pg.hasMore && pg.items.isNotEmpty()) anyMore = true
+                        val next = mutableMapOf<String, String?>()
+                        for ((tid, result) in pages) {
+                            val pg = result.getOrNull() ?: continue
+                            if (pg.hasMore && pg.items.isNotEmpty()) next[tid] = pg.nextCursor
                             for (it in pg.items) if (seenIds.add(it.seriesId)) {
                                 merged += it
                                 srcPairs += it.seriesId to tid
                             }
                         }
                         val ranked = SearchResultGrouper.rankByQuery(merged, q)
-                        Triple(com.iduanju.jiebudiao.core.hongguo.HGPage(ranked, anyMore && ranked.isNotEmpty()), srcPairs, src)
+                        Triple(ranked, srcPairs, next)
                     } else {
                         val single = searchSingle(src)
                         val rankedItems = if (reset) SearchResultGrouper.rankByQuery(single.items, q) else single.items
-                        Triple(single.copy(items = rankedItems), rankedItems.map { it.seriesId to src }, src)
+                        val next = if (single.hasMore) mapOf(src to single.nextCursor) else emptyMap()
+                        Triple(rankedItems, rankedItems.map { it.seriesId to src }, next)
                     }
                 }
                 if (myGen != searchGen) return@launch
-                val (pageData, srcPairs, _) = p
                 pageNo = reqPage + 1
-                if (reset) {
-                    items.clear()
-                    vm.itemSources.clear()
-                }
+                if (reset) items.clear()
                 for ((sid, tid) in srcPairs) vm.itemSources[sid] = tid
                 val seen = items.mapTo(HashSet()) { it.seriesId }
-                items.addAll(pageData.items.filter { seen.add(it.seriesId) })
-                cursor = pageData.nextCursor
-                hasMore = pageData.hasMore && pageData.items.isNotEmpty()
+                val fresh = results.filter { seen.add(it.seriesId) }
+                items.addAll(fresh)
+                vm.nextCursors = nextCursors
+                hasMore = nextCursors.isNotEmpty() && fresh.isNotEmpty()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: com.iduanju.jiebudiao.core.util.VerificationRequiredException) {
@@ -393,7 +389,6 @@ fun SearchScreen(
         if (sources.isNotEmpty() && !validSpecial && sources.none { it.first == source }) {
             source = initialSource.takeIf { s -> s.isNotEmpty() && sources.any { it.first == s } }
                 ?: if (sources.size > 1) "__all__" else sources.first().first
-            cursor = null
             items.clear()
             if (submitted.isNotEmpty()) loadMore(true)
         }
@@ -403,6 +398,7 @@ fun SearchScreen(
     fun submit(q0: String = query) {
         var q = q0.trim()
         if (q.isEmpty()) return
+        editing = false
         if (q.startsWith("@") && q.contains(" ")) {
             val sp = q.indexOf(' ')
             val tok = q.substring(1, sp).trim()
@@ -425,7 +421,6 @@ fun SearchScreen(
         query = q
         lib.addSearch(q)
         submitted = q
-        cursor = null
         items.clear()
         vm.grid.requestScrollToItem(0)
         loadMore(true)
@@ -436,7 +431,9 @@ fun SearchScreen(
         loading = false
         query = ""
         submitted = ""
-        cursor = null
+        vm.nextCursors = emptyMap()
+        vm.itemSources.clear()
+        hasMore = false
         err = null
         verify = null
         items.clear()
@@ -455,25 +452,22 @@ fun SearchScreen(
         }
     }
 
-    BackHandler(enabled = submitted.isNotEmpty()) {
-        clearQuery()
+    fun back() {
+        when {
+            scopeMenuOpen -> scopeMenuOpen = false
+            editing -> editing = false
+            query.isNotEmpty() || submitted.isNotEmpty() -> {
+                focusManager.clearFocus()
+                clearQuery()
+            }
+            else -> onBack?.invoke()
+        }
     }
-    // 范围下拉打开时，系统返回先收起下拉（后注册的 enabled BackHandler 优先）
-    BackHandler(enabled = scopeMenuOpen) { scopeMenuOpen = false }
+    BackHandler(enabled = scopeMenuOpen || editing || query.isNotEmpty() || submitted.isNotEmpty()) { back() }
 
     val bgColor = c.bg
     val reduceMotion = LocalReduceMotion.current
     val searchBackdrop = rememberGlassBackdrop(bgColor)
-    val cancelRevealed = remember { MutableTransitionState(false).apply { targetState = true } }
-    LaunchedEffect(Unit) {
-        if (initialQuery.isEmpty() && submitted.isEmpty()) {
-            kotlinx.coroutines.delay(if (reduceMotion) 40L else 120L)
-            runCatching {
-                focusRequester.requestFocus()
-                keyboard?.show()
-            }
-        }
-    }
     DisposableEffect(Unit) {
         onDispose {
             focusManager.clearFocus(force = true)
@@ -482,8 +476,7 @@ fun SearchScreen(
     }
     val density = LocalDensity.current
     var topBarH by remember { mutableStateOf(58.dp) }
-    // The keyboard is handled by imePadding (layout phase); reading its inset here would recompose every frame.
-    val bottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+    val bottomPad = com.iduanju.jiebudiao.ui.LocalBottomInset.current + 12.dp
     val cols = metrics.posterCols
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     val openFromList: (String) -> Unit = { sid ->
@@ -494,7 +487,7 @@ fun SearchScreen(
 
     Box(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
         // Content layer recorded into backdrop for floating Liquid Glass header
-        Box(Modifier.fillMaxSize().glassBackdropSource(searchBackdrop, bgColor).imePadding()) {
+        Box(Modifier.fillMaxSize().glassBackdropSource(searchBackdrop, bgColor)) {
             when {
                 sources.isEmpty() -> {
                     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
@@ -540,7 +533,7 @@ fun SearchScreen(
                             }
                         },
                         onOpenDetail = openFromList,
-                        sourceCount = sources.size,
+                        onSwitchScope = { scopeMenuOpen = true },
                     )
                 }
 
@@ -573,6 +566,8 @@ fun SearchScreen(
                                 },
                                 hot = hot,
                                 hotErr = hotErr,
+                                reelSlot = reelSlot,
+                                onReelSlot = { reelSlot = it },
                                 seed = seed,
                                 onRefreshSeed = { seed++ },
                                 onRetryHot = { uiScope.launch { loadHot() } },
@@ -618,26 +613,31 @@ fun SearchScreen(
                 .onSizeChanged { topBarH = with(density) { it.height.toDp() } },
         ) {
             SearchTopBarRow(
-                cancelRevealed = cancelRevealed,
+                onBack = ::back,
                 reduceMotion = reduceMotion,
                 backdrop = searchBackdrop,
-                focusRequester = focusRequester,
                 query = query,
-                sourceCount = sources.size,
-                currentSourceLabel = currentSourceLabel,
+                currentSourceLabel = if (source.startsWith("folder:")) currentSourceLabel.substringAfter('「').substringBeforeLast('」') else currentSourceLabel,
                 scopeOpen = scopeMenuOpen,
                 scopeSections = scopeSections,
-                onScopeToggle = { scopeMenuOpen = !scopeMenuOpen },
+                onScopeToggle = {
+                    focusManager.clearFocus()
+                    scopeMenuOpen = !scopeMenuOpen
+                },
                 onScopePick = { entry ->
                     scopeMenuOpen = false
                     if (entry.opensPicker) {
                         showSourcePicker = true
                     } else if (!entry.selected) {
-                        source = entry.token; cursor = null; items.clear()
+                        source = entry.token; items.clear()
                         if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(query)
                     }
                 },
-                onQueryChange = { it -> query = it; if (it.isEmpty() && submitted.isNotEmpty()) clearQuery() },
+                onQueryChange = {
+                    editing = false
+                    if (submitted.isNotEmpty() && it != submitted) clearQuery()
+                    query = it
+                },
                 onClearQuery = { clearQuery() },
                 onSubmit = { submit() },
             )
@@ -651,7 +651,7 @@ fun SearchScreen(
                     isStarred = { ia.settings.isPinnedSearch(it) },
                     onToggleStarred = { ia.settings.togglePinnedSearch(it) },
                     onSelect = { id ->
-                        source = id; showSourcePicker = false; cursor = null; items.clear()
+                        source = id; showSourcePicker = false; items.clear()
                         if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(query)
                     },
                     onDismiss = { showSourcePicker = false },

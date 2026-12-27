@@ -90,6 +90,26 @@ data class DepotRecord(val id: String, val name: String, val url: String, val en
 /** A watch record of store v1, on its way into the app's history. */
 data class LegacyWatch(val sid: String, val title: String, val cover: String, val episodeIndex: Int, val positionMs: Long, val durationMs: Long, val updatedAt: Long)
 
+data class ChannelStar(
+    val uid: String, val group: String, val name: String, val number: Int, val addedAt: Long, val logo: String = "",
+) {
+    val id get() = id(uid, group, name)
+
+    fun toJSON() = JSONObject().put("uid", uid).put("group", group).put("name", name)
+        .put("number", number).put("addedAt", addedAt).put("logo", logo)
+
+    companion object {
+        fun id(uid: String, group: String, name: String) = "channel:$uid\u0000$group\u0000$name"
+
+        fun fromJSON(raw: JSONObject): ChannelStar? {
+            val uid = raw.optString("uid")
+            val name = raw.optString("name")
+            if (uid.isBlank() || name.isBlank()) return null
+            return ChannelStar(uid, raw.optString("group"), name, raw.optInt("number"), raw.optLong("addedAt"), raw.optString("logo"))
+        }
+    }
+}
+
 /** Persistent TVBox state (`tvbox_store_v2.json`). Immutable: the store swaps whole snapshots and writes them in the background. */
 data class TVBoxState(
     val repos: List<RepoRecord> = emptyList(), val depots: List<DepotRecord> = emptyList(), val active: String = "",
@@ -97,9 +117,21 @@ data class TVBoxState(
     /** Live uid → names of password groups the user opened. */
     val unlocked: Map<String, Set<String>> = emptyMap(), val aliases: Map<String, String> = emptyMap(),
     val allowLan: Boolean = false, val doh: String = "", val bridgeOn: Boolean = false, val bridgeCode: String = "", val latency: Map<String, Int> = emptyMap(),
+    val channelStars: Map<String, ChannelStar> = emptyMap(),
 ) {
+    fun isFavorite(uid: String, group: String, name: String) = ChannelStar.id(uid, group, name) in channelStars
+
+    fun mergeChannelStars(incoming: TVBoxState): Map<String, ChannelStar> = buildMap {
+        putAll(channelStars)
+        for ((key, star) in incoming.channelStars) {
+            val local = get(key)
+            if (local == null || star.addedAt > local.addedAt) put(key, star)
+        }
+    }
+
     fun toJSON(): JSONObject = JSONObject().put("v", VERSION).put("repos", JSONArray(repos.map { it.toJSON() })).put("depots", JSONArray(depots.map { it.toJSON() })).put("active", active)
         .put("lastSite", JSONObject(lastSite as Map<*, *>)).put("lastLive", JSONObject(lastLive as Map<*, *>)).put("favorites", JSONArray(favorites))
+        .put("channelStars", JSONArray(channelStars.values.map { it.toJSON() }))
         .put("unlocked", JSONObject().apply { unlocked.forEach { (k, v) -> put(k, JSONArray(v.toList())) } }).put("aliases", JSONObject(aliases as Map<*, *>))
         .put("allowLan", allowLan).put("doh", doh).put("bridgeOn", bridgeOn).put("bridgeCode", bridgeCode).put("latency", JSONObject(latency as Map<*, *>))
 
@@ -113,6 +145,7 @@ data class TVBoxState(
                 map("lastSite"), map("lastLive"), J.arr(o.opt("favorites")).map { J.str(it) }.filter { it.isNotEmpty() },
                 J.dict(o.opt("unlocked")).let { m -> m.keys().asSequence().associateWith { k -> J.arr(m.opt(k)).map { J.str(it) }.toSet() } }, map("aliases"),
                 J.bool(o.opt("allowLan")), J.str(o.opt("doh")), J.bool(o.opt("bridgeOn")), J.str(o.opt("bridgeCode")), J.dict(o.opt("latency")).let { m -> m.keys().asSequence().associateWith { J.int(m.opt(it)) } },
+                J.arr(o.opt("channelStars")).mapNotNull { (it as? JSONObject)?.let(ChannelStar::fromJSON) }.associateBy { it.id },
             )
         }
 

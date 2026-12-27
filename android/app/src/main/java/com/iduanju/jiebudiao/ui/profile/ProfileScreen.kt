@@ -43,11 +43,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.iduanju.jiebudiao.data.AppBackup
 import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.library.FavoriteManageCell
+import com.iduanju.jiebudiao.ui.library.LiveFavoriteLinkSheet
+import com.iduanju.jiebudiao.ui.library.ShelfFilm
+import com.iduanju.jiebudiao.ui.library.removeShelfFavorites
+import com.iduanju.jiebudiao.ui.library.shelfFilms
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private class FavoriteItem(val sid: String, val title: String, val cover: String)
 
 /**
  * iOS ProfileView: 我的 · 红果账号 · 继续观看 · 我的收藏 (long-press delete + 管理), then grouped link rows —
@@ -104,8 +106,11 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
     }
 
     val watching by remember { derivedStateOf { lib.continueWatching.take(10) } }
-    val favorites by remember {
-        derivedStateOf { lib.favorites.entries.sortedByDescending { it.value.third }.take(6).map { FavoriteItem(it.key, it.value.first, it.value.second) } }
+    val favorites by remember { derivedStateOf { ia.shelfFilms() } }
+    var linking by remember { mutableStateOf<ShelfFilm?>(null) }
+    linking?.let { LiveFavoriteLinkSheet(it) { linking = null } }
+    fun openFavorite(film: ShelfFilm, play: Boolean) {
+        film.open(play, { sid, episode -> go(Routes.player(sid, episode)) }, onOpenDetail) { linking = it }
     }
     val ver = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
     val metrics = LocalLayoutMetrics.current
@@ -116,28 +121,28 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("我的收藏", color = c.text, style = IdjType.sectionTitle, modifier = Modifier.weight(1f).semantics { heading() })
                 Text(
-                    if (lib.favorites.isEmpty()) "全部 0" else "管理 · 全部 ${lib.favorites.size}",
+                    if (favorites.isEmpty()) "全部 0" else "管理 · 全部 ${favorites.size}",
                     color = c.secondary,
                     style = IdjType.action,
                     modifier = Modifier.pressClick { go("library/favorites") },
                 )
             }
-            if (favorites.isEmpty()) Text("在详情页或播放页点 ♥ 收藏 · 长按卡片可移出", color = c.secondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            if (favorites.isEmpty()) Text("点爱心收藏影片，点星标收藏直播", color = c.secondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp))
             else Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                favorites.chunked(favCols).forEach { row ->
+                favorites.take(6).chunked(favCols).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEach { f ->
+                        row.forEach { film ->
                             FavoriteManageCell(
-                                title = f.title,
-                                cover = f.cover,
+                                title = film.title,
+                                cover = film.cover,
+                                live = film.live,
+                                status = if (film.live) film.status else null,
+                                channelAction = if (film.channel != null) film.playLabel else null,
                                 modifier = Modifier.weight(1f),
-                                onOpenDetail = { onOpenDetail(f.sid) },
-                                onPlay = {
-                                    val ep = lib.progress(f.sid)?.episodeNumber ?: 1
-                                    go(Routes.player(f.sid, ep))
-                                },
+                                onOpenDetail = { openFavorite(film, false) },
+                                onPlay = { openFavorite(film, true) },
                                 onRemove = {
-                                    lib.removeFavorite(f.sid)
+                                    ia.removeShelfFavorites(setOf(film.id))
                                     notify("已移出收藏")
                                 },
                             )
@@ -153,7 +158,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
         GroupItem {
             LinkRow("观看历史", ProfileIcons.history, trailing = lib.history.size.takeIf { it > 0 }?.toString()) { go("library/history") }
             RowDivider()
-            LinkRow("我的收藏", ProfileIcons.heart, trailing = "${lib.favorites.size}") { go("library/favorites") }
+            LinkRow("我的收藏", ProfileIcons.heart, trailing = "${favorites.size}") { go("library/favorites") }
         }
     }
 

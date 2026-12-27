@@ -1,9 +1,7 @@
 package com.iduanju.jiebudiao.ui.detail
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -28,18 +27,21 @@ import androidx.compose.material3.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as DrawSize
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,108 +56,97 @@ import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
 import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Dimension
 import coil.size.Scale
 import coil.size.Size
+import kotlin.math.roundToInt
 
-@Composable
-internal fun DetailBody(
-    d: HGSeriesDetail,
+internal fun LazyListScope.detailBody(
+    detail: HGSeriesDetail,
     sid: String,
     resume: WatchProgress?,
-    eps: List<HGEpisode>,
+    episodes: List<HGEpisode>,
+    currentNumber: Int?,
     lineIndex: Int,
     onLine: (Int) -> Unit,
-    picker: EpisodePickerState,
+    reversed: Boolean,
+    onReverse: () -> Unit,
+    textual: Boolean,
+    inset: Dp,
     onPlay: (String, Int) -> Unit,
-    onPlayFromBeginning: (String, Int) -> Unit = onPlay,
     onOpenSeries: (String) -> Unit,
-    onOpenAllEpisodes: () -> Unit,
-    playTitle: String,
-    resumeFraction: Float,
-    startEp: Int,
-    canSwitchSource: Boolean = false,
-    onSwitchSource: () -> Unit = {},
-    showActions: Boolean = true,
-    onActions: (Float) -> Unit,
 ) {
-    val c = IdjThemeColors
-    val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
-
-    if (showActions) {
-        Row(
-            Modifier.padding(horizontal = 20.dp).padding(top = 14.dp).onGloballyPositioned { onActions(it.boundsInRoot().bottom) },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (d.blocks.isEmpty() && d.nestedItems.isEmpty()) {
-                PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp,
-                    onLongClick = { onPlayFromBeginning(sid, startEp) }) { onPlay(sid, startEp) }
-            }
-            Heart(sid, d, 48.dp)
-            if (canSwitchSource) SwitchSourceButton(48.dp, onClick = onSwitchSource)
-            ShareButton(d.title, 48.dp)
+    when {
+        detail.nestedItems.isNotEmpty() -> item {
+            RichNestedListSection(detail.nestedItems, inset, onOpenSeries)
         }
-    }
-
-    // Unified info block: restrained tag line + actor chips + cleanly folding synopsis (no Pill Soup!)
-    val uniqueTags = remember(d.tags) { d.tags.distinct().filter { it.isNotBlank() } }
-    if (uniqueTags.isNotEmpty()) {
-        LazyRow(Modifier.padding(top = 14.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(uniqueTags, key = { it }) { t ->
-                Box(Modifier.height(24.dp).clip(RoundedCornerShape(7.dp)).background(c.glass).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
-                    Text(t, color = c.secondary, fontSize = 11.5.sp)
+        detail.blocks.isNotEmpty() -> item {
+            RichDetailBlocksSection(
+                blocks = detail.blocks, fallbackTitle = detail.title, fallbackPoster = detail.cover,
+                sourceName = detail.source, horizontalPadding = inset, onPlay = onPlay,
+            )
+        }
+        else -> {
+            if (detail.isLive) {
+                item { ChannelSection(episodes, sid, resume, onPlay, inset) }
+            } else {
+                if (detail.lines.size > 1) item {
+                    VideoSectionHeader("线路", "共 ${detail.lines.size} 条", inset, Modifier.padding(top = 12.dp), marker = detailMarker)
+                    LazyRow(Modifier.padding(vertical = 10.dp), contentPadding = PaddingValues(horizontal = inset),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(detail.lines, key = { index, line -> "$index:${line.id}" }) { index, line ->
+                            ToneChip(line.name.ifBlank { "线路 ${index + 1}" }, index == lineIndex,
+                                count = line.episodes.size, enabled = line.episodes.isNotEmpty()) { onLine(index) }
+                        }
+                    }
                 }
-            }
-        }
-    }
-    if (d.cast.isEmpty() && d.actors.isNotEmpty()) {
-        val actors = d.actors.filter { it.isNotBlank() }.distinct()
-        if (actors.isNotEmpty()) {
-            LazyRow(
-                Modifier.padding(top = 10.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                item { Text("主演", color = c.secondary, fontSize = 12.sp) }
-                items(actors, key = { it }) { actorName ->
-                    Box(
-                        Modifier.height(26.dp).clip(CircleShape).background(c.glass).border(0.6.dp, c.hairline, CircleShape)
-                            .clickable { go(actorSearchRoute(actorName, sid)) }.padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(actorName, color = c.text, fontSize = 12.sp, maxLines = 1)
+                if (episodes.size > 1 || (episodes.isNotEmpty() && detail.lines.size > 1)) {
+                    val total = if (detail.lines.size > 1 || textual) episodes.size else maxOf(detail.totalEps, episodes.size)
+                    item {
+                        VideoSectionHeader("选集", "全 $total 集", inset, Modifier.padding(bottom = 7.dp), marker = detailMarker) {
+                            if (episodes.size > 1) MoreLink(if (reversed) "倒序" else "正序", Icons.Rounded.SwapVert, onReverse)
+                        }
+                    }
+                    val rows = (episodes.size + EpisodeColumns - 1) / EpisodeColumns
+                    items(rows, contentType = { "episodeRow" }) { row ->
+                        DetailEpisodeRow(episodes, row, row == rows - 1, currentNumber, reversed, textual, inset) { number ->
+                            onPlay(sid, number)
+                        }
                     }
                 }
             }
+            if (detail.desc.isNotBlank()) item(key = "synopsis") { Intro(detail.desc, inset) }
         }
     }
-    if (d.nestedItems.isNotEmpty()) {
-        RichNestedListSection(
-            items = d.nestedItems,
-            horizontalPadding = 20.dp,
-            onOpenSeries = onOpenSeries,
-        )
-    } else if (d.blocks.isNotEmpty()) {
-        RichDetailBlocksSection(
-            blocks = d.blocks,
-            fallbackTitle = d.title,
-            fallbackPoster = d.cover,
-            sourceName = d.source,
-            horizontalPadding = 20.dp,
-            onPlay = onPlay,
-        )
-    } else {
-        if (d.desc.isNotEmpty()) Intro(d.desc)
-
-        val epCols = when (LocalLayoutMetrics.current.tier) { SizeTier.Compact -> 6; SizeTier.Medium -> 8; SizeTier.Expanded -> 10 }
-        EpisodeSection(d, sid, resume, eps, lineIndex, onLine, picker, onPlay, onOpenAllEpisodes, inset = 20.dp, epCols = epCols, groupSize = 30)
+    if (detail.cast.isEmpty() && detail.actors.isNotEmpty()) item {
+        ActorLinks(detail.actors, sid, inset)
     }
-    if (d.relatedSeries.size > 1) RelatedShelf(d.relatedSeries, d.seriesId, onOpenSeries)
-    if (d.cast.isNotEmpty()) CastShelf(d.cast, seriesId = sid, inset = 20.dp)
+    if (detail.relatedSeries.size > 1) item {
+        RelatedShelf(detail.relatedSeries, detail.seriesId, onOpenSeries, inset)
+    }
+    if (detail.cast.isNotEmpty()) item { CastShelf(detail.cast, sid, inset) }
+}
+
+@Composable
+private fun ActorLinks(actors: List<String>, sid: String, inset: Dp) {
+    val colors = IdjThemeColors
+    val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
+    val names = remember(actors) { actors.filter { it.isNotBlank() }.distinct() }
+    if (names.isEmpty()) return
+    LazyRow(Modifier.padding(top = 5.dp), contentPadding = PaddingValues(horizontal = inset),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        item { Text("主演", color = colors.secondary, style = IdjType.meta) }
+        items(names, key = { it }) { name ->
+            Row(Modifier.heightIn(min = 44.dp).pressClick(label = name) { go(actorSearchRoute(name, sid)) }
+                .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(14.dp), tint = colors.secondary)
+            }
+        }
+    }
 }
 
 @Composable
@@ -331,129 +322,98 @@ internal fun RichDetailBlocksSection(
         }
     }
 
-    val previewUrl = lightboxUrl
-    if (previewUrl != null) {
-        Dialog(
-            onDismissRequest = { lightboxUrl = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { lightboxUrl = null }) {
-                AsyncImage(previewUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                Box(
-                    Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp).size(40.dp)
-                        .clip(CircleShape).background(Color.Black.copy(0.62f))
-                        .pressClick(0.92f, label = "关闭预览") { lightboxUrl = null },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(20.dp))
+    lightboxUrl?.let { url -> DetailImagePreview(url) { lightboxUrl = null } }
+}
+
+@Composable
+internal fun DetailImagePreview(url: String, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(.88f)).clickable(onClick = onDismiss)) {
+            AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp).size(44.dp)
+                .clip(CircleShape).background(Color.Black.copy(.62f)).pressClick(label = "关闭预览", onClick = onDismiss),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+private const val EpisodeColumns = 6
+
+@Composable
+private fun DetailEpisodeRow(
+    episodes: List<HGEpisode>,
+    row: Int,
+    last: Boolean,
+    currentNumber: Int?,
+    reversed: Boolean,
+    textual: Boolean,
+    inset: Dp,
+    onPick: (Int) -> Unit,
+) {
+    val colors = IdjThemeColors
+    val top = if (row == 0) 12.dp else 0.dp
+    val bottom = if (last) 12.dp else 0.dp
+    Column(Modifier.fillMaxWidth().padding(horizontal = inset)
+        .clip(RoundedCornerShape(top, top, bottom, bottom)).background(colors.card)) {
+        if (row == 0) FilmEdge() else HorizontalDivider(color = colors.bg)
+        Row(Modifier.fillMaxWidth()) {
+            repeat(EpisodeColumns) { column ->
+                val position = row * EpisodeColumns + column
+                val episode = episodes.getOrNull(if (reversed) episodes.lastIndex - position else position)
+                if (episode == null) {
+                    Spacer(Modifier.weight(1f))
+                } else {
+                    val current = episode.ep == currentNumber
+                    val label = if (textual) EpisodeNames.cell(episode, true) else episode.ep.toString().padStart(2, '0')
+                    Box(Modifier.weight(1f).heightIn(min = 46.dp)
+                        .pressClick(label = EpisodeNames.full(episode)) { onPick(episode.ep) }
+                        .semantics { selected = current }, contentAlignment = Alignment.Center) {
+                        if (current) {
+                            val marker = detailMarker
+                            Canvas(Modifier.size(48.dp, 38.dp)) {
+                                drawScribbleEllipse(marker, 1.8.dp.toPx(), seed = 29, inset = 3.dp.toPx())
+                                drawScribbleEllipse(marker.copy(alpha = .42f), 1.1.dp.toPx(), seed = 11, inset = 2.dp.toPx())
+                            }
+                        }
+                        Text(label, color = if (current) colors.accent else colors.secondary,
+                            fontSize = if (textual) 12.sp else if (current) 18.sp else 16.sp,
+                            fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                            lineHeight = if (textual) 16.sp else 21.sp, textAlign = TextAlign.Center,
+                            maxLines = if (textual) 2 else 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
+        if (last) FilmEdge()
     }
 }
 
-@Stable
-internal class EpisodePickerState {
-    var group by mutableIntStateOf(0)
-    var reversed by mutableStateOf(false)
-    var channelGroup by mutableStateOf<String?>(null)
-}
-
-/**
- * Two-stage Episode Section (matches redesigned iOS DramaDetailView):
- * - Single-episode long video with 1 line hides the redundant `[ 1 ]` grid.
- * - Multi-episode titles (>12 eps) display a crisp 2-row preview anchored near current resume episode + `全部 N 集 · 选集 ›`
- *   to open the full modal drawer, keeping 系列 & 演员 visible on the first screen.
- */
 @Composable
-internal fun EpisodeSection(
-    d: HGSeriesDetail,
-    sid: String,
-    resume: WatchProgress?,
-    eps: List<HGEpisode>,
-    lineIndex: Int,
-    onLine: (Int) -> Unit,
-    picker: EpisodePickerState,
-    onPlay: (String, Int) -> Unit,
-    onOpenAllEpisodes: () -> Unit,
-    inset: Dp = 20.dp,
-    epCols: Int = 6,
-    groupSize: Int = 30,
-) {
-    if (d.isLive) { ChannelSection(eps, sid, resume, picker, onPlay, inset, epCols); return }
-    if (d.lines.size > 1) {
-        SectionHeader2("线路", "共 ${d.lines.size} 条", inset = inset, modifier = Modifier.padding(top = 20.dp))
-        LazyRow(Modifier.padding(top = 10.dp), contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(d.lines, key = { i, l -> "$i:${l.id}" }) { i, l ->
-                ToneChip(l.name.ifBlank { "线路 ${i + 1}" }, i == lineIndex, count = l.episodes.size, enabled = l.episodes.isNotEmpty()) { onLine(i) }
-            }
+private fun FilmEdge() {
+    val color = IdjThemeColors.hairline
+    Canvas(Modifier.fillMaxWidth().height(11.dp)) {
+        val count = (size.width / 12.dp.toPx()).roundToInt().coerceAtLeast(1)
+        val pitch = size.width / count
+        repeat(count) { index ->
+            drawRect(color, Offset((index + .22f) * pitch, 3.5.dp.toPx()), DrawSize(pitch * .56f, 4.dp.toPx()))
         }
-    }
-    if (eps.isEmpty()) { EmptyState("暂无剧集", note = if (d.lines.size > 1) "可以换一条线路试试" else null); return }
-    // Single-episode long video with a single line needs no `[ 1 ]` episode grid.
-    if (eps.size <= 1 && d.lines.size <= 1) return
-
-    val textual = remember(eps) { !sid.all { it.isDigit() } && EpisodeNames.textual(eps) }
-    val displayCols = if (textual) textColumns(epCols) else epCols
-    val previewCap = displayCols * 2
-    val usePreviewDrawer = eps.size > previewCap
-    val totalCount = if (textual) eps.size else maxOf(if (d.lines.size > 1) 0 else d.totalEps, eps.size)
-
-    SectionHeader2(
-        title = "选集",
-        note = "共 $totalCount 集",
-        inset = inset,
-        modifier = Modifier.padding(top = 20.dp),
-    ) {
-        if (usePreviewDrawer) {
-            MoreLink("全部选集", onClick = onOpenAllEpisodes)
-        } else if (eps.size > 1) {
-            MoreLink(if (picker.reversed) "倒序" else "正序", Icons.Rounded.SwapVert) { picker.reversed = !picker.reversed }
-        }
-    }
-
-    val shownIndices = remember(eps.size, resume?.episodeIndex, previewCap, usePreviewDrawer, picker.reversed) {
-        if (usePreviewDrawer) {
-            val cur = (resume?.episodeIndex ?: 0).coerceIn(0, eps.lastIndex)
-            val start = (cur / previewCap) * previewCap
-            val end = minOf(start + previewCap, eps.size)
-            (start until end).toList()
-        } else {
-            val all = eps.indices.toList()
-            if (picker.reversed) all.reversed() else all
-        }
-    }
-
-    androidx.compose.animation.AnimatedContent(shownIndices, label = "eps", transitionSpec = { fadeIn(DS.select()) togetherWith fadeOut(DS.select()) }) { list ->
-        EpisodeRows(
-            episodes = eps,
-            range = list.filter { it in eps.indices },
-            columns = displayCols,
-            current = resume?.episodeIndex,
-            textual = textual,
-            modifier = Modifier.padding(horizontal = inset).padding(top = 10.dp),
-        ) { i -> onPlay(sid, eps[i].ep) }
     }
 }
 
-/** Live lists opened from 收藏 / 历史: groups and channels, straight into the player. */
 @Composable
-internal fun ChannelSection(channels: List<HGEpisode>, sid: String, resume: WatchProgress?, picker: EpisodePickerState, onPlay: (String, Int) -> Unit, inset: Dp, epCols: Int) {
-    val groups = remember(channels) { channels.mapNotNull { it.page?.takeIf { p -> p.isNotBlank() } }.distinct() }
-    val group = picker.channelGroup?.takeIf { it in groups } ?: resume?.let { channels.getOrNull(it.episodeIndex)?.page } ?: groups.firstOrNull()
-    SectionHeader2("频道", "共 ${channels.size} 个", inset = inset, modifier = Modifier.padding(top = 20.dp))
+private fun ChannelSection(channels: List<HGEpisode>, sid: String, resume: WatchProgress?, onPlay: (String, Int) -> Unit, inset: Dp) {
+    var channelGroup by rememberSaveable(sid) { mutableStateOf<String?>(null) }
+    val groups = remember(channels) { channels.mapNotNull { it.page?.takeIf(String::isNotBlank) }.distinct() }
+    val group = channelGroup?.takeIf { it in groups } ?: resume?.let { channels.getOrNull(it.episodeIndex)?.page } ?: groups.firstOrNull()
+    VideoSectionHeader("频道", "共 ${channels.size} 个", inset, Modifier.padding(top = 20.dp), marker = detailMarker)
     if (groups.size > 1) LazyRow(Modifier.padding(top = 10.dp), contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(groups, key = { it }) { name -> ToneChip(name, name == group, neutral = true, small = true) { picker.channelGroup = name } }
+        items(groups, key = { it }) { name -> ToneChip(name, name == group, neutral = true, small = true) { channelGroup = name } }
     }
     val shown = remember(channels, group) { channels.indices.filter { group == null || channels[it].page == group }.take(90) }
-    EpisodeRows(channels, shown, textColumns(epCols), resume?.episodeIndex, textual = true, modifier = Modifier.padding(horizontal = inset).padding(top = 10.dp)) { i -> onPlay(sid, channels[i].ep) }
-}
-
-internal fun episodeCountText(d: HGSeriesDetail): String = when {
-    d.isLive -> "${d.episodes.size} 个频道"
-    d.lines.size > 1 && d.episodes.size <= 1 -> "${d.lines.size} 条线路"
-    d.episodes.size <= 1 && d.totalEps <= 1 -> ""
-    else -> "全 ${maxOf(if (d.lines.size > 1) 0 else d.totalEps, d.episodes.size)} 集"
+    EpisodeRows(channels, shown, textColumns(LocalLayoutMetrics.current.episodeCols), resume?.episodeIndex, textual = true,
+        modifier = Modifier.padding(horizontal = inset).padding(top = 10.dp)) { index -> onPlay(sid, channels[index].ep) }
 }
 
 internal fun clockText(seconds: Double): String {
@@ -488,12 +448,12 @@ internal fun actorSearchRoute(name: String, seriesId: String): String {
 }
 
 @Composable
-internal fun CastShelf(cast: List<com.iduanju.jiebudiao.core.hongguo.HGCelebrity>, seriesId: String = "", inset: Dp = 20.dp) {
+internal fun CastShelf(cast: List<com.iduanju.jiebudiao.core.hongguo.HGCelebrity>, seriesId: String, inset: Dp) {
     val c = IdjThemeColors
     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
     val ia = IdjApp.instance
     val fallbackPid = remember(seriesId) { com.iduanju.jiebudiao.core.plugin.PluginVideo.pluginId(seriesId) }
-    SectionHeader2("演员", inset = inset, modifier = Modifier.padding(top = 24.dp))
+    VideoSectionHeader("演员", inset = inset, modifier = Modifier.padding(top = 24.dp), marker = detailMarker)
     LazyRow(Modifier.padding(top = 12.dp), contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         itemsIndexed(cast, key = { i, p -> "$i:${p.id}" }) { _, p ->
             Column(
@@ -518,8 +478,8 @@ internal fun CastShelf(cast: List<com.iduanju.jiebudiao.core.hongguo.HGCelebrity
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.size(56.dp).clip(CircleShape).background(Brush.linearGradient(listOf(c.accent.copy(0.5f), c.accentWarm.copy(0.5f)))), contentAlignment = Alignment.Center) {
-                    Text(p.name.take(1), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Box(Modifier.size(56.dp).clip(CircleShape).background(c.card), contentAlignment = Alignment.Center) {
+                    Text(p.name.take(1), color = c.secondary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     if (p.avatar.isNotEmpty()) AsyncImage(p.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
                 Text(p.name, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
@@ -529,52 +489,22 @@ internal fun CastShelf(cast: List<com.iduanju.jiebudiao.core.hongguo.HGCelebrity
     }
 }
 
-/** Clean natural-ellipsis synopsis with explicit 展开 ▾ / 收起 ▴ toggle (no half-clipped CJK overlap). */
 @Composable
-internal fun Intro(
-    text: String,
-    horizontalPadding: Dp = 20.dp,
-    topPadding: Dp = 12.dp,
-    collapsedLines: Int = 3,
-) {
-    val c = IdjThemeColors
-    var open by remember { mutableStateOf(false) }
-    var clamped by remember { mutableStateOf(false) }
-    Column(
-        Modifier.padding(horizontal = horizontalPadding).padding(top = topPadding).fillMaxWidth().animateContentSize(DS.panel())
-            .clickable(remember { MutableInteractionSource() }, null, enabled = clamped || open) { open = !open },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text,
-            color = c.secondary,
-            fontSize = 14.sp,
-            lineHeight = 22.sp,
-            maxLines = if (open) Int.MAX_VALUE else collapsedLines,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { if (!open) clamped = it.hasVisualOverflow },
-        )
-        if (clamped || open) {
-            Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(if (open) "收起" else "展开", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Icon(
-                    if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                    null,
-                    Modifier.size(16.dp),
-                    tint = c.accent,
-                )
+private fun Intro(text: String, inset: Dp) {
+    val colors = IdjThemeColors
+    var open by rememberSaveable(text) { mutableStateOf(false) }
+    var clamped by remember(text) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp).animateContentSize(DS.panel())) {
+        VideoSectionHeader("剧情简介", inset = inset, modifier = Modifier.heightIn(min = 44.dp), marker = detailMarker) {
+            if (clamped || open) {
+                MoreLink(if (open) "收起" else "展开", if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown) { open = !open }
             }
         }
-    }
-}
-
-@Composable
-fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
-    val c = IdjThemeColors
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.weight(1f))
-        trailing?.invoke()
+        Text(text, color = colors.secondary, fontSize = 14.sp, lineHeight = 25.sp,
+            maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!open) clamped = it.hasVisualOverflow },
+            modifier = Modifier.padding(horizontal = inset).padding(top = 6.dp)
+                .clickable(remember { MutableInteractionSource() }, null, enabled = clamped || open) { open = !open })
     }
 }
 
@@ -583,26 +513,26 @@ internal fun RelatedShelf(
     items: List<HGSeries>,
     currentId: String,
     onOpen: (String) -> Unit,
-    inset: Dp = 20.dp,
-    cardWidth: Dp = 104.dp,
+    inset: Dp,
 ) {
     val c = IdjThemeColors
     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
+    val cardWidth = ((LocalLayoutMetrics.current.widthDp.dp - inset * 2 - 24.dp) / 3).coerceAtMost(128.dp)
     val cardHeight = cardWidth * (4f / 3f)
-    SectionHeader2("系列", "共 ${items.size} 季", inset = inset, modifier = Modifier.padding(top = 24.dp)) {
+    VideoSectionHeader("系列", "共 ${items.size} 季", inset = inset, modifier = Modifier.padding(top = 4.dp), marker = detailMarker) {
         MoreLink("搜全系列", Icons.Filled.Search) {
             val base = com.iduanju.jiebudiao.core.hongguo.SeasonParser.parse(items.firstOrNull { it.seriesId == currentId }?.title ?: "").base
             if (base.isNotBlank()) go(actorSearchRoute(base, currentId))
         }
     }
-    LazyRow(Modifier.padding(top = 12.dp), contentPadding = PaddingValues(start = inset, end = inset, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(items.distinctBy { it.seriesId }, key = { it.seriesId }) { s ->
             val on = s.seriesId == currentId
             Column(Modifier.width(cardWidth).pressClick(0.97f, enabled = !on, label = s.title) { onOpen(s.seriesId) }) {
-                Box(Modifier.size(cardWidth, cardHeight).then(if (on) Modifier.border(2.dp, c.accent, RoundedCornerShape(16.dp)).padding(4.dp) else Modifier)) {
+                Box(Modifier.size(cardWidth, cardHeight)) {
                     PosterArt(s.cover, Modifier.fillMaxSize(), corner = 12.dp)
-                    if (on) Box(Modifier.padding(6.dp).height(18.dp).clip(RoundedCornerShape(5.dp)).background(c.accent).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                        Text("当前", color = c.onAccent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    if (on) Box(Modifier.padding(6.dp).height(18.dp).clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = .65f)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                        Text("当前", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Text(s.title, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))

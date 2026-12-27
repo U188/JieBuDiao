@@ -66,6 +66,7 @@ import com.iduanju.jiebudiao.ui.components.GlassStylePref
 import com.iduanju.jiebudiao.ui.components.glassPill
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjColors
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -949,7 +950,7 @@ fun DanmakuSettingsSheet(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             "弹幕设置",
-            color = Color.White,
+            color = pc.text,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
@@ -957,11 +958,11 @@ fun DanmakuSettingsSheet(
         Box(
             Modifier
                 .then(
-                    if (liquid) Modifier.glassPill(RoundedCornerShape(50), selected = false, dark = true, accent = pc.accent)
+                    if (liquid) Modifier.glassPill(RoundedCornerShape(50), selected = false, dark = pc.dark, accent = pc.accent)
                     else Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50)),
+                        .background(pc.text.copy(alpha = 0.08f))
+                        .border(0.8.dp, pc.text.copy(alpha = 0.14f), RoundedCornerShape(50)),
                 )
                 .pressClick(0.94f, label = "重置弹幕设置") {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -972,18 +973,18 @@ fun DanmakuSettingsSheet(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text("重置", color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text("重置", color = pc.text.copy(alpha = 0.88f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.width(8.dp))
         Box(
             Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.10f))
+                .background(pc.text.copy(alpha = 0.10f))
                 .pressClick(0.92f, label = "关闭", onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(16.dp))
+            Icon(Icons.Filled.Close, contentDescription = "关闭", tint = pc.text.copy(alpha = 0.78f), modifier = Modifier.size(16.dp))
         }
     }
 
@@ -1056,11 +1057,11 @@ fun DanmakuSettingsSheet(
                     .weight(1f)
                     .height(30.dp)
                     .then(
-                        if (liquid) Modifier.glassPill(RoundedCornerShape(9.dp), selected = on, dark = true, accent = pc.accent)
+                        if (liquid) Modifier.glassPill(RoundedCornerShape(9.dp), selected = on, dark = pc.dark, accent = pc.accent)
                         else Modifier
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (on) pc.accentSoft else Color.White.copy(alpha = 0.08f))
-                            .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(9.dp)),
+                            .background(if (on) pc.accentSoft else pc.text.copy(alpha = 0.08f))
+                            .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else pc.text.copy(alpha = 0.10f), RoundedCornerShape(9.dp)),
                     )
                     .pressClick(0.95f, label = label) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1070,7 +1071,7 @@ fun DanmakuSettingsSheet(
             ) {
                 Text(
                     label,
-                    color = if (on) pc.accent else Color.White.copy(alpha = 0.84f),
+                    color = if (on) pc.accent else pc.text.copy(alpha = 0.84f),
                     fontSize = 11.5.sp,
                     fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
@@ -1098,7 +1099,7 @@ fun DanmakuSettingsSheet(
     DanmakuSliderHeader(
         "弹幕屏蔽词",
         if (blockWords.isEmpty()) "未添加" else "${blockWords.size} 个",
-        if (blockWords.isEmpty()) Color.White.copy(alpha = 0.45f) else pc.accent,
+        if (blockWords.isEmpty()) pc.text.copy(alpha = 0.45f) else pc.accent,
     )
     Spacer(Modifier.height(8.dp))
 
@@ -1120,15 +1121,15 @@ fun DanmakuSettingsSheet(
                 .weight(1f)
                 .height(38.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                .background(pc.text.copy(alpha = 0.08f))
+                .border(0.8.dp, pc.text.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (wordDraft.isEmpty()) {
                 Text(
                     "输入屏蔽关键词…",
-                    color = Color.White.copy(alpha = 0.40f),
+                    color = pc.text.copy(alpha = 0.40f),
                     fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1138,7 +1139,7 @@ fun DanmakuSettingsSheet(
                 value = wordDraft,
                 onValueChange = { wordDraft = it },
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                textStyle = TextStyle(color = pc.text, fontSize = 13.sp),
                 cursorBrush = SolidColor(pc.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submitWord() }),
@@ -1150,11 +1151,11 @@ fun DanmakuSettingsSheet(
             Modifier
                 .height(38.dp)
                 .then(
-                    if (liquid) Modifier.glassPill(RoundedCornerShape(12.dp), selected = canAdd, dark = true, accent = pc.accent)
+                    if (liquid) Modifier.glassPill(RoundedCornerShape(12.dp), selected = canAdd, dark = pc.dark, accent = pc.accent)
                     else Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (canAdd) pc.accentSoft else Color.White.copy(alpha = 0.06f))
-                        .border(0.8.dp, if (canAdd) pc.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
+                        .background(if (canAdd) pc.accentSoft else pc.text.copy(alpha = 0.06f))
+                        .border(0.8.dp, if (canAdd) pc.accent.copy(alpha = 0.55f) else pc.text.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
                 )
                 .pressClick(0.95f, enabled = canAdd, label = "添加屏蔽词") { submitWord() }
                 .padding(horizontal = 14.dp),
@@ -1162,7 +1163,7 @@ fun DanmakuSettingsSheet(
         ) {
             Text(
                 "添加",
-                color = if (canAdd) pc.accent else Color.White.copy(alpha = 0.35f),
+                color = if (canAdd) pc.accent else pc.text.copy(alpha = 0.35f),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1173,7 +1174,7 @@ fun DanmakuSettingsSheet(
         Spacer(Modifier.height(8.dp))
         Text(
             "添加后将自动过滤包含该词的弹幕（不区分大小写）",
-            color = Color.White.copy(alpha = 0.42f),
+            color = pc.text.copy(alpha = 0.42f),
             fontSize = 11.sp,
         )
     } else {
@@ -1187,8 +1188,8 @@ fun DanmakuSettingsSheet(
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                        .background(pc.text.copy(alpha = 0.10f))
+                        .border(0.8.dp, pc.text.copy(alpha = 0.14f), RoundedCornerShape(50))
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             DanmakuPrefs.removeBlockWord(word)
@@ -1199,7 +1200,7 @@ fun DanmakuSettingsSheet(
                 ) {
                     Text(
                         word,
-                        color = Color.White.copy(alpha = 0.90f),
+                        color = pc.text.copy(alpha = 0.90f),
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1208,7 +1209,7 @@ fun DanmakuSettingsSheet(
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = "移除 $word",
-                        tint = Color.White.copy(alpha = 0.58f),
+                        tint = pc.text.copy(alpha = 0.58f),
                         modifier = Modifier.size(13.dp),
                     )
                 }
@@ -1222,7 +1223,7 @@ private fun DanmakuSliderHeader(title: String, valueText: String, valueColor: Co
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             title,
-            color = Color.White.copy(alpha = 0.72f),
+            color = IdjThemeColors.text.copy(alpha = 0.72f),
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f),
@@ -1265,18 +1266,18 @@ private fun DanmakuStepBar(
                             .weight(1f)
                             .height(34.dp)
                             .then(
-                                if (liquid) Modifier.glassPill(RoundedCornerShape(10.dp), selected = on, dark = true, accent = pc.accent)
+                                if (liquid) Modifier.glassPill(RoundedCornerShape(10.dp), selected = on, dark = pc.dark, accent = pc.accent)
                                 else Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (on) pc.accentSoft else Color.White.copy(alpha = 0.08f))
-                                    .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp)),
+                                    .background(if (on) pc.accentSoft else pc.text.copy(alpha = 0.08f))
+                                    .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else pc.text.copy(alpha = 0.10f), RoundedCornerShape(10.dp)),
                             )
                             .pressClick(0.95f, label = title) { if (!on) onSelect(idx) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             title,
-                            color = if (on) pc.accent else Color.White.copy(alpha = 0.84f),
+                            color = if (on) pc.accent else pc.text.copy(alpha = 0.84f),
                             fontSize = 12.sp,
                             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
@@ -1330,7 +1331,7 @@ private fun DanmakuContinuousSlider(
         contentAlignment = Alignment.CenterStart,
     ) {
         val w = maxWidth
-        Box(Modifier.fillMaxWidth().height(trackH).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.18f)))
+        Box(Modifier.fillMaxWidth().height(trackH).clip(RoundedCornerShape(50)).background(IdjThemeColors.text.copy(alpha = 0.18f)))
         Box(Modifier.width(w * frac).height(trackH).clip(RoundedCornerShape(50)).background(accent))
         if (dragging) {
             Box(
@@ -1358,11 +1359,11 @@ private fun DanmakuFilterChip(label: String, selected: Boolean, pc: IdjColors, o
     Row(
         Modifier
             .then(
-                if (liquid) Modifier.glassPill(RoundedCornerShape(50), selected = selected, dark = true, accent = pc.accent)
+                if (liquid) Modifier.glassPill(RoundedCornerShape(50), selected = selected, dark = pc.dark, accent = pc.accent)
                 else Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (selected) pc.accentSoft else Color.White.copy(alpha = 0.08f))
-                    .border(0.8.dp, if (selected) pc.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(50)),
+                    .background(if (selected) pc.accentSoft else pc.text.copy(alpha = 0.08f))
+                    .border(0.8.dp, if (selected) pc.accent.copy(alpha = 0.55f) else pc.text.copy(alpha = 0.12f), RoundedCornerShape(50)),
             )
             .pressClick(0.95f, label = label, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1379,7 +1380,7 @@ private fun DanmakuFilterChip(label: String, selected: Boolean, pc: IdjColors, o
         }
         Text(
             label,
-            color = if (selected) pc.accent else Color.White.copy(alpha = 0.84f),
+            color = if (selected) pc.accent else pc.text.copy(alpha = 0.84f),
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )

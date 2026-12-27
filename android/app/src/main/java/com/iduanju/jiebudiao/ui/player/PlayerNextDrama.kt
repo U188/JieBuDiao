@@ -39,7 +39,7 @@ import com.iduanju.jiebudiao.ui.components.DS
 import com.iduanju.jiebudiao.ui.components.glassPill
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.components.pressClick
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -230,17 +230,17 @@ internal fun NextDramaCountdownCard(
     modifier: Modifier = Modifier,
     backdrop: com.iduanju.jiebudiao.ui.components.GlassBackdropState? = null,
 ) {
-    val pc = IdjDarkColors
+    val pc = IdjThemeColors
     // Only the caption follows the per-frame countdown, and only when the whole second changes.
     val secondsLeft by remember(secondsLeftProvider) { derivedStateOf(secondsLeftProvider) }
     Column(
         modifier.widthIn(max = 380.dp).fillMaxWidth()
-            .glassSurface(RoundedCornerShape(24.dp), backdrop = backdrop, dark = true, base = PlayerGlass, shadowRadius = 22.dp, fallbackAlpha = 0.62f, activeOverlay = Color.Black.copy(0.22f))
+            .clip(RoundedCornerShape(24.dp)).background(pc.bg)
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(74.dp).aspectRatio(0.72f).shadow(10.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(0.08f))) {
+                .background(pc.text.copy(0.08f))) {
                 pick?.series?.cover?.takeIf { it.isNotEmpty() }?.let {
                     coil.compose.AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
@@ -256,17 +256,17 @@ internal fun NextDramaCountdownCard(
                     color = pc.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(pick?.series?.title?.let { "《$it》" } ?: "　", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                Text(pick?.series?.title?.let { "《$it》" } ?: "　", color = pc.text, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                     lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 pick?.meta?.takeIf { it.isNotEmpty() }?.let {
                     Spacer(Modifier.height(3.dp))
-                    Text(it, color = Color.White.copy(0.62f), fontSize = 12.sp, maxLines = 1)
+                    Text(it, color = pc.text.copy(0.62f), fontSize = 12.sp, maxLines = 1)
                 }
                 val tags = pick?.series?.tags.orEmpty().take(3)
                 if (tags.isNotEmpty()) Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     tags.forEach { t ->
-                        Text(t, color = Color.White.copy(0.82f), fontSize = 10.sp, maxLines = 1,
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.White.copy(0.12f))
+                        Text(t, color = pc.text.copy(0.82f), fontSize = 10.sp, maxLines = 1,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(pc.text.copy(0.12f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp))
                     }
                 }
@@ -275,7 +275,7 @@ internal fun NextDramaCountdownCard(
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // 立即播放: accent capsule whose fill sweeps left → right with the countdown (draw-phase read only).
-            Row(Modifier.weight(1f).heightIn(min = 40.dp).clip(CircleShape).background(pc.accent.copy(0.28f))
+            Row(Modifier.weight(1f).heightIn(min = 40.dp).clip(CircleShape).background(pc.accent.copy(0.82f))
                 .drawBehind {
                     val f = progressProvider().coerceIn(0f, 1f)
                     if (f > 0f) drawRect(pc.accent, size = androidx.compose.ui.geometry.Size(size.width * f, size.height))
@@ -283,20 +283,20 @@ internal fun NextDramaCountdownCard(
                 .border(1.dp, pc.accent.copy(0.7f), CircleShape)
                 .pressClick(0.96f, enabled = pick != null, label = "立即播放", onClick = onPlay),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.PlayArrow, null, tint = pc.onAccent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("立即播放", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("立即播放", color = pc.onAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             Row(Modifier.heightIn(min = 40.dp).glassPill(CircleShape, dark = true)
                 .pressClick(0.94f, enabled = !loading, label = "换一部", onClick = onSwap).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Refresh, null, tint = Color.White.copy(if (loading) 0.4f else 1f), modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.Refresh, null, tint = pc.text.copy(if (loading) 0.4f else 1f), modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("换一部", color = Color.White.copy(if (loading) 0.4f else 0.92f), fontSize = 13.sp)
+                Text("换一部", color = pc.text.copy(if (loading) 0.4f else 0.92f), fontSize = 13.sp)
             }
             Box(Modifier.heightIn(min = 40.dp).clip(CircleShape).pressClick(0.94f, label = "取消", onClick = onCancel).padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center) {
-                Text("取消", color = Color.White.copy(0.7f), fontSize = 13.sp)
+                Text("取消", color = pc.text.copy(0.7f), fontSize = 13.sp)
             }
         }
     }

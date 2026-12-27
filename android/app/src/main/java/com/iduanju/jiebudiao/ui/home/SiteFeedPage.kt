@@ -110,8 +110,14 @@ fun SiteFeedPage(site: CMSSite, onOpen: (String) -> Unit, isPrimary: Boolean = f
 
 /** iOS HomeFeedPage for `.site(plugin)` (JSVideoProvider): 推荐 + the categories `home()` returned. */
 @Composable
-fun PluginFeedPage(p: com.iduanju.jiebudiao.plugin.PluginStore.Installed, onOpen: (String) -> Unit, isPrimary: Boolean = false) {
+fun PluginFeedPage(
+    p: com.iduanju.jiebudiao.plugin.PluginStore.Installed,
+    onOpen: (String) -> Unit,
+    isPrimary: Boolean = false,
+    onPlayLive: ((String) -> Unit)? = null,
+) {
     val cacheKey = "plugin:" + p.id
+    val generation = FeedGridCache.generation(cacheKey)
     var cats by remember(p.id, p.version) { mutableStateOf(FeedGridCache.categories[cacheKey] ?: listOf("" to "推荐")) }
     var catTree by remember(p.id, p.version) { mutableStateOf(FeedGridCache.catTrees[cacheKey] ?: emptyList()) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
@@ -121,14 +127,18 @@ fun PluginFeedPage(p: com.iduanju.jiebudiao.plugin.PluginStore.Installed, onOpen
             val r = v.list(cat, page)
             if (cat.isEmpty()) v.categories.takeIf { it.isNotEmpty() }?.let { cs ->
                 val list = if (cs.any { it.isHome }) cs.map { it.id to it.name } else listOf("" to "推荐") + cs.map { it.id to it.name }
-                FeedGridCache.categories[cacheKey] = list
-                FeedGridCache.catTrees[cacheKey] = cs
-                // Never mutate Compose snapshot state from Dispatchers.IO.
-                mainHandler.post { if (cats != list) cats = list; if (catTree != cs) catTree = cs }
+                mainHandler.post {
+                    if (generation != FeedGridCache.generation(cacheKey)) return@post
+                    FeedGridCache.categories[cacheKey] = list
+                    FeedGridCache.catTrees[cacheKey] = cs
+                    cats = list
+                    catTree = cs
+                }
             }
             r
         } catch (e: com.iduanju.jiebudiao.core.plugin.PluginException) { throw Exception(e.friendly) }
-    }, onOpen, isPrimary = isPrimary, showHero = !p.adult, catTree = catTree)
+    }, onOpen, isPrimary = isPrimary, showHero = !p.adult, catTree = catTree,
+        liveSource = IdjApp.instance.settings.displayLabel(cacheKey, p.name), onPlayLive = onPlayLive)
 }
 
 /** Last child the user picked under [parent], remembered per source so switching back restores it. */
@@ -191,7 +201,12 @@ private fun selectCatPath(key: String, ancestors: List<CMSCategory>, node: CMSCa
 /** 最新/推荐 + category chips, 3-column poster grid with in-memory cache, pull-to-refresh, and paging. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) -> com.iduanju.jiebudiao.core.hongguo.HGPage, onOpen: (String) -> Unit, isPrimary: Boolean = false, showHero: Boolean = false, catTree: List<CMSCategory> = emptyList()) {
+fun FeedGrid(
+    key: String, cats: List<Pair<String, String>>,
+    load: (String, Int) -> com.iduanju.jiebudiao.core.hongguo.HGPage,
+    onOpen: (String) -> Unit, isPrimary: Boolean = false, showHero: Boolean = false,
+    catTree: List<CMSCategory> = emptyList(), liveSource: String = "", onPlayLive: ((String) -> Unit)? = null,
+) {
     val c = IdjThemeColors
     val scope = rememberCoroutineScope()
     var sel by remember(key) { mutableIntStateOf((FeedGridCache.selectedTab[key] ?: 0).coerceIn(0, (cats.size - 1).coerceAtLeast(0))) }
@@ -232,15 +247,24 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
         }
     }
 
-    suspend fun more(reset: Boolean = false) = vm.more(load, activeCat, reset)
+    suspend fun more(reset: Boolean = false) = vm.more(bucket, load, activeCat, reset)
     LaunchedEffect(key, activeCat, bucket) {
         if (!bucket.loaded && items.isEmpty()) more()
     }
     val nearEnd by remember(grid) { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 6 } }
-    LaunchedEffect(nearEnd, items.size) { if (nearEnd && items.isNotEmpty()) more() }
+    LaunchedEffect(bucket, nearEnd, items.size) { if (nearEnd && items.isNotEmpty() && error == null) more() }
 
     val metrics = LocalLayoutMetrics.current
-    val cols = metrics.posterCols
+    var liveList by rememberSaveable(key) { mutableStateOf(false) }
+    val liveDesk = onPlayLive != null && showHero && items.size >= 4
+    val sideDesk = liveDesk && items.size > 4 && metrics.widthDp >= 840 && metrics.heightDp >= 600
+    val category = adaptivePath.lastOrNull()?.name ?: cats.getOrNull(safeSel)?.second.orEmpty()
+    val cols = when {
+        onPlayLive == null -> metrics.posterCols
+        sideDesk -> if (liveList) 1 else 2
+        liveList -> metrics.listCols
+        else -> metrics.wideCardCols
+    }
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     val hasCategoryRow = treeMode || cats.size > 1
     Column(Modifier.fillMaxSize()) {
@@ -283,7 +307,12 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                 onRefresh = { vm.launch { more(reset = true) } },
                 modifier = Modifier.fillMaxSize(),
             ) {
-                LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(),
+                if (sideDesk) {
+                    LiveSwitchboard(items.take(4), liveSource, category, onPlayLive, onOpen,
+                        Modifier.fillMaxWidth(.53f).padding(start = metrics.pagePadding, top = HomeHeaderSpacing.contentTop(hasCategoryRow)))
+                }
+                LazyVerticalGrid(GridCells.Fixed(cols), state = grid,
+                    modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().fillMaxWidth(if (sideDesk) .47f else 1f),
                     contentPadding = PaddingValues(
                         start = metrics.pagePadding,
                         end = metrics.pagePadding,
@@ -291,24 +320,40 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                         bottom = rootBottomInset() + 56.dp,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    val heroVisible = showHero && isHomeCat && items.size >= 5
-                    val gridItems = if (heroVisible) items.drop(5) else items
-                    if (heroVisible) item("hero", full, "hero") {
-                        PosterHero(adaptivePath.lastOrNull()?.name ?: cats.getOrNull(safeSel)?.second ?: "", items.take(5), onOpen, horizontalPadding = 0.dp)
-                    }
-                    if (isPrimary && isHomeCat) {
-                        val watching = IdjApp.instance.library.continueWatching.take(10)
-                        if (watching.isNotEmpty()) item("watching", full, "watching") {
-                            Box(Modifier.padding(vertical = 6.dp)) { ContinueRow(watching, onOpen) }
+                    if (onPlayLive != null) {
+                        if (liveDesk && !sideDesk) {
+                            val featured = items.take(4)
+                            item("live-desk", full, "live-desk") { LiveSwitchboard(featured, liveSource, category, onPlayLive, onOpen) }
                         }
+                        liveRooms(items.toList(), category, liveDesk, liveList, loading, onPlayLive, onOpen,
+                            onLayout = { liveList = !liveList }, onRefresh = { vm.launch { more(reset = true) } })
+                    } else {
+                        val heroVisible = showHero && isHomeCat && items.size >= 5
+                        val gridItems = if (heroVisible) items.drop(5) else items
+                        if (heroVisible) item("hero", full, "hero") {
+                            PosterHero(category, items.take(5), onOpen, horizontalPadding = 0.dp)
+                        }
+                        if (isPrimary && isHomeCat) {
+                            val watching = IdjApp.instance.library.continueWatching.take(10)
+                            if (watching.isNotEmpty()) item("watching", full, "watching") {
+                                Box(Modifier.padding(vertical = 6.dp)) { ContinueRow(watching, onOpen) }
+                            }
+                        }
+                        items(gridItems, key = { it.seriesId }, contentType = { "poster" }) { HomePosterCard(it, onOpen) }
                     }
-                    items(gridItems, key = { it.seriesId }, contentType = { "poster" }) { HomePosterCard(it, onOpen) }
                     if (items.isEmpty()) {
                         val v = verify
                         when {
                             v != null -> item("state", full, "state") { com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { vm.launch { more() } } }
                             error != null -> item("state", full, "state") { ErrorState("加载失败", note = error) { vm.launch { more() } } }
-                            loading || !bucket.loaded -> items(cols * 3, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton() }
+                            loading || !bucket.loaded -> items(cols * 3, key = { "skeleton$it" }, contentType = { "skeleton" }) {
+                                if (onPlayLive == null) PosterSkeleton() else PosterSkeleton(aspect = 16f / 9f)
+                            }
+                            onPlayLive != null -> item("state", full, "state") {
+                                EmptyState("这里还没有开播的房间", note = "$liveSource · $category", actionText = "刷新") {
+                                    vm.launch { more(reset = true) }
+                                }
+                            }
                             else -> item("state", full, "state") {
                                 EmptyState("该分类暂无内容", note = "部分采集站的父分类不直接提供资源，请选择动作片、国产剧等具体分类。", icon = Icons.Rounded.VideoLibrary)
                             }
@@ -319,7 +364,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                             when {
                                 loading && !refreshing -> GlassSpinner(size = 24.dp)
                                 v != null -> com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { vm.launch { more() } }
-                                error != null -> GlassTextButton(error!! + " · 点击重试", color = c.secondary, fontSize = 13.sp) { vm.launch { more() } }
+                                error != null -> GlassTextButton(error + " · 点击重试", color = c.secondary, fontSize = 13.sp) { vm.launch { more() } }
                             }
                         }
                     }
@@ -344,7 +389,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                         scope.launch { grid.animateScrollToItem(0) }
                     }
                 }
-                RefreshDisc(refreshing, !loading, Modifier) {
+                if (onPlayLive == null) RefreshDisc(refreshing, !loading, Modifier) {
                     scope.launch { grid.animateScrollToItem(0) }
                     vm.launch { more(reset = true) }
                 }
