@@ -2,57 +2,45 @@ package com.iduanju.jiebudiao.ui
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.core.Animatable
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.iduanju.jiebudiao.music.MusicDestination
+import com.iduanju.jiebudiao.music.MusicHomeViewModel
+import com.iduanju.jiebudiao.music.MusicHomePage
+import com.iduanju.jiebudiao.music.MusicCollectionScreen
+import com.iduanju.jiebudiao.music.MusicSourcePage
+import com.iduanju.jiebudiao.music.MusicTheme
+import com.iduanju.jiebudiao.music.musicColors
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import com.iduanju.jiebudiao.ui.components.YMTabGlyph
 import com.iduanju.jiebudiao.ui.components.YMTabIcon
-import com.iduanju.jiebudiao.ui.components.ymDockSurface
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.navigation.NamedNavArgument
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -62,8 +50,6 @@ import androidx.navigation.navArgument
 import com.iduanju.jiebudiao.ui.category.CategoryScreen
 import com.iduanju.jiebudiao.ui.components.GlassNavigationRail
 import com.iduanju.jiebudiao.ui.components.GlassToastHost
-import com.iduanju.jiebudiao.ui.components.GlassStyle
-import com.iduanju.jiebudiao.ui.components.GlassStylePref
 import com.iduanju.jiebudiao.ui.components.LayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
 import com.iduanju.jiebudiao.ui.components.LocalGlassBackdrop
@@ -72,7 +58,6 @@ import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.LocalSharedTransitionScope
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.glassBackdropSource
-import com.iduanju.jiebudiao.ui.components.glassSelectionLens
 import com.iduanju.jiebudiao.ui.components.rememberGlassBackdrop
 import com.iduanju.jiebudiao.ui.components.rememberSystemReduceMotion
 import com.iduanju.jiebudiao.ui.detail.DetailScreen
@@ -81,11 +66,9 @@ import com.iduanju.jiebudiao.ui.player.PlayerScreen
 import com.iduanju.jiebudiao.ui.profile.ProfileScreen
 import com.iduanju.jiebudiao.ui.search.SearchScreen
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /** The root tab pages: they cross-fade, everything else is pushed. */
 private val RootRoutes = setOf("home", "tvbox", "category", "music", "novel", "audiobook", "sports", "profile")
@@ -151,10 +134,13 @@ val LocalNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -
 @Composable
 fun RootScreen(initialRoute: String? = null) {
     val nav = rememberNavController()
+    var handledInitial by androidx.compose.runtime.saveable.rememberSaveable(initialRoute) { mutableStateOf(false) }
     LaunchedEffect(initialRoute) {
+        if (handledInitial) return@LaunchedEffect
         val to = initialRoute?.takeUnless { it == "home" } ?: return@LaunchedEffect
         nav.currentBackStackEntryFlow.first() // the graph is set while the first frame is laid out
-        runCatching { nav.navigate(to) }
+        handledInitial = true
+        runCatching { nav.navigate(if (to == "home/music") "music" else to) }
     }
     val updater = com.iduanju.jiebudiao.IdjApp.instance.updater
     val webdav = com.iduanju.jiebudiao.IdjApp.instance.webdav
@@ -205,12 +191,10 @@ fun RootScreen(initialRoute: String? = null) {
             add("profile")
         }
     }
-    var tab by remember { mutableIntStateOf(0) }
     var novelImmersive by remember { mutableStateOf(false) }
     val back = nav.currentBackStackEntryAsState().value
     val route = back?.destination?.route ?: "home"
-    val activeTab = tabRoutes.indexOf(route).takeIf { it >= 0 } ?: tab.coerceIn(0, (tabRoutes.size - 1).coerceAtLeast(0))
-    LaunchedEffect(activeTab) { tab = activeTab }
+    val music = if (route == "music" && back != null) musicHomeModel(back) else null
     // No hidden-tab bounce guard here: hiding a bottom tab (music/novel/tvbox/audiobook)
     // only removes its tab entry, the page itself stays reachable from 我的 via
     // LocalNavigate (TabNavigateHidden lands on e.g. [home, novel]). A guard that
@@ -220,9 +204,12 @@ fun RootScreen(initialRoute: String? = null) {
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val metrics = remember(maxWidth, maxHeight, cfg.smallestScreenWidthDp) {
+        val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
+        val safeWidth = (maxWidth - safeInsets.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) -
+            safeInsets.calculateEndPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)).coerceAtLeast(0.dp)
+        val metrics = remember(safeWidth, maxHeight, cfg.smallestScreenWidthDp) {
             LayoutMetrics(
-                widthDp = maxWidth.value.toInt(),
+                widthDp = safeWidth.value.toInt(),
                 heightDp = maxHeight.value.toInt(),
                 smallestWidthDp = cfg.smallestScreenWidthDp,
             )
@@ -230,40 +217,8 @@ fun RootScreen(initialRoute: String? = null) {
         val musicPlayer = com.iduanju.jiebudiao.IdjApp.instance.musicPlayer
         val audiobookPlayer = com.iduanju.jiebudiao.IdjApp.instance.audiobookPlayer
         val showChromeNav = atRoot && !((route == "home" || route == "novel") && novelImmersive)
-        val navItems = buildList<Pair<String, @Composable (Boolean) -> Unit>> {
-            add("首页" to { on -> YMTabIcon(YMTabGlyph.HOME, size = 21.dp, active = on) })
-            if (showTVBoxTab) {
-                add("TVBox" to { on -> YMTabIcon(YMTabGlyph.TVBOX, size = 21.dp, active = on) })
-            }
-            if (showMusicTab) {
-                add("音乐" to { on -> YMTabIcon(YMTabGlyph.MUSIC, size = 21.dp, active = on) })
-            }
-            if (showNovelTab) {
-                add("小说" to { on ->
-                    Icon(
-                        Icons.Filled.MenuBook,
-                        contentDescription = null,
-                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
-                        modifier = Modifier.size(21.dp),
-                    )
-                })
-            }
-            if (showAudiobookTab) {
-                add("听书" to { on ->
-                    Icon(androidx.compose.material.icons.Icons.Filled.Headphones, null,
-                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
-                        modifier = Modifier.size(21.dp))
-                })
-            }
-            if (showSportsTab) {
-                add("赛事" to { on ->
-                    Icon(Icons.Filled.SportsSoccer, contentDescription = null,
-                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
-                        modifier = Modifier.size(21.dp))
-                })
-            }
-            add("我的" to { on -> YMTabIcon(YMTabGlyph.PROFILE, size = 21.dp, active = on) })
-        }
+        val navigation = remember(tabRoutes, music != null) { dockNavigation(tabRoutes, music != null) }
+        val selected = music?.let { musicDockDestinations.indexOf(it.destination) + 1 } ?: tabRoutes.indexOf(route)
         val goHome: () -> Unit = {
             if (nav.currentBackStackEntry?.destination?.route != "home" && !nav.popBackStack("home", inclusive = false)) {
                 nav.navigate("home") {
@@ -277,6 +232,8 @@ fun RootScreen(initialRoute: String? = null) {
             val cur = nav.currentBackStackEntry?.destination?.route
             if (target == "home") {
                 goHome()
+            } else if (target == "music" && cur != target) {
+                nav.navigate("music") { launchSingleTop = true }
             } else if (cur != target) {
                 // Poisoned stack (e.g. deep link built [home, profile, novel]): pop straight
                 // back to the target root instead of save/restore, which would restore the
@@ -293,7 +250,6 @@ fun RootScreen(initialRoute: String? = null) {
                     }
                 }
             }
-            tab = tabRoutes.indexOf(nav.currentBackStackEntry?.destination?.route).takeIf { it >= 0 } ?: i
         }
 
         // "home/manga" switches to the 首页 tab and shows the manga page.
@@ -301,15 +257,10 @@ fun RootScreen(initialRoute: String? = null) {
         // push, which poisoned the back stack ([home, profile, novel]) so the 我的 tab could
         // only restore novel. See decideNavigate.
         val navigate: (String) -> Unit = { r ->
-            val targetTabIdx = tabRoutes.indexOf(r)
-            if (targetTabIdx >= 0) {
-                onSelectTab(targetTabIdx)
-            } else if (r == "home/music") {
-                val musicIdx = tabRoutes.indexOf("music")
-                if (musicIdx >= 0) onSelectTab(musicIdx) else nav.navigate("music")
+            if (r == "home/music" || r == "music" && !showMusicTab) {
+                nav.navigate("music") { launchSingleTop = true }
             } else if (r == "home/manga") {
                 com.iduanju.jiebudiao.ui.home.HomeJump.label = "漫画"
-                tab = 0
                 goHome()
             } else when (decideNavigate(r, tabRoutes)) {
                 NavigateAction.TabSwitch -> onSelectTab(tabRoutes.indexOf(r))
@@ -331,9 +282,13 @@ fun RootScreen(initialRoute: String? = null) {
             animationSpec = if (reduceMotion) tween(Motion.REDUCED_FADE) else tween(Motion.EXPAND_FULL, easing = Motion.ContinuityEase),
             label = "musicOverlayBackdrop",
         )
-        val effectiveMusicBackdrop = (musicOverlayOpenProgress * (1f - if (fullAudiobookVisible) audiobookDragDismissFraction else musicDragDismissFraction)).coerceIn(0f, 1f)
+        fun overlayProgress(): Float {
+            val dismiss = if (fullAudiobookVisible) audiobookDragDismissFraction else musicDragDismissFraction
+            return (musicOverlayOpenProgress * (1f - dismiss)).coerceIn(0f, 1f)
+        }
 
-        val rootBg = if (route == "music" || route == "audiobook") com.iduanju.jiebudiao.music.YMColors.base else IdjThemeColors.bg
+        val chromeColors = if (route == "music" || route.startsWith("music/")) musicColors else IdjThemeColors
+        val rootBg = chromeColors.bg
         val rootBackdrop = rememberGlassBackdrop(rootBg)
 
         @OptIn(ExperimentalSharedTransitionApi::class)
@@ -345,33 +300,59 @@ fun RootScreen(initialRoute: String? = null) {
                 LocalSharedTransitionScope provides this,
                 LocalGlassBackdrop provides if (metrics.useRail || !com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseBackdropBlur) null else rootBackdrop,
             ) {
+                val density = LocalDensity.current
+                val ime = WindowInsets.ime.getBottom(density) > 0
+                val blocked = fullMusicVisible || fullAudiobookVisible ||
+                    ((route == "home" || route == "novel") && novelImmersive) ||
+                    route.startsWith("player/") || route.startsWith("playerFromStart/") ||
+                    (!metrics.useRail && ime)
+                val showAudioMiniBar = !blocked && audiobookPlayer.visible && !musicPlayer.isPlaying &&
+                    com.iduanju.jiebudiao.music.AppAudioArbiter.activeOwner !in setOf(
+                        com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.VIDEO,
+                        com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_TTS,
+                        com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_AUDIO,
+                    )
+                val showGlobalMiniBar = !blocked && !showAudioMiniBar && musicPlayer.shouldShowGlobalMiniBar
+                val dock = showChromeNav && !metrics.useRail && !blocked
+                val canCollapse = dock && showGlobalMiniBar
+                val scroll = remember(back, music?.destination, canCollapse, metrics, density) {
+                    DockScroll(canCollapse, density.density)
+                }
+                val chrome = rememberBottomChrome(dock, showGlobalMiniBar, showAudioMiniBar, metrics.useRail, scroll)
+                val bottomInset = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + chrome.occupied + 12.dp
+                val selectDock: (Int) -> Unit = { index ->
+                    scroll.expand()
+                    if (index == 0) goHome()
+                    else if (music != null) music.select(musicDockDestinations[index - 1])
+                    else onSelectTab(index)
+                }
                 Box(Modifier.fillMaxSize()) {
                     Row(
                         Modifier
                             .fillMaxSize()
                             .background(rootBg)
                             .graphicsLayer {
-                                if (!reduceMotion && effectiveMusicBackdrop > 0.001f) {
-                                    val s = 1f - 0.06f * effectiveMusicBackdrop // scales smoothly to 0.94f
-                                    scaleX = s
-                                    scaleY = s
-                                }
+                                scaleX = if (reduceMotion) 1f else 1f - .06f * overlayProgress()
+                                scaleY = scaleX
                             },
                     ) {
                         if (showChromeNav && metrics.useRail) {
-                            GlassNavigationRail(
-                                selected = tab,
-                                items = navItems,
-                                onSelect = onSelectTab,
-                                backdrop = null,
-                                onSearch = { nav.navigate("search") },
-                                searchIcon = { on -> YMTabIcon(YMTabGlyph.SEARCH, size = 20.dp, active = on) },
-                            )
+                            CompositionLocalProvider(LocalIdjColors provides chromeColors) {
+                                GlassNavigationRail(
+                                    selected = selected,
+                                    items = navigation.items,
+                                    onSelect = selectDock,
+                                    backdrop = null,
+                                    onSearch = if (music == null) ({ nav.navigate("search") }) else null,
+                                    searchIcon = { on -> YMTabIcon(YMTabGlyph.SEARCH, size = 20.dp, active = on) },
+                                )
+                            }
                         }
+                        CompositionLocalProvider(LocalBottomInset provides bottomInset, LocalDockScroll provides scroll) {
                         NavHost(
                             nav,
                             startDestination = "home",
-                            modifier = Modifier.weight(1f).fillMaxHeight().then(
+                            modifier = Modifier.weight(1f).fillMaxHeight().nestedScroll(scroll).then(
                                 if (metrics.useRail || !com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseBackdropBlur) Modifier else Modifier.glassBackdropSource(rootBackdrop, rootBg)
                             ),
                             // Directional tab transitions + continuity push/pop (respects LocalReduceMotion).
@@ -488,7 +469,15 @@ fun RootScreen(initialRoute: String? = null) {
                         composable("content-filter") { com.iduanju.jiebudiao.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
                         composable("playback-settings") { com.iduanju.jiebudiao.ui.profile.PlaybackSettingsScreen(onBack = { nav.popBackStack() }) }
                         composable("novel") { com.iduanju.jiebudiao.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, isRootTab = true, onFullScreenChange = { novelImmersive = it }) }
-                        composable("music") { com.iduanju.jiebudiao.music.MusicHomePage(isRootTab = true, onBack = { nav.popBackStack() }) }
+                        musicPage("music") { entry -> MusicHomePage(musicHomeModel(entry)) }
+                        musicPage("music/charts?src={src}", arguments = listOf(navArgument("src") { defaultValue = "" })) { entry ->
+                            val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
+                            MusicCollectionScreen(musicHomeModel(owner), entry.arguments?.getString("src").orEmpty()) { nav.popBackStack() }
+                        }
+                        musicPage("music/archive") { entry ->
+                            val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
+                            MusicCollectionScreen(musicHomeModel(owner), null) { nav.popBackStack() }
+                        }
                         composable("audiobook") { com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen() }
                         val playSportsLine: (String, String, String) -> Unit = { pid, mid, lineId ->
                             val sid = com.iduanju.jiebudiao.data.Catalog.sportsSeriesId(pid, mid)
@@ -629,9 +618,20 @@ fun RootScreen(initialRoute: String? = null) {
                             }
                             com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen()
                         }
-                        composable("music/daily") { com.iduanju.jiebudiao.music.MusicDailyRecScreen(onBack = { nav.popBackStack() }) }
-                        composable("music/settings") { com.iduanju.jiebudiao.music.MusicSettingsScreen(onBack = { nav.popBackStack() }) }
-                        composable(
+                        musicPage(
+                            "music/daily?src={src}",
+                            arguments = listOf(navArgument("src") { defaultValue = "" }),
+                        ) { entry ->
+                            val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
+                            val model = musicHomeModel(owner)
+                            com.iduanju.jiebudiao.music.MusicDailyRecScreen(model, entry.arguments?.getString("src").orEmpty()) {
+                                nav.popBackStack()
+                            }
+                        }
+                        MusicSourcePage.entries.forEach { page ->
+                            musicPage(page.route) { com.iduanju.jiebudiao.music.MusicSettingsScreen(page) { nav.popBackStack() } }
+                        }
+                        musicPage(
                             "music/artist?name={name}&id={id}&src={src}&cover={cover}",
                             arguments = listOf("name", "id", "src", "cover").map { navArgument(it) { defaultValue = "" } },
                         ) { e ->
@@ -644,7 +644,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        composable(
+                        musicPage(
                             "music/album?name={name}&id={id}&artist={artist}&aid={aid}&src={src}&cover={cover}",
                             arguments = listOf("name", "id", "artist", "aid", "src", "cover").map { navArgument(it) { defaultValue = "" } },
                         ) { e ->
@@ -659,31 +659,15 @@ fun RootScreen(initialRoute: String? = null) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        composable("music/chart/{id}") { e ->
+                        musicPage("music/chart/{id}") { e ->
                             val chartId = android.net.Uri.decode(e.arguments?.getString("id").orEmpty())
                             val chart = com.iduanju.jiebudiao.music.MusicProviderHub.findCachedChart(chartId)
-                            com.iduanju.jiebudiao.music.MusicTrackListScreen(
-                                title = chart?.name ?: "榜单详情",
-                                subtitle = chart?.let { "${it.updatedLabel} · ${it.tracks.size} 首" } ?: "实时榜单",
-                                tracks = chart?.tracks.orEmpty(),
-                                canClone = chart != null,
-                                onBack = { nav.popBackStack() },
-                            )
+                            com.iduanju.jiebudiao.music.MusicChartScreen(chart) { nav.popBackStack() }
                         }
-                        composable("music/playlist/{id}") { e ->
+                        musicPage("music/playlist/{id}") { e ->
                             val plId = android.net.Uri.decode(e.arguments?.getString("id").orEmpty())
                             val pl = com.iduanju.jiebudiao.IdjApp.instance.musicStore.findPlaylistById(plId)
-                            com.iduanju.jiebudiao.music.MusicTrackListScreen(
-                                title = pl?.name ?: "歌单详情",
-                                subtitle = pl?.subtitle ?: "歌单",
-                                tracks = pl?.tracks.orEmpty(),
-                                canClone = pl?.isCloud == true,
-                                remoteSource = pl?.source,
-                                remotePlaylistId = pl?.remoteId,
-                                remotePluginId = pl?.pluginId,
-                                playlistId = pl?.id,
-                                onBack = { nav.popBackStack() },
-                            )
+                            com.iduanju.jiebudiao.music.MusicPlaylistScreen(pl) { nav.popBackStack() }
                         }
                         composable("licenses") { com.iduanju.jiebudiao.ui.profile.LicensesScreen(onBack = { nav.popBackStack() }) }
                         composable("actorRank") { com.iduanju.jiebudiao.ui.profile.ActorRankScreen(onBack = { nav.popBackStack() }) }
@@ -793,96 +777,24 @@ fun RootScreen(initialRoute: String? = null) {
                     }
                     }
 
-                    // Mode c backdrop dim (30% dim synchronized with full music player open & drag-dismiss)
-                    if (effectiveMusicBackdrop > 0.001f) {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.30f * effectiveMusicBackdrop)),
-                        )
                     }
 
-                    val showAudioMiniBar = audiobookPlayer.visible && !audiobookPlayer.showPlayer &&
-                        !fullMusicVisible && !musicPlayer.isPlaying && !route.startsWith("player/") &&
-                        com.iduanju.jiebudiao.music.AppAudioArbiter.activeOwner !in setOf(
-                            com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.VIDEO,
-                            com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_TTS,
-                            com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_AUDIO,
-                        ) &&
-                        !((route == "home" || route == "novel") && novelImmersive)
-                    val showGlobalMiniBar = musicPlayer.shouldShowGlobalMiniBar && !(route == "home" && novelImmersive) && !fullMusicVisible && !fullAudiobookVisible && !showAudioMiniBar
-                    val miniPlayerEnter = fadeIn(tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.SHORT, easing = Motion.ContinuityEase))
-                    val miniPlayerExit = Motion.outgoingFade(Motion.EXPAND_FULL, reduceMotion)
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .windowInsetsPadding(WindowInsets.navigationBars)
-                            .padding(bottom = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = !metrics.useRail && showAudioMiniBar, enter = miniPlayerEnter, exit = miniPlayerExit,
-                        ) {
-                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                com.iduanju.jiebudiao.audiobook.AudiobookMiniPlayer(Modifier.fillMaxWidth().padding(horizontal = 14.dp))
-                            }
-                        }
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = !metrics.useRail && showGlobalMiniBar,
-                            enter = miniPlayerEnter,
-                            exit = miniPlayerExit,
-                        ) {
-                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                com.iduanju.jiebudiao.music.MusicMiniPlayerBar(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                                )
-                            }
-                        }
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showChromeNav && !metrics.useRail && !fullMusicVisible,
-                            enter = Motion.riseEnter(reduceMotion),
-                            exit = Motion.riseExit(reduceMotion),
-                        ) {
-                            SwipeableGlassTabBar(
-                                selected = tab,
-                                items = navItems,
-                                onSelect = onSelectTab,
-                            )
-                        }
+                    // Mode c backdrop dim (30% dim synchronized with full music player open & drag-dismiss)
+                    Spacer(Modifier.fillMaxSize().drawBehind {
+                        val progress = overlayProgress()
+                        if (progress > .001f) drawRect(Color.Black, alpha = .30f * progress)
+                    })
+
+                    CompositionLocalProvider(LocalIdjColors provides chromeColors) {
+                        BottomChrome(chrome, scroll, navigation, selected, selectDock,
+                            Modifier.align(if (metrics.useRail) Alignment.BottomEnd else Alignment.BottomCenter)
+                                .padding(end = if (metrics.useRail) 20.dp else 0.dp))
+                        GlassToastHost(Modifier.align(Alignment.BottomCenter)
+                            .padding(start = 20.dp, end = 20.dp, bottom = bottomInset), backdrop = null)
                     }
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = metrics.useRail && showGlobalMiniBar,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .navigationBarsPadding()
-                            .padding(end = 20.dp, bottom = 16.dp),
-                        enter = miniPlayerEnter,
-                        exit = miniPlayerExit,
-                    ) {
-                        CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                            com.iduanju.jiebudiao.music.MusicMiniPlayerBar(
-                                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
-                            )
-                        }
-                    }
-                    GlassToastHost(
-                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                            .padding(start = 20.dp, end = 20.dp, bottom = if (showChromeNav && !metrics.useRail) 82.dp else 28.dp),
-                        backdrop = null,
-                    )
                     com.iduanju.jiebudiao.music.MusicNowPlayingOverlay(
                         onDismissDragProgress = { musicDragDismissFraction = it },
                     )
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = metrics.useRail && showAudioMiniBar,
-                        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 16.dp),
-                        enter = miniPlayerEnter, exit = miniPlayerExit,
-                    ) {
-                        CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                            com.iduanju.jiebudiao.audiobook.AudiobookMiniPlayer(Modifier.widthIn(max = 400.dp).fillMaxWidth())
-                        }
-                    }
                     com.iduanju.jiebudiao.audiobook.AudiobookPlayerOverlay(onDismissDragProgress = { audiobookDragDismissFraction = it })
                     com.iduanju.jiebudiao.update.UpdateDialog(updater)
                     com.iduanju.jiebudiao.ui.components.SiteVerifyHostOverlay()
@@ -892,286 +804,43 @@ fun RootScreen(initialRoute: String? = null) {
     }
 }
 
-private val DockPillShape = RoundedCornerShape(percent = 50)
-
-/**
- * Mode g — Symmetrical floating bottom Liquid Glass dock (`首页 · TVBox · 找剧 · 我的`)
- * with leading-edge-first / trailing-edge-follow capsule stretch (~15% mid-flight height squeeze),
- * horizontal finger-slide tab scrubbing, and haptic ticks. Transform-only via [graphicsLayer].
- */
-@Composable
-private fun SwipeableGlassTabBar(
-    selected: Int,
-    items: List<Pair<String, @Composable (Boolean) -> Unit>>,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
+private fun NavGraphBuilder.musicPage(
+    route: String, arguments: List<NamedNavArgument> = emptyList(), content: @Composable (NavBackStackEntry) -> Unit,
 ) {
-    val c = IdjThemeColors
-    val haptic = LocalHapticFeedback.current
-    val reduceMotion = LocalReduceMotion.current
-
-    var isPressed by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(selected.toFloat()) }
-    var hoveredIdx by remember { mutableIntStateOf(selected) }
-    var smoothedVx by remember { mutableFloatStateOf(0f) }
-    val latestSelected by rememberUpdatedState(selected)
-    val latestOnSelect by rememberUpdatedState(onSelect)
-
-    val leftEdge = remember { Animatable(selected.toFloat()) }
-    val rightEdge = remember { Animatable((selected + 1).toFloat()) }
-
-    LaunchedEffect(selected, isPressed, reduceMotion) {
-        if (!isPressed) {
-            hoveredIdx = selected
-            smoothedVx = 0f
-            val targetLeft = selected.toFloat()
-            val targetRight = (selected + 1).toFloat()
-            if (reduceMotion) {
-                leftEdge.snapTo(targetLeft)
-                rightEdge.snapTo(targetRight)
-            } else {
-                val movingRight = targetLeft >= leftEdge.value
-                val leadMs = (Motion.CAPSULE * 0.60f).toInt()
-                val trailMs = Motion.CAPSULE
-                if (movingRight) {
-                    launch { rightEdge.animateTo(targetRight, tween(leadMs, easing = Motion.ContinuityEase)) }
-                    launch { leftEdge.animateTo(targetLeft, tween(trailMs, easing = Motion.ContinuityEase)) }
-                } else {
-                    launch { leftEdge.animateTo(targetLeft, tween(leadMs, easing = Motion.ContinuityEase)) }
-                    launch { rightEdge.animateTo(targetRight, tween(trailMs, easing = Motion.ContinuityEase)) }
-                }
-            }
-        }
-    }
-
-    val activeTab = if (isPressed) hoveredIdx else selected
-    val liftProgress by animateFloatAsState(
-        targetValue = if (isPressed && !reduceMotion) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "dockLensLift",
-    )
-    val dragPositionWeight by animateFloatAsState(
-        targetValue = if (isPressed && !reduceMotion) 1f else 0f,
-        animationSpec = if (isPressed || reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 360f),
-        label = "dockLensSettle",
-    )
-    val dockPressScale by animateFloatAsState(
-        targetValue = if (isPressed && !reduceMotion) 1.018f else 1f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.76f, stiffness = 420f),
-        label = "dockBarPressScale",
-    )
-    val velocityStretch by animateFloatAsState(
-        targetValue = if (isPressed && !reduceMotion) (1f + (abs(smoothedVx) / 2400f).coerceIn(0f, 0.24f)) else 1f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.68f, stiffness = 440f),
-        label = "dockLensVelocityStretch",
-    )
-
-    val markColor = if (c.dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
-    val markRim = remember(c.dark) {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = if (c.dark) 0.24f else 0.60f), Color.Transparent),
-        )
-    }
-
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val density = LocalDensity.current
-        BoxWithConstraints(
-            Modifier
-                .widthIn(max = 420.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .height(66.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val count = items.size.coerceAtLeast(1)
-            val innerWidth = (maxWidth - 10.dp).coerceAtLeast(1.dp)
-            val slotWidth = innerWidth / count
-            val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
-            val padPx = with(density) { 5.dp.toPx() }
-            val maxIdx = (count - 1).toFloat()
-
-            val currentSlotPos = run {
-                val l = leftEdge.value.coerceIn(0f, maxIdx)
-                val r = rightEdge.value.coerceIn(l + 0.5f, count.toFloat())
-                val resting = l + ((r - l).coerceAtLeast(1f) - 1f) * 0.5f
-                val weight = if (isPressed) 1f else dragPositionWeight
-                resting + (dragFraction - resting) * weight
-            }
-
-            // Layer 1: Outer dock Liquid Glass surface + resting inset selection mark
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = dockPressScale
-                        scaleY = dockPressScale
-                    }
-                    .ymDockSurface(DockPillShape, shadowElevation = 18.dp)
-                    .border(1.dp, Color.White.copy(alpha = if (c.dark) 0.18f else 0.34f), DockPillShape)
-                    .padding(5.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    Modifier
-                        .width(slotWidth)
-                        .height(54.dp)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin.Center
-                            alpha = (1f - liftProgress * 1.15f).coerceIn(0f, 1f)
-                            if (reduceMotion) {
-                                translationX = activeTab.coerceIn(0, count - 1) * slotWidthPx
-                                scaleX = 1f
-                                scaleY = 1f
-                            } else {
-                                val l = leftEdge.value.coerceIn(0f, maxIdx)
-                                val r = rightEdge.value.coerceIn(l + 0.5f, count.toFloat())
-                                val span = (r - l).coerceAtLeast(1f)
-                                val extraStretch = (span - 1f).coerceIn(0f, 1.5f)
-                                val squeezeY = 1f - 0.15f * (extraStretch / 0.85f).coerceIn(0f, 1f)
-                                val restingPosition = l + (span - 1f) * 0.5f
-                                translationX = (restingPosition + (dragFraction - restingPosition) * dragPositionWeight) * slotWidthPx
-                                scaleX = span + (1f - span) * dragPositionWeight
-                                scaleY = squeezeY + (1f - squeezeY) * dragPositionWeight
-                            }
-                        }
-                        .clip(DockPillShape)
-                        .background(markColor)
-                        .border(0.5.dp, markRim, DockPillShape),
-                )
-            }
-
-            // Layer 2: Unclipped floating crystal lens BETWEEN dock surface and icons (refracts page & rim with chromatic dispersion)
-            if (!reduceMotion && liftProgress > 0.01f) {
-                val lensX = padPx + currentSlotPos * slotWidthPx
-                val liftScaleX = (1f + 0.22f * liftProgress) * velocityStretch
-                val liftScaleY = (1f + 0.28f * liftProgress) / sqrt(velocityStretch.coerceAtLeast(1f))
-                Box(
-                    Modifier
-                        .offset { IntOffset(lensX.roundToInt(), 0) }
-                        .width(slotWidth)
-                        .height(54.dp)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin.Center
-                            scaleX = liftScaleX
-                            scaleY = liftScaleY
-                            alpha = liftProgress.coerceIn(0f, 1f)
-                            clip = false
-                        }
-                        .glassSelectionLens(
-                            backdrop = LocalGlassBackdrop.current,
-                            shape = DockPillShape,
-                            tint = if (c.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.22f),
-                            lensStrength = liftProgress.coerceIn(0f, 1f),
-                        ),
-                )
-            }
-
-            // Layer 3: Razor-sharp tab icons & labels ON TOP of the crystal lens (with press-down + 1:1 slide gesture)
-            Row(
-                Modifier
-                    .fillMaxSize()
-                    .padding(5.dp)
-                    .pointerInput(count, slotWidthPx, padPx, reduceMotion) {
-                        if (count <= 1) return@pointerInput
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val downX = down.position.x.coerceIn(0f, count * slotWidthPx)
-                            val downIdx = (downX / slotWidthPx).toInt().coerceIn(0, count - 1)
-                            isPressed = true
-                            smoothedVx = 0f
-                            dragFraction = (downX / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
-                            hoveredIdx = downIdx
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-
-                            var lastX = down.position.x
-                            var lastTimeMs = down.uptimeMillis
-                            var canceled = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                if (change == null) {
-                                    canceled = true
-                                    break
-                                }
-                                if (!change.pressed) {
-                                    if (change.isConsumed) {
-                                        canceled = true
-                                    } else {
-                                        change.consume()
-                                    }
-                                    break
-                                }
-                                val curX = change.position.x
-                                val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
-                                val instVx = ((curX - lastX) / dtMs) * 1000f
-                                smoothedVx = smoothedVx * 0.65f + instVx * 0.35f
-                                lastX = curX
-                                lastTimeMs = change.uptimeMillis
-
-                                val clampedX = curX.coerceIn(0f, count * slotWidthPx)
-                                dragFraction = (clampedX / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
-                                val idx = (clampedX / slotWidthPx).toInt().coerceIn(0, count - 1)
-                                if (idx != hoveredIdx) {
-                                    hoveredIdx = idx
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                if (abs(curX - down.position.x) > 4f) {
-                                    change.consume()
-                                }
-                            }
-                            val target = hoveredIdx
-                            isPressed = false
-                            smoothedVx = 0f
-                            if (!canceled) {
-                                latestOnSelect(target)
-                            } else {
-                                hoveredIdx = latestSelected
-                            }
-                        }
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items.forEachIndexed { i, (label, icon) ->
-                    val on = i == activeTab
-                    val prox = if (!reduceMotion && liftProgress > 0.01f) {
-                        (1f - abs(currentSlotPos - i)).coerceIn(0f, 1f) * liftProgress
-                    } else {
-                        0f
-                    }
-                    val glyphZoom = 1f + 0.10f * prox
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(54.dp)
-                            .focusable()
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Tab
-                                this.selected = on
-                                onClick(label = label) {
-                                    latestOnSelect(i)
-                                    true
-                                }
-                            }
-                            .graphicsLayer {
-                                scaleX = glyphZoom
-                                scaleY = glyphZoom
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            icon(on)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                label,
-                                color = if (on) c.accent else c.text.copy(alpha = 0.62f),
-                                fontSize = 10.sp,
-                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    composable(route, arguments) { entry -> MusicTheme { content(entry) } }
 }
+
+@Composable
+private fun musicHomeModel(entry: NavBackStackEntry): MusicHomeViewModel =
+    viewModel(viewModelStoreOwner = entry, key = "music-home")
+
+private fun dockNavigation(routes: List<String>, inMusic: Boolean): DockNavigation {
+    val host: List<DockItem> = routes.map { target ->
+        when (target) {
+            "home" -> musicDockItem(MusicGlyph.Home)
+            "tvbox" -> dockIcon("TVBox", Icons.Filled.LiveTv, Icons.Outlined.LiveTv)
+            "music" -> dockIcon("音乐", Icons.Filled.MusicNote, Icons.Outlined.MusicNote)
+            "novel" -> dockIcon("小说", Icons.AutoMirrored.Filled.MenuBook)
+            "audiobook" -> dockIcon("听书", Icons.Filled.Headphones)
+            "sports" -> dockIcon("赛事", Icons.Filled.SportsSoccer)
+            else -> dockIcon("我的", Icons.Filled.Person, Icons.Outlined.Person)
+        }
+    }
+    val music = listOf(host.first()) + musicDockDestinations.map { target ->
+        when (target) {
+            MusicDestination.Discover -> musicDockItem(MusicGlyph.Discover)
+            MusicDestination.Search -> musicDockItem(MusicGlyph.Search)
+            MusicDestination.Library -> musicDockItem(MusicGlyph.Library)
+            MusicDestination.Settings -> dockIcon("设置", Icons.Filled.Settings, Icons.Outlined.Settings)
+        }
+    }
+    return DockNavigation(host, music, routes.indexOf("music"), inMusic)
+}
+
+private val musicDockDestinations = MusicDestination.entries
+
+private fun dockIcon(label: String, image: androidx.compose.ui.graphics.vector.ImageVector,
+                     outline: androidx.compose.ui.graphics.vector.ImageVector = image): DockItem =
+    label to { active ->
+        Icon(if (active) image else outline, null, Modifier.size(20.dp), tint = if (active) IdjThemeColors.accent else IdjThemeColors.secondary)
+    }

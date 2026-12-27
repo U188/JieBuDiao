@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.ui.components
 
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -793,10 +794,7 @@ fun CapsuleButton(title: String, icon: ImageVector? = null, trailing: ImageVecto
     }
 }
 
-/** [Play]: the primary 播放 action — the same saturated brand-blue capsule in light and dark (never theme-inverted). */
 enum class PillTone { Accent, Ink, White, Play }
-
-private val PlayGradient = Brush.linearGradient(listOf(Color(0xFFC8F542), Color(0xFFA8DF28)))
 
 /** `.btn`: 48 dp accent / ink / white / play capsule (32 dp small). */
 @Composable
@@ -805,10 +803,7 @@ fun PillButton(title: String, modifier: Modifier = Modifier, icon: ImageVector? 
     val c = IdjThemeColors
     val bg = when (tone) { PillTone.Accent -> c.accent; PillTone.Ink -> c.text; PillTone.White -> Color.White; PillTone.Play -> c.accent }
     val fg = when (tone) { PillTone.Accent -> c.onAccent; PillTone.Ink -> c.bg; PillTone.White -> Color(0xFF0A0A0C); PillTone.Play -> c.onAccent }
-    val fill = if (tone == PillTone.Play && c.dark) Modifier
-        .clip(CircleShape).background(PlayGradient)
-        .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-    else Modifier.clip(CircleShape).background(bg)
+    val fill = Modifier.clip(CircleShape).background(bg)
     Row(modifier.height(height ?: if (small) 32.dp else 48.dp).then(fill).pressClick(0.98f, enabled, title, onClick)
         .padding(horizontal = if (small) 14.dp else 22.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
@@ -830,44 +825,28 @@ fun MiniButton(title: String, onClick: () -> Unit) {
 /** `.nav`: 44 dp bar, 96 dp side slots, centred 17 sp title. */
 @Composable
 fun DSNavBar(title: String, modifier: Modifier = Modifier, titleAlpha: Float = 1f, leading: @Composable () -> Unit = {}, trailing: @Composable () -> Unit = {}) {
-    Row(modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(96.dp), contentAlignment = Alignment.CenterStart) { leading() }
-        Text(title, Modifier.weight(1f).graphicsLayer { alpha = titleAlpha }, color = IdjThemeColors.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Box(Modifier.width(96.dp), contentAlignment = Alignment.CenterEnd) { trailing() }
-    }
+    NavigationRow(title, modifier.padding(horizontal = 16.dp), 96.dp, titleAlpha, leading, trailing)
 }
 
-/** `.search`: 46 dp glass capsule (placeholder only; the real field lives in the search screens). */
 @Composable
 fun DSSearchBar(placeholder: String = "搜索你想看的作品", modifier: Modifier = Modifier, ink: Color? = null, trailing: @Composable RowScope.() -> Unit = {}) {
     val c = IdjThemeColors
-    Row(modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(c.glass).dashedCapsuleBorder(c.glassBorder, width = 1.dp, dash = 5.5.dp, gap = 4.dp).padding(horizontal = 16.dp),
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.surface, RoundedCornerShape(DesignTokens.Radii.control)).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = ink ?: c.secondary)
-        Text(placeholder, Modifier.weight(1f), color = ink ?: c.secondary, fontSize = 16.sp, maxLines = 1)
+        Text(placeholder, Modifier.weight(1f), color = ink ?: c.secondary, style = IdjType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
 }
 
-/** `.sech`: 19 sp bold title + note + trailing. */
 @Composable
 fun SectionHeader2(title: String, note: String? = null, inset: Dp = 16.dp, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     val c = IdjThemeColors
     Row(modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        DoodleSparkle(c.accent, size = 11.dp)
-        Column {
-            Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-            androidx.compose.foundation.Canvas(Modifier.size(24.dp, 4.dp)) {
-                val p = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(1f, size.height * 0.7f)
-                    quadraticTo(size.width * 0.5f, size.height * 0.1f, size.width - 1f, size.height * 0.5f)
-                }
-                drawPath(p, color = c.accent.copy(alpha = 0.65f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-            }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = c.text, style = IdjType.sectionTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!note.isNullOrBlank()) Text(note, color = c.secondary, style = IdjType.meta)
         }
-        if (note != null) Text(note, color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp))
-        Spacer(Modifier.weight(1f))
         trailing()
     }
 }
@@ -876,9 +855,9 @@ fun SectionHeader2(title: String, note: String? = null, inset: Dp = 16.dp, modif
 @Composable
 fun MoreLink(title: String = "全部", icon: ImageVector? = null, onClick: () -> Unit) {
     val c = IdjThemeColors
-    Row(Modifier.pressClick(label = title, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.pressClick(label = title, onClick = onClick).sizeIn(minWidth = 48.dp, minHeight = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) Icon(icon, null, Modifier.size(14.dp).padding(end = 3.dp), tint = c.secondary)
-        Text(title, color = c.secondary, fontSize = 13.sp)
+        Text(title, color = c.secondary, style = IdjType.action)
         if (icon == null) Icon(Icons.Rounded.ChevronRight, null, Modifier.size(14.dp), tint = c.secondary)
     }
 }
@@ -887,7 +866,7 @@ fun MoreLink(title: String = "全部", icon: ImageVector? = null, onClick: () ->
 @Composable
 fun DSTag(text: String) {
     val c = IdjThemeColors
-    Box(Modifier.height(20.dp).clip(RoundedCornerShape(6.dp)).background(c.glass).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.heightIn(min = 20.dp).clip(RoundedCornerShape(DesignTokens.Radii.tag)).background(c.surface).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
         Text(text, color = c.secondary, fontSize = 11.sp, maxLines = 1)
     }
 }

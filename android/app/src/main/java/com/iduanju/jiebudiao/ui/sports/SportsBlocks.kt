@@ -5,19 +5,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.core.plugin.SportsBlock
-import com.iduanju.jiebudiao.ui.components.dsCard
+import com.iduanju.jiebudiao.ui.components.EditorialSectionHeader
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -109,8 +107,8 @@ private object TextBlockRenderer : SportsBlockRenderer {
     @Composable
     override fun Render(block: SportsBlock) {
         val text = firstString(block.raw, "text", "content", "body", "value") ?: return
-        BlockSurface(block.title ?: "Text") {
-            Text(text, color = IdjThemeColors.text, fontSize = 14.sp, lineHeight = 20.sp)
+        BlockSurface(block.title ?: "说明") {
+            Text(text, color = IdjThemeColors.text, style = IdjType.body)
         }
     }
 }
@@ -122,14 +120,14 @@ private object StatGridBlockRenderer : SportsBlockRenderer {
     override fun Render(block: SportsBlock) {
         val items = readStatItems(block.raw)
         if (items.isEmpty()) return
-        BlockSurface(block.title ?: "Statistics") {
+        BlockSurface(block.title ?: "数据统计") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items.forEach { item ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
                             item.label,
                             color = IdjThemeColors.secondary,
-                            fontSize = 13.sp,
+                            style = IdjType.meta,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
@@ -139,13 +137,12 @@ private object StatGridBlockRenderer : SportsBlockRenderer {
                             Text(
                                 item.value,
                                 color = IdjThemeColors.text,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                style = DataStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             item.sub?.let {
-                                Text(it, color = IdjThemeColors.tertiary, fontSize = 11.sp, maxLines = 1)
+                                Text(it, color = IdjThemeColors.tertiary, style = IdjType.meta, maxLines = 1)
                             }
                         }
                     }
@@ -162,16 +159,15 @@ private object PeriodScoresBlockRenderer : SportsBlockRenderer {
     override fun Render(block: SportsBlock) {
         val scores = readPeriodScores(block.raw)
         if (scores.isEmpty()) return
-        BlockSurface(block.title ?: "Period scores") {
+        BlockSurface(block.title ?: "分节比分") {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 scores.forEach { score ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(score.label, color = IdjThemeColors.secondary, fontSize = 13.sp)
+                        Text(score.label, Modifier.weight(1f), color = IdjThemeColors.secondary, style = IdjType.meta)
                         Text(
                             "${score.home} - ${score.away}",
                             color = IdjThemeColors.text,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = DataStyle,
                         )
                     }
                 }
@@ -187,7 +183,7 @@ private object DividerBlockRenderer : SportsBlockRenderer {
     override fun Render(block: SportsBlock) {
         HorizontalDivider(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            color = IdjThemeColors.cardBorder,
+            color = Rule, thickness = .5.dp,
         )
     }
 }
@@ -200,10 +196,10 @@ private object NewsCardBlockRenderer : SportsBlockRenderer {
         val news = readNewsSummary(block) ?: return
         BlockSurface(news.title) {
             news.summary?.let {
-                Text(it, color = IdjThemeColors.secondary, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(it, color = IdjThemeColors.secondary, style = IdjType.meta)
             }
             news.source?.let {
-                Text(it, color = IdjThemeColors.tertiary, fontSize = 11.sp, maxLines = 1)
+                Text(it, color = IdjThemeColors.tertiary, style = IdjType.meta, maxLines = 1)
             }
         }
     }
@@ -211,18 +207,8 @@ private object NewsCardBlockRenderer : SportsBlockRenderer {
 
 @Composable
 private fun BlockSurface(title: String, content: @Composable () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().dsCard(14.dp).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            title.take(MAX_TITLE_LENGTH),
-            color = IdjThemeColors.text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+    Column(Modifier.fillMaxWidth()) {
+        EditorialSectionHeader(title.take(MAX_TITLE_LENGTH))
         content()
     }
 }

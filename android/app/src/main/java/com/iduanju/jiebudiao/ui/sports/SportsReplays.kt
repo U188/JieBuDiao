@@ -10,7 +10,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.ViewModelStoreOwner
@@ -140,7 +139,7 @@ internal fun ReplayPreview(models: List<ReplayViewModel>, onInstall: () -> Unit,
             val match = row.match
             SportsFixtureRow(match, { open(row.source.id, match.id, match.leagueId) }, leading = {
                 Text(match.recordedDay()?.toString()?.takeLast(5)?.replace('-', '/') ?: "—",
-                    Modifier.padding(end = 12.dp), color = Sand, fontSize = 14.sp)
+                    Modifier.padding(end = 12.dp), color = Sand, style = DataStyle)
             }, subtitle = row.source.name.takeIf { models.size > 1 }) {
                 if (row.model.feed.canPlay) SportsAction("回放") { target = row }
             }

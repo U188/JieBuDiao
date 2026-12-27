@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.ui.components
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -20,11 +22,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +38,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
 private val PillShape = RoundedCornerShape(percent = 50)
@@ -155,6 +160,35 @@ fun Modifier.glassSurface(
     fallbackBase = base,
     fallbackAlpha = fallbackAlpha,
 )
+
+internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): Modifier {
+    val base = if (colors.dark) colors.bg else colors.surface
+    if (!mini) {
+        val highlight = Color.White.copy(alpha = if (colors.dark) .72f else 1f)
+        val warm = colors.ornamentGold
+        return dropShadow(CircleShape, Shadow(radius = 18.dp, color = colors.barShadow, offset = DpOffset(0.dp, 6.dp)))
+            .dropShadow(CircleShape, Shadow(radius = 5.dp, color = colors.barShadow, offset = DpOffset(0.dp, 2.dp)))
+            .background(base.copy(alpha = .88f), CircleShape)
+            .background(Brush.verticalGradient(
+                0f to highlight.copy(alpha = if (colors.dark) .22f else .68f),
+                .22f to warm.copy(alpha = .08f), .5f to warm.copy(alpha = 0f),
+                .86f to warm.copy(alpha = .10f), 1f to warm.copy(alpha = .24f),
+            ), CircleShape)
+            .border(1.5.dp, Brush.verticalGradient(
+                0f to highlight, .46f to highlight.copy(alpha = highlight.alpha * .78f),
+                1f to highlight.copy(alpha = highlight.alpha * .46f),
+            ), CircleShape)
+    }
+    val rim = Color.White.copy(alpha = if (colors.dark) .38f else .96f)
+    val shadow = Shadow(radius = 6.dp, color = colors.barShadow, offset = DpOffset(0.dp, 1.dp))
+    return dropShadow(CircleShape, shadow)
+        .background(base.copy(alpha = .84f), CircleShape)
+        .background(Brush.verticalGradient(
+            0f to rim.copy(alpha = rim.alpha * .48f), .28f to Color.Transparent,
+            .80f to Color.Transparent, 1f to colors.ornamentGold.copy(alpha = .15f),
+        ), CircleShape)
+        .border(1.dp, Brush.verticalGradient(0f to rim, .5f to colors.glassBorder, 1f to colors.hairline), CircleShape)
+}
 
 /** Tint floor of the tab bar and the rail. */
 @Composable
@@ -499,6 +533,7 @@ fun GlassNavigationRail(
         Column(
             Modifier
                 .width(56.dp)
+                .verticalScroll(rememberScrollState())
                 .ymDockSurface(RoundedCornerShape(30.dp), shadowElevation = 14.dp, backdrop = effectiveBackdrop)
                 .padding(vertical = 8.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -506,7 +541,8 @@ fun GlassNavigationRail(
         ) {
             items.forEachIndexed { i, (label, icon) ->
                 val on = i == selected && !searchSelected
-                val pill by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 520f), label = "railPill")
+                val lift = animateFloatAsState(if (on && !LocalReduceMotion.current) 1f else 0f,
+                    spring(dampingRatio = .75f, stiffness = 560f), label = "railLift")
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -516,14 +552,11 @@ fun GlassNavigationRail(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Box(Modifier.size(42.dp, 28.dp), contentAlignment = Alignment.Center) {
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .graphicsLayer { scaleX = 0.6f + 0.4f * pill; alpha = pill }
-                                .clip(PillShape)
-                                .background(if (c.dark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.08f)),
-                        )
+                    Box(Modifier.size(42.dp, 28.dp).graphicsLayer {
+                        translationY = -1.5.dp.toPx() * lift.value
+                        scaleX = 1f + .06f * lift.value
+                        scaleY = scaleX
+                    }, contentAlignment = Alignment.Center) {
                         icon(on)
                     }
                     Spacer(Modifier.height(2.dp))
@@ -570,5 +603,5 @@ fun posterBadge(total: Int, updated: Int = 0): String = when {
     else -> ""
 }
 
-val PosterShape = RoundedCornerShape(10.dp)
+val PosterShape = RoundedCornerShape(DesignTokens.Radii.cover)
 val CardShape = RoundedCornerShape(16.dp)

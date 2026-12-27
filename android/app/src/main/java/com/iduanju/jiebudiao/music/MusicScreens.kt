@@ -1,634 +1,311 @@
 package com.iduanju.jiebudiao.music
 
-import androidx.lifecycle.viewModelScope
-
-import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import com.iduanju.jiebudiao.ui.components.BlurredCover
-import com.iduanju.jiebudiao.ui.components.DoodleCrayonWave
-import com.iduanju.jiebudiao.ui.components.DoodleSparkle
-import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
-import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
-import com.iduanju.jiebudiao.ui.components.Motion
-import com.iduanju.jiebudiao.ui.components.continuitySharedBounds
-import com.iduanju.jiebudiao.ui.components.continuitySharedElement
-import com.iduanju.jiebudiao.ui.components.ymDashedRim
-import com.iduanju.jiebudiao.ui.components.ymDockSurface
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.rememberSwipeToDismissBoxState
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
+import androidx.lifecycle.viewModelScope
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.data.SearchHistoryStore
+import com.iduanju.jiebudiao.ui.ExpandDockAtTop
 import com.iduanju.jiebudiao.ui.LocalNavigate
-import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
+import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
-private data class MusicCatalogSource(val id: String, val name: String, val version: String)
+internal enum class MusicDestination(val label: String) {
+    Discover("发现"), Library("我的曲库"), Search("搜索"), Settings("音乐设置");
 
-private enum class MusicSubTab(val label: String) {
-    DISCOVER("发现"),
-    CHARTS("排行"),
-    ARCHIVE("典藏"),
-    LIBRARY("曲库"),
+    val usesCatalog get() = this == Discover || this == Search
 }
 
-/**
- * Standalone Yimeng-styled Music root tab (`发现 · 排行 · 典藏 · 曲库`), mounted directly in Android `RootScreen`'s
- * bottom dock & tablet rail with 100% direct no-proxy upstream connections.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MusicHomePage(
-    isRootTab: Boolean = true,
-    onBack: () -> Unit = {},
-) {
+internal fun MusicHomePage(vm: MusicHomeViewModel) {
+    val destination = vm.destination
     val store = IdjApp.instance.musicStore
     val player = IdjApp.instance.musicPlayer
     val go = LocalNavigate.current
-    val metrics = LocalLayoutMetrics.current
-    val vm: MusicHomeViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "music-home")
-    val scope = vm.scope
+    val sources = musicCatalogs(IdjApp.instance)
+    val source = sources.selectedCatalog(store.catalogId)
+    val session = remember(source) { vm.sessionFor(source) }
     val searchHistory = remember { SearchHistoryStore(IdjApp.instance, "music") }
-    val bottomInset = if (isRootTab) rootBottomInset() else 24.dp
+    val personalPages = rememberSaveableStateHolder()
+    val catalogPages = key(source) { rememberSaveableStateHolder() }
+    var librarySegment by rememberSaveable { mutableIntStateOf(0) }
+    val library = destination == MusicDestination.Library
+    val pad = LocalLayoutMetrics.current.editorialPadding
+    val bottom = rootBottomInset()
 
-    var subTab by remember { mutableStateOf(MusicSubTab.DISCOVER) }
-    var chartPluginId by vm::chartPluginId
-    var charts by vm::charts
-    var dailyTracks by vm::dailyTracks
-    var dailyIsPersonalized by vm::dailyIsPersonalized
-    var recommendedPlaylists by vm::recommendedPlaylists
-    var recPlaylistsPersonalized by vm::recPlaylistsPersonalized
-    var fmTracks by vm::fmTracks
-    var fmIsPersonalized by vm::fmIsPersonalized
-    var fmSourceLabel by vm::fmSourceLabel
-    var loadingFM by vm::loadingFM
-    var loadingCharts by vm::loadingCharts
-    var searchText by vm::searchText
-    var searchResults by vm::searchResults
-    var searching by vm::searching
-    var searchPlaylists by vm::searchPlaylists
-    var showYueqian by remember { mutableStateOf(false) }
-    var yueqianHook by vm::yueqianHook
-    var archiveIndex by remember { mutableIntStateOf(0) }
-    var librarySegment by remember { mutableIntStateOf(0) }
-    var showNewPlaylist by remember { mutableStateOf(false) }
-    var newPlaylistName by remember { mutableStateOf("") }
-    var toast by vm::toast
-    var activeMoodId by remember { mutableStateOf<String?>(null) }
-    var moodLoading by remember { mutableStateOf(false) }
-    var moodMessage by remember { mutableStateOf<String?>(null) }
-
-    fun showToast(msg: String) {
-        toast = msg
-        scope.launch {
-            delay(2200)
-            if (toast == msg) toast = null
+    BackHandler(enabled = destination != MusicDestination.Discover && !player.showFullPlayer && !IdjApp.instance.audiobookPlayer.showPlayer) {
+        vm.select(MusicDestination.Discover)
+    }
+    LaunchedEffect(session, destination) {
+        if (destination.usesCatalog && source != null) store.selectCatalog(source.id)
+        if (destination == MusicDestination.Discover) session.refreshIfNeeded()
+    }
+    if (library) {
+        LaunchedEffect(store.loginFingerprint) {
+            if (store.hasAnyLoggedInSource && store.cloudPlaylists.isEmpty()) store.syncCloudPlaylists()
         }
     }
-
-    fun submitSearch() {
-        val q = searchText.trim()
-        if (q.isBlank()) return
-        searchHistory.add(q)
-        scope.launch {
-            searching = true
-            val tracksTask = async {
-                MusicProviderHub.searchAll(
-                    q,
-                    store.enabledOnlineSources,
-                    store.nasTracks,
-                    store.cookieMap(),
-                )
-            }
-            val playlistsTask = async {
-                MusicProviderHub.searchPlaylists(q, 16)
-            }
-            searchResults = tracksTask.await()
-            searchPlaylists = playlistsTask.await()
-            searching = false
-        }
+    fun openPlaylist(playlist: MusicPlaylist) {
+        MusicProviderHub.rememberPlaylist(playlist)
+        go(MusicRoutes.playlist(playlist.id))
     }
 
-    val installedMusicPlugins = IdjApp.instance.plugins.plugins
-        .filter { it.enabled && it.type == "music" }
-        .map { MusicCatalogSource(it.id, it.name, it.version) } +
-        IdjApp.instance.musicFreeStore.enabledPlugins()
-            .map { MusicCatalogSource(it.pluginID, it.name, it.version) }
-    val enabledSourcesKey = installedMusicPlugins.joinToString(",") { "${it.id}:${it.version}" }
-
-    suspend fun reloadCharts(force: Boolean) {
-        if (installedMusicPlugins.isEmpty()) {
-            charts = emptyList()
-            dailyTracks = emptyList()
-            dailyIsPersonalized = false
-            recommendedPlaylists = emptyList()
-            recPlaylistsPersonalized = false
-            fmTracks = emptyList()
-            fmIsPersonalized = false
-            return
-        }
-        loadingCharts = true
-        val allowSet = installedMusicPlugins.mapTo(HashSet()) { it.id }
-        val res = MusicProviderHub.fetchCharts(listOf(MusicSourceKind.PLUGIN), emptyMap(), force)
-        charts = res.filter { it.pluginId in allowSet }
-        val dailyRes = MusicProviderHub.fetchDailyRecommendations(listOf(MusicSourceKind.PLUGIN), emptyMap(), force)
-        dailyTracks = dailyRes.tracks.filter { it.pluginId in allowSet }
-        dailyIsPersonalized = dailyRes.isPersonalized && dailyTracks.isNotEmpty()
-        val recRes = MusicProviderHub.fetchRecommendedPlaylists(listOf(MusicSourceKind.PLUGIN), emptyMap(), force)
-        recommendedPlaylists = recRes.playlists.filter { it.pluginId in allowSet }
-        recPlaylistsPersonalized = recRes.isPersonalized && recommendedPlaylists.isNotEmpty()
-        val fmRes = MusicProviderHub.fetchPersonalFM(listOf(MusicSourceKind.PLUGIN), emptyMap())
-        fmTracks = fmRes.tracks.filter { it.pluginId in allowSet }
-        fmIsPersonalized = fmRes.isPersonalized && fmTracks.isNotEmpty()
-        fmSourceLabel = fmRes.sourceLabel
-        loadingCharts = false
-        if (store.hasAnyLoggedInSource && (force || store.cloudPlaylists.isEmpty())) {
-            scope.launch { store.syncCloudPlaylists() }
-        }
-        val firstTrack = dailyTracks.firstOrNull() ?: charts.firstOrNull()?.tracks?.firstOrNull()
-        if (firstTrack != null) {
-            val lrc = MusicProviderHub.fetchLyrics(firstTrack, store.settings.lrclibEnabled, emptyMap())
-            MusicLyricsParser.pickYueqianHook(lrc)?.let { yueqianHook = it }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        val ids = installedMusicPlugins.map { it.id }
-        if (chartPluginId != null && chartPluginId !in ids) {
-            chartPluginId = ids.singleOrNull()
-        } else if (chartPluginId == null && ids.size == 1) {
-            chartPluginId = ids.first()
-        }
-        if (charts.isEmpty() || recommendedPlaylists.isEmpty()) reloadCharts(false)
-        if (store.hasAnyLoggedInSource && store.cloudPlaylists.isEmpty()) {
-            store.syncCloudPlaylists()
-        }
-    }
-
-    LaunchedEffect(enabledSourcesKey) {
-        val ids = installedMusicPlugins.map { it.id }
-        if (chartPluginId != null && chartPluginId !in ids) {
-            chartPluginId = ids.singleOrNull()
-        } else if (chartPluginId == null && ids.size == 1) {
-            chartPluginId = ids.first()
-        }
-        val allowSet = ids.toSet()
-        charts = charts.filter { it.pluginId in allowSet }
-        recommendedPlaylists = recommendedPlaylists.filter { it.pluginId in allowSet }
-        dailyTracks = dailyTracks.filter { it.pluginId in allowSet }
-        fmTracks = fmTracks.filter { it.pluginId in allowSet }
-        reloadCharts(true)
-    }
-
-    LaunchedEffect(store.loginFingerprint) {
-        if (installedMusicPlugins.isNotEmpty()) {
-            reloadCharts(true)
-        }
-    }
-
-    val visibleCharts = remember(charts, enabledSourcesKey) {
-        val allow = installedMusicPlugins.mapTo(HashSet()) { it.id }
-        charts.filter { it.pluginId in allow }
-    }
-    val visibleRecPlaylists = remember(recommendedPlaylists, enabledSourcesKey) {
-        val allow = installedMusicPlugins.mapTo(HashSet()) { it.id }
-        recommendedPlaylists.filter { it.pluginId in allow }
-    }
-    val allChartTracks = remember(visibleCharts) { visibleCharts.flatMap { it.tracks }.distinctBy { it.id } }
-    val heroTracks = remember(dailyTracks, allChartTracks, store.recents, enabledSourcesKey) {
-        (dailyTracks + allChartTracks + store.recents)
-            .distinctBy { it.id }
-            .filter { it.coverURL.isNotBlank() }
-            .take(5)
-    }
-    val searchPlaceholder = remember(enabledSourcesKey, store.nasConfigs.size) {
-        val names = installedMusicPlugins.map { it.name }.toMutableList()
-        if (store.nasConfigs.isNotEmpty()) names += "个人 NAS"
-        when {
-            names.isEmpty() -> "请先安装音乐插件或导入 MusicFree"
-            names.size == 1 -> "搜歌（${names[0]}）"
-            else -> "聚合搜歌（${names.joinToString(" / ")}）"
-        }
-    }
-    val yueqianTrack = player.currentTrack ?: dailyTracks.firstOrNull() ?: allChartTracks.firstOrNull()
-
-    Box(Modifier.fillMaxSize().background(YMColors.base)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            if (!isRootTab) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = metrics.pagePadding, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ChevronLeft, "返回", tint = YMColors.fg)
-                    }
-                    Text("音乐", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = YMColors.fg)
+    Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+        val reduced = LocalReduceMotion.current
+        AnimatedContent(destination to if (library) librarySegment else 0, transitionSpec = {
+            val direction = targetState.first.compareTo(initialState.first).takeIf { it != 0 }
+                ?: targetState.second.compareTo(initialState.second)
+            Motion.tabEnter(direction, reduced) togetherWith Motion.tabExit(direction, reduced)
+        }, label = "musicPage") { (tab, segment) ->
+            val masthead: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(tab.label, Modifier.weight(1f).semantics { heading() }, color = IdjThemeColors.text,
+                        style = IdjType.masthead.copy(fontSize = 28.sp, lineHeight = 36.sp))
+                    if (tab.usesCatalog) MusicCatalogPicker(sources, source, store::selectCatalog) { go(MusicSourcePage.Accounts.route) }
                 }
             }
-
-            // Yimeng signature DoodleTabs directly at top (zero double top bar)
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = metrics.pagePadding, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) {
-                    YMDoodleTabs(
-                        items = MusicSubTab.entries,
-                        selected = subTab,
-                        label = { it.label },
-                        onSelect = { subTab = it },
-                    )
-                }
-                IconButton(onClick = { go("music/settings") }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Settings, "音乐与音源设置", tint = YMColors.secondary, modifier = Modifier.size(19.dp))
-                }
-            }
-
-            val extraBottom = bottomInset + if (player.hasActiveSession) 74.dp else 16.dp
-            when (subTab) {
-                MusicSubTab.DISCOVER -> DiscoverTab(
-                    pad = metrics.pagePadding,
-                    bottomPad = extraBottom,
-                    searchText = searchText,
-                    onSearchTextChange = {
-                        searchText = it
-                        if (it.isBlank()) {
-                            searchResults = emptyList()
-                            searchPlaylists = emptyList()
-                        }
-                    },
-                    onSearchSubmit = { submitSearch() },
-                    searchHistoryEntries = searchHistory.entries,
-                    onPickHistory = { term -> searchText = term; submitSearch() },
-                    onRemoveHistory = searchHistory::remove,
-                    onClearHistory = searchHistory::clear,
-                    searching = searching,
-                    searchResults = searchResults,
-                    searchPlaylists = searchPlaylists,
-                    searchPlaceholder = searchPlaceholder,
-                    heroTracks = heroTracks,
-                    charts = visibleCharts,
-                    dailyTracks = dailyTracks,
-                    dailyIsPersonalized = dailyIsPersonalized,
-                    recommendedPlaylists = visibleRecPlaylists,
-                    recPlaylistsPersonalized = recPlaylistsPersonalized,
-                    fmTracks = fmTracks,
-                    fmIsPersonalized = fmIsPersonalized,
-                    loadingFM = loadingFM,
-                    loadingCharts = loadingCharts,
-                    yueqianTrack = yueqianTrack,
-                    yueqianHook = yueqianHook,
-                    onOpenYueqian = { showYueqian = true },
-                    onOpenChart = { go(MusicRoutes.chart(it.id)) },
-                    onOpenPlaylist = { go(MusicRoutes.playlist(it.id)) },
-                    onPlayTrack = { t, list -> player.play(t, list) },
-                    onPlayDaily = { go("music/daily") },
-                    hasPlugins = installedMusicPlugins.isNotEmpty(),
-                    nasTracks = store.nasTracks,
-                    recents = store.recents,
-                    onOpenPlugins = { go("plugins") },
-                    onOpenSettings = { go("music/settings") },
-                    onPlayFM = {
-                        scope.launch {
-                            if (fmTracks.isNotEmpty()) {
-                                val list = fmTracks
-                                player.play(list.first(), list)
-                                showToast("$fmSourceLabel 已开启（共 ${list.size} 首）")
-                                val fresh = MusicProviderHub.fetchPersonalFM(listOf(MusicSourceKind.PLUGIN), emptyMap())
-                                if (fresh.tracks.isNotEmpty()) {
-                                    fmTracks = fresh.tracks
-                                    fmIsPersonalized = fresh.isPersonalized
-                                    fmSourceLabel = fresh.sourceLabel
-                                }
-                            } else {
-                                loadingFM = true
-                                val res = MusicProviderHub.fetchPersonalFM(listOf(MusicSourceKind.PLUGIN), emptyMap())
-                                loadingFM = false
-                                val pool = res.tracks.ifEmpty { allChartTracks.shuffled() }
-                                if (pool.isNotEmpty()) {
-                                    fmTracks = pool
-                                    fmIsPersonalized = res.isPersonalized
-                                    fmSourceLabel = res.sourceLabel
-                                    player.play(pool.first(), pool)
-                                    showToast("${res.sourceLabel} 已开启（共 ${pool.size} 首）")
-                                } else showToast("暂时没有可播放的电台结果，请检查音源或稍后重试")
-                            }
-                        }
-                    },
-                    onRefresh = { scope.launch { reloadCharts(true) } },
-                    onPlayMood = { mood ->
-                        activeMoodId = mood.id
-                        moodMessage = "正在搜索「${mood.title}」…"
-                        moodLoading = true
-                        scope.launch {
-                            val search = runCatching {
-                                MusicProviderHub.searchAll(mood.keyword, store.enabledOnlineSources, store.nasTracks, store.cookieMap())
-                            }
-                            moodLoading = false
-                            moodMessage = search.fold(
-                                onSuccess = { results ->
-                                    val queue = moodQueue(results)
-                                    if (queue.isEmpty()) {
-                                        "「${mood.title}」暂无匹配歌曲，请检查已启用音源或换个场景再试。未使用榜单歌曲替代。"
-                                    } else {
-                                        player.play(queue.first(), queue)
-                                        "「${mood.title}」场景电台 · ${queue.size} 首搜索结果"
-                                    }
-                                },
-                                onFailure = { "「${mood.title}」搜索失败，请检查网络或稍后重试。" },
-                            )
-                        }
-                    },
-                    activeMoodId = activeMoodId,
-                    moodLoading = moodLoading,
-                    moodMessage = moodMessage,
-                )
-
-                MusicSubTab.CHARTS -> ChartsTab(
-                    pad = metrics.pagePadding,
-                    bottomPad = extraBottom,
-                    enabledPlugins = installedMusicPlugins.map { it.id to it.name },
-                    selectedPluginId = chartPluginId,
-                    onSelectPluginId = { chartPluginId = it },
-                    charts = visibleCharts,
-                    loading = loadingCharts,
-                    onRefresh = { scope.launch { reloadCharts(true) } },
-                    onOpenChart = { go(MusicRoutes.chart(it.id)) },
-                    onOpenPlugins = { go("plugins") },
-                    onCloneChart = { c ->
-                        val (added, skipped) = store.cloneChartAsPlaylist(c.name, c.tracks)
-                        showToast("已克隆到曲库：导入 $added 首" + if (skipped > 0) "，跳过 $skipped 首重复" else "")
-                    },
-                )
-
-                MusicSubTab.ARCHIVE -> ArchiveTab(
-                    pad = metrics.pagePadding,
-                    bottomPad = extraBottom,
-                    tracks = (store.favorites + dailyTracks + allChartTracks).distinctBy { it.id }.take(18),
-                    currentIndex = archiveIndex,
-                    onChangeIndex = { archiveIndex = it },
-                    onPlay = { t, list -> player.play(t, list, openFull = true) },
-                )
-
-                MusicSubTab.LIBRARY -> LibraryTab(
-                    pad = metrics.pagePadding,
-                    bottomPad = extraBottom,
-                    segment = librarySegment,
-                    onSegment = { librarySegment = it },
-                    store = store,
-                    onSyncCloud = {
-                        scope.launch {
-                            val cnt = store.syncCloudPlaylists()
-                            showToast(if (cnt > 0) "已同步 $cnt 个云端歌单" else "未拉取到云端歌单，请检查账号登录状态")
-                        }
-                    },
-                    onNewPlaylist = { newPlaylistName = ""; showNewPlaylist = true },
-                    onOpenPlaylist = { go(MusicRoutes.playlist(it.id)) },
-                    onPlayTrack = { t, list -> player.play(t, list) },
-                    onOpenSettings = { go("music/settings") },
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = toast != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 54.dp),
-        ) {
-            Text(
-                text = toast.orEmpty(),
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (YMColors.dark) Color.Black else Color.White,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (YMColors.dark) YMColors.Lime else Color.Black)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            )
-        }
-    }
-
-    // Warm paper Yueqian modal
-    if (showYueqian && yueqianTrack != null) {
-        AlertDialog(
-            onDismissRequest = { showYueqian = false },
-            containerColor = YMColors.PaperBg,
-            title = {
-                Text("今日乐签 · YUEQIAN", fontSize = 11.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold, color = YMColors.PaperMuted)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "「$yueqianHook」",
-                        fontSize = 20.sp,
-                        lineHeight = 29.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.SemiBold,
-                        color = YMColors.PaperInk,
-                    )
-                    HorizontalDivider(color = YMColors.PaperInk.copy(alpha = 0.14f))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        YMCoverImage(yueqianTrack.coverURL, Modifier.size(44.dp), corner = 8.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text(yueqianTrack.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.PaperInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${yueqianTrack.artist} · ${yueqianTrack.sourceDisplayLabel}", fontSize = 11.5.sp, color = YMColors.PaperMuted, maxLines = 1)
+            val pages = if (tab.usesCatalog) catalogPages else personalPages
+            val pageKey = if (tab.usesCatalog) "${tab.name}:${source?.id}" else "${tab.name}:$segment"
+            pages.SaveableStateProvider(pageKey) {
+                val listState = rememberLazyListState()
+                if (tab == destination && (tab != MusicDestination.Library || segment == librarySegment)) {
+                    ExpandDockAtTop(listState)
+                    LaunchedEffect(listState, vm.reselect) {
+                        if (vm.reselect) {
+                            if (reduced) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+                            vm.reselect = false
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    player.play(yueqianTrack, allChartTracks, openFull = true)
-                    showYueqian = false
-                }) {
-                    Text("立即播放", color = YMColors.PaperInk, fontWeight = FontWeight.Bold)
+                Box(Modifier.widthIn(max = 1120.dp + pad * 2).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    when (tab) {
+                        MusicDestination.Search -> MusicSearchTab(listState, pad, bottom, masthead, session, searchHistory, ::openPlaylist)
+                        MusicDestination.Discover -> DiscoverTab(listState, pad, bottom, masthead, session,
+                            isCurrent = { vm.destination == MusicDestination.Discover },
+                            onOpenCharts = { go("music/charts?src=${Uri.encode(source?.id)}") },
+                            onOpenDaily = { go("music/daily?src=${Uri.encode(source?.id)}") },
+                            onOpenPlaylist = ::openPlaylist,
+                            onOpenChart = { chart ->
+                                MusicProviderHub.rememberChart(chart)
+                                go(MusicRoutes.chart(chart.id))
+                            })
+                        MusicDestination.Library -> LibraryTab(listState, pad, bottom, masthead, segment,
+                            onSegment = { librarySegment = it }, onDiscover = { vm.select(MusicDestination.Discover) })
+                        MusicDestination.Settings -> MusicSettingsTab(listState, pad, bottom, masthead)
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showYueqian = false }) {
-                    Text("收起", color = YMColors.PaperMuted)
-                }
-            },
-        )
-    }
-
-    // Create local playlist dialog
-    if (showNewPlaylist) {
-        AlertDialog(
-            onDismissRequest = { showNewPlaylist = false },
-            containerColor = YMColors.card,
-            title = { Text("新建本地歌单", color = YMColors.fg) },
-            text = {
-                OutlinedTextField(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    placeholder = { Text("例如：深夜通勤 / 粤语精选") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    store.createPlaylist(newPlaylistName)
-                    showNewPlaylist = false
-                    showToast("已创建本地歌单")
-                }) { Text("创建", color = YMColors.accent, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewPlaylist = false }) { Text("取消", color = YMColors.secondary) }
-            },
-        )
+            }
+        }
     }
 }
 
+@Composable
+private fun MusicCatalogPicker(
+    sources: List<MusicCatalogSource>,
+    selected: MusicCatalogSource?,
+    onSelect: (String) -> Unit,
+    onManage: () -> Unit,
+) {
+    val colors = IdjThemeColors
+    val focus = LocalFocusManager.current
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.widthIn(max = minOf(148.dp, LocalLayoutMetrics.current.contentWidth() * .44f))
+        .clickable(role = Role.Button, onClickLabel = "切换音源") {
+            focus.clearFocus()
+            if (sources.isEmpty()) onManage() else expanded = true
+        }.sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.CenterEnd) {
+        Row(Modifier.background(colors.surface, CircleShape).border(1.dp, colors.hairline, CircleShape)
+            .heightIn(min = 28.dp).padding(horizontal = 10.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.GraphicEq, null, Modifier.size(14.dp), tint = colors.accent)
+            Text(selected?.name ?: "添加音源", Modifier.weight(1f, fill = false), style = IdjType.action.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(14.dp), tint = colors.secondary)
+        }
+    }
+    if (expanded) GlassBottomSheet({ expanded = false }, title = "切换音源") {
+        val names = sources.groupingBy { it.name }.eachCount()
+        MusicChoiceGrid(sources, selected, { it.name }, detail = { source ->
+            when {
+                names[source.name] != 1 -> source.id
+                source.isMusicFree -> "MusicFree"
+                source.isNas -> "个人音乐库"
+                source.account != null -> "已登录"
+                else -> ""
+            }
+        }, modifier = Modifier.weight(1f, fill = false), onDismiss = { expanded = false }) { onSelect(it.id) }
+        GlassMenuDivider()
+        GlassMenuItem("管理音源与账号", icon = Icons.Outlined.Layers) {
+            expanded = false
+            onManage()
+        }
+    }
+}
 
-/** Discover/charts/search/FM state for the music home; work runs in viewModelScope using app-level stores only. */
-internal class MusicHomeViewModel : androidx.lifecycle.ViewModel() {
-    var chartPluginId by mutableStateOf<String?>(null)
+@Composable
+internal fun MusicCollectionScreen(vm: MusicHomeViewModel, chartSource: String?, onBack: () -> Unit) {
+    val go = LocalNavigate.current
+    if (chartSource != null) {
+        val source = musicCatalogs(IdjApp.instance).find { it.id == chartSource }
+        val session = remember(source) { vm.sessionFor(source) }
+        MusicDetailPage("排行榜", source?.name, onBack) {
+            LaunchedEffect(session) { session.refreshIfNeeded() }
+            ChartsTab(session, onRefresh = { session.refreshIfNeeded(force = true, retry = CatalogSection.Charts) },
+                onOpenChart = { chart ->
+                    MusicProviderHub.rememberChart(chart)
+                    go(MusicRoutes.chart(chart.id))
+                },
+                onOpenPlugins = { go("plugins") })
+        }
+    } else {
+        MusicDetailPage("典藏唱片架", null, onBack) {
+            val store = IdjApp.instance.musicStore
+            val tracks = remember(store.favorites, store.recents) {
+                (store.favorites.asSequence() + store.recents.asSequence()).distinctBy { it.id }.take(18).toList()
+            }
+            ArchiveTab(tracks, vm.archiveIndex) { vm.archiveIndex = it }
+        }
+    }
+}
+
+internal class MusicHomeViewModel(private val state: androidx.lifecycle.SavedStateHandle) : androidx.lifecycle.ViewModel() {
+    var destination by mutableStateOf(state.get<MusicDestination>("destination") ?: MusicDestination.Discover)
+        private set
+    var archiveIndex by mutableIntStateOf(0)
+    var reselect by mutableStateOf(false)
+
+    fun select(target: MusicDestination) {
+        reselect = target == destination
+        destination = target
+        state["destination"] = target
+    }
+
+    private var current: MusicCatalogSession? = null
+
+    fun dailyFor(source: MusicCatalogSource): MusicProviderHub.DailyRecResult? =
+        current?.takeIf { it.source == source }?.daily
+
+    fun sessionFor(source: MusicCatalogSource?): MusicCatalogSession {
+        current?.let { previous ->
+            if (previous.source == source) return previous
+            previous.cancel()
+        }
+        return MusicCatalogSession(source, viewModelScope).also { current = it }
+    }
+}
+
+internal enum class CatalogSection(val label: String) {
+    Daily("每日推荐"), Charts("榜单"), Playlists("推荐歌单"), Radio("听歌雷达"),
+}
+
+internal class MusicCatalogSession(val source: MusicCatalogSource?, private val scope: CoroutineScope) {
+    val search = MusicSearchController(scope, { source?.search(it).orEmpty() }, { source?.searchPlaylists(it).orEmpty() })
+    var query by mutableStateOf("")
     var charts by mutableStateOf<List<MusicChart>>(emptyList())
-    var dailyTracks by mutableStateOf<List<MusicTrack>>(emptyList())
-    var dailyIsPersonalized by mutableStateOf(false)
-    var recommendedPlaylists by mutableStateOf<List<MusicPlaylist>>(emptyList())
-    var recPlaylistsPersonalized by mutableStateOf(false)
-    var fmTracks by mutableStateOf<List<MusicTrack>>(emptyList())
-    var fmIsPersonalized by mutableStateOf(false)
-    var fmSourceLabel by mutableStateOf("私人 FM")
-    var loadingFM by mutableStateOf(false)
-    var loadingCharts by mutableStateOf(false)
-    var searchText by mutableStateOf("")
-    var searchResults by mutableStateOf<List<MusicTrack>>(emptyList())
-    var searchPlaylists by mutableStateOf<List<MusicPlaylist>>(emptyList())
-    var searching by mutableStateOf(false)
-    var yueqianHook by mutableStateOf("谁都只得那双手 靠拥抱亦难任你拥有")
-    var toast by mutableStateOf<String?>(null)
-    val scope: kotlinx.coroutines.CoroutineScope get() = viewModelScope
+        private set
+    var daily by mutableStateOf<MusicProviderHub.DailyRecResult?>(null)
+        private set
+    var recommendations by mutableStateOf<MusicProviderHub.RecommendPlaylistsResult?>(null)
+        private set
+    var fm by mutableStateOf<MusicProviderHub.PersonalFMResult?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var refreshing by mutableStateOf(false)
+        private set
+    private var refreshedAt = 0L
+    private var loadJob: Job? = null
+    var failures by mutableStateOf(emptySet<CatalogSection>())
+        private set
+
+    fun cancel() {
+        loadJob?.cancel()
+        search.clear()
+    }
+
+    fun refreshIfNeeded(force: Boolean = false, retry: CatalogSection? = null) {
+        val catalog = source ?: return
+        if (catalog.isNas || loadJob?.isActive == true) return
+        if (!force && retry == null && System.currentTimeMillis() - refreshedAt < 15 * 60_000L) return
+        loadJob = scope.launch {
+            loading = true
+            refreshing = force
+            suspend fun load(section: CatalogSection) {
+                try {
+                    when (section) {
+                        CatalogSection.Daily -> daily = catalog.daily() ?: catalog.chartDaily(charts)
+                        CatalogSection.Charts -> {
+                            charts = catalog.charts().filter { it.tracks.isNotEmpty() }.distinctBy { it.id }
+                            if (daily == null || daily?.origin == MusicProviderHub.DailyOrigin.ChartSelection) {
+                                daily = catalog.chartDaily(charts)
+                            }
+                        }
+                        CatalogSection.Playlists -> recommendations = catalog.playlists()
+                        CatalogSection.Radio -> fm = catalog.fm()
+                    }
+                    failures = failures - section
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    failures = failures + section
+                }
+            }
+            try {
+                when {
+                    retry != null -> load(retry)
+                    catalog.isMusicFree -> coroutineScope {
+                        launch { load(CatalogSection.Playlists) }
+                        launch { load(CatalogSection.Charts) }
+                    }
+                    else -> {
+                        load(CatalogSection.Daily)
+                        val needsCharts = daily == null || daily?.origin == MusicProviderHub.DailyOrigin.ChartSelection
+                        if (needsCharts) load(CatalogSection.Charts)
+                        load(CatalogSection.Playlists)
+                        load(CatalogSection.Radio)
+                        if (!needsCharts) load(CatalogSection.Charts)
+                    }
+                }
+                val populated = charts.isNotEmpty() || !daily?.tracks.isNullOrEmpty() || fm != null || !recommendations?.playlists.isNullOrEmpty()
+                refreshedAt = if (populated) System.currentTimeMillis() else 0L
+            } finally {
+                loading = false
+                refreshing = false
+            }
+        }
+    }
 }

@@ -16,10 +16,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.novel.NovelHit
@@ -31,6 +29,7 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -66,14 +65,13 @@ fun AudiobookHomeScreen() {
     DisposableEffect(controller) { onDispose { controller.activate(null) } }
     BackHandler(!shelf) { if (!controller.back()) shelf = true }
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().testTag("audiobookHome")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("听书", color = c.text, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.weight(1f))
-            RoundIconButton(Icons.Rounded.Search, "搜索全部听书源") { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) }
-            RoundIconButton(Icons.Rounded.Tune, "管理听书源") { go("plugins") }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
+        val inset = LocalLayoutMetrics.current.editorialPadding
+        EditorialMasthead("听书", Modifier.padding(horizontal = inset),
+            actions = listOf(
+                EditorialAction(Icons.Rounded.Search, "搜索全部听书源") { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) },
+                EditorialAction(Icons.Rounded.Tune, "管理听书源") { go("plugins") },
+            ))
+        Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 4.dp)) {
             UnderlineTabs(listOf(true, false), shelf, { if (it) "我的书架" else "发现" }, onSelect = { shelf = it })
         }
         if (shelf) {
@@ -118,7 +116,7 @@ private fun AudiobookDiscoveryPage(session: AudioDiscoverySession, controller: A
     val hasOverview = home?.let { it.items.isNotEmpty() || it.sections.isNotEmpty() } == true
     val state = session.page
     val content = state.content
-    val bottom = rootBottomInset() + if (IdjApp.instance.audiobookPlayer.visible) 74.dp else 20.dp
+    val bottom = rootBottomInset()
     if (!session.source.home) {
         EmptyState("这个听书源提供搜索找书", note = "暂未提供发现栏目。", actionText = "搜索此源", onAction = onSearch)
         return
@@ -148,6 +146,7 @@ private fun AudiobookDiscoveryPage(session: AudioDiscoverySession, controller: A
         if (session.trail.isNotEmpty()) TextButton(onClick = { controller.back() }) { Text("返回 ${session.trail.last().name}") }
         key(session.source.id, session.source.version, if (session.homeSelected) "home" else session.selected?.id) {
             val list = rememberLazyListState(state.scrollIndex, state.scrollOffset)
+            com.iduanju.jiebudiao.ui.ExpandDockAtTop(list)
             DisposableEffect(state, list) { onDispose { state.scrollIndex = list.firstVisibleItemIndex; state.scrollOffset = list.firstVisibleItemScrollOffset } }
             GlassPullToRefresh(state.busy && content != null && !state.failedMore, controller::refresh, Modifier.weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize().testTag("audiobookDiscoveryList"), state = list, contentPadding = PaddingValues(bottom = bottom)) {
@@ -156,11 +155,10 @@ private fun AudiobookDiscoveryPage(session: AudioDiscoverySession, controller: A
                     }
                     if (state.busy && content == null) items(6, key = { "loading$it" }) { RowSkeleton(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                     content?.sections?.forEach { section -> item("section:${section.id}") {
-                        SectionHeader2(section.title, modifier = Modifier.padding(top = 16.dp, bottom = 10.dp)) {
-                            if (section.categoryId.isNotBlank() && session.source.category) MoreLink {
+                        EditorialSectionHeader(section.title, Modifier.padding(horizontal = 16.dp),
+                            onMore = if (section.categoryId.isNotBlank() && session.source.category) ({
                                 controller.select(AudiobookCategory(section.categoryId, section.title))
-                            }
-                        }
+                            }) else null)
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             items(section.items, key = { it.key }) { book -> AudiobookShelfCell(book, Modifier.width(104.dp)) { go(audiobookDetailRoute(book)) } }
                         }
@@ -181,7 +179,7 @@ private fun AudiobookDiscoveryPage(session: AudioDiscoverySession, controller: A
                         GlassLoadingBar(Modifier.padding(horizontal = 16.dp, vertical = 20.dp))
                     }
                     if (books.isNotEmpty() && content?.hasMore != true && !state.busy) item("end") {
-                        Text("已显示全部", color = c.tertiary, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(20.dp))
+                        Text("已显示全部", color = c.tertiary, style = IdjType.meta, modifier = Modifier.fillMaxWidth().padding(20.dp))
                     }
                 }
             }
@@ -194,9 +192,9 @@ internal fun AudiobookShelfCell(book: Audiobook, modifier: Modifier, onOpen: () 
     val c = IdjThemeColors
     Column(modifier.pressClick(onClick = onOpen)) {
         NovelPoster(book.asNovelCard(), Modifier.fillMaxWidth().aspectRatio(.71f))
-        Text(book.title, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+        Text(book.title, color = c.text, style = IdjType.workTitle, maxLines = 2,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text(book.narrator.ifBlank { book.author }, color = c.secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(book.narrator.ifBlank { book.author }, color = c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -207,11 +205,11 @@ internal fun AudiobookEditorialRow(book: Audiobook, subtitle: String = "", onOpe
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         NovelPoster(book.asNovelCard(), Modifier.width(68.dp).aspectRatio(.71f), thumb = 68.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(book.title, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(book.title, color = c.text, style = IdjType.workTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(subtitle.ifBlank { listOf(book.author, book.narrator).distinct().filter { it.isNotBlank() }.joinToString(" · ") },
-                color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (book.description.isNotBlank()) Text(book.description, color = c.secondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (book.chapterCount > 0) Text("共 ${book.chapterCount} 章", color = c.tertiary, fontSize = 11.sp)
+                color = c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (book.description.isNotBlank()) Text(book.description, color = c.secondary, style = IdjType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (book.chapterCount > 0) Text("共 ${book.chapterCount} 章", color = c.tertiary, style = IdjType.meta)
         }
     }
     Hairline(Modifier.padding(start = 98.dp, end = 16.dp))

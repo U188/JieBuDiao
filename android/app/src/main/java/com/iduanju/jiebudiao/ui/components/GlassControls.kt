@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.selection.selectable
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlin.math.roundToInt
 
 // The app's own controls. Everything interactive has a ≥ 44 dp target, a TalkBack role / state, press feedback from
@@ -75,8 +77,8 @@ import kotlin.math.roundToInt
 enum class ButtonTone { Primary, Tinted, Glass, Plain, Danger, DangerPlain }
 
 enum class ButtonSize(val minHeight: Dp, val hPad: Dp, val font: TextUnit, val icon: Dp) {
-    Large(48.dp, 22.dp, 16.sp, 18.dp),
-    Regular(42.dp, 18.dp, 15.sp, 17.dp),
+    Large(48.dp, 20.dp, 16.sp, 18.dp),
+    Regular(36.dp, 16.dp, 14.sp, 18.dp),
     Small(34.dp, 14.dp, 13.sp, 15.dp),
 }
 
@@ -91,16 +93,19 @@ fun GlassButton(
     enabled: Boolean = true,
     loading: Boolean = false,
     colors: IdjColors = IdjThemeColors,
-    shape: Shape = CircleShape,
+    shape: Shape = RoundedCornerShape(DesignTokens.Radii.control),
     onClick: () -> Unit,
 ) {
     val src = remember { MutableInteractionSource() }
     val live = enabled && !loading
+    val primary = tone == ButtonTone.Primary
+    val pressed by src.collectIsPressedAsState()
     val ink = when (tone) {
         ButtonTone.Primary -> colors.onAccent
-        ButtonTone.Tinted, ButtonTone.Plain -> colors.accent
+        ButtonTone.Tinted -> colors.text
+        ButtonTone.Plain -> colors.accent
         ButtonTone.Glass -> colors.text
-        ButtonTone.Danger -> Color.White
+        ButtonTone.Danger -> colors.bg
         ButtonTone.DangerPlain -> colors.danger
     }
     val surface = when (tone) {
@@ -113,18 +118,20 @@ fun GlassButton(
     val bare = tone == ButtonTone.Plain || tone == ButtonTone.DangerPlain
     Row(
         modifier
-            .pressScale(src)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-            .then(surface)
+            .pressScale(src, scale = .98f, dim = 1f)
             .clickable(src, null, enabled = live, role = Role.Button, onClick = onClick)
-            .heightIn(min = size.minHeight)
-            .padding(horizontal = if (bare) size.hPad * 0.65f else size.hPad, vertical = 6.dp),
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight()
+            .then(if (enabled) surface else Modifier.clip(shape).background(colors.placeholder))
+            .background(if (pressed && live) ink.copy(alpha = .08f) else Color.Transparent)
+            .heightIn(min = if (primary) 48.dp else size.minHeight)
+            .padding(horizontal = when { primary -> 20.dp; bare -> size.hPad * .65f; else -> size.hPad }, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
-        if (loading) GlassSpinner(size = size.icon, color = ink, stroke = 2.dp)
-        else if (icon != null) Icon(icon, null, Modifier.size(size.icon), tint = ink)
-        Text(text, color = ink, fontSize = size.font, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        val foreground = if (enabled) ink else colors.disabled
+        if (loading) GlassSpinner(size = 18.dp, color = foreground, stroke = 2.dp)
+        else if (icon != null) Icon(icon, null, Modifier.size(size.icon), tint = foreground)
+        Text(text, color = foreground, style = IdjType.action, fontSize = size.font, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
@@ -138,24 +145,23 @@ fun GlassTextButton(
     Row(
         modifier.pressScale(src).clip(RoundedCornerShape(12.dp))
             .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        val ink = if (enabled) color else IdjThemeColors.tertiary
+        val ink = if (enabled) color else IdjThemeColors.disabled
         if (icon != null) Icon(icon, null, Modifier.size(17.dp), tint = ink)
         Text(text, color = ink, fontSize = fontSize, fontWeight = fontWeight, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** 44 dp icon target without a surface (nav rows, list trailing actions). */
 @Composable
 fun PlainIconButton(
-    icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = IdjThemeColors.text, iconSize: Dp = 22.dp,
+    icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = IdjThemeColors.text, iconSize: Dp = DesignTokens.Icons.regular,
     enabled: Boolean = true, onClick: () -> Unit,
 ) {
     val src = remember { MutableInteractionSource() }
     Box(
-        modifier.size(44.dp).pressScale(src, 0.9f).clip(CircleShape)
+        modifier.size(DesignTokens.Icons.target).pressScale(src, .98f).clip(CircleShape)
             .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, Modifier.size(iconSize), tint = if (enabled) tint else tint.copy(alpha = tint.alpha * 0.38f)) }
@@ -261,25 +267,26 @@ fun ToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Uni
     }
 }
 
-/** Single-choice row: accent-soft fill, accent text and ✓ when selected (`.prow`). */
 @Composable
 fun SelectRow(title: String, selected: Boolean, modifier: Modifier = Modifier, note: String? = null, detail: String = "", radio: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val c = IdjThemeColors
     val haptics = rememberHaptics()
-    val bg by animateColorAsState(if (selected && !radio) c.accentSoft else Color.Transparent, tween(Motion.SHORT), label = "selectRow")
+    val bg by animateColorAsState(if (selected && !radio) c.selectionFill else Color.Transparent, tween(Motion.SHORT), label = "selectRow")
+    val ink = if (enabled) c.text else c.disabled
+    val detailInk = when { !enabled -> c.disabled; selected -> ink; else -> c.secondary }
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bg)
             .selectable(selected, remember { MutableInteractionSource() }, null, enabled, Role.RadioButton) { if (!selected) haptics.select(); onClick() }
-            .heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .heightIn(min = if (note == null) 52.dp else 64.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (radio) GlassRadio(selected, enabled = enabled)
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (selected) c.accent else c.text, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-            if (note != null) Text(note, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(title, color = ink, style = IdjType.body, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            if (note != null) Text(note, color = detailInk, style = IdjType.meta, modifier = Modifier.padding(top = 2.dp))
         }
-        if (detail.isNotEmpty()) Text(detail, color = if (selected) c.accent.copy(0.8f) else c.secondary, fontSize = 12.sp, maxLines = 1)
-        if (selected && !radio) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = c.accent)
+        if (detail.isNotEmpty()) Text(detail, color = detailInk, style = IdjType.meta, maxLines = 1)
+        if (selected && !radio) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = ink)
     }
 }
 
@@ -287,12 +294,12 @@ fun SelectRow(title: String, selected: Boolean, modifier: Modifier = Modifier, n
 private fun OptionRowFrame(title: String, note: String?, modifier: Modifier, enabled: Boolean, trailing: @Composable () -> Unit) {
     val c = IdjThemeColors
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 8.dp).graphicsLayer { alpha = if (enabled) 1f else 0.45f },
+        modifier.fillMaxWidth().heightIn(min = if (note == null) 52.dp else 64.dp).padding(horizontal = 4.dp, vertical = 8.dp).graphicsLayer { alpha = if (enabled) 1f else 0.38f },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = c.text, fontSize = 15.sp)
-            if (note != null) Text(note, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(title, color = c.text, style = IdjType.body)
+            if (note != null) Text(note, color = c.secondary, style = IdjType.meta, modifier = Modifier.padding(top = 2.dp))
         }
         trailing()
     }
@@ -398,6 +405,12 @@ fun GlassSlider(
 /** Indeterminate arc; the sweep is animated in the draw phase only. */
 @Composable
 fun GlassSpinner(modifier: Modifier = Modifier, size: Dp = 26.dp, color: Color = IdjThemeColors.accent, stroke: Dp = 2.4.dp) {
+    if (LocalReduceMotion.current) {
+        Canvas(modifier.size(size).progressSemantics()) {
+            drawArc(color, -90f, 270f, false, style = Stroke(stroke.toPx(), cap = StrokeCap.Round))
+        }
+        return
+    }
     val t = rememberInfiniteTransition(label = "spin")
     val angle = t.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "angle")
     val sweep = t.animateFloat(60f, 220f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "sweep")

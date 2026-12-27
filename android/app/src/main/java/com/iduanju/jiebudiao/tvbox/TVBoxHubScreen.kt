@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.tvbox
 
+import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -69,18 +70,21 @@ import com.iduanju.jiebudiao.ui.components.PillButton
 import com.iduanju.jiebudiao.ui.components.PosterArt
 import com.iduanju.jiebudiao.ui.components.RoundIconButton
 import com.iduanju.jiebudiao.ui.components.SectionHeader2
-import com.iduanju.jiebudiao.ui.components.SegmentedTabs
+import com.iduanju.jiebudiao.ui.components.EditorialAction
+import com.iduanju.jiebudiao.ui.components.EditorialMasthead
+import com.iduanju.jiebudiao.ui.components.EditorialSectionHeader
+import com.iduanju.jiebudiao.ui.components.UnderlineTabs
 import com.iduanju.jiebudiao.ui.components.SizeTier
 import com.iduanju.jiebudiao.ui.components.StatusTone
 import com.iduanju.jiebudiao.ui.components.ToneChip
 import com.iduanju.jiebudiao.ui.components.dsCard
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.launch
 
-private val DockSpace = 112.dp
 
 /** TVBox tab: 点播 / 直播, the current site or live source, search, categories and posters. Playback always goes through the shared detail page and player. */
 @Composable
@@ -101,14 +105,17 @@ fun TVBoxHubScreen(onOpenConfig: () -> Unit, onOpenDetail: (sid: String) -> Unit
 
     DSPage(cool = model.mode == 1) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SegmentedTabs(listOf(0, 1), model.mode, { if (it == 0) "点播" else "直播" }, { model.mode = it }, Modifier.width(140.dp))
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    val label = if (model.mode == 0) site?.site?.name else live?.live?.name
-                    if (label != null) CapsuleButton(label, trailing = Icons.Rounded.KeyboardArrowDown) { picker = true }
-                }
-                RoundIconButton(Icons.Rounded.Settings, "TVBox 配置", onClick = onOpenConfig)
-            }
+            val inset = LocalLayoutMetrics.current.editorialPadding
+            val label = if (model.mode == 0) site?.site?.name else live?.live?.name
+            EditorialMasthead(
+                "TVBox", Modifier.padding(horizontal = inset),
+                actions = listOf(EditorialAction(Icons.Rounded.Settings, "TVBox 配置", onOpenConfig)),
+                source = if (label == null) null else ({
+                    CapsuleButton(label, trailing = Icons.Rounded.KeyboardArrowDown) { picker = true }
+                }),
+            )
+            UnderlineTabs(listOf(0, 1), model.mode, { if (it == 0) "点播" else "直播" },
+                onSelect = { model.mode = it }, modifier = Modifier.padding(horizontal = inset, vertical = 4.dp))
             when {
                 !store.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TvSpinner(26) }
                 repo == null -> TvEmpty("还没有 TVBox 配置", "支持 CMS、T4、JS、Python、JAR 站点和 M3U / TXT 直播，也支持多仓与加密配置。", "添加配置", onAction = onOpenConfig)
@@ -273,7 +280,7 @@ private fun LoadMore(grid: LazyGridState, idle: Boolean, load: () -> Unit) {
 private fun PosterGrid(state: LazyGridState, items: List<VodItem>, landscape: Boolean, open: (VodItem) -> Unit, label: ((VodItem) -> String)? = null, header: LazyGridScope.() -> Unit = {}, footer: @Composable () -> Unit) {
     val m = LocalLayoutMetrics.current
     LazyVerticalGrid(
-        GridCells.Fixed(if (landscape) m.wideCardCols else m.posterCols), Modifier.fillMaxSize(), state, PaddingValues(start = m.pagePadding, end = m.pagePadding, top = 6.dp, bottom = DockSpace),
+        GridCells.Fixed(if (landscape) m.wideCardCols else m.posterCols), Modifier.fillMaxSize(), state, PaddingValues(start = m.pagePadding, end = m.pagePadding, top = 6.dp, bottom = rootBottomInset()),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         header()
@@ -295,7 +302,7 @@ private fun PosterCell(item: VodItem, landscape: Boolean, label: String?, open: 
             )
         }
         Spacer(Modifier.height(6.dp))
-        Text(item.title, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.title, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -323,15 +330,15 @@ private fun ContinueRow(onPlay: (String, Int) -> Unit) {
     if (list.isEmpty()) return
     val c = IdjThemeColors
     Column(Modifier.padding(bottom = 4.dp)) {
-        SectionHeader2("继续观看", inset = 0.dp)
+        EditorialSectionHeader("继续观看")
         Spacer(Modifier.height(10.dp))
         LazyRow(contentPadding = PaddingValues(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(list, key = { it.seriesId }) { p ->
                 Row(Modifier.width(232.dp).dsCard(16.dp).pressClick(0.98f, label = "继续播放 ${p.title}") { onPlay(p.seriesId, p.episodeNumber) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(48.dp, 64.dp).clip(RoundedCornerShape(9.dp)).background(c.glass)) { AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(p.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(p.resumeLabel, color = c.secondary, fontSize = 12.sp, maxLines = 1)
+                        Text(p.title, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p.resumeLabel, color = c.secondary, style = IdjType.meta, maxLines = 1)
                         DSProgressBar(p.fraction)
                     }
                     Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = c.accent)
@@ -450,7 +457,7 @@ private fun LiveSection(pane: LivePane, live: TVBoxLiveRef, onPlay: (String, Int
             else -> 1
         }
         val epg = remember(pane.data) { pane.data?.let { d -> d.ref.live.epg.isNotEmpty() || d.list.epg.isNotEmpty() || d.list.groups.any { g -> g.channels.any { it.epg.isNotEmpty() } } } == true }
-        LazyColumn(Modifier.fillMaxSize(), pane.list, contentPadding = PaddingValues(bottom = DockSpace)) {
+        LazyColumn(Modifier.fillMaxSize(), pane.list, contentPadding = PaddingValues(bottom = rootBottomInset())) {
             if (liveCols > 1) {
                 val chunked = shown.chunked(liveCols)
                 items(chunked, key = { it.first().key }, contentType = { "channelRow" }) { pair ->
@@ -503,8 +510,8 @@ private fun ChannelRow(row: LiveRow, now: String, favorite: Boolean, logoTemplat
             else AsyncImage(ImageRequest.Builder(LocalContext.current).data(logo).crossfade(false).build(), null, Modifier.fillMaxSize().padding(5.dp), contentScale = ContentScale.Fit)
         }
         Column(Modifier.weight(1f)) {
-            Text(ch.name, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(now.ifEmpty { if (ch.urls.size > 1) "${row.group.name} · ${ch.urls.size} 条线路" else row.group.name }, color = if (now.isEmpty()) c.tertiary else c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ch.name, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(now.ifEmpty { if (ch.urls.size > 1) "${row.group.name} · ${ch.urls.size} 条线路" else row.group.name }, color = if (now.isEmpty()) c.tertiary else c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "取消收藏" else "收藏", Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onFavorite).padding(8.dp), tint = if (favorite) c.accentWarm else c.tertiary)
     }

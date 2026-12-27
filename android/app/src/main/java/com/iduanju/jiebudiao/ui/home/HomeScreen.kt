@@ -277,7 +277,7 @@ internal fun ReportScrolled(list: LazyListState) = ReportScrolled { list.firstVi
 /** Space the floating tab bar (beside the tablet rail: only the system bar) covers at the bottom of a root page. */
 @Composable
 internal fun rootBottomInset(): Dp =
-    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (LocalLayoutMetrics.current.useRail) 8.dp else 72.dp
+    com.iduanju.jiebudiao.ui.LocalBottomInset.current
 
 @Composable
 fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay: (String) -> Unit = {}, onOpenManga: (String) -> Unit = {}, onImmersiveChanged: (Boolean) -> Unit = {}) {

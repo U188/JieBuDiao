@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -27,20 +27,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.PluginException
 import com.iduanju.jiebudiao.core.plugin.SportsLeague
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.SportsLine
-import com.iduanju.jiebudiao.core.plugin.SportsNews
-import com.iduanju.jiebudiao.core.plugin.SportsPlayer
-import com.iduanju.jiebudiao.core.plugin.SportsTeam
-import com.iduanju.jiebudiao.ui.components.dsCard
+import com.iduanju.jiebudiao.ui.components.EditorialMasthead
+import com.iduanju.jiebudiao.ui.components.EditorialSectionHeader
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -92,7 +89,7 @@ fun SportsHomeScreen(
                         matchesError = matches.exceptionOrNull()?.message,
                     )
                 } catch (e: Exception) {
-                    SportsPluginHome(plugin.id, plugin.name, emptyList(), emptyList(), e.message ?: "璧涗簨鏁版嵁璇诲彇澶辫触")
+                    SportsPluginHome(plugin.id, plugin.name, emptyList(), emptyList(), e.message ?: "赛事数据读取失败")
                 }
             }
         }
@@ -112,14 +109,10 @@ fun SportsHomeScreen(
     }
     val hero = liveHero.getOrNull(heroIndex.coerceAtMost((liveHero.size - 1).coerceAtLeast(0)))
 
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().background(c.bg), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("璧涗簨", color = c.text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = { revision++ }, enabled = !loading) { Text("鍒锋柊") }
+            EditorialMasthead("赛事中心", Modifier.padding(horizontal = Gutter)) {
+                TextButton(onClick = { revision++ }, enabled = !loading) { Text("刷新", style = IdjType.action) }
             }
         }
         if (loading) item {
@@ -129,7 +122,7 @@ fun SportsHomeScreen(
             val (pluginId, namedMatch) = hero
             val (pluginName, match) = namedMatch
             Column(
-                Modifier.padding(horizontal = 16.dp).dsCard().pointerInput(pluginId, match.id) {
+                Modifier.padding(horizontal = Gutter).background(c.surface).pointerInput(pluginId, match.id) {
                     detectTapGestures(
                         onPress = {
                             heroPressed = true
@@ -140,67 +133,49 @@ fun SportsHomeScreen(
                     )
                 }.padding(18.dp),
             ) {
-                Text("LIVE 路 $pluginName", color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                MatchStatus(match, pluginName)
                 Spacer(Modifier.height(10.dp))
-                Text(match.title, color = c.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                Text(match.status, color = c.secondary, fontSize = 13.sp)
+                Text(match.title, color = c.text, style = IdjType.sectionTitle)
+                match.nbaScore?.let { Text(it, color = c.text, style = IdjType.matchScore) }
             }
         }
         if (!loading && pages.isEmpty()) item {
-            Column(Modifier.padding(horizontal = 20.dp).dsCard().padding(18.dp)) {
-                Text("No sports plugin installed", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                Text("Install a sports plugin to see leagues and schedules here.", color = c.secondary, fontSize = 14.sp)
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = onInstall) { Text("Open plugin center") }
-            }
+            SportsNotice("安装赛事插件，查看联赛和赛程", action = "插件中心", onAction = onInstall)
         }
         if (!loading && pages.isNotEmpty() && pages.all {
                 it.error == null && it.leaguesError == null && it.matchesError == null && it.leagues.isEmpty() && it.matches.isEmpty()
             }) item {
-            Text("鏆傛棤璧涗簨鏁版嵁", color = c.secondary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+            SportsNotice("暂无赛事数据")
         }
         items(pages, key = { it.id }) { page ->
-            Column(Modifier.padding(horizontal = 16.dp).dsCard().padding(14.dp)) {
-                Text(page.name, color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.padding(horizontal = Gutter)) {
+                EditorialSectionHeader(page.name)
                 if (page.error != null) {
-                    Text(page.error, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                    TextButton(onClick = { revision++ }) { Text("閲嶈瘯") }
+                    Text(page.error, color = c.danger, style = IdjType.meta, modifier = Modifier.padding(top = 8.dp))
+                    SportsAction("重试") { revision++ }
                 } else {
                     page.leagues.forEach { league ->
                         TextButton(onClick = { onOpenLeague(page.id, league.id) }) {
-                            Text(league.name, color = c.accent)
+                            Text(league.name, color = c.accent, style = IdjType.action)
                         }
                     }
                     page.leaguesError?.let { message ->
-                        Text(message, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                        TextButton(onClick = { revision++ }) { Text("Retry") }
+                        Text(message, color = c.danger, style = IdjType.meta, modifier = Modifier.padding(top = 8.dp))
+                        SportsAction("重试") { revision++ }
                     }
                     if (page.matches.isNotEmpty()) {
-                        HorizontalDivider(color = c.cardBorder)
+                        HorizontalDivider(color = Rule, thickness = .5.dp)
                         page.matches.sortedWith(compareBy<SportsMatch> { it.status != "live" }.thenBy { it.kickoffMs })
                             .forEach { match ->
-                                Row(
-                                    Modifier.fillMaxWidth().clickable {
-                                        onOpenMatch(page.id, match.id, match.leagueId)
-                                    }.padding(vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(match.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        Text(match.status, color = c.secondary, fontSize = 12.sp)
-                                    }
-                                    Text("·", color = c.secondary, fontSize = 20.sp)
-                                }
+                                ScheduleRow(match, { onOpenMatch(page.id, match.id, match.leagueId) })
                             }
                     }
                     page.matchesError?.let { message ->
-                        Text(message, color = c.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                        TextButton(onClick = { revision++ }) { Text("Retry") }
+                        Text(message, color = c.danger, style = IdjType.meta, modifier = Modifier.padding(top = 8.dp))
+                        SportsAction("重试") { revision++ }
                     }
                     if (page.leaguesError == null && page.matchesError == null && page.leagues.isEmpty() && page.matches.isEmpty()) {
-                        Text("鏆傛棤璧涗簨鏁版嵁", color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                        Text("暂无赛事数据", color = c.secondary, style = IdjType.meta, modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }
@@ -257,52 +232,41 @@ fun SportsDestinationScreen(
                 }
             }
         } catch (e: Exception) {
-            error = e.message ?: "璧涗簨璇锋眰澶辫触"
+            error = e.message ?: "赛事请求失败"
         }
         loading = false
     }
 
-    Column(Modifier.fillMaxSize().padding(18.dp)) {
-        TextButton(onClick = onBack) { Text("杩斿洖") }
-        Text(title.ifEmpty { "璧涗簨" }, color = c.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    SportsPage(title.ifEmpty { "赛事" }, onBack) {
         if (loading) CircularProgressIndicator(Modifier.padding(20.dp), color = c.accent)
         if (matchId != null && !loading && error == null) {
             detail?.let { match ->
-                Text(match.status, color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                if (match.home.isNotEmpty() || match.away.isNotEmpty()) {
-                    Text(listOf(match.home, match.away).filter { it.isNotEmpty() }.joinToString(" vs "), color = c.text, modifier = Modifier.padding(top = 6.dp))
-                }
+                ScheduleRow(match, open = null)
             }
         }
         error?.let {
-            Text(it, color = c.danger, modifier = Modifier.padding(top = 12.dp))
-            TextButton(onClick = { revision++ }) { Text("閲嶈瘯") }
+            Text(it, color = c.danger, style = IdjType.meta, modifier = Modifier.padding(Gutter))
+            SportsAction("重试") { revision++ }
         }
         if (matchId != null && !loading && error == null && showLinePicker) {
-            Text("鍙敤绾胯矾", color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 18.dp))
+            SectionTitle("可用线路")
             lines.forEach { line ->
                 Row(Modifier.fillMaxWidth().clickable {
                     onPlayLine(pluginId, matchId, line.id)
-                }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(line.name, color = c.text, modifier = Modifier.weight(1f))
-                    Text("${line.kind} 路 鎾斁", color = c.accent, fontSize = 12.sp)
+                }.padding(horizontal = Gutter, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(line.name, color = c.text, style = IdjType.body, modifier = Modifier.weight(1f))
+                    Text("${line.kind} · 播放", color = c.accent, style = IdjType.action)
                 }
-                HorizontalDivider(color = c.cardBorder)
+                HorizontalDivider(color = Rule, thickness = .5.dp)
             }
-            if (lines.isEmpty()) Text("鏆傛棤鍙敤绾胯矾", color = c.secondary, modifier = Modifier.padding(top = 8.dp))
+            if (lines.isEmpty()) SportsNotice("暂无可用线路")
         } else if (matchId == null && !loading && error == null) {
             LazyColumn(Modifier.fillMaxSize()) {
                 if (matches.isEmpty()) item {
-                    Text("鏆傛棤姣旇禌", color = c.secondary, modifier = Modifier.padding(vertical = 14.dp))
+                    SportsNotice("暂无比赛")
                 }
                 items(matches.sortedWith(compareBy<SportsMatch> { it.status != "live" }.thenBy { it.kickoffMs }), key = { it.id }) { match ->
-                    Column(Modifier.fillMaxWidth().clickable {
-                        onOpenMatch(pluginId, match.id, leagueId)
-                    }.padding(vertical = 10.dp)) {
-                        Text(match.title, color = c.text, fontWeight = FontWeight.Medium)
-                        Text(match.status, color = c.secondary, fontSize = 12.sp)
-                    }
-                    HorizontalDivider(color = c.cardBorder)
+                    ScheduleRow(match, { onOpenMatch(pluginId, match.id, leagueId) })
                 }
             }
         }

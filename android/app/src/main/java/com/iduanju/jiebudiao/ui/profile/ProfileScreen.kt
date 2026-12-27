@@ -31,6 +31,7 @@ import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -113,11 +114,11 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
     val favoritesBlock: @Composable (Int) -> Unit = { favCols ->
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("我的收藏", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
+                Text("我的收藏", color = c.text, style = IdjType.sectionTitle, modifier = Modifier.weight(1f).semantics { heading() })
                 Text(
                     if (lib.favorites.isEmpty()) "全部 0" else "管理 · 全部 ${lib.favorites.size}",
                     color = c.secondary,
-                    fontSize = 14.sp,
+                    style = IdjType.action,
                     modifier = Modifier.pressClick { go("library/favorites") },
                 )
             }
@@ -259,21 +260,15 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     if (metrics.tier == SizeTier.Expanded) {
         Box(Modifier.fillMaxSize().background(c.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 1240.dp).fillMaxSize().padding(top = 12.dp)) {
-                Text(
-                    "我的",
-                    color = c.text,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 32.sp,
-                    modifier = Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 14.dp).semantics { heading() },
-                )
+            Column(Modifier.widthIn(max = 1240.dp).fillMaxSize()) {
+                EditorialMasthead("我的", Modifier.padding(horizontal = metrics.editorialPadding).padding(bottom = 14.dp))
                 Row(
                     Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     LazyColumn(
                         Modifier.weight(0.42f).fillMaxHeight(),
-                        contentPadding = PaddingValues(bottom = rootBottomInset() + 16.dp),
+                        contentPadding = PaddingValues(bottom = rootBottomInset()),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
                         if (watching.isNotEmpty()) item("watching", "shelf") {
@@ -284,7 +279,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                     }
                     LazyColumn(
                         Modifier.weight(0.58f).fillMaxHeight(),
-                        contentPadding = PaddingValues(bottom = rootBottomInset() + 16.dp),
+                        contentPadding = PaddingValues(bottom = rootBottomInset()),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
                         item("backup", "group") { backupGroupBlock() }
@@ -300,11 +295,11 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
         Box(Modifier.fillMaxSize().background(c.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 Modifier.widthIn(max = if (metrics.tier == SizeTier.Medium) 740.dp else androidx.compose.ui.unit.Dp.Unspecified).fillMaxSize(),
-                contentPadding = PaddingValues(top = 12.dp, bottom = rootBottomInset() + 12.dp),
+                contentPadding = PaddingValues(bottom = rootBottomInset()),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
                 item("title", "title") {
-                    Text("我的", color = c.text, fontWeight = FontWeight.Black, fontSize = 32.sp, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
+                    EditorialMasthead("我的", Modifier.padding(horizontal = metrics.editorialPadding))
                 }
                 if (watching.isNotEmpty()) item("watching", "shelf") { ContinueShelf(watching, onOpenDetail, { go("library/history") }) { lib.removeProgress(it) } }
                 item("favorites", "header") { favoritesBlock(cols) }
@@ -373,8 +368,8 @@ private fun ContinueShelf(list: List<WatchProgress>, onOpen: (String) -> Unit, o
     val c = IdjThemeColors
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("继续观看", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-            Text("全部", color = c.secondary, fontSize = 15.sp, modifier = Modifier.pressClick(onClick = onAll))
+            Text("继续观看", color = c.text, style = IdjType.sectionTitle, modifier = Modifier.weight(1f).semantics { heading() })
+            Text("全部", color = c.secondary, style = IdjType.action, modifier = Modifier.pressClick(onClick = onAll))
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list, key = { it.seriesId }, contentType = { "watching" }) { p -> ContinueCover(p, onOpen, onRemove, Modifier.animateItem()) }
@@ -399,7 +394,7 @@ private fun ContinueCover(p: WatchProgress, onOpen: (String) -> Unit, onRemove: 
                     GlassProgressBar({ p.fraction }, height = 3.dp, colors = IdjDarkColors)
                 }
             }
-            Text(p.title, color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(p.title, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         GlassMenu(menu, { menu = false }) {
             GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true) { menu = false; onRemove(p.seriesId) }

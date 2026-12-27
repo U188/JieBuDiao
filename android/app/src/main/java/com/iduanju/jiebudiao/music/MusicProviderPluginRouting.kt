@@ -7,19 +7,24 @@ import kotlinx.coroutines.withContext
 import java.util.HashSet
 
 suspend fun MusicProviderHub.fetchArtistDetail(name: String, artistId: String?, sourceId: String, coverHint: String = ""): MusicArtistDetail = withContext(Dispatchers.IO) {
-    for (rec in com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins("artist")) {
-        runCatching { PluginMusic(rec.id).artist(artistId, name) }.getOrNull()?.let { return@withContext it }
-    }
-    val fallback = searchAll(name, listOf(MusicSourceKind.PLUGIN), emptyList())
-    MusicArtistDetail(artistId ?: name, name, sourceId, coverHint.ifBlank { fallback.firstOrNull()?.coverURL.orEmpty() }, "", fallback, emptyList())
+    val source = catalogForDetail(sourceId)
+    source?.native?.artist(artistId, name)?.let { return@withContext it }
+    val fallback = source?.search(name).orEmpty()
+    MusicArtistDetail(artistId ?: name, name, sourceId, coverHint.ifBlank { fallback.firstOrNull()?.coverURL.orEmpty() },
+        "", fallback, emptyList(), relatedOnly = true)
 }
 
 suspend fun MusicProviderHub.fetchAlbumDetail(name: String, albumId: String?, artist: String, artistId: String?, sourceId: String, coverHint: String = ""): MusicAlbumDetail = withContext(Dispatchers.IO) {
-    for (rec in com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins("album")) {
-        runCatching { PluginMusic(rec.id).album(albumId, name, artist) }.getOrNull()?.let { return@withContext it }
-    }
-    val fallback = searchAll("$name $artist", listOf(MusicSourceKind.PLUGIN), emptyList())
-    MusicAlbumDetail(albumId ?: name, name, artist, artistId, sourceId, coverHint.ifBlank { fallback.firstOrNull()?.coverURL.orEmpty() }, null, null, "", fallback)
+    val source = catalogForDetail(sourceId)
+    source?.native?.album(albumId, name, artist)?.let { return@withContext it }
+    val fallback = if (source?.isNas == true) {
+        source.search(name).filter { track ->
+            track.album.trim().equals(name.trim(), ignoreCase = true) &&
+                (artist.isBlank() || track.primaryArtistName.trim().equals(artist.substringBefore('/').trim(), ignoreCase = true))
+        }
+    } else source?.search("$name $artist").orEmpty()
+    MusicAlbumDetail(albumId ?: name, name, artist, artistId, sourceId, coverHint.ifBlank { fallback.firstOrNull()?.coverURL.orEmpty() },
+        null, null, "", fallback, relatedOnly = true)
 }
 
 suspend fun MusicProviderHub.findAlternatives(

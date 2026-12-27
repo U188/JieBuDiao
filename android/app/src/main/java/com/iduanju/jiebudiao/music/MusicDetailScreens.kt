@@ -1,704 +1,300 @@
 package com.iduanju.jiebudiao.music
 
-import android.annotation.SuppressLint
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.os.Message
-import android.util.Base64
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.LocalNavigate
-import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
-import coil.compose.AsyncImage
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-
-// ── 3. Artist Detail Screen (歌手详情) ──────────────────────────────────────────────────────────────
+import com.iduanju.jiebudiao.ui.components.*
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
+import kotlinx.coroutines.CancellationException
+import java.util.Calendar
+import kotlin.random.Random
 
 @Composable
-fun MusicArtistDetailScreen(
-    name: String,
-    artistId: String?,
-    sourceId: String,
-    coverHint: String,
-    onBack: () -> Unit,
-) {
-    val player = IdjApp.instance.musicPlayer
+fun MusicArtistDetailScreen(name: String, artistId: String?, sourceId: String, coverHint: String, onBack: () -> Unit) {
     val go = LocalNavigate.current
-    val metrics = LocalLayoutMetrics.current
-    var detail by remember { mutableStateOf<MusicArtistDetail?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var bioOpen by remember { mutableStateOf(false) }
-
-    LaunchedEffect(name, artistId, sourceId) {
-        loading = true
-        detail = MusicProviderHub.fetchArtistDetail(name, artistId, sourceId, coverHint)
-        loading = false
-    }
-
-    val bottomPad = if (player.shouldShowGlobalMiniBar) 96.dp else 32.dp
-
-    Box(Modifier.fillMaxSize().background(YMColors.base)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            MusicSecondaryTopBar(title = detail?.name ?: name, onBack = onBack)
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomPad),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                item("hero") {
-                    Box(Modifier.fillMaxWidth().height(230.dp)) {
-                        YMCoverImage(detail?.coverURL?.ifBlank { coverHint } ?: coverHint, Modifier.fillMaxSize(), corner = 0.dp)
-                        Box(
-                            Modifier.fillMaxSize().background(
-                                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f), YMColors.base)),
-                            ),
-                        )
-                        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = metrics.pagePadding, vertical = 10.dp)) {
-                            Text(detail?.name ?: name, fontSize = 26.sp, fontWeight = FontWeight.Black, color = YMColors.fg)
-                            detail?.let { d ->
-                                Text("${d.hotSongs.size} 首热门 · ${d.albums.size} 张专辑", fontSize = 12.5.sp, color = YMColors.secondary)
-                            }
+    val source = catalogForDetail(sourceId)
+    val colors = IdjThemeColors
+    MusicDetailPage("歌手", source?.name, onBack) {
+        DetailResult("暂无歌手资料", load = {
+            MusicProviderHub.fetchArtistDetail(name, artistId, sourceId, coverHint).takeIf {
+                it.hotSongs.isNotEmpty() || it.albums.isNotEmpty() || it.bio.isNotBlank()
+            }
+        }) { artist ->
+            val songs = artist.hotSongs
+            val albums = artist.albums
+            var showAll by rememberSaveable { mutableStateOf(false) }
+            var showBio by rememberSaveable { mutableStateOf(false) }
+            val related = artist.relatedOnly
+            val summary = listOfNotNull(
+                songs.size.takeIf { it > 0 }?.let { if (related) "$it 首相关歌曲" else "$it 首热门" },
+                albums.size.takeIf { it > 0 }?.let { "$it 张专辑" },
+            ).joinToString(" · ")
+            DetailList {
+                item("portrait") {
+                    DetailPhoto(artist.coverURL.ifBlank { coverHint }, Modifier.fillMaxWidth().heightIn(min = 156.dp, max = 280.dp).aspectRatio(1.94f)) {
+                        Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+                            Text(artist.name, color = Color.White, style = IdjType.masthead.copy(fontSize = 27.sp),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (summary.isNotEmpty()) Text(summary, Modifier.padding(top = 4.dp), color = Color.White, style = IdjType.action)
                         }
+                    }
+                    if (artist.bio.isNotBlank()) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).pressClick { showBio = true }
+                        .padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(artist.bio, Modifier.weight(1f), style = IdjType.action, color = colors.secondary,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Filled.ChevronRight, "歌手简介", Modifier.size(18.dp), tint = colors.secondary)
                     }
                 }
-
-                item("actions") {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = metrics.pagePadding), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(CircleShape)
-                                .background(if (YMColors.dark) Color.White else Color.Black)
-                                .clickable(enabled = !detail?.hotSongs.isNullOrEmpty()) {
-                                    val list = detail?.hotSongs.orEmpty()
-                                    list.firstOrNull()?.let { player.play(it, list) }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Filled.PlayArrow, null, tint = if (YMColors.dark) Color.Black else Color.White, modifier = Modifier.size(18.dp))
-                                Text("播放热门", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (YMColors.dark) Color.Black else Color.White)
-                            }
-                        }
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(CircleShape)
-                                .background(YMColors.fill)
-                                .clickable(enabled = !detail?.hotSongs.isNullOrEmpty()) {
-                                    val list = detail?.hotSongs.orEmpty().shuffled()
-                                    if (list.isNotEmpty()) {
-                                        player.playMode = MusicPlayMode.SHUFFLE
-                                        player.play(list.first(), list)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Filled.Shuffle, null, tint = YMColors.fg, modifier = Modifier.size(18.dp))
-                                Text("随机播放", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = YMColors.fg)
-                            }
-                        }
+                if (songs.isNotEmpty()) {
+                    item("actions") {
+                        DetailActions(songs, playLabel = if (related) "全部播放" else "播放热门", random = true)
+                        DetailHeading(if (related) "相关歌曲" else "热门歌曲", "",
+                            action = if (songs.size <= 3) null else if (showAll) "收起" else "全部 ${songs.size} 首") { showAll = !showAll }
                     }
+                    detailSongs(songs, if (related) TrackStyle.Standard else TrackStyle.Artist, limit = if (showAll) songs.size else 3)
                 }
-
-                detail?.bio?.takeIf { it.isNotBlank() }?.let { bio ->
-                    item("bio") {
-                        YMDashedCard(Modifier.padding(horizontal = metrics.pagePadding).fillMaxWidth().clickable { bioOpen = !bioOpen }) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(bio, fontSize = 13.sp, color = YMColors.fg.copy(alpha = 0.86f), maxLines = if (bioOpen) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
-                                Text(if (bioOpen) "收起简介" else "展开简介", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = YMColors.accent)
-                            }
-                        }
-                    }
-                }
-
-                if (loading) {
-                    item("loading") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), color = YMColors.accent, strokeWidth = 2.dp)
-                        }
-                    }
-                } else {
-                    val hot = detail?.hotSongs.orEmpty()
-                    if (hot.isNotEmpty()) {
-                        item("hot_hdr") {
-                            Text("热门歌曲", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = YMColors.fg, modifier = Modifier.padding(horizontal = metrics.pagePadding))
-                        }
-                        itemsIndexed(hot.take(20), key = { _, t -> t.id }) { idx, t ->
-                            Box(Modifier.padding(horizontal = metrics.pagePadding)) {
-                                TrackRowItem(rank = idx + 1, track = t, onClick = { player.play(t, hot) })
-                            }
-                        }
-                    }
-                    val albums = detail?.albums.orEmpty()
-                    if (albums.isNotEmpty()) {
-                        item("alb_hdr") {
-                            Text("专辑作品", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = YMColors.fg, modifier = Modifier.padding(horizontal = metrics.pagePadding))
-                        }
-                        itemsIndexed(albums.chunked(2), key = { i, _ -> "alb-row-$i" }) { _, row ->
-                            Row(Modifier.fillMaxWidth().padding(horizontal = metrics.pagePadding), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                row.forEach { al ->
-                                    Column(
-                                        Modifier.weight(1f).clickable {
-                                            go(MusicRoutes.album(al.name, al.id, al.artist, al.artistId, al.sourceId, al.coverURL))
-                                        },
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        YMCoverImage(al.coverURL, Modifier.fillMaxWidth().aspectRatio(1f), corner = 14.dp)
-                                        Text(al.name, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(listOfNotNull(al.yearText, al.trackCount.takeIf { it > 0 }?.let { "${it}首" }).joinToString(" · "), fontSize = 11.5.sp, color = YMColors.secondary)
-                                    }
+                if (albums.isNotEmpty()) item("albums") {
+                    DetailHeading("专辑作品", "${albums.size} 张")
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val size = (maxWidth * .4f).coerceIn(120.dp, 176.dp)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(albums) { album ->
+                                Column(Modifier.width(size).pressClick(.98f) {
+                                    go(MusicRoutes.album(album.name, album.id, album.artist, album.artistId, sourceId, album.coverURL))
+                                }) {
+                                    YMCoverImage(album.coverURL, Modifier.size(size), corner = 10.dp)
+                                    Text(album.name, Modifier.padding(top = 8.dp), style = IdjType.category, color = colors.text,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val meta = listOfNotNull(album.yearText?.takeIf { it.isNotBlank() },
+                                        album.trackCount.takeIf { it > 0 }?.let { "$it 首" }).joinToString(" · ")
+                                    if (meta.isNotBlank()) Text(meta, style = IdjType.meta, color = colors.secondary)
                                 }
-                                if (row.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
                 }
             }
+            if (showBio) DetailIntroduction("歌手简介", artist.bio) { showBio = false }
         }
     }
 }
 
-// ── 4. Album Detail Screen (专辑详情) ───────────────────────────────────────────────────────────────
-
 @Composable
-fun MusicAlbumDetailScreen(
-    name: String,
-    albumId: String?,
-    artist: String,
-    artistId: String?,
-    sourceId: String,
-    coverHint: String,
-    onBack: () -> Unit,
-) {
-    val player = IdjApp.instance.musicPlayer
-    val store = IdjApp.instance.musicStore
+fun MusicAlbumDetailScreen(name: String, albumId: String?, artist: String, artistId: String?, sourceId: String, coverHint: String, onBack: () -> Unit) {
     val go = LocalNavigate.current
-    val metrics = LocalLayoutMetrics.current
-    val scope = rememberCoroutineScope()
-
-    var detail by remember { mutableStateOf<MusicAlbumDetail?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var toast by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(name, albumId, artist, sourceId) {
-        loading = true
-        detail = MusicProviderHub.fetchAlbumDetail(name, albumId, artist, artistId, sourceId, coverHint)
-        loading = false
-    }
-
-    val bottomPad = if (player.shouldShowGlobalMiniBar) 96.dp else 32.dp
-
-    Box(Modifier.fillMaxSize().background(YMColors.base)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            MusicSecondaryTopBar(title = detail?.name ?: name, onBack = onBack)
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = metrics.pagePadding, end = metrics.pagePadding, top = 8.dp, bottom = bottomPad),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item("header") {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        YMCoverImage(detail?.coverURL?.ifBlank { coverHint } ?: coverHint, Modifier.size(216.dp), corner = 20.dp)
-                        Text(detail?.name ?: name, fontSize = 21.sp, fontWeight = FontWeight.Black, color = YMColors.fg, textAlign = TextAlign.Center)
-                        Row(
-                            Modifier.clickable {
-                                val aName = detail?.artist ?: artist
-                                val aId = detail?.artistId ?: artistId
-                                go(MusicRoutes.artist(aName, aId, sourceId, detail?.coverURL ?: coverHint))
-                            },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(detail?.artist ?: artist, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = YMColors.accent)
-                            Icon(Icons.Filled.ChevronRight, null, tint = YMColors.accent, modifier = Modifier.size(16.dp))
-                        }
-                        val meta = listOfNotNull(detail?.releaseDate, detail?.company, detail?.tracks?.size?.let { "${it} 首歌曲" }).joinToString(" · ")
-                        if (meta.isNotBlank()) Text(meta, fontSize = 12.sp, color = YMColors.secondary)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(CircleShape)
-                                    .background(if (YMColors.dark) Color.White else Color.Black)
-                                    .clickable(enabled = !detail?.tracks.isNullOrEmpty()) {
-                                        val list = detail?.tracks.orEmpty()
-                                        list.firstOrNull()?.let { player.play(it, list) }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("播放专辑", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (YMColors.dark) Color.Black else Color.White)
-                            }
-                            Box(
-                                Modifier
-                                    .height(44.dp)
-                                    .clip(CircleShape)
-                                    .background(YMColors.fill)
-                                    .clickable(enabled = !detail?.tracks.isNullOrEmpty()) {
-                                        val d = detail ?: return@clickable
-                                        val (added, _) = store.cloneChartAsPlaylist(d.name, d.tracks)
-                                        toast = "已收进歌单（$added 首）"
-                                        scope.launch { delay(2000); toast = null }
-                                    }
-                                    .padding(horizontal = 18.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("收进歌单", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = YMColors.fg)
-                            }
-                        }
-                    }
-                }
-
-                if (loading) {
-                    item("loading") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), color = YMColors.accent, strokeWidth = 2.dp)
-                        }
-                    }
-                } else {
-                    val tracks = detail?.tracks.orEmpty()
-                    itemsIndexed(tracks, key = { _, t -> t.id }) { idx, t ->
-                        TrackRowItem(rank = idx + 1, track = t, onClick = { player.play(t, tracks) })
-                    }
-                    detail?.description?.takeIf { it.isNotBlank() }?.let { desc ->
-                        item("desc") {
-                            YMDashedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("专辑介绍", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
-                                    Text(desc, fontSize = 12.5.sp, color = YMColors.secondary, lineHeight = 18.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        toast?.let { msg ->
-            Text(
-                msg,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (YMColors.dark) Color.Black else Color.White,
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp).clip(CircleShape).background(if (YMColors.dark) YMColors.Lime else Color.Black).padding(horizontal = 14.dp, vertical = 8.dp),
-            )
-        }
-    }
-}
-
-// ── 5. Pushable Chart / Playlist Detail Screen (Keeps Global Mini Bar Visible!) ─────────────────────
-
-@Composable
-fun MusicTrackListScreen(
-    title: String,
-    subtitle: String,
-    tracks: List<MusicTrack>,
-    canClone: Boolean,
-    remoteSource: MusicSourceKind? = null,
-    remotePlaylistId: String? = null,
-    remotePluginId: String? = null,
-    playlistId: String? = null,
-    onBack: () -> Unit,
-) {
+    val colors = IdjThemeColors
+    val source = catalogForDetail(sourceId)
     val player = IdjApp.instance.musicPlayer
-    val store = IdjApp.instance.musicStore
-    val metrics = LocalLayoutMetrics.current
-    val scope = rememberCoroutineScope()
-    var loadedTracks by remember(playlistId, remotePlaylistId) { mutableStateOf<List<MusicTrack>>(emptyList()) }
-    var loadingRemote by remember(playlistId, remotePlaylistId) { mutableStateOf(false) }
-    var toast by remember { mutableStateOf<String?>(null) }
-    val displayTracks = loadedTracks.ifEmpty { tracks }
-    val bottomPad = if (player.shouldShowGlobalMiniBar) 96.dp else 32.dp
-
-    LaunchedEffect(remoteSource, remotePlaylistId, remotePluginId) {
-        if ((remoteSource != null || !remotePluginId.isNullOrBlank()) && !remotePlaylistId.isNullOrBlank() && displayTracks.isEmpty()) {
-            loadingRemote = true
-            val fetched = MusicProviderHub.fetchRemotePlaylistTracks(remoteSource ?: MusicSourceKind.PLUGIN, remotePlaylistId, null, remotePluginId)
-            if (fetched.isNotEmpty()) {
-                loadedTracks = fetched
-                if (playlistId != null && playlistId.startsWith("cloud:")) {
-                    store.updateCloudPlaylistTracks(playlistId, fetched)
-                }
-            }
-            loadingRemote = false
-        }
-    }
-
-    Box(Modifier.fillMaxSize().background(YMColors.base)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            MusicSecondaryTopBar(title = title, onBack = onBack)
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = metrics.pagePadding, end = metrics.pagePadding, top = 8.dp, bottom = bottomPad),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item("actions") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(subtitle, fontSize = 12.sp, color = YMColors.secondary)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(CircleShape)
-                                    .background(if (YMColors.dark) Color.White else Color.Black)
-                                    .clickable(enabled = displayTracks.isNotEmpty()) {
-                                        displayTracks.firstOrNull()?.let { player.play(it, displayTracks) }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("全部播放（${displayTracks.size} 首）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (YMColors.dark) Color.Black else Color.White)
-                            }
-                            if (canClone) {
-                                Box(
-                                    Modifier
-                                        .height(44.dp)
-                                        .clip(CircleShape)
-                                        .background(YMColors.fill)
-                                        .clickable(enabled = displayTracks.isNotEmpty()) {
-                                            val (added, skipped) = store.cloneChartAsPlaylist(title, displayTracks)
-                                            toast = "已克隆到本地歌单：$added 首" + if (skipped > 0) "（跳过 $skipped 重复）" else ""
-                                            scope.launch { delay(2200); toast = null }
-                                        }
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("克隆歌单", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = YMColors.fg)
-                                }
+    MusicDetailPage("专辑", source?.name, onBack) {
+        DetailResult("暂无专辑曲目", load = {
+            MusicProviderHub.fetchAlbumDetail(name, albumId, artist, artistId, sourceId, coverHint).takeIf { it.tracks.isNotEmpty() }
+        }) { album ->
+            val songs = album.tracks
+            val cover = album.coverURL.ifBlank { coverHint }
+            val related = album.relatedOnly
+            val meta = listOfNotNull(album.releaseDate, album.company, totalDuration(songs).takeUnless { related })
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            var intro by rememberSaveable { mutableStateOf(false) }
+            DetailList {
+                item("record") {
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val playing = player.isPlaying && songs.any { it.id == player.currentTrack?.id }
+                        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            RecordSleeve(cover, album.name, minOf(maxWidth * .62f, 222.dp), playing)
+                        }
+                        Text(album.name, Modifier.padding(top = 15.dp), style = IdjType.heroTitle, textAlign = TextAlign.Center, color = colors.text)
+                        if (album.artist.isNotBlank()) {
+                            val canOpen = source != null && (source.supportsSearch || IdjApp.instance.plugins.hasCapability(source.id, "artist"))
+                            Row(Modifier.heightIn(min = 48.dp).pressClick(enabled = canOpen) {
+                                go(MusicRoutes.artist(album.artist, album.artistId ?: artistId, sourceId, cover))
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                                Text(album.artist, Modifier.weight(1f, fill = false), color = if (canOpen) colors.accent else colors.secondary, style = IdjType.action)
+                                if (canOpen) Icon(Icons.Filled.ChevronRight, "查看歌手", Modifier.size(16.dp), tint = colors.accent)
                             }
                         }
+                        if (meta.isNotEmpty()) Text(meta, style = IdjType.meta, color = colors.secondary, textAlign = TextAlign.Center)
                     }
+                    DetailActions(songs, if (related) "全部播放" else "播放专辑", album.name, "收进歌单")
+                    DetailHeading(if (related) "相关歌曲" else "曲目", "${songs.size} 首",
+                        action = if (album.description.isNotBlank()) "专辑介绍" else null) { intro = true }
                 }
-                if (loadingRemote && displayTracks.isEmpty()) {
-                    item("loading_remote") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CircularProgressIndicator(Modifier.size(20.dp), color = YMColors.accent, strokeWidth = 2.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Text("正在直连拉取歌单曲目…", fontSize = 13.sp, color = YMColors.secondary)
-                        }
-                    }
-                } else {
-                    itemsIndexed(displayTracks, key = { _, t -> t.id }) { idx, t ->
-                        TrackRowItem(rank = idx + 1, track = t, onClick = { player.play(t, displayTracks) })
-                    }
-                }
+                detailSongs(songs, if (related) TrackStyle.Standard else TrackStyle.Album)
             }
-        }
-        toast?.let { msg ->
-            Text(
-                msg,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (YMColors.dark) Color.Black else Color.White,
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp).clip(CircleShape).background(if (YMColors.dark) YMColors.Lime else Color.Black).padding(horizontal = 14.dp, vertical = 8.dp),
-            )
+            if (intro) DetailIntroduction("专辑介绍", album.description) { intro = false }
         }
     }
 }
 
 @Composable
-internal fun MusicSecondaryTopBar(title: String, onBack: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.Filled.ChevronLeft, "返回", tint = YMColors.fg, modifier = Modifier.size(28.dp))
+internal fun MusicChartScreen(chart: MusicChart?, onBack: () -> Unit) {
+    MusicDetailPage("榜单详情", chart?.displaySourceLabel, onBack) {
+        if (chart == null || chart.tracks.isEmpty()) EmptyState("榜单已失效", actionText = "返回", onAction = onBack)
+        else CollectionDetail(chart.name, chart.subtitle.takeUnless { it == chart.displaySourceLabel }.orEmpty(), chart.updatedLabel,
+            chart.coverURLs.firstOrNull().orEmpty(), chart.tracks, ranked = true, local = false)
+    }
+}
+
+@Composable
+internal fun MusicPlaylistScreen(playlist: MusicPlaylist?, onBack: () -> Unit) {
+    val source = if (playlist?.isCloud == true) {
+        playlist.pluginId?.let { catalogForDetail(it)?.name } ?: playlist.tracks.firstOrNull()?.sourceDisplayLabel ?: playlist.source?.label
+    } else "本机歌单"
+    MusicDetailPage("歌单", source, onBack) {
+        if (playlist == null) {
+            EmptyState("歌单已失效", actionText = "返回", onAction = onBack)
+            return@MusicDetailPage
         }
-        Text(title, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = YMColors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val content: @Composable (List<MusicTrack>) -> Unit = { tracks ->
+            CollectionDetail(playlist.name, playlist.subtitle, playlist.playCountText.orEmpty(), playlist.displayCoverURL,
+                tracks, ranked = false, local = !playlist.isCloud)
+        }
+        if (!playlist.isCloud || playlist.tracks.isNotEmpty()) content(playlist.tracks)
+        else DetailResult("未获取到歌单曲目", load = {
+            val tracks = MusicProviderHub.fetchRemotePlaylistTracks(playlist.source ?: MusicSourceKind.PLUGIN,
+                playlist.remoteId.orEmpty(), null, playlist.pluginId)
+            if (tracks.isNotEmpty() && playlist.id.startsWith("cloud:")) IdjApp.instance.musicStore.updateCloudPlaylistTracks(playlist.id, tracks)
+            tracks.takeIf { it.isNotEmpty() }
+        }, content = content)
+    }
+}
+
+@Composable
+private fun CollectionDetail(title: String, subtitle: String, note: String, cover: String, tracks: List<MusicTrack>, ranked: Boolean, local: Boolean) {
+    val colors = IdjThemeColors
+    val seconds = remember(tracks) { totalDuration(tracks) }
+    val art = cover.ifBlank { tracks.firstOrNull { it.coverURL.isNotBlank() }?.coverURL.orEmpty() }
+    DetailList {
+        item("banner") {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                val shape = RoundedCornerShape(14.dp)
+                Box(Modifier.size(104.dp, 96.dp), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.size(104.dp, 80.dp).background(colors.tertiary.copy(.19f), shape))
+                    Box(Modifier.size(100.dp, 88.dp).background(colors.tertiary.copy(.42f), shape))
+                    YMCoverImage(art, Modifier.size(96.dp), corner = 14.dp)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title, style = IdjType.heroTitle.copy(fontSize = 21.sp), color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (note.isNotBlank()) Text(note, style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank() && subtitle != note && subtitle != "${tracks.size} 首歌曲") {
+                        Text(subtitle, style = IdjType.action.copy(fontSize = 13.sp), color = colors.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (tracks.isEmpty()) EmptyState("歌单还是空的", note = "通过歌曲右侧的更多菜单添加歌曲")
+            else {
+                DetailActions(tracks, saveTitle = title.takeUnless { local })
+                DetailHeading(if (ranked) "榜单歌曲" else "歌曲", listOfNotNull("${tracks.size} 首", seconds).joinToString(" · "))
+            }
+        }
+        detailSongs(tracks, if (ranked) TrackStyle.Ranking else TrackStyle.Standard, shared = local)
+    }
+}
+
+@Composable
+internal fun MusicDailyRecScreen(model: MusicHomeViewModel, sourceId: String, onBack: () -> Unit) {
+    val source = musicCatalogs(IdjApp.instance).firstOrNull { it.id == sourceId.ifBlank { IdjApp.instance.musicStore.catalogId } }
+    val cached = source?.let(model::dailyFor)
+    var dailyTitle by remember { mutableStateOf(cached?.origin?.title ?: "每日推荐") }
+    MusicDetailPage(dailyTitle, source?.name, onBack) {
+        if (source == null) {
+            EmptyState("音源已停用或移除", actionText = "返回", onAction = onBack)
+            return@MusicDetailPage
+        }
+        DetailResult("当前音源暂无推荐", load = {
+            val daily = cached ?: source.daily() ?: source.chartDaily(source.charts())
+            if (daily != null) dailyTitle = daily.origin.title
+            daily?.takeIf { it.tracks.isNotEmpty() }
+        }) { daily ->
+            val first = daily.tracks.first()
+            val hook by produceState<String?>(null, first.id) {
+                value = try {
+                    source.lyricPreview(first)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val date = remember { Calendar.getInstance() }
+            val month = date.get(Calendar.MONTH) + 1
+            val day = date.get(Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
+            val weekday = "日一二三四五六"[date.get(Calendar.DAY_OF_WEEK) - 1]
+            var seed by rememberSaveable { mutableStateOf<Int?>(null) }
+            val tracks = remember(daily, seed) { seed?.let { daily.tracks.shuffled(Random(it)) } ?: daily.tracks }
+            DetailList {
+                item("journal") {
+                    DetailPhoto(first.coverURL, Modifier.fillMaxWidth().heightIn(min = 158.dp)) {
+                        Column(Modifier.fillMaxWidth().heightIn(min = 158.dp).padding(horizontal = 19.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(day, fontSize = 47.sp, lineHeight = 50.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                                Spacer(Modifier.size(1.dp, 36.dp).background(Color.White.copy(.55f)))
+                                Text("$month 月\n星期$weekday", style = IdjType.action, color = Color.White)
+                            }
+                            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val lyric = hook?.takeIf { it.isNotBlank() }
+                                Text(if (lyric == null) first.artist else "今日乐签 · ${first.title}", style = IdjType.meta,
+                                    color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(lyric ?: first.title, style = IdjType.navigationTitle, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    DetailActions(tracks, saveTitle = "$dailyTitle $month/$day", saveLabel = "存为歌单")
+                    DetailHeading("歌曲", "${tracks.size} 首", if (tracks.size > 1) "打乱顺序" else null, Icons.Filled.Shuffle) {
+                        seed = Random.nextInt()
+                        GlassToast.show("已打乱列表，播放队列不变")
+                    }
+                }
+                detailSongs(tracks)
+            }
+        }
     }
 }
 
 @Composable
 internal fun MusicAddNASDialog(onDismiss: () -> Unit, onSave: (MusicNASConfig) -> Unit) {
     val kinds = listOf(MusicSourceKind.NAVIDROME, MusicSourceKind.EMBY, MusicSourceKind.FNOS)
-    var kind by remember { mutableStateOf(MusicSourceKind.NAVIDROME) }
-    var name by remember { mutableStateOf("我的 NAS 音乐") }
-    var url by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf(MusicSourceKind.NAVIDROME) }
+    var name by rememberSaveable { mutableStateOf("我的 NAS 音乐") }
+    var url by rememberSaveable { mutableStateOf("") }
+    var user by rememberSaveable { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = YMColors.card,
-        title = { Text("直连个人音乐 NAS", color = YMColors.fg) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    kinds.forEach { k ->
-                        val on = k == kind
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(if (on) YMColors.Lime else YMColors.fill)
-                                .clickable { kind = k }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(k.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (on) Color.Black else YMColors.secondary)
-                        }
-                    }
-                }
-                OutlinedTextField(name, { name = it }, label = { Text("显示名称") }, singleLine = true)
-                OutlinedTextField(url, { url = it }, label = { Text("服务器地址 (https://...)") }, singleLine = true)
-                OutlinedTextField(user, { user = it }, label = { Text("用户名") }, singleLine = true)
-                OutlinedTextField(pass, { pass = it }, label = { Text("密码 / API Token") }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = url.isNotBlank(),
-                onClick = {
-                    onSave(
-                        MusicNASConfig(
-                            id = "nas-${System.currentTimeMillis()}",
-                            kindId = kind.id,
-                            name = name.ifBlank { kind.label },
-                            serverURL = url.trim(),
-                            username = user.trim(),
-                            passwordOrToken = pass.trim(),
-                        ),
-                    )
-                },
-            ) { Text("连接并保存", color = YMColors.accent, fontWeight = FontWeight.Bold) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = YMColors.secondary) } },
-    )
-}
-
-// ── 6. Dedicated Daily Recommendations Screen (每日推荐详情页) ──────────────────────────────────────
-
-@Composable
-fun MusicDailyRecScreen(onBack: () -> Unit) {
-    val player = IdjApp.instance.musicPlayer
-    val store = IdjApp.instance.musicStore
-    val metrics = LocalLayoutMetrics.current
-    val scope = rememberCoroutineScope()
-
-    var tracks by remember {
-        mutableStateOf(MusicProviderHub.cachedDailyTracks(30))
-    }
-    var isPersonalized by remember { mutableStateOf(false) }
-    var subtitle by remember { mutableStateOf("正在拉取今日专属推荐…") }
-    var loading by remember { mutableStateOf(tracks.isEmpty()) }
-    var toast by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        loading = true
-        val res = MusicProviderHub.fetchDailyRecommendations(store.enabledOnlineSources, store.cookieMap(), force = false)
-        if (res.tracks.isNotEmpty()) {
-            tracks = res.tracks
-            isPersonalized = res.isPersonalized
-            subtitle = res.subtitle
-        } else if (tracks.isNotEmpty()) {
-            subtitle = "多源今日混排精选 · 共 ${tracks.size} 首"
-        }
-        loading = false
-    }
-
-    val cal = remember { java.util.Calendar.getInstance() }
-    val month = cal.get(java.util.Calendar.MONTH) + 1
-    val day = String.format(java.util.Locale.US, "%02d", cal.get(java.util.Calendar.DAY_OF_MONTH))
-    val wkNames = arrayOf("", "周日", "周一", "周二", "周三", "周四", "周五", "周六")
-    val wk = wkNames[cal.get(java.util.Calendar.DAY_OF_WEEK)]
-    val bottomPad = if (player.shouldShowGlobalMiniBar) 96.dp else 32.dp
-
-    Box(Modifier.fillMaxSize().background(YMColors.base)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            MusicSecondaryTopBar(title = "每日推荐", onBack = onBack)
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = metrics.pagePadding, end = metrics.pagePadding, top = 8.dp, bottom = bottomPad),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item("banner") {
-                    YMDashedCard(Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Column(
-                                Modifier
-                                    .size(68.dp, 78.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(YMColors.fill)
-                                    .border(1.dp, YMColors.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Text("${month}月", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = YMColors.accent)
-                                Text(day, fontSize = 30.sp, fontWeight = FontWeight.Black, color = YMColors.fg)
-                                Text(wk, fontSize = 10.sp, color = YMColors.secondary)
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("每日推荐", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = YMColors.fg)
-                                    if (isPersonalized) YMQualityPill("私人日推", isLossless = true)
-                                }
-                                Text(subtitle, fontSize = 12.5.sp, color = YMColors.secondary)
-                                Text("点任意单曲播放，右侧 ··· 可看歌手与专辑", fontSize = 11.sp, color = YMColors.tertiary)
-                            }
-                        }
-                    }
-                }
-                item("actions") {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(CircleShape)
-                                .background(if (YMColors.dark) Color.White else Color.Black)
-                                .clickable(enabled = tracks.isNotEmpty()) {
-                                    tracks.firstOrNull()?.let { player.play(it, tracks) }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("全部播放", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (YMColors.dark) Color.Black else Color.White)
-                        }
-                        Box(
-                            Modifier
-                                .height(44.dp)
-                                .clip(CircleShape)
-                                .background(YMColors.fill)
-                                .clickable(enabled = tracks.isNotEmpty()) {
-                                    tracks = tracks.shuffled()
-                                    toast = "已重排今日推荐顺序"
-                                    scope.launch { delay(2000); toast = null }
-                                }
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("换一批", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YMColors.fg)
-                        }
-                        Box(
-                            Modifier
-                                .height(44.dp)
-                                .clip(CircleShape)
-                                .background(YMColors.fill)
-                                .clickable(enabled = tracks.isNotEmpty()) {
-                                    val (added, _) = store.cloneChartAsPlaylist("每日推荐 $month/$day", tracks)
-                                    toast = "已存为歌单：导入 $added 首"
-                                    scope.launch { delay(2000); toast = null }
-                                }
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("存歌单", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YMColors.accent)
-                        }
-                    }
-                }
-                if (loading && tracks.isEmpty()) {
-                    item("loading") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), color = YMColors.accent, strokeWidth = 2.dp)
-                        }
-                    }
-                } else {
-                    itemsIndexed(tracks, key = { _, t -> "daily-${t.id}" }) { idx, track ->
-                        TrackRowItem(rank = idx + 1, track = track, onClick = { player.play(track, tracks) })
-                    }
-                }
-            }
-        }
-        toast?.let { msg ->
-            Text(
-                msg,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (YMColors.dark) Color.Black else Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp)
-                    .clip(CircleShape)
-                    .background(if (YMColors.dark) YMColors.Lime else Color.Black)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            )
+    PlayerBottomSheet("添加 NAS", onDismiss) {
+        MusicChoiceGrid(kinds, kind, { it.label }) { kind = it }
+        GlassTextField(name, { name = it }, label = "显示名称")
+        GlassTextField(url, { url = it }, label = "服务器地址", placeholder = "https://…",
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        GlassTextField(user, { user = it }, label = "用户名")
+        GlassTextField(pass, { pass = it }, label = "密码 / API Token", secure = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        GlassButton("连接并保存", Modifier.fillMaxWidth(), enabled = url.isNotBlank()) {
+            onSave(MusicNASConfig(
+                id = "nas-${System.currentTimeMillis()}", kindId = kind.id, name = name.trim().ifBlank { kind.label },
+                serverURL = url.trim(), username = user.trim(), passwordOrToken = pass,
+            ))
         }
     }
 }

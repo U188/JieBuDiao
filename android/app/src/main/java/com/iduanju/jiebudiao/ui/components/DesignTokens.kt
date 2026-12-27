@@ -25,10 +25,32 @@ object DesignTokens {
     }
 
     object Radii {
+        val tag = 6.dp
         val sm = 8.dp
+        val cover = sm
         val md = 14.dp
         val lg = 22.dp
+        val control = 24.dp
         val pill = 999.dp
+    }
+
+    object Icons {
+        val regular = 22.dp
+        val toolbar = 24.dp
+        val arrow = 16.dp
+        val target = 48.dp
+    }
+
+    object Editorial {
+        val maxContent = 1120.dp
+        val homePadding = 16.dp
+        val columnGap = Spacing.md
+        val rowGap = 16.dp
+        val minCell = 136.dp
+        val glassBlur = 22.dp
+        val glassShadow = 16.dp
+        val heroShadow = 14.dp
+        val shadowOffset = 4.dp
     }
 
     object Motion {

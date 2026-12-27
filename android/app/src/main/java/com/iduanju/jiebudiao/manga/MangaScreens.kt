@@ -66,6 +66,7 @@ import com.iduanju.jiebudiao.ui.home.BackToTopDisc
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -75,7 +76,7 @@ import kotlinx.coroutines.withContext
 
 /** [size] = the fixed layout size of small thumbnails: they decode at exactly that size. */
 @Composable
-private fun Cover(url: String, headers: Map<String, String>, mod: Modifier, corner: Int = 10, size: DpSize? = null) {
+private fun Cover(url: String, headers: Map<String, String>, mod: Modifier, size: DpSize? = null) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val req = remember(url, size, density) {
@@ -84,7 +85,7 @@ private fun Cover(url: String, headers: Map<String, String>, mod: Modifier, corn
             if (size != null) with(density) { size(size.width.roundToPx(), size.height.roundToPx()) }
         }.crossfade(true).build()
     }
-    AsyncImage(req, null, mod.clip(RoundedCornerShape(corner.dp)).background(IdjThemeColors.glass), contentScale = ContentScale.Crop)
+    AsyncImage(req, null, mod.clip(PosterShape).background(IdjThemeColors.glass), contentScale = ContentScale.Crop)
 }
 
 /** Screen-local source strip: labels never consume the next source's width or grow into the catalog.
@@ -113,7 +114,7 @@ internal fun MangaSourceStrip(
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, color = if (active) c.accent else c.secondary, fontSize = 14.sp,
+                Text(label, color = if (active) c.accent else c.secondary, style = IdjType.action,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -138,10 +139,11 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     }
     val recent by remember(adult, adultSourceIds) { derivedStateOf { recentAll.take(10) } }
 
+    val inset = LocalLayoutMetrics.current.editorialPadding
     if (providers.isEmpty()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
+            contentPadding = PaddingValues(start = inset, end = inset, top = 12.dp, bottom = rootBottomInset()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (recent.isNotEmpty()) {
@@ -202,8 +204,8 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = inset, end = inset, bottom = rootBottomInset() + 56.dp),
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Editorial.columnGap), verticalArrangement = Arrangement.spacedBy(DesignTokens.Editorial.rowGap)) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {
                 MangaSourceStrip(providers.map { it.source to it.label }, source, vm::selectSource)
@@ -222,8 +224,8 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
         items(items, key = { it.id }, contentType = { "cell" }) { m ->
             Column(Modifier.testTag("manga.cell." + m.id).pressClick(0.97f) { onOpen(store.put(m)) }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Cover(m.cover, p.imageHeaders, Modifier.fillMaxWidth().aspectRatio(3f / 4))
-                Text(m.title, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(remember(m) { m.tags.take(2).joinToString(" · ").ifEmpty { m.author } }, color = c.secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(m.title, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(remember(m) { m.tags.take(2).joinToString(" · ").ifEmpty { m.author } }, color = c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         item(key = "footer", span = { GridItemSpan(maxLineSpan) }, contentType = "footer") {
@@ -234,7 +236,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
                     failure != null -> Text(failure, color = c.accentWarm, fontSize = 12.sp)
                     loading && items.isNotEmpty() -> GlassSpinner(size = 22.dp, color = c.secondary, stroke = 2.dp)
                 }
-                Text("来源：${p.note}", color = c.secondary, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                Text("来源：${p.note}", color = c.secondary, style = IdjType.meta, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
         }
@@ -242,7 +244,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
             visible = showBackToTop,
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.85f),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = rootBottomInset() + 12.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = rootBottomInset()),
         ) {
             BackToTopDisc(Modifier.testTag("manga.backToTop")) {
                 scope.launch { grid.animateScrollToItem(0) }
@@ -286,7 +288,7 @@ private fun MangaContinueSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("继续阅读", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("继续阅读", color = c.text, style = IdjType.sectionTitle)
             Spacer(Modifier.weight(1f))
             if (managing) {
                 GlassTextButton("清空", color = c.danger) { confirmClear = true }
@@ -309,7 +311,7 @@ private fun MangaContinueSection(
                         ),
                     ) {
                         Box(Modifier.size(84.dp, 112.dp)) {
-                            Cover(r.item.cover, headers, Modifier.fillMaxSize(), 8, RecentSize)
+                            Cover(r.item.cover, headers, Modifier.fillMaxSize(), RecentSize)
                             if (managing) {
                                 Box(
                                     Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
@@ -325,8 +327,8 @@ private fun MangaContinueSection(
                                 }
                             }
                         }
-                        Text(r.item.title, color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        Text(r.chapterTitle, color = c.secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(r.item.title, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        Text(r.chapterTitle, color = c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     GlassMenu(menuId == r.item.id, { menuId = null }) {
                         GlassMenuItem("删除观看历史", icon = Icons.Outlined.Delete, destructive = true) {
@@ -374,7 +376,7 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, Int, Int)
             ) {
                 item(key = "head", contentType = "head") {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Cover(shown.cover, p.imageHeaders, Modifier.size(110.dp, 147.dp), 12, DetailSize)
+                        Cover(shown.cover, p.imageHeaders, Modifier.size(110.dp, 147.dp), DetailSize)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(shown.title, color = c.text, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
                             if (shown.author.isNotEmpty()) Text(shown.author, color = c.secondary, fontSize = 15.sp)

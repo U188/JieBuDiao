@@ -1,5 +1,10 @@
 package com.iduanju.jiebudiao.music
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
+
+
 import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -9,28 +14,21 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.Tune
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -511,152 +509,83 @@ fun MusicEffectsDialog(
     routeInfo: MusicAudioRouteInfo,
     onDismiss: () -> Unit,
 ) {
-    val s = fxStore.settings
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141418),
-        title = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Tune, null, tint = YMColors.Lime, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("译梦音效与均衡器", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(
-                        if (s.on) "已开启 · ${s.preset} · 12 段实时 DSP" else "关闭 · 原始无损直通",
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 11.5.sp,
-                    )
-                }
-                Switch(
-                    checked = s.on,
-                    onCheckedChange = { fxStore.update(s.copy(on = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                )
+    val colors = IdjThemeColors
+    val settings = fxStore.settings
+    PlayerBottomSheet("音效与均衡器", onDismiss) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (settings.on) settings.preset else "音效已关闭", Modifier.weight(1f), fontSize = 15.sp, color = colors.text)
+            Switch(checked = settings.on, onCheckedChange = { fxStore.update(settings.copy(on = it)) })
+        }
+        MusicEQCurveCanvas(
+            bands = settings.bands,
+            enabled = settings.on,
+            onBandsChange = { nextBands ->
+                fxStore.update(settings.copy(bands = nextBands, preset = "自定义", on = true))
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(168.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.bg)
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+        )
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("均衡器预设", Modifier.weight(1f), color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = fxStore::resetFlat) { Text("重置平直", color = colors.accent) }
+        }
+        val presets = MusicFXSettings.presets
+        MusicChoiceGrid(presets, presets.find { it.name == settings.preset }, { it.name }, onSelect = fxStore::pick)
+
+        FxSliderRow("低音增强 (80 Hz)", settings.bass, 0f..12f, "+%.1f dB") {
+            fxStore.update(settings.copy(bass = it))
+        }
+        FxSliderRow("人声清晰 (2.8 kHz)", settings.vocal, 0f..8f, "+%.1f dB") {
+            fxStore.update(settings.copy(vocal = it))
+        }
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("自动预留余量（防削波）", color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(String.format("实际前级 %+.1f dB", settings.effectivePreamp), color = colors.accent, fontSize = 11.sp)
             }
-        },
-        text = {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // 11 Presets Row
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("预设曲线", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(
-                        "重置平直",
-                        color = YMColors.Lime,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable { fxStore.resetFlat() },
-                    )
-                }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    MusicFXSettings.presets.forEach { p ->
-                        val active = s.preset == p.name
-                        Row(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (active) Color.White else Color.White.copy(alpha = 0.08f))
-                                .clickable { fxStore.pick(p) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            if (active) {
-                                Box(Modifier.size(5.dp).clip(CircleShape).background(YMColors.Lime))
-                            }
-                            Text(
-                                p.name,
-                                fontSize = 12.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                color = if (active) Color.Black else Color.White,
-                            )
-                        }
-                    }
-                }
+            Switch(
+                checked = settings.autoHeadroom,
+                onCheckedChange = { fxStore.update(settings.copy(autoHeadroom = it)) },
+            )
+        }
+        FxSliderRow("前级增益", settings.preamp, -12f..6f, "%+.1f dB") {
+            fxStore.update(settings.copy(preamp = it))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("峰值限制器 (-0.3 dBFS)", color = colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Switch(
+                checked = settings.limiter,
+                onCheckedChange = { fxStore.update(settings.copy(limiter = it)) },
+            )
+        }
 
-                // 10-Band Interactive Bézier Curve
-                MusicEQCurveCanvas(
-                    bands = s.bands,
-                    enabled = s.on,
-                    onBandsChange = { nextBands ->
-                        fxStore.update(s.copy(bands = nextBands, preset = "自定义", on = true))
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(168.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                )
-
-                // Bass & Vocal
-                FxSliderRow("低音增强 (80 Hz)", s.bass, 0f..12f, "+%.1f dB") {
-                    fxStore.update(s.copy(bass = it))
-                }
-                FxSliderRow("人声清晰 (2.8 kHz)", s.vocal, 0f..8f, "+%.1f dB") {
-                    fxStore.update(s.copy(vocal = it))
-                }
-
-                // Auto Headroom + Preamp + Limiter
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("自动预留余量（防削波）", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(String.format("实际前级 %+.1f dB", s.effectivePreamp), color = YMColors.Lime, fontSize = 11.sp)
-                    }
-                    Switch(
-                        checked = s.autoHeadroom,
-                        onCheckedChange = { fxStore.update(s.copy(autoHeadroom = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                    )
-                }
-                FxSliderRow("前级增益", s.preamp, -12f..6f, "%+.1f dB") {
-                    fxStore.update(s.copy(preamp = it))
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("峰值限制器 (-0.3 dBFS)", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = s.limiter,
-                        onCheckedChange = { fxStore.update(s.copy(limiter = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                    )
-                }
-
-                // Live output device capability note
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        if (routeInfo.isWiredOrDAC || routeInfo.isBluetooth) Icons.Rounded.Headphones else Icons.Rounded.Speaker,
-                        null,
-                        tint = if (routeInfo.isWiredOrDAC) YMColors.Lime else Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Column {
-                        Text("当前输出：${routeInfo.deviceName}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text(routeInfo.capabilityNote, color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, lineHeight = 15.sp)
-                    }
-                }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.bg)
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                if (routeInfo.isWiredOrDAC || routeInfo.isBluetooth) Icons.Rounded.Headphones else Icons.Rounded.Speaker,
+                null,
+                tint = if (routeInfo.isWiredOrDAC) colors.accent else colors.secondary,
+                modifier = Modifier.size(16.dp),
+            )
+            Column {
+                Text("当前输出：${routeInfo.deviceName}", color = colors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(routeInfo.capabilityNote, color = colors.secondary, fontSize = 11.sp, lineHeight = 15.sp)
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("完成", color = YMColors.Lime, fontWeight = FontWeight.Bold) }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -667,16 +596,17 @@ private fun FxSliderRow(
     fmt: String,
     onChange: (Double) -> Unit,
 ) {
+    val colors = IdjThemeColors
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Text(String.format(fmt, value), color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text(String.format(fmt, value), color = colors.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         Slider(
             value = value.toFloat().coerceIn(range.start, range.endInclusive),
             onValueChange = { v -> onChange((v * 2f).roundToInt() / 2.0) },
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = YMColors.Lime, activeTrackColor = YMColors.Lime),
+            colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
         )
     }
 }
@@ -688,9 +618,14 @@ private fun MusicEQCurveCanvas(
     onBandsChange: (List<Double>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = IdjThemeColors
     val latestBands by rememberUpdatedState(bands)
     val latestOnChange by rememberUpdatedState(onBandsChange)
     var draggingIdx by remember { mutableStateOf<Int?>(null) }
+    val immediate = LocalReduceMotion.current || draggingIdx != null
+    val levels = List(10) { index ->
+        animateFloatAsState(bands.getOrNull(index)?.toFloat() ?: 0f, tween(if (immediate) 0 else 220), label = "eqBand")
+    }
 
     Column(modifier) {
         Box(
@@ -738,11 +673,10 @@ private fun MusicEQCurveCanvas(
                 val w = size.width
                 val h = size.height
                 val alphaScale = if (enabled) 1f else 0.45f
-                val safe = if (bands.size == 10) bands else List(10) { 0.0 }
-                val pts = safe.mapIndexed { i, v ->
+                val pts = levels.mapIndexed { i, level ->
                     Offset(
                         x = w * (i + 0.5f) / 10f,
-                        y = h / 2f - (v.toFloat() / 12f) * (h / 2f - 10f),
+                        y = h / 2f - (level.value / 12f) * (h / 2f - 10f),
                     )
                 }
 
@@ -750,11 +684,10 @@ private fun MusicEQCurveCanvas(
                 listOf(-6f, 0f, 6f).forEach { db ->
                     val y = h / 2f - (db / 12f) * (h / 2f - 10f)
                     drawLine(
-                        color = Color.White.copy(alpha = if (db == 0f) 0.24f else 0.12f),
+                        color = colors.text.copy(alpha = if (db == 0f) 0.24f else 0.12f),
                         start = Offset(0f, y),
                         end = Offset(w, y),
                         strokeWidth = if (db == 0f) 1.5f else 1f,
-                        pathEffect = if (db == 0f) null else PathEffect.dashPathEffect(floatArrayOf(6f, 8f)),
                     )
                 }
 
@@ -782,19 +715,19 @@ private fun MusicEQCurveCanvas(
                 fillPath.lineTo(w, h)
                 fillPath.close()
 
-                drawPath(fillPath, color = YMColors.Lime.copy(alpha = 0.14f * alphaScale))
-                drawPath(strokePath, color = Color.White.copy(alpha = 0.9f * alphaScale), style = Stroke(width = 4f, cap = StrokeCap.Round))
+                drawPath(fillPath, color = colors.accent.copy(alpha = 0.14f * alphaScale))
+                drawPath(strokePath, color = colors.accent.copy(alpha = alphaScale), style = Stroke(width = 4f, cap = StrokeCap.Round))
 
                 pts.forEachIndexed { i, pt ->
                     val active = draggingIdx == i
                     val r = if (active) 13f else 8.5f
                     drawCircle(
-                        color = if (active) YMColors.Lime else Color(0xFF141418),
+                        color = if (active) colors.accent else colors.surface,
                         radius = r,
                         center = pt,
                     )
                     drawCircle(
-                        color = if (active) YMColors.Lime else Color.White.copy(alpha = 0.85f * alphaScale),
+                        color = if (active) colors.accent else colors.accent.copy(alpha = alphaScale),
                         radius = r,
                         center = pt,
                         style = Stroke(width = 2.5f),
@@ -806,7 +739,7 @@ private fun MusicEQCurveCanvas(
                 val v = bands.getOrElse(idx) { 0.0 }
                 Text(
                     "${MusicFXSettings.freqLabels[idx]}Hz ${String.format("%+.1f dB", v)}",
-                    color = YMColors.Lime,
+                    color = colors.accent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
@@ -819,7 +752,7 @@ private fun MusicEQCurveCanvas(
                     Text(
                         label,
                         fontSize = 9.sp,
-                        color = if (draggingIdx == idx) YMColors.Lime else Color.White.copy(alpha = 0.55f),
+                        color = if (draggingIdx == idx) colors.accent else colors.secondary,
                         fontWeight = if (draggingIdx == idx) FontWeight.Bold else FontWeight.Normal,
                     )
                 }

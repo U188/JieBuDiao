@@ -29,7 +29,7 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -81,19 +81,19 @@ private data class ShimmerElement(val tint: Color) : ModifierNodeElement<Shimmer
 
 /** Moving highlight over a placeholder; draw-phase only. */
 @Composable
-fun Modifier.shimmer(): Modifier = this.then(ShimmerElement(Color.White.copy(alpha = if (IdjThemeColors.dark) 0.07f else 0.55f)))
+fun Modifier.shimmer(): Modifier = if (LocalReduceMotion.current) this else then(ShimmerElement(Color.White.copy(alpha = if (IdjThemeColors.dark) 0.07f else 0.55f)))
 
 /** One skeleton block. */
 @Composable
 fun SkeletonBlock(modifier: Modifier = Modifier, corner: Dp = 10.dp) {
-    Box(modifier.clip(RoundedCornerShape(corner)).background(IdjThemeColors.glass).shimmer())
+    Box(modifier.clip(RoundedCornerShape(corner)).background(IdjThemeColors.placeholder).shimmer())
 }
 
 /** Poster cell skeleton (3:4 cover + two text lines). */
 @Composable
 fun PosterSkeleton(modifier: Modifier = Modifier, aspect: Float = 3f / 4f) {
     Column(modifier) {
-        SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(aspect), 12.dp)
+        SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(aspect), DesignTokens.Radii.cover)
         SkeletonBlock(Modifier.padding(top = 8.dp).fillMaxWidth(0.78f).height(12.dp), 4.dp)
         SkeletonBlock(Modifier.padding(top = 6.dp).fillMaxWidth(0.5f).height(10.dp), 4.dp)
     }
@@ -133,9 +133,8 @@ private fun StateBlock(title: String, note: String?, icon: ImageVector, actionTe
     val c = IdjThemeColors
     Column(modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         IconWell(icon, 60.dp)
-        Text(title, color = c.text, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
-        DoodleCrayonWave(c.accent.copy(alpha = 0.45f), waves = 3, active = false, modifier = Modifier.padding(top = 6.dp).size(54.dp, 8.dp))
-        if (!note.isNullOrEmpty()) Text(note, color = c.secondary, fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+        Text(title, color = c.text, style = IdjType.workTitle, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
+        if (!note.isNullOrEmpty()) Text(note, color = c.secondary, style = IdjType.meta, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
         if (actionText != null) GlassButton(actionText, Modifier.padding(top = 16.dp), ButtonTone.Primary, ButtonSize.Regular, onClick = onAction)
     }
 }

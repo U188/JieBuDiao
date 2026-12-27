@@ -409,7 +409,7 @@ object MusicFreeRuntime {
 
     suspend fun fetchCharts(cfg: MusicFreePluginConfig, maxBoards: Int = 4): List<MusicChart> = withContext(Dispatchers.IO) {
         if (!cfg.supports("topLists")) return@withContext emptyList()
-        val raw = runCatching { runJS(cfg.script, "globalThis.__mfCharts($maxBoards)", timeoutSec = 22) }.getOrNull()
+        val raw = runJS(cfg.script, "globalThis.__mfCharts($maxBoards)", timeoutSec = 22)
         val arr = raw as? JSONArray ?: return@withContext emptyList()
         val out = mutableListOf<MusicChart>()
         for (i in 0 until arr.length()) {
@@ -428,7 +428,7 @@ object MusicFreeRuntime {
                 name = name,
                 subtitle = desc.ifBlank { cfg.name },
                 sourceId = MusicSourceKind.PLUGIN.id,
-                updatedLabel = "${cfg.name} · 实时榜单",
+                updatedLabel = "",
                 coverURLs = covers,
                 tracks = tracks,
                 pluginId = cfg.pluginID,
@@ -440,7 +440,7 @@ object MusicFreeRuntime {
     suspend fun fetchRecommendedPlaylists(cfg: MusicFreePluginConfig, limit: Int = 10): List<MusicPlaylist> =
         withContext(Dispatchers.IO) {
             if (!cfg.supports("recommendSheets")) return@withContext emptyList()
-            val raw = runCatching { runJS(cfg.script, "globalThis.__mfRecommendSheets($limit)", timeoutSec = 18) }.getOrNull()
+            val raw = runJS(cfg.script, "globalThis.__mfRecommendSheets($limit)", timeoutSec = 18)
             val arr = raw as? JSONArray ?: return@withContext emptyList()
             val out = mutableListOf<MusicPlaylist>()
             for (i in 0 until arr.length()) {

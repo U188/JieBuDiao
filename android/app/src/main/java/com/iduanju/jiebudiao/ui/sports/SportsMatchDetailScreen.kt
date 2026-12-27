@@ -15,17 +15,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.SportsMatchDetail
 import com.iduanju.jiebudiao.core.plugin.SportsSide
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import org.json.JSONObject
 
 internal fun SportsMatchDetail.periodTable(): List<PeriodScore> {
@@ -86,8 +85,8 @@ internal fun SportsMatchStateScreen(
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Gutter)) {
                     tabs.forEach { tab ->
                         Column(Modifier.clickable(role = Role.Tab) { selected = tab }.width(IntrinsicSize.Max)) {
-                            Text(tab, Modifier.padding(horizontal = 14.dp, vertical = 14.dp), fontWeight = FontWeight.Bold,
-                                color = if (tab == active) Gold else Sand, fontSize = 15.sp)
+                            Text(tab, Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                color = if (tab == active) Gold else Sand, style = IdjType.action)
                             HorizontalDivider(color = if (tab == active) Gold else Rule, thickness = 2.dp)
                         }
                     }
@@ -105,9 +104,9 @@ internal fun SportsMatchStateScreen(
                     if (stats.isNotEmpty()) item { SectionTitle("技术统计") }
                     items(stats) { stat ->
                         Row(Modifier.padding(horizontal = Gutter, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stat.home, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                            Text(stat.label, Modifier.weight(1.4f), textAlign = TextAlign.Center, color = Sand, fontSize = 13.sp)
-                            Text(stat.away, Modifier.weight(1f), textAlign = TextAlign.End, fontWeight = FontWeight.Bold)
+                            Text(stat.home, Modifier.weight(1f), style = DataStyle)
+                            Text(stat.label, Modifier.weight(1.4f), textAlign = TextAlign.Center, color = Sand, style = IdjType.meta)
+                            Text(stat.away, Modifier.weight(1f), textAlign = TextAlign.End, style = DataStyle)
                         }
                     }
                 }
@@ -118,8 +117,8 @@ internal fun SportsMatchStateScreen(
                         val title = firstString(event, "title", "event", "name", "type")
                         val side = event.optJSONObject("team")?.let { firstString(it, "name") } ?: firstString(event, "player")
                         Row(Modifier.padding(horizontal = Gutter, vertical = 10.dp)) {
-                            Text(time ?: "•", Modifier.padding(end = 16.dp), color = Gold, fontSize = 13.sp)
-                            Text(listOfNotNull(title, side).joinToString(" · "))
+                            Text(time ?: "•", Modifier.padding(end = 16.dp), color = Gold, style = TimeStyle)
+                            Text(listOfNotNull(title, side).joinToString(" · "), style = IdjType.body)
                         }
                     }
                 }
@@ -151,9 +150,9 @@ internal fun SportsMatchStateScreen(
 @Composable
 private fun ScoreColumn(label: String, home: String, away: String) {
     Column(Modifier.widthIn(min = 46.dp).padding(vertical = 8.dp, horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Sand, fontSize = 12.sp)
-        Text(home, Modifier.padding(vertical = 6.dp), fontWeight = FontWeight.SemiBold)
-        Text(away, fontWeight = FontWeight.SemiBold)
+        Text(label, color = Sand, style = IdjType.meta)
+        Text(home, Modifier.padding(vertical = 6.dp), style = DataStyle)
+        Text(away, style = DataStyle)
     }
 }
 
@@ -163,39 +162,32 @@ private fun MatchHeader(match: SportsMatch, pluginId: String, leagueId: String?,
     val store = remember(context) { SportsFollowStore(context) }
     var followed by remember(store) { mutableStateOf(store.followedKeys()) }
     val upcoming = match.phase == SportsPhase.UPCOMING || match.isLive && match.kickoffMs > System.currentTimeMillis()
-    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Gold.copy(alpha = .13f), Ink)))
-        .padding(horizontal = Gutter, vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val info = listOfNotNull(match.leagueName, match.round, match.recordedDay()?.toString()).distinct()
-        if (info.isNotEmpty()) Text(info.joinToString(" · "), color = Sand, fontSize = 13.sp, textAlign = TextAlign.Center)
+        if (info.isNotEmpty()) Text(info.joinToString(" · "), color = Sand, style = TimeStyle, textAlign = TextAlign.Center)
         if (match.home.isBlank() || match.away.isBlank()) {
-            Text(match.title, Modifier.padding(top = 14.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(match.title, style = IdjType.navigationTitle, textAlign = TextAlign.Center)
         }
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            @Composable fun Team(side: SportsSide?, name: String) {
-                val team = side?.id?.takeIf(String::isNotBlank)?.let { SportsEntityKey(pluginId, it, leagueId) }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Column(Modifier.fillMaxWidth().clickable(enabled = canOpen && team != null) { side?.id?.let(open) }
-                        .heightIn(min = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        if (side?.logo != null) AsyncImage(side.logo, null, Modifier.size(54.dp))
-                        Text(name, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    }
-                    if (team != null) SportsAction(if (followed.follows(team)) "已关注" else "+ 关注") {
-                        store.toggle(team)
-                        followed = store.followedKeys()
-                        SportsReminderScheduler(context).rescheduleStored()
-                    }
+        @Composable fun RowScope.Team(side: SportsSide?, name: String) {
+            val team = side?.id?.takeIf(String::isNotBlank)?.let { SportsEntityKey(pluginId, it, leagueId) }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.fillMaxWidth().clickable(enabled = canOpen && team != null) { side?.id?.let(open) }
+                    .heightIn(min = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    if (side?.logo != null) AsyncImage(side.logo, null, Modifier.size(54.dp))
+                    Text(name, textAlign = TextAlign.Center, style = TeamNameStyle)
+                }
+                if (team != null) SportsAction(if (followed.follows(team)) "已关注" else "+ 关注") {
+                    store.toggle(team)
+                    followed = store.followedKeys()
+                    SportsReminderScheduler(context).rescheduleStored()
                 }
             }
-            Team(match.homeSide, match.home)
-            Column(Modifier.weight(1.2f), horizontalAlignment = Alignment.CenterHorizontally) {
-                val center = if (upcoming) match.nbaTime else match.nbaScore
-                Text(center ?: "VS", color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Text(if (match.isLive) match.period ?: match.phase.label else match.phase.label,
-                    color = Sand, fontSize = 13.sp, textAlign = TextAlign.Center)
-            }
-            Team(match.awaySide, match.away)
         }
-        match.venue?.let { Text(it, color = Sand, fontSize = 13.sp) }
+        Matchup(if (upcoming) match.nbaTime else match.nbaScore,
+            home = { Team(match.homeSide, match.home) }, away = { Team(match.awaySide, match.away) })
+        MatchStatus(match)
+        match.venue?.let { Text(it, color = Sand, style = IdjType.meta) }
     }
 }
 
@@ -219,7 +211,7 @@ private fun MatchPlayback(match: SportsMatch, pluginId: String, sourceName: Stri
         .clickable(role = Role.Button) {
             if (choices.size == 1) play(pluginId, match.id, choices.single().line.id) else choosing = true
         }.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-        Text("▶  ${choices.first().line.playLabel}", fontWeight = FontWeight.Bold, color = Ink)
+        Text("▶  ${choices.first().line.playLabel}", style = IdjType.action, color = IdjThemeColors.onAccent)
     }
     if (choosing) SportsChoiceDialog(match, choices, { choosing = false }, play)
 }

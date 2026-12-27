@@ -25,12 +25,6 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-import com.iduanju.jiebudiao.music.MusicProviderHub.ChartCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.DailyRecCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.DailyRecResult
-import com.iduanju.jiebudiao.music.MusicProviderHub.PersonalFMResult
-import com.iduanju.jiebudiao.music.MusicProviderHub.RecPlCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.RecommendPlaylistsResult
 import com.iduanju.jiebudiao.music.MusicProviderHub.ResolvedAudio
 
 // ── Lyrics (Installed Music Plugin -> LX JS -> LRCLIB -> Cross-Plugin Match) ────────────────────

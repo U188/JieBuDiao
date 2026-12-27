@@ -9,13 +9,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.SportsLine
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.data.Catalog
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -186,11 +186,11 @@ internal fun SportsChoiceDialog(match: SportsMatch, choices: List<SportsChoice>,
         dismiss()
         play(choice.plugin, choice.match, choice.line.id)
     }
-    ModalBottomSheet(onDismissRequest = dismiss, containerColor = Ink, contentColor = Ivory,
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = IdjThemeColors.surface, contentColor = Ivory,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Gutter).navigationBarsPadding()) {
-            Text("选择播放线路", color = Gold, fontSize = 13.sp)
-            Text(match.nbaTitle(false), fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(vertical = 10.dp))
+            Text("选择播放线路", color = Gold, style = IdjType.meta)
+            Text(match.nbaTitle(false), style = IdjType.navigationTitle, modifier = Modifier.padding(vertical = 10.dp))
             if (choices.isEmpty()) SportsNotice(error ?: "正在获取播放线路…", loading = error == null, onAction = retry)
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
                 ranked.forEach { choice ->
@@ -198,14 +198,14 @@ internal fun SportsChoiceDialog(match: SportsMatch, choices: List<SportsChoice>,
                     Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { select(choice) }
                         .heightIn(min = 56.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(choice.line.name, fontWeight = FontWeight.SemiBold)
+                            Text(choice.line.name, style = IdjType.action)
                             val source = choice.source.ifBlank { IdjApp.instance.plugins.plugins.find { it.id == choice.plugin }?.name ?: choice.plugin }
                             val quality = choice.line.quality?.trim()?.takeUnless { it.startsWith('{') || it.startsWith('[') || it == "null" }
-                            Text(listOfNotNull(source, quality).joinToString(" · "), color = Sand, fontSize = 12.sp)
+                            Text(listOfNotNull(source, quality).joinToString(" · "), color = Sand, style = IdjType.meta)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            if (preferred(choice)) Text("上次成功", color = Sand, fontSize = 12.sp)
-                            Text("${choice.line.playLabel}  ›", color = Gold, fontSize = 14.sp)
+                            if (preferred(choice)) Text("上次成功", color = Sand, style = IdjType.meta)
+                            Text("${choice.line.playLabel}  ›", color = Gold, style = IdjType.action)
                         }
                     }
                 }

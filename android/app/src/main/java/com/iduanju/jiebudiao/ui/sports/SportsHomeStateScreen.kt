@@ -1,26 +1,25 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.GlassPullToRefresh
+import com.iduanju.jiebudiao.ui.components.EditorialMasthead
+import com.iduanju.jiebudiao.ui.components.SourcePicker
+import com.iduanju.jiebudiao.ui.components.DesignTokens
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.delay
 import java.time.ZoneId
 
@@ -72,6 +71,7 @@ fun SportsHomeStateScreen(
         onPauseOrDispose { }
     }
     val list = rememberLazyListState()
+    com.iduanju.jiebudiao.ui.ExpandDockAtTop(list)
     val openSchedule: () -> Unit = {
         val single = ids.entries.singleOrNull()
         if (single == null) onOpenSchedule(ids) else onOpenLeague(single.key, single.value)
@@ -89,25 +89,23 @@ fun SportsHomeStateScreen(
         vm.setHomeVisible(true)
         onPauseOrDispose { vm.setHomeVisible(false) }
     }
-    ProvideTextStyle(TextStyle(color = Ivory, fontSize = 14.sp)) {
-        Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("赛事", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                if (selected != null && options.size > 1) {
-                    SportsMenu(selected.key, options.associate { it.key to it.label }) { key ->
-                        list.requestScrollToItem(0)
-                        vm.selectHomeLeague(key)
-                    }
-                } else if (selected != null) {
-                    Text(selected.label, Modifier.padding(end = 12.dp), color = Gold, fontWeight = FontWeight.Bold)
-                }
-            }
+    ProvideTextStyle(IdjType.body.copy(color = Ivory)) {
+        Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             GlassPullToRefresh(state.loading, {
                 vm.reloadHome()
                 replays.forEach { it.load(refresh = true) }
             }, Modifier.weight(1f)) {
-                LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
+                LazyColumn(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = DesignTokens.Editorial.maxContent + Gutter * 2)
+                    .fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = rootBottomInset())) {
+                    item(key = "masthead") {
+                        EditorialMasthead("赛事中心", Modifier.padding(horizontal = Gutter)) {
+                            SourcePicker(options, selected, { it.label }, onSelect = { league ->
+                                list.requestScrollToItem(0)
+                                vm.selectHomeLeague(league.key)
+                            }, onManage = if (options.isEmpty() && !loading) onInstall else null, pickerTitle = "切换联赛")
+                        }
+                    }
                     if (home.featured.isNotEmpty()) item(key = "featured") {
                         FeaturedGames(home.featured, focused, { focused = it }, openGame, playGame)
                     }

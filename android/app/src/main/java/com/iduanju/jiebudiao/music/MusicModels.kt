@@ -206,6 +206,7 @@ data class MusicArtistDetail(
     val bio: String,
     val hotSongs: List<MusicTrack>,
     val albums: List<MusicAlbumSummary>,
+    val relatedOnly: Boolean = false,
 )
 
 data class MusicAlbumDetail(
@@ -219,6 +220,7 @@ data class MusicAlbumDetail(
     val company: String?,
     val description: String,
     val tracks: List<MusicTrack>,
+    val relatedOnly: Boolean = false,
 )
 
 data class MusicChart(
@@ -424,6 +426,7 @@ class MusicStore(private val ctx: Context) {
         const val CLOUD_PLAYLISTS_KEY = "stv.music.cloudPlaylists"
         const val RECENTS_KEY = "stv.music.recents"
         const val SOURCES_KEY = "stv.music.sources"
+        private const val CATALOG_KEY = "stv.music.catalog"
         const val NAS_KEY = "stv.music.nas"
         const val SETTINGS_KEY = "stv.music.settings"
         const val SYNC_META_KEY = "stv.music.syncMeta"
@@ -568,10 +571,19 @@ class MusicStore(private val ctx: Context) {
 
     private val gson = Gson()
     private val sp get() = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
+    var catalogId by mutableStateOf(sp.getString(CATALOG_KEY, null))
+        private set
+
+    fun selectCatalog(id: String) {
+        if (catalogId == id) return
+        catalogId = id
+        sp.edit().putString(CATALOG_KEY, id).apply()
+    }
+
     val cacheDir: File = File(ctx.cacheDir, "MusicAudioCache").apply { mkdirs() }
     private val nasTracksCacheFile: File = File(ctx.cacheDir, "MusicNASTracks.json")
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val nasTracksByConfig = LinkedHashMap<String, List<MusicTrack>>()
+    private val nasTracksByConfig = androidx.compose.runtime.mutableStateMapOf<String, List<MusicTrack>>()
 
     var favorites by mutableStateOf<List<MusicTrack>>(emptyList())
         private set
@@ -944,6 +956,8 @@ class MusicStore(private val ctx: Context) {
             .putString(SYNC_META_KEY, gson.toJson(syncMeta))
             .commit()
     }
+
+    fun nasTrackCount(configId: String): Int = nasTracksByConfig[configId].orEmpty().size
 
     fun updateNASTracks(tracks: List<MusicTrack>, configId: String? = null) {
         if (!configId.isNullOrBlank()) {

@@ -54,7 +54,7 @@ fun AudiobookLibraryScreen(onBack: () -> Unit, embedded: Boolean = false, onDisc
     val books = allBooks.filter { (filter.isBlank() || filter == it.pluginId) && (includeUnavailable || it.pluginId in enabled) }
     val historyList = rememberLazyListState()
     val favoriteList = rememberLazyListState()
-    val bottom = rootBottomInset() + if (app.audiobookPlayer.visible) 80.dp else 16.dp
+    val bottom = rootBottomInset()
     val c = IdjThemeColors
     val hero = history.firstOrNull { it.book.pluginId in enabled }
     val columns = LocalLayoutMetrics.current.posterCols.coerceIn(3, 6)

@@ -4,19 +4,19 @@ package com.iduanju.jiebudiao.music
 internal data class MusicMood(val id: String, val title: String, val keyword: String, val colors: List<Long>)
 
 internal val curatedMusicMoods = listOf(
-    MusicMood("focus", "专注", "纯音乐 专注", listOf(0xFF12799C, 0xFF55C2D6, 0xFF07324F)),
-    MusicMood("emo", "深夜 EMO", "深夜 伤感", listOf(0xFF3A5FC0, 0xFF8FA3E8, 0xFF14204F)),
-    MusicMood("drive", "驾车", "车载 节奏", listOf(0xFF2B6BFF, 0xFF85B8FF, 0xFF0B2A94)),
-    MusicMood("heal", "治愈", "治愈 轻柔", listOf(0xFF00B596, 0xFF7FE8C8, 0xFF045E5C)),
-    MusicMood("chill", "Chill", "Chill R&B", listOf(0xFFFF3F7F, 0xFFFF9EB8, 0xFFA0104F)),
-    MusicMood("sport", "运动燃脂", "运动 燃", listOf(0xFFFF3B1F, 0xFFFF9A3D, 0xFF9A0A14)),
-    MusicMood("nostalgic", "怀旧经典", "经典 老歌", listOf(0xFFC8662B, 0xFFF2B26A, 0xFF66280F)),
-    MusicMood("sleep", "助眠", "助眠 轻音乐", listOf(0xFF3B3FD8, 0xFF8F7BFF, 0xFF140F5E)),
-    MusicMood("rain", "雨天", "雨天 民谣", listOf(0xFF0A8BFF, 0xFF5FD6FF, 0xFF00409E)),
-    MusicMood("electronic", "电子派对", "电音 节奏", listOf(0xFF8A2BFF, 0xFFFF4FD8, 0xFF2A0A7A)),
-    MusicMood("happy", "开心", "轻快 开心", listOf(0xFFFF8A00, 0xFFFFCB3A, 0xFFB83A00)),
-    MusicMood("ktv", "KTV 热唱", "KTV 热门", listOf(0xFFC81F9E, 0xFFFF7AB8, 0xFF4A0A6B)),
-    MusicMood("chinese", "国风韵律", "国风 古风", listOf(0xFFD6283A, 0xFFF2A65A, 0xFF6E0F1E)),
+    MusicMood("focus", "专注", "纯音乐 专注", listOf(0xFF476963, 0xFF718E7C, 0xFF1E403D)),
+    MusicMood("emo", "深夜 EMO", "深夜 伤感", listOf(0xFF393C57, 0xFF656281, 0xFF28263C)),
+    MusicMood("drive", "驾车", "车载 节奏", listOf(0xFF38546B, 0xFF728797, 0xFF263748)),
+    MusicMood("heal", "治愈", "治愈 轻柔", listOf(0xFF4C6A50, 0xFF829578, 0xFF354A3A)),
+    MusicMood("chill", "Chill", "Chill R&B", listOf(0xFF584764, 0xFF867592, 0xFF39314D)),
+    MusicMood("sport", "运动燃脂", "运动 燃", listOf(0xFF90442A, 0xFFB37447, 0xFF612819)),
+    MusicMood("nostalgic", "怀旧经典", "经典 老歌", listOf(0xFF89643E, 0xFFAB835B, 0xFF634129)),
+    MusicMood("sleep", "助眠", "助眠 轻音乐", listOf(0xFF464362, 0xFF6D708F, 0xFF343047)),
+    MusicMood("rain", "雨天", "雨天 民谣", listOf(0xFF325C6A, 0xFF678A95, 0xFF234352)),
+    MusicMood("electronic", "电子派对", "电音 节奏", listOf(0xFF594E75, 0xFF8877A2, 0xFF413B5E)),
+    MusicMood("happy", "开心", "轻快 开心", listOf(0xFF94632A, 0xFFB58C4F, 0xFF664820)),
+    MusicMood("ktv", "KTV 热唱", "KTV 热门", listOf(0xFF814B3F, 0xFFA47265, 0xFF56322B)),
+    MusicMood("chinese", "国风韵律", "国风 古风", listOf(0xFF7D3B2C, 0xFF9A654B, 0xFF512C23)),
 )
 
 internal fun moodQueue(results: List<MusicTrack>): List<MusicTrack> = results.distinctBy { it.id }

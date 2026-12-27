@@ -5,6 +5,7 @@ import android.view.Window
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -29,13 +30,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -64,9 +65,9 @@ import kotlinx.coroutines.launch
 // platform's), with the glass look on top: the content behind is blurred by the window manager on API 31+, and the
 // panel gets the same fill / rim as every other glass surface. No glass on glass: controls inside are plain wells.
 
-val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-val DialogShape = RoundedCornerShape(26.dp)
-val MenuShape = RoundedCornerShape(18.dp)
+val SheetShape = RoundedCornerShape(topStart = DesignTokens.Radii.lg, topEnd = DesignTokens.Radii.lg)
+val DialogShape = RoundedCornerShape(DesignTokens.Radii.lg)
+val MenuShape = RoundedCornerShape(DesignTokens.Radii.md)
 
 private fun Window.glassBehind(radiusPx: Int, dim: Float?) {
     runCatching {
@@ -103,15 +104,8 @@ private fun rememberWindowBlur(): Boolean {
 fun Modifier.overlaySurface(shape: Shape): Modifier {
     val c = IdjThemeColors
     val blur = rememberWindowBlur()
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
-    val fill = c.sheet.copy(alpha = when {
-        !blur -> 0.985f
-        liquid -> 0.93f - 0.20f * GlassStylePref.strength
-        else -> 0.92f
-    })
-    val rim = if (c.dark) Color.White.copy(0.08f) else Color.Black.copy(0.06f)
-    return this.clip(shape).background(fill)
-        .border(0.6.dp, rim, shape)
+    return clip(shape).background(if (blur) c.glass else c.sheet)
+        .border(1.dp, if (blur) c.glassBorder else c.hairline, shape)
 }
 
 // MARK: dialog
@@ -128,7 +122,7 @@ fun GlassDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest, DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible, usePlatformDefaultWidth = false)) {
-        WindowGlass(18.dp, if (IdjThemeColors.dark) 0.42f else 0.26f)
+        WindowGlass(DesignTokens.Editorial.glassBlur, if (IdjThemeColors.dark) 0.42f else 0.26f)
         val cfg = LocalConfiguration.current
         val reduceMotion = LocalReduceMotion.current
         val width = minOf(cfg.screenWidthDp.dp - 48.dp, maxWidth)
@@ -269,10 +263,10 @@ fun GlassBottomSheet(
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
-        WindowGlass(14.dp)
+        WindowGlass(DesignTokens.Editorial.glassBlur)
         Column(modifier.fillMaxWidth().overlaySurface(SheetShape).navigationBarsPadding().imePadding()) {
             Box(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(38.dp, 5.dp).clip(CircleShape).background(c.text.copy(0.22f)))
+                Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(c.text.copy(0.22f)))
             }
             // 完成 slides the sheet away before it leaves composition.
             if (title != null) SheetHeader(title, doneText, { scope.launch { sheetState.hide() }.invokeOnCompletion { onDone() } }, leading)
@@ -318,7 +312,8 @@ fun GlassMenu(
     val c = IdjThemeColors
     val reduceMotion = LocalReduceMotion.current
     val expandProgress = remember { Animatable(0f) }
-    val reducedAlpha = if (reduceMotion) rememberWallClockFadeAlpha(expanded, Motion.REDUCED_FADE) else 1f
+    val reducedAlpha = if (reduceMotion) animateFloatAsState(if (expanded) 1f else 0f,
+        tween(Motion.REDUCED_FADE), label = "menuFade").value else 1f
     LaunchedEffect(expanded, reduceMotion) {
         if (expanded && !reduceMotion) {
             expandProgress.snapTo(0f)
@@ -331,11 +326,12 @@ fun GlassMenu(
             )
         }
     }
+    val menuWidth = minOf(320.dp, LocalLayoutMetrics.current.contentWidth())
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier
-            .widthIn(min = 168.dp, max = 320.dp)
+            .widthIn(min = minOf(192.dp, menuWidth), max = menuWidth)
             .graphicsLayer {
                 if (reduceMotion) {
                     alpha = reducedAlpha
@@ -351,11 +347,10 @@ fun GlassMenu(
             .padding(horizontal = 6.dp),
         offset = offset,
         shape = MenuShape,
-        containerColor = c.sheet.copy(alpha = 0.985f),
+        containerColor = c.elevated,
         tonalElevation = 0.dp,
-        shadowElevation = 14.dp,
-        border = androidx.compose.foundation.BorderStroke(0.8.dp, Brush.verticalGradient(
-            if (c.dark) listOf(Color.White.copy(0.20f), Color.White.copy(0.06f)) else listOf(Color.White, Color.Black.copy(0.08f)))),
+        shadowElevation = DesignTokens.Editorial.glassShadow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
     ) {
         CompositionLocalProvider(LocalMenuStaggerActive provides expanded) {
             content()
@@ -391,7 +386,7 @@ fun GlassMenuItem(
         }
     }
     val src = remember { MutableInteractionSource() }
-    val ink = when { !enabled -> c.tertiary; destructive -> c.danger; selected -> c.accent; else -> c.text }
+    val ink = when { !enabled -> c.disabled; destructive -> c.danger; else -> c.text }
     Row(
         modifier
             .fillMaxWidth()
@@ -403,18 +398,18 @@ fun GlassMenuItem(
             }
             .pressScale(src, 0.98f)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) c.accentSoft else Color.Transparent)
+            .background(if (selected) c.selectionFill else Color.Transparent)
             .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { if (selected) this.selected = true }
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (icon != null) Icon(icon, null, Modifier.size(19.dp), tint = ink)
         Text(text, color = ink, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (detail != null) Text(detail, color = c.secondary, fontSize = 12.sp, maxLines = 1)
-        if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp), tint = c.accent)
+        if (detail != null) Text(detail, color = if (selected) c.text else c.secondary, fontSize = 12.sp, maxLines = 1)
+        if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp), tint = ink)
     }
 }
 
@@ -436,7 +431,7 @@ object GlassToast {
             runCatching { android.widget.Toast.makeText(com.iduanju.jiebudiao.IdjApp.instance, text, if (long) android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT).show() }
             return
         }
-        current = Message(text, icon, if (long) 3200L else 1900L)
+        current = Message(text, icon, if (long) 3500L else 2200L)
     }
 }
 
@@ -449,8 +444,12 @@ fun GlassToastHost(modifier: Modifier = Modifier, backdrop: GlassBackdropState? 
     val msg = GlassToast.current
     val last = remember { arrayOfNulls<GlassToast.Message>(1) }
     if (msg != null) last[0] = msg
-    LaunchedEffect(msg) {
-        if (msg != null) { delay(msg.durationMs); if (GlassToast.current === msg) GlassToast.current = null }
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(msg, accessibility) {
+        if (msg != null) {
+            delay(accessibility?.calculateRecommendedTimeoutMillis(msg.durationMs, containsIcons = msg.icon != null, containsText = true) ?: msg.durationMs)
+            if (GlassToast.current === msg) GlassToast.current = null
+        }
     }
     val reduceMotion = LocalReduceMotion.current
     AnimatedVisibility(msg != null, modifier, enter = Motion.riseEnter(reduceMotion), exit = Motion.riseExit(reduceMotion)) {

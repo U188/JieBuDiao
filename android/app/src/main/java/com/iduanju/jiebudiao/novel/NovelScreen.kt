@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.novel
 
+import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.core.novel.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -793,26 +795,22 @@ fun NovelScreen(
         val list = if (searching) searchList else rankList
         val pinned by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
         if (isRootTab && !searching) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("小说", color = c.text, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                Spacer(Modifier.weight(1f))
-                if (!shelf) {
+            val inset = LocalLayoutMetrics.current.editorialPadding
+            EditorialMasthead(
+                "小说", Modifier.padding(horizontal = inset),
+                actions = listOf(
+                    EditorialAction(Icons.Rounded.Search, "搜书") { searching = true },
+                    if (shelf) EditorialAction(Icons.Rounded.Add, "导入书籍") { importResult = null; importing = true }
+                    else EditorialAction(Icons.Rounded.Tune, "管理书源") { sourcePage = true },
+                ),
+                source = if (shelf) null else ({
                     Box {
                         CapsuleButton(source?.name ?: "选择书源", trailing = Icons.Rounded.ExpandMore) { rootSourcePicker = true }
                         SourcePicker(rootSourcePicker, sources, enabledCount, selected, { rootSourcePicker = false }) { selected = it; rootSourcePicker = false }
                     }
-                    RoundIconButton(Icons.Rounded.Search, "搜书") { searching = true }
-                    RoundIconButton(Icons.Rounded.Tune, "管理书源") { sourcePage = true }
-                } else {
-                    RoundIconButton(Icons.Rounded.Search, "搜书") { searching = true }
-                    RoundIconButton(Icons.Rounded.Add, "导入书籍") { importResult = null; importing = true }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
+                }),
+            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 4.dp)) {
                 UnderlineTabs(listOf(true, false), shelf, { if (it) "我的书架" else "发现" }, onSelect = {
                     if (it != shelf) {
                         shelf = it
@@ -879,12 +877,12 @@ fun NovelScreen(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(row.title, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(row.title, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             Text(
                                 row.chapterIndex?.let { "第 ${it + 1} 章" } ?: "未开始",
-                                color = c.secondary, fontSize = 11.5.sp,
+                                color = c.secondary, style = IdjType.meta,
                             )
-                            Text("加入书架", color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("加入书架", color = c.accent, style = IdjType.action)
                         }
                     }
                 }
@@ -990,7 +988,7 @@ fun NovelScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 BackButton { back() }
-                Text("小说榜单", color = c.text, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Text("小说榜单", color = c.text, style = IdjType.navigationTitle, maxLines = 1)
                 Spacer(Modifier.weight(1f))
                 Box {
                     CapsuleButton(source?.name ?: "选择书源", trailing = Icons.Rounded.ExpandMore) { expanded = true }
@@ -1032,7 +1030,7 @@ fun NovelScreen(
             NovelExploreControls(groupControls, !busy, ::filterAction)
 
             // 0-card full-width rankings: Top 3 visual podium + #4+ open hairline list
-            LazyColumn(state = rankList, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 36.dp)) {
+            LazyColumn(state = rankList, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = rootBottomInset())) {
                 if (error != null && category != null && hits.isEmpty()) {
                     item(key = "retry") {
                         Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {

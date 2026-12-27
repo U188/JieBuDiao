@@ -25,17 +25,11 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-import com.iduanju.jiebudiao.music.MusicProviderHub.ChartCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.DailyRecCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.DailyRecResult
-import com.iduanju.jiebudiao.music.MusicProviderHub.PersonalFMResult
 import com.iduanju.jiebudiao.music.MusicProviderHub.QQPhoneLoginResult
 import com.iduanju.jiebudiao.music.MusicProviderHub.QQQRKind
 import com.iduanju.jiebudiao.music.MusicProviderHub.QQQRPoll
 import com.iduanju.jiebudiao.music.MusicProviderHub.QQQRSession
 import com.iduanju.jiebudiao.music.MusicProviderHub.QQSMSResult
-import com.iduanju.jiebudiao.music.MusicProviderHub.RecPlCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.RecommendPlaylistsResult
 import com.iduanju.jiebudiao.music.MusicProviderHub.ResolvedAudio
 
 fun MusicProviderHub.qqHash33(s: String, seed: Int = 0): Int {

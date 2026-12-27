@@ -48,11 +48,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -115,34 +113,6 @@ fun rememberSystemReduceMotion(): Boolean {
     return reduced
 }
 
-/**
- * Wall-clock 150ms opacity fade that ignores system `ANIMATOR_DURATION_SCALE == 0f` so Reduced Motion
- * still produces a smooth 150ms opacity transition instead of snapping to 0ms.
- */
-@Composable
-fun rememberWallClockFadeAlpha(visible: Boolean, durationMs: Int = Motion.REDUCED_FADE): Float {
-    var alpha by remember { mutableFloatStateOf(if (visible) 1f else 0f) }
-    LaunchedEffect(visible, durationMs) {
-        val target = if (visible) 1f else 0f
-        val start = alpha
-        if (start == target || durationMs <= 0) {
-            alpha = target
-            return@LaunchedEffect
-        }
-        val startNs = System.nanoTime()
-        val durNs = durationMs * 1_000_000L
-        while (true) {
-            val fraction = withFrameNanos {
-                ((System.nanoTime() - startNs).toFloat() / durNs.toFloat()).coerceIn(0f, 1f)
-            }
-            alpha = start + (target - start) * fraction
-            if (fraction >= 1f) break
-        }
-        alpha = target
-    }
-    return alpha
-}
-
 /** Shared transition scopes provided by [com.iduanju.jiebudiao.ui.RootScreen] so screens attach shared elements safely. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 val LocalSharedTransitionScope = compositionLocalOf<SharedTransitionScope?> { null }
@@ -157,13 +127,13 @@ object Motion {
     const val QUICK = 120
     const val SHORT = 180
     const val MEDIUM = 240
-    const val LONG = 320
+    const val LONG = DesignTokens.Motion.SELECTION_MS
 
     // Continuity motion duration tokens (mobile)
-    const val EXPAND_FULL = 520
-    const val MENU_DRAWER = 380
-    const val CAPSULE = 420
-    const val REDUCED_FADE = 150
+    const val EXPAND_FULL = DesignTokens.Motion.HERO_EXPAND_MS
+    const val MENU_DRAWER = DesignTokens.Motion.PANEL_MS
+    const val CAPSULE = DesignTokens.Motion.PANEL_MS
+    const val REDUCED_FADE = DesignTokens.Motion.REDUCED_MS
     const val STAGGER_STEP = 25
 
     val ContinuityEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
@@ -476,12 +446,12 @@ fun rememberHaptics(): Haptics {
  * the surface scales together with its label; the animated value is read in the layer block only.
  */
 @Composable
-fun Modifier.pressScale(source: InteractionSource, scale: Float = 0.97f, dim: Float = 0.9f): Modifier {
+fun Modifier.pressScale(source: InteractionSource, scale: Float = 0.98f, dim: Float = 0.9f): Modifier {
     val reduceMotion = LocalReduceMotion.current
     val pressed by source.collectIsPressedAsState()
     val s = animateFloatAsState(
         targetValue = if (pressed && !reduceMotion) scale else 1f,
-        animationSpec = DS.press(),
+        animationSpec = tween(DesignTokens.Motion.PRESS_MS, easing = Motion.Emphasized),
         label = "pressScale",
     )
     return this.graphicsLayer {

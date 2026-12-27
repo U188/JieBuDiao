@@ -25,18 +25,12 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-import com.iduanju.jiebudiao.music.MusicProviderHub.ChartCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.DailyRecCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.DailyRecResult
 import com.iduanju.jiebudiao.music.MusicProviderHub.KugouQRKind
 import com.iduanju.jiebudiao.music.MusicProviderHub.KugouQRPoll
 import com.iduanju.jiebudiao.music.MusicProviderHub.KugouQRSession
 import com.iduanju.jiebudiao.music.MusicProviderHub.KugouWeChatQRSession
 import com.iduanju.jiebudiao.music.MusicProviderHub.NetEasePhoneLoginResult
 import com.iduanju.jiebudiao.music.MusicProviderHub.NetEaseSMSResult
-import com.iduanju.jiebudiao.music.MusicProviderHub.PersonalFMResult
-import com.iduanju.jiebudiao.music.MusicProviderHub.RecPlCacheEntry
-import com.iduanju.jiebudiao.music.MusicProviderHub.RecommendPlaylistsResult
 import com.iduanju.jiebudiao.music.MusicProviderHub.ResolvedAudio
 
 internal fun MusicProviderHub.kugouSign(params: Map<String, String>, body: String = ""): String {

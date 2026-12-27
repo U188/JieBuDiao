@@ -1,306 +1,246 @@
 package com.iduanju.jiebudiao.music
 
-import androidx.lifecycle.viewModelScope
-
-import android.app.Activity
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.media.AudioManager
-import android.os.Build
-import androidx.activity.compose.PredictiveBackHandler
-import androidx.core.view.WindowCompat
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import com.iduanju.jiebudiao.ui.components.DesignTokens
-import com.iduanju.jiebudiao.ui.components.BlurredCover
-import com.iduanju.jiebudiao.ui.components.DoodleCrayonWave
-import com.iduanju.jiebudiao.ui.components.DoodleSparkle
-import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.ui.components.chromeSurface
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.continuitySharedBounds
 import com.iduanju.jiebudiao.ui.components.continuitySharedElement
-import com.iduanju.jiebudiao.ui.components.ymDashedRim
-import com.iduanju.jiebudiao.ui.components.ymDockSurface
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.rememberSwipeToDismissBoxState
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
-import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.ui.LocalNavigate
-import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
-import com.iduanju.jiebudiao.ui.home.rootBottomInset
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
-
-/** Mini player bars split out of MusicNowPlayingViews.kt; no behaviour change. */
-// ── Global 54dp Floating Circular-Art Mini Player Bar ───────────────────────────────────────────────
-
 @Composable
-fun MusicMiniPlayerBar(modifier: Modifier = Modifier) {
+internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp) {
     val player = IdjApp.instance.musicPlayer
     val track = player.currentTrack ?: return
     if (player.miniBarDismissed) return
-
-    var dragX by remember { mutableFloatStateOf(0f) }
-
-    Column(
-        modifier = modifier
-            .continuitySharedBounds("music-container-${track.id}")
-            .graphicsLayer { translationX = dragX }
-            .ymDockSurface(CircleShape, shadowElevation = 14.dp)
-            .pointerInput(track.id) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        if (dragX < -160f) player.dismissMiniBar()
-                        dragX = 0f
-                    },
-                    onDragCancel = { dragX = 0f },
-                ) { _, amount ->
-                    dragX = (dragX + amount).coerceAtMost(0f)
+    val colors = IdjThemeColors
+    val compact by remember(collapse) { derivedStateOf { collapse.value > .5f } }
+    val space = width - 56.dp
+    val volume = space >= 88.dp + 48.dp * 4
+    val previous = space >= 88.dp + 48.dp * 3
+    val next = space - shift >= 56.dp + 48.dp * 2
+    val secondary = "${track.artist} · ${track.sourceDisplayLabel}"
+    var dragX by remember(track.id) { mutableFloatStateOf(0f) }
+    val reduced = LocalReduceMotion.current
+    val slide = animateFloatAsState(dragX, if (dragX != 0f || reduced) snap() else spring(.82f, 440f), label = "miniReturn")
+    var barWidth by remember { mutableIntStateOf(0) }
+    Box(modifier.continuitySharedBounds("music-container-${track.id}")
+        .onSizeChanged { barWidth = it.width }
+        .graphicsLayer { translationX = slide.value }
+        .chromeSurface(colors, mini = true)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 8.dp).layout { measurable, constraints ->
+            val inset = (6.dp.toPx() * (1f - collapse.value)).roundToInt()
+            val row = measurable.measure(constraints.copy(minHeight = 0, maxHeight = (constraints.maxHeight - inset).coerceAtLeast(0)))
+            layout(constraints.maxWidth, constraints.maxHeight) { row.place(0, 0) }
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).fillMaxHeight()
+                .pointerInput(track.id) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (dragX < -barWidth * .35f) player.dismissMiniBar()
+                            dragX = 0f
+                        },
+                        onDragCancel = { dragX = 0f },
+                    ) { _, amount -> dragX = (dragX + amount).coerceAtMost(0f) }
                 }
-            }
-            .padding(start = 8.dp, end = 10.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().height(54.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-        Row(
-            Modifier.weight(1f).clickable { player.showFullPlayer = true },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box {
-                YMCoverImage(
-                    track.coverURL,
-                    Modifier
-                        .continuitySharedElement("music-cover-${track.id}")
-                        .size(40.dp)
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
-                    isCircle = true,
-                )
-                if (player.isPlaying) {
-                    Box(Modifier.align(Alignment.BottomEnd).size(9.dp).clip(CircleShape).background(YMColors.Lime).border(1.5.dp, Color(0xFF0A0A0C), CircleShape))
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    track.title,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = YMColors.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.continuitySharedElement("music-title-${track.id}"),
-                )
-                Text("${track.artist} · ${track.sourceDisplayLabel}", fontSize = 11.sp, color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        IconButton(onClick = { player.previousTrack() }, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Filled.SkipPrevious, "上一首", tint = YMColors.fg.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
-        }
-        if (player.isLoading) {
-            CircularProgressIndicator(Modifier.size(18.dp), color = YMColors.accent, strokeWidth = 2.dp)
-        } else {
-            IconButton(
-                onClick = { player.togglePlayPause() },
-                modifier = Modifier.size(34.dp).continuitySharedElement("music-play-${track.id}"),
+                .clickable(onClickLabel = "打开播放器") { player.showFullPlayer = true }
+                .semantics {
+                    contentDescription = "${track.title}，$secondary"
+                    customActions = listOf(CustomAccessibilityAction("暂停并关闭播放条") { player.dismissMiniBar(); true })
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "播放/暂停", tint = YMColors.fg)
+                Crossfade(track.coverURL, Modifier.size(32.dp).graphicsLayer {
+                    scaleX = 1f - .1f * collapse.value
+                    scaleY = scaleX
+                }.continuitySharedElement("music-cover-${track.id}"), tween(220), label = "miniArtwork") { cover ->
+                    YMCoverImage(cover, Modifier.fillMaxSize(), isCircle = true)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium,
+                        color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.continuitySharedElement("music-title-${track.id}"))
+                    key(track.id) { MiniLyric(player, secondary) }
+                }
             }
+            if (previous) IconButton(onClick = { player.previousTrack() }, enabled = !player.isLoading,
+                modifier = Modifier.foldAction(collapse)) {
+                Icon(Icons.Filled.SkipPrevious, "上一首", Modifier.size(16.dp), tint = colors.text)
+            }
+            IconButton(onClick = { player.togglePlayPause() }, enabled = !player.isLoading,
+                modifier = Modifier.size(48.dp).continuitySharedElement("music-play-${track.id}")) {
+                Box(Modifier.size(30.dp).background(colors.selectionFill, CircleShape), contentAlignment = Alignment.Center) {
+                    if (player.isLoading) CircularProgressIndicator(Modifier.size(15.dp), color = colors.accent, strokeWidth = 2.dp)
+                    else Crossfade(player.isPlaying, animationSpec = tween(150), label = "miniTransport") { playing ->
+                        Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            if (playing) "暂停" else "播放", Modifier.size(19.dp), tint = colors.text)
+                    }
+                }
+            }
+            IconButton(onClick = { player.nextTrack() }, enabled = !player.isLoading,
+                modifier = if (next) Modifier.size(48.dp) else Modifier.foldAction(collapse)) {
+                Icon(Icons.Filled.SkipNext, "下一首", Modifier.size(16.dp), tint = colors.text)
+            }
+            if (volume) SystemMusicVolumeControl(Modifier.foldAction(collapse), compact)
         }
-        IconButton(onClick = { player.nextTrack() }, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Filled.SkipNext, "下一首", tint = YMColors.fg.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+        MiniProgress(player, track.id, compact, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 22.dp))
+    }
+}
+
+private fun Modifier.foldAction(collapse: State<Float>) = layout { measurable, constraints ->
+    val visible = 1f - collapse.value
+    val action = measurable.measure(constraints.copy(minWidth = 0, maxWidth = 48.dp.roundToPx()))
+    val width = (action.width * visible).roundToInt()
+    layout(width, action.height) {
+        if (visible > .55f) action.placeWithLayer((width - action.width) / 2, 0) {
+            alpha = ((visible - .55f) / .45f).coerceIn(0f, 1f)
+            scaleX = visible
+            scaleY = visible
         }
-        SystemMusicVolumeControl()
+    }
+}.size(48.dp)
+
+@Composable
+private fun MiniLyric(player: MusicPlayerController, fallback: String) {
+    val line by remember(player) {
+        derivedStateOf {
+            player.lyrics.getOrNull(player.activeLyricIndex)?.takeIf { it.time <= player.currentTime + .15 }
         }
-        MiniPlayerSeekBar(player = player, trackId = track.id)
+    }
+    val reduced = LocalReduceMotion.current
+    val colors = IdjThemeColors
+    val current = line?.text?.takeIf { it.isNotBlank() }
+    AnimatedContent(current, modifier = Modifier.fillMaxWidth().clipToBounds(), transitionSpec = {
+        if (reduced) fadeIn(tween(Motion.REDUCED_FADE)) togetherWith fadeOut(tween(Motion.REDUCED_FADE))
+        else (slideInVertically(tween(Motion.MEDIUM, easing = Motion.ContinuityEase)) { it } + fadeIn(tween(Motion.SHORT))) togetherWith
+            (slideOutVertically(tween(Motion.MEDIUM, easing = Motion.ContinuityEase)) { -it } + fadeOut(tween(Motion.SHORT)))
+    }, label = "miniLyric") { lyric ->
+        val scroll = lyric != null && !reduced && player.isPlaying
+        Text(lyric ?: fallback, modifier = if (scroll) Modifier.basicMarquee(iterations = 1, initialDelayMillis = 450) else Modifier,
+            fontSize = 11.sp, lineHeight = 15.sp, color = if (lyric == null) colors.secondary else colors.accent,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun MiniPlayerSeekBar(player: MusicPlayerController, trackId: String) {
-    var dragging by remember(trackId) { mutableStateOf(false) }
-    var dragValue by remember(trackId) { mutableFloatStateOf(0f) }
+private fun MiniProgress(player: MusicPlayerController, trackId: String, compact: Boolean, modifier: Modifier) {
+    val colors = IdjThemeColors
+    var drag by remember(trackId, compact) { mutableStateOf<Float?>(null) }
     val duration = player.duration
-    val seekState = miniSeekState(player.currentTime, duration, dragValue.takeIf { dragging })
-    Slider(
-        value = seekState.progress,
-        onValueChange = { if (seekState.enabled) { dragging = true; dragValue = it } },
-        onValueChangeFinished = {
-            if (dragging) miniSeekState(player.currentTime, player.duration, dragValue).seekSeconds?.let(player::seekTo)
-            dragging = false
-        },
-        enabled = seekState.enabled,
-        modifier = Modifier.fillMaxWidth().height(20.dp).padding(horizontal = 16.dp),
-        colors = SliderDefaults.colors(thumbColor = YMColors.accent, activeTrackColor = YMColors.accent),
-    )
+    if (duration <= 0 || !duration.isFinite()) return
+    fun seek(value: Float) {
+        miniSeekState(player.currentTime, duration, value).seekSeconds?.let(player::seekTo)
+    }
+    val input = if (compact) Modifier else Modifier.semantics {
+        contentDescription = "播放进度"
+        progressBarRangeInfo = ProgressBarRangeInfo(miniSeekState(player.currentTime, duration, drag).progress, 0f..1f)
+        setProgress { seek(it); true }
+    }.pointerInput(trackId, duration) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            drag = (down.position.x / size.width).coerceIn(0f, 1f)
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    change.consume()
+                    drag = (change.position.x / size.width).coerceIn(0f, 1f)
+                    if (!change.pressed) {
+                        drag?.let(::seek)
+                        break
+                    }
+                }
+            } finally {
+                drag = null
+            }
+        }
+    }
+    Canvas(modifier.height(13.dp).then(input)) {
+        val fraction = miniSeekState(player.currentTime, duration, drag).progress
+        val start = Offset(0f, size.height * .62f)
+        val end = Offset(size.width * fraction, start.y)
+        val thickness = 2.dp.toPx()
+        drawLine(colors.hairline, start, Offset(size.width, start.y), thickness, StrokeCap.Round)
+        drawLine(colors.accent, start, end, thickness, StrokeCap.Round)
+        if (!compact) drawCircle(colors.accent, (if (drag != null) 4.dp else 2.5.dp).toPx(), end)
+    }
 }
 
-/** Reads and writes Android's STREAM_MUSIC volume; independent of player gain and route monitoring. */
 @Composable
-private fun SystemMusicVolumeControl() {
+private fun SystemMusicVolumeControl(modifier: Modifier, compact: Boolean) {
     val context = LocalContext.current.applicationContext
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    var current by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
-    val maximum = remember(audioManager) { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
-    var expanded by remember { mutableStateOf(false) }
-    DisposableEffect(context, audioManager) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                if (intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) == AudioManager.STREAM_MUSIC || intent?.action == "android.media.VOLUME_CHANGED_ACTION") {
-                    current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                }
+    var expanded by remember(compact) { mutableStateOf(false) }
+    Box(modifier) {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Filled.GraphicEq, "系统媒体音量", tint = YMColors.secondary, modifier = Modifier.size(16.dp))
+        }
+        if (!expanded) return@Box
+        val maximum = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+        var current by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+        LaunchedEffect(audioManager) {
+            while (true) {
+                delay(500)
+                current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
             }
-        }
-        val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
-        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") context.registerReceiver(receiver, filter)
-        current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
-    LaunchedEffect(audioManager) {
-        while (true) {
-            current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            delay(500)
-        }
-    }
-    Box {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Filled.GraphicEq, "系统媒体音量", tint = YMColors.secondary, modifier = Modifier.size(19.dp))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             Column(Modifier.width(220.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {

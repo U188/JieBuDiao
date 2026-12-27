@@ -15,15 +15,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.SportsNews
 import com.iduanju.jiebudiao.plugin.PluginStore
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -61,14 +60,13 @@ internal fun NewsRow(
     Row(Modifier.fillMaxWidth().then(link).heightIn(min = 48.dp).padding(horizontal = Gutter, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(article.title, color = Ivory, fontSize = 16.sp, lineHeight = 22.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(article.title, color = Ivory, style = IdjType.workTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             article.excerpt?.let {
-                Text(it, color = Sand, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(it, color = Sand, style = IdjType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val published = article.publishedAt?.takeIf { it > 0 }?.let { sportsUpdateTime(it) }
             val metadata = listOfNotNull(article.source?.takeIf(String::isNotBlank), published).joinToString(" · ")
-            if (metadata.isNotBlank()) Text(metadata, color = Sand, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (metadata.isNotBlank()) Text(metadata, color = Sand, style = TimeStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (LocalDensity.current.fontScale < 1.5f) {
             ArticleCover(article.cover, Modifier.padding(start = 12.dp).size(104.dp, 72.dp))
@@ -114,19 +112,19 @@ private fun ArticleContent(article: SportsNews, loading: Boolean, failed: Boolea
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 18.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "headline") {
-            Text(article.title, color = Ivory, fontSize = 24.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold)
-            if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 10.dp), color = Sand, fontSize = 13.sp)
+            Text(article.title, color = Ivory, style = IdjType.heroTitle)
+            if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 10.dp), color = Sand, style = TimeStyle)
             ArticleCover(article.cover, Modifier.padding(top = 14.dp).fillMaxWidth().aspectRatio(16f / 9f))
         }
         if (paragraphs.isNotEmpty()) {
-            items(paragraphs) { Text(it, color = Ivory, fontSize = 17.sp, lineHeight = 28.sp) }
+            items(paragraphs) { Text(it, color = Ivory, style = IdjType.body) }
         } else {
             val summary = article.excerpt
             if (summary != null) item {
-                Text("摘要", color = Gold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(summary, Modifier.padding(top = 6.dp), color = Ivory, fontSize = 17.sp, lineHeight = 28.sp)
+                Text("摘要", color = Gold, style = IdjType.action)
+                Text(summary, Modifier.padding(top = 6.dp), color = Ivory, style = IdjType.body)
             } else if (!loading && !failed) item {
-                Text("此来源暂未提供正文。", color = Sand, fontSize = 15.sp)
+                Text("此来源暂未提供正文。", color = Sand, style = IdjType.body)
             }
         }
     }

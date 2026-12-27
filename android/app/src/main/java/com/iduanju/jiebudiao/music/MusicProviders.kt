@@ -67,113 +67,27 @@ object MusicProviderHub {
         val isCached: Boolean,
     )
 
-    internal data class ChartCacheEntry(val fetchedAtMs: Long, val charts: List<MusicChart>)
-    internal val chartCache = HashMap<MusicSourceKind, ChartCacheEntry>()
-    internal val chartsById = HashMap<String, MusicChart>()
+    private val chartsById = HashMap<String, MusicChart>()
+
+    enum class DailyOrigin(val title: String) {
+        PersonalDaily("猜你喜欢"), PublicDaily("每日推荐"), ChartSelection("榜单精选"),
+    }
 
     data class DailyRecResult(
         val tracks: List<MusicTrack>,
-        val isPersonalized: Boolean,
+        val origin: DailyOrigin,
         val subtitle: String,
     )
 
-    internal data class DailyRecCacheEntry(val key: String, val fetchedAtMs: Long, val result: DailyRecResult)
-    @Volatile internal var dailyRecCache: DailyRecCacheEntry? = null
+    internal fun rememberChart(chart: MusicChart) {
+        synchronized(chartsById) { chartsById[chart.id] = chart }
+    }
+
+    internal fun rememberPlaylist(playlist: MusicPlaylist) {
+        synchronized(remotePlaylistsById) { remotePlaylistsById[playlist.id] = playlist }
+    }
 
     fun findCachedChart(id: String): MusicChart? = synchronized(chartsById) { chartsById[id] }
-
-    fun cachedDailyTracks(limit: Int = 30): List<MusicTrack> {
-        dailyRecCache?.result?.tracks?.takeIf { it.isNotEmpty() }?.let { return it.take(limit) }
-        return synchronized(chartsById) {
-            val nonHot = chartsById.values.filter { it.id != "ne-3778678" && !it.name.contains("热歌") }
-            val buckets = (nonHot.ifEmpty { chartsById.values.toList() }).map { it.tracks }.filter { it.isNotEmpty() }
-            if (buckets.isEmpty()) return emptyList()
-            val out = ArrayList<MusicTrack>()
-            val seen = HashSet<String>()
-            val maxDepth = buckets.maxOf { it.size }
-            for (d in 0 until maxDepth) {
-                for (b in buckets) {
-                    if (out.size >= limit) return out
-                    if (d < b.size) {
-                        val t = b[d]
-                        if (seen.add("${t.title.lowercase(Locale.ROOT)}|${t.primaryArtistName.lowercase(Locale.ROOT)}")) {
-                            out += t
-                        }
-                    }
-                }
-            }
-            out
-        }
-    }
-
-    suspend fun fetchDailyRecommendations(
-        enabledSources: List<MusicSourceKind>,
-        cookies: Map<MusicSourceKind, String>,
-        force: Boolean = false,
-    ): DailyRecResult = withContext(Dispatchers.IO) {
-        val plugins = com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins()
-        val mfPlugins = com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.enabledPlugins()
-        if (plugins.isEmpty() && mfPlugins.isEmpty()) return@withContext DailyRecResult(emptyList(), false, "暂未安装音乐插件")
-        val cal = java.util.Calendar.getInstance()
-        val dayKey = "${cal.get(java.util.Calendar.YEAR)}-${cal.get(java.util.Calendar.MONTH) + 1}-${cal.get(java.util.Calendar.DAY_OF_MONTH)}"
-        val cacheKey = "plg|$dayKey|" + plugins.joinToString(",") { "${it.id}:${it.version}" } +
-            "|mf:" + mfPlugins.joinToString(",") { "${it.id}:${it.version}" }
-        val now = System.currentTimeMillis()
-        if (!force) {
-            dailyRecCache?.takeIf { it.key == cacheKey && now - it.fetchedAtMs < 30 * 60_000L }?.let {
-                return@withContext it.result
-            }
-        }
-        val personal = ArrayList<MusicTrack>()
-        var personalName: String? = null
-        val publicList = ArrayList<MusicTrack>()
-        for (rec in plugins) {
-            if (!com.iduanju.jiebudiao.IdjApp.instance.plugins.hasCapability(rec.id, "daily")) continue
-            val (tracks, isPers) = PluginMusic(rec.id).daily(30)
-            if (tracks.isNotEmpty()) {
-                if (isPers && personal.isEmpty()) {
-                    personal += tracks
-                    personalName = rec.name
-                } else {
-                    publicList += tracks
-                }
-            }
-        }
-        if (personal.isNotEmpty()) {
-            val out = DailyRecResult(personal, true, "${personalName ?: "插件"}私人日推 · 共 ${personal.size} 首")
-            dailyRecCache = DailyRecCacheEntry(cacheKey, now, out)
-            return@withContext out
-        }
-        if (publicList.isNotEmpty()) {
-            val dedup = publicList.distinctBy { "${it.title.lowercase(Locale.ROOT)}|${it.primaryArtistName.lowercase(Locale.ROOT)}" }.take(30)
-            val out = DailyRecResult(dedup, false, "今日精选推荐 · 共 ${dedup.size} 首")
-            dailyRecCache = DailyRecCacheEntry(cacheKey, now, out)
-            return@withContext out
-        }
-        val charts = fetchCharts(enabledSources, cookies, force = false)
-        val buckets = charts.map { it.tracks }.filter { it.isNotEmpty() }
-        val daySeed = cal.get(java.util.Calendar.DAY_OF_YEAR)
-        val picked = ArrayList<MusicTrack>()
-        val seen = HashSet<String>()
-        if (buckets.isNotEmpty()) {
-            val maxDepth = buckets.maxOf { it.size }
-            for (depth in 0 until maxDepth) {
-                if (picked.size >= 30) break
-                for (bIdx in buckets.indices) {
-                    if (picked.size >= 30) break
-                    val list = buckets[(bIdx + daySeed) % buckets.size]
-                    val pos = (depth + (daySeed * 3 + bIdx * 5)) % list.size
-                    val t = list[pos]
-                    if (seen.add("${t.title.lowercase(Locale.ROOT)}|${t.primaryArtistName.lowercase(Locale.ROOT)}")) {
-                        picked += t
-                    }
-                }
-            }
-        }
-        val out = DailyRecResult(picked, false, "今日混排精选 · 共 ${picked.size} 首")
-        dailyRecCache = DailyRecCacheEntry(cacheKey, now, out)
-        out
-    }
 
     internal fun fetchKugouDailyRecommendations(cookie: String): List<MusicTrack> {
         val (token, userid, _, dfid) = parseKugouCookie(cookie)
@@ -239,9 +153,7 @@ object MusicProviderHub {
         val isPersonalized: Boolean,
     )
 
-    internal data class RecPlCacheEntry(val key: String, val fetchedAtMs: Long, val result: RecommendPlaylistsResult)
-    @Volatile internal var recPlaylistsCache: RecPlCacheEntry? = null
-    internal val remotePlaylistsById = HashMap<String, MusicPlaylist>()
+    private val remotePlaylistsById = HashMap<String, MusicPlaylist>()
 
     fun findCachedRemotePlaylist(id: String): MusicPlaylist? =
         synchronized(remotePlaylistsById) { remotePlaylistsById[id] }
@@ -280,81 +192,6 @@ object MusicProviderHub {
             artistId = arId,
             albumId = alId,
         )
-    }
-
-    suspend fun fetchPersonalFM(
-        enabledSources: List<MusicSourceKind>,
-        cookies: Map<MusicSourceKind, String>,
-    ): PersonalFMResult = withContext(Dispatchers.IO) {
-        val plugins = com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins("fm")
-        for (rec in plugins) {
-            val (tracks, isPers, label) = PluginMusic(rec.id).fm(15)
-            if (tracks.isNotEmpty()) return@withContext PersonalFMResult(tracks, isPers, label)
-        }
-        val daily = fetchDailyRecommendations(enabledSources, cookies, force = false)
-        PersonalFMResult(daily.tracks.shuffled(), daily.isPersonalized, "插件探索 FM")
-    }
-
-    suspend fun fetchRecommendedPlaylists(
-        enabledSources: List<MusicSourceKind>,
-        cookies: Map<MusicSourceKind, String>,
-        force: Boolean = false,
-    ): RecommendPlaylistsResult = withContext(Dispatchers.IO) {
-        val plugins = com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins("playlists")
-        val mfPlugins = com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.enabledPlugins("recommendSheets")
-        if (plugins.isEmpty() && mfPlugins.isEmpty()) return@withContext RecommendPlaylistsResult(emptyList(), false)
-        val key = "plg|" + plugins.joinToString(",") { "${it.id}:${it.version}" } +
-            "|mf:" + mfPlugins.joinToString(",") { "${it.id}:${it.version}" }
-        val now = System.currentTimeMillis()
-        if (!force) {
-            recPlaylistsCache?.takeIf { it.key == key && now - it.fetchedAtMs < 20 * 60_000L }?.let {
-                return@withContext it.result
-            }
-        }
-        val results = coroutineScope {
-            val idjTasks = plugins.map { rec -> async { PluginMusic(rec.id).playlists(12) } }
-            val mfTasks = mfPlugins.map { mf -> async { MusicFreeRuntime.fetchRecommendedPlaylists(mf, 10) to false } }
-            (idjTasks + mfTasks).awaitAll()
-        }
-        val buckets = results.map { it.first }.filter { it.isNotEmpty() }
-        val merged = ArrayList<MusicPlaylist>()
-        val seen = HashSet<String>()
-        val maxLen = buckets.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxLen) {
-            for (b in buckets) {
-                if (i < b.size && seen.add(b[i].id)) merged += b[i]
-            }
-        }
-        val capped = merged.take(20)
-        synchronized(remotePlaylistsById) {
-            capped.forEach { remotePlaylistsById[it.id] = it }
-        }
-        val out = RecommendPlaylistsResult(capped, results.any { it.second && it.first.isNotEmpty() })
-        if (capped.isNotEmpty()) recPlaylistsCache = RecPlCacheEntry(key, now, out)
-        out
-    }
-
-    suspend fun searchPlaylists(query: String, limit: Int = 18): List<MusicPlaylist> = withContext(Dispatchers.IO) {
-        val q = query.trim()
-        if (q.isEmpty()) return@withContext emptyList()
-        val plugins = com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins("searchPlaylists")
-        if (plugins.isEmpty()) return@withContext emptyList()
-        val buckets = coroutineScope {
-            plugins.map { rec -> async { PluginMusic(rec.id).searchPlaylists(q, 1, limit) } }.awaitAll()
-        }.filter { it.isNotEmpty() }
-        val merged = ArrayList<MusicPlaylist>()
-        val seen = HashSet<String>()
-        val maxLen = buckets.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxLen) {
-            for (b in buckets) {
-                if (i < b.size && seen.add(b[i].id)) merged += b[i]
-            }
-        }
-        val capped = merged.take(limit)
-        synchronized(remotePlaylistsById) {
-            capped.forEach { remotePlaylistsById[it.id] = it }
-        }
-        capped
     }
 
     internal fun fetchNetEasePersonalizedPlaylists(cookie: String): List<MusicPlaylist> {
@@ -629,65 +466,6 @@ object MusicProviderHub {
         }
     }
 
-    // ── Charts (strictly from installed `type: "music"` plugins) ────────────────────────────────────
-
-    internal val pluginChartCache = HashMap<String, ChartCacheEntry>()
-
-    suspend fun fetchCharts(
-        enabledSources: List<MusicSourceKind>,
-        cookies: Map<MusicSourceKind, String> = emptyMap(),
-        force: Boolean = false,
-        pluginId: String? = null,
-    ): List<MusicChart> = withContext(Dispatchers.IO) {
-        val allPlugins = com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins("charts")
-        val allMF = com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.enabledPlugins("topLists")
-        val targets = if (!pluginId.isNullOrBlank()) allPlugins.filter { it.id == pluginId } else allPlugins
-        val mfTargets = if (!pluginId.isNullOrBlank()) allMF.filter { it.pluginID == pluginId } else allMF
-        if (targets.isEmpty() && mfTargets.isEmpty()) return@withContext emptyList()
-        val now = System.currentTimeMillis()
-        val buckets = coroutineScope {
-            val idjTasks = targets.map { rec ->
-                async {
-                    val key = "${rec.id}:${rec.version}"
-                    if (!force) {
-                        synchronized(pluginChartCache) {
-                            pluginChartCache[key]?.takeIf { now - it.fetchedAtMs < 15 * 60_000L }?.let { return@async it.charts }
-                        }
-                    }
-                    val fetched = runCatching { PluginMusic(rec.id).charts(10) }.getOrDefault(emptyList())
-                    if (fetched.isNotEmpty()) {
-                        synchronized(pluginChartCache) { pluginChartCache[key] = ChartCacheEntry(now, fetched) }
-                        synchronized(chartsById) { fetched.forEach { chartsById[it.id] = it } }
-                    }
-                    fetched
-                }
-            }
-            val mfTasks = mfTargets.map { mf ->
-                async {
-                    val key = "mf:${mf.id}:${mf.version}"
-                    if (!force) {
-                        synchronized(pluginChartCache) {
-                            pluginChartCache[key]?.takeIf { now - it.fetchedAtMs < 15 * 60_000L }?.let { return@async it.charts }
-                        }
-                    }
-                    val fetched = runCatching { MusicFreeRuntime.fetchCharts(mf, 4) }.getOrDefault(emptyList())
-                    if (fetched.isNotEmpty()) {
-                        synchronized(pluginChartCache) { pluginChartCache[key] = ChartCacheEntry(now, fetched) }
-                        synchronized(chartsById) { fetched.forEach { chartsById[it.id] = it } }
-                    }
-                    fetched
-                }
-            }
-            (idjTasks + mfTasks).awaitAll().filter { it.isNotEmpty() }
-        }
-        val merged = ArrayList<MusicChart>()
-        val maxDepth = buckets.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxDepth) {
-            for (b in buckets) if (i < b.size) merged += b[i]
-        }
-        merged
-    }
-
     internal suspend fun fetchNetEaseCharts(cookie: String?): List<MusicChart> = coroutineScope {
         val specs = listOf(
             Triple("3778678", "热歌榜", "每日更新 · 网易云最热单曲"),
@@ -872,41 +650,6 @@ object MusicProviderHub {
                 )
             }
         }.awaitAll().filterNotNull()
-    }
-
-    // ── Multi-Source Search ─────────────────────────────────────────────────────────────────────────
-
-    suspend fun searchAll(
-        query: String,
-        enabledSources: List<MusicSourceKind>,
-        nasTracks: List<MusicTrack>,
-        cookies: Map<MusicSourceKind, String> = emptyMap(),
-    ): List<MusicTrack> = withContext(Dispatchers.IO) {
-        val clean = query.trim()
-        if (clean.isEmpty()) return@withContext emptyList()
-        val qLower = clean.lowercase(Locale.ROOT)
-        val localNas = nasTracks.filter {
-            it.title.lowercase(Locale.ROOT).contains(qLower) ||
-                it.artist.lowercase(Locale.ROOT).contains(qLower) ||
-                it.album.lowercase(Locale.ROOT).contains(qLower)
-        }
-        val plugins = com.iduanju.jiebudiao.IdjApp.instance.plugins.musicPlugins("search")
-        val mfPlugins = com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.enabledPlugins("search")
-        val buckets = coroutineScope {
-            val idjTasks = plugins.map { rec ->
-                async { runCatching { PluginMusic(rec.id).search(clean, 18) }.getOrDefault(emptyList()) }
-            }
-            val mfTasks = mfPlugins.map { mf ->
-                async { runCatching { MusicFreeRuntime.search(mf, clean, 1, 18) }.getOrDefault(emptyList()) }
-            }
-            (idjTasks + mfTasks).awaitAll().filter { it.isNotEmpty() }
-        }
-        val online = ArrayList<MusicTrack>()
-        val maxLen = buckets.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxLen) {
-            for (b in buckets) if (i < b.size) online += b[i]
-        }
-        (localNas + online).distinctBy { it.id }
     }
 
     internal fun searchNetEase(query: String, cookie: String?): List<MusicTrack> {

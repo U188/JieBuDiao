@@ -18,14 +18,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
@@ -33,6 +30,7 @@ import com.iduanju.jiebudiao.core.plugin.PluginSports
 import com.iduanju.jiebudiao.core.plugin.SportsBlock
 import com.iduanju.jiebudiao.core.plugin.SportsPlayer
 import com.iduanju.jiebudiao.core.plugin.SportsPlayerDetail
+import com.iduanju.jiebudiao.ui.theme.IdjType
 
 @Composable
 private fun <T : Any> ProfilePage(
@@ -70,12 +68,11 @@ private fun <T : Any> ProfilePage(
 
 @Composable
 private fun ProfileIdentity(name: String, image: String?, subtitle: String?, action: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Gold.copy(alpha = .14f), Ink)))
-        .padding(horizontal = Gutter, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
         if (image != null) AsyncImage(image, null, Modifier.padding(end = 12.dp).size(64.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(name, color = Ivory, fontWeight = FontWeight.Bold, fontSize = 21.sp)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = Sand, fontSize = 14.sp)
+            Text(name, color = Ivory, style = IdjType.sectionTitle)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = Sand, style = IdjType.meta)
         }
         action()
     }
@@ -91,9 +88,9 @@ private fun ProfileMetrics(values: List<StatItem>) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                     line.forEach { stat ->
                         Column(Modifier.weight(1f).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(stat.value, color = Gold, fontSize = 21.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                            Text(stat.label, color = Sand, fontSize = 13.sp, textAlign = TextAlign.Center)
-                            stat.sub?.let { Text(it, color = Sand, fontSize = 12.sp, textAlign = TextAlign.Center) }
+                            Text(stat.value, color = Ivory, style = IdjType.matchScore, textAlign = TextAlign.Center)
+                            Text(stat.label, color = Sand, style = IdjType.meta, textAlign = TextAlign.Center)
+                            stat.sub?.let { Text(it, color = Sand, style = IdjType.meta, textAlign = TextAlign.Center) }
                         }
                     }
                 }
@@ -106,17 +103,17 @@ private fun ProfileMetrics(values: List<StatItem>) {
 @Composable
 private fun ProfileFact(label: String, value: String, sub: String? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f), color = Sand, fontSize = 14.sp)
+        Text(label, Modifier.weight(1f), color = Sand, style = IdjType.meta)
         Column(Modifier.weight(1.7f), horizontalAlignment = Alignment.End) {
-            Text(value, color = Ivory, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.End)
-            if (sub != null) Text(sub, color = Sand, fontSize = 12.sp)
+            Text(value, color = Ivory, style = DataStyle, textAlign = TextAlign.End)
+            if (sub != null) Text(sub, color = Sand, style = IdjType.meta)
         }
     }
     HorizontalDivider(Modifier.padding(horizontal = Gutter), color = Rule, thickness = .5.dp)
 }
 
 private fun LazyListScope.profileBlocks(blocks: List<SportsBlock>, description: String?, stats: (SportsBlock) -> List<StatItem> = { readStatItems(it.raw) }) {
-    if (description != null) item { Text(description, Modifier.padding(Gutter), color = Ivory, fontSize = 15.sp, lineHeight = 23.sp) }
+    if (description != null) item { Text(description, Modifier.padding(Gutter), color = Ivory, style = IdjType.body) }
     blocks.forEach { block ->
         when (block.type) {
             "statGrid" -> {
@@ -127,7 +124,7 @@ private fun LazyListScope.profileBlocks(blocks: List<SportsBlock>, description: 
                 val body = firstString(block.raw, "text", "content", "body", "value")
                 if (body != null && body != description) item {
                     block.title?.let { SectionTitle(it) }
-                    Text(body, Modifier.padding(Gutter), color = Ivory, fontSize = 15.sp, lineHeight = 23.sp)
+                    Text(body, Modifier.padding(Gutter), color = Ivory, style = IdjType.body)
                 }
             }
             else -> item { SportsBlockContent(block, Modifier.padding(Gutter)) }
@@ -158,7 +155,7 @@ private fun ProfileTabs(tabs: List<String>, active: String?, select: (String) ->
             val selected = active == tab
             Column(Modifier.width(IntrinsicSize.Max).selectable(selected, role = Role.Tab) { select(tab) }) {
                 Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
-                    Text(tab, color = if (selected) Gold else Sand, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(tab, color = if (selected) Gold else Sand, style = IdjType.action)
                 }
                 HorizontalDivider(color = if (selected) Gold else Rule, thickness = 2.dp)
             }
@@ -174,11 +171,11 @@ internal fun RosterRow(player: SportsPlayer, canOpen: Boolean, open: () -> Unit)
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         player.avatar?.let { AsyncImage(it, null, Modifier.size(42.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(player.name, color = Ivory, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            player.position?.let { Text(it, color = Sand, fontSize = 13.sp) }
+            Text(player.name, color = Ivory, style = IdjType.body)
+            player.position?.let { Text(it, color = Sand, style = IdjType.meta) }
         }
-        player.number?.let { Text("#${it.removePrefix("#")}", color = Gold, fontSize = 15.sp) }
-        if (enabled) Text("›", color = Sand, fontSize = 18.sp)
+        player.number?.let { Text("#${it.removePrefix("#")}", color = Gold, style = DataStyle) }
+        if (enabled) Text("›", color = Sand, style = IdjType.navigationTitle)
     }
     HorizontalDivider(Modifier.padding(horizontal = Gutter), color = Rule, thickness = .5.dp)
 }

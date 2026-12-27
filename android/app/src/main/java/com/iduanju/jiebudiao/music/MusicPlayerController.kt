@@ -82,6 +82,8 @@ class MusicPlayerController(
 
     var currentTrack by mutableStateOf<MusicTrack?>(null)
         private set
+    internal var playRequestId by mutableIntStateOf(0)
+        private set
     var queue by mutableStateOf<List<MusicTrack>>(emptyList())
         private set
     var currentIndex by mutableIntStateOf(0)
@@ -112,6 +114,8 @@ class MusicPlayerController(
     var showFullPlayer by mutableStateOf(false)
     var miniBarDismissed by mutableStateOf(false)
     var sleepRemainingSec by mutableStateOf<Int?>(null)
+        private set
+    var sleepPresetMinutes by mutableStateOf<Int?>(null)
         private set
     var immersiveHolders by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -222,7 +226,7 @@ class MusicPlayerController(
                     val posSec = (p.currentPosition.coerceAtLeast(0L)) / 1000.0
                     if (kotlin.math.abs(currentTime - posSec) >= 0.05) {
                         currentTime = posSec
-                        if (showFullPlayer) updateActiveLyric(posSec)
+                        updateActiveLyric(posSec)
                     }
                 }
             }
@@ -289,7 +293,7 @@ class MusicPlayerController(
                 } else {
                     isLoading = false
                     isPlaying = false
-                    statusMessage = "当前流播放异常，请点「换源」或在「我的 → 音乐与音源设置」登录音源"
+                    statusMessage = "当前流播放异常，请点「换源」或在「音乐设置 → 音源与账号」登录音源"
                 }
             }
         })
@@ -350,7 +354,7 @@ class MusicPlayerController(
                         duration = durSec
                     }
                 }
-                if (showFullPlayer) updateActiveLyric(posSec)
+                updateActiveLyric(posSec)
                 maybePreResolveNext(posSec)
                 delay(250)
             }
@@ -359,26 +363,24 @@ class MusicPlayerController(
     }
 
     fun play(track: MusicTrack, list: List<MusicTrack>? = null, openFull: Boolean = false) {
-        if (!list.isNullOrEmpty()) {
-            queue = list
-            currentIndex = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        } else {
-            val idx = queue.indexOfFirst { it.id == track.id }
-            if (idx >= 0) {
-                currentIndex = idx
-            } else {
-                queue = listOf(track) + queue
-                currentIndex = 0
-            }
-        }
+        playRequestId++
+        if (!list.isNullOrEmpty() && list !== queue) queue = list.distinctBy { it.id }
+        val index = queue.indexOfFirst { it.id == track.id }
+        if (index < 0) queue = listOf(track) + queue
+        currentIndex = index.coerceAtLeast(0)
         miniBarDismissed = false
         if (openFull) showFullPlayer = true
         startTrack(track)
     }
 
     fun togglePlayPause() {
-        val p = exo ?: return
-        if (currentTrack == null) return
+        val track = currentTrack ?: return
+        if (isLoading) return
+        val p = exo
+        if (p == null || p.currentMediaItem?.mediaId != track.id || p.playerError != null) {
+            startTrack(track)
+            return
+        }
         if (p.isPlaying) {
             pauseImmediate()
             AppAudioArbiter.clearPendingResume()
@@ -410,9 +412,9 @@ class MusicPlayerController(
         startTrack(queue[nextIdx])
     }
 
-    fun previousTrack() {
+    fun previousTrack(restartIfPastIntro: Boolean = true) {
         if (queue.isEmpty()) return
-        if (currentTime > 4.0) {
+        if (restartIfPastIntro && currentTime > 4.0) {
             seekTo(0.0)
             return
         }
@@ -539,9 +541,17 @@ class MusicPlayerController(
             play(track)
             return
         }
+        val existing = queue.indexOfFirst { it.id == track.id }
+        if (existing == currentIndex) {
+            statusMessage = "已是当前曲目"
+            return
+        }
         val next = queue.toMutableList()
-        val insertAt = (currentIndex + 1).coerceAtMost(next.size)
-        next.add(insertAt, track)
+        if (existing >= 0) {
+            next.removeAt(existing)
+            if (existing < currentIndex) currentIndex--
+        }
+        next.add(currentIndex + 1, track)
         queue = next
         statusMessage = "已加入下一首：${track.title}"
     }
@@ -549,12 +559,25 @@ class MusicPlayerController(
     fun removeFromQueue(index: Int) {
         if (index !in queue.indices) return
         val removingCurrent = (index == currentIndex)
-        val wasPlaying = isPlaying
+        val wasPlaying = isPlaying || isLoading
         val next = queue.toMutableList()
         next.removeAt(index)
         queue = next
-        if (queue.isEmpty()) {
+        if (removingCurrent) {
+            loadGeneration++
+            activeLoadJob?.cancel()
+            fallbackJob?.cancel()
+            preResolveJob?.cancel()
             pauseImmediate()
+            exo?.clearMediaItems()
+            currentStreamUrl = ""
+            isLoading = false
+            lyrics = emptyList()
+            activeLyricIndex = 0
+            signalPath = null
+            activeQualityLabel = ""
+        }
+        if (queue.isEmpty()) {
             currentTrack = null
             currentIndex = 0
             currentTime = 0.0
@@ -575,7 +598,6 @@ class MusicPlayerController(
             if (wasPlaying) {
                 startTrack(nextTrack)
             } else {
-                pauseImmediate()
                 currentTrack = nextTrack
                 currentTime = 0.0
                 duration = nextTrack.duration.coerceAtLeast(1.0)
@@ -598,6 +620,7 @@ class MusicPlayerController(
     fun setSleepTimer(minutes: Int?) {
         sleepJob?.cancel()
         sleepJob = null
+        sleepPresetMinutes = minutes?.takeIf { it > 0 }
         if (minutes == null || minutes <= 0) {
             sleepRemainingSec = null
             return
@@ -617,6 +640,7 @@ class MusicPlayerController(
                     pauseImmediate()
                     exo?.volume = 1f
                     sleepRemainingSec = null
+                    sleepPresetMinutes = null
                     statusMessage = "睡眠定时已结束"
                     break
                 }
@@ -822,12 +846,19 @@ class MusicPlayerController(
     }
 
     private fun updateActiveLyric(sec: Double) {
-        if (lyrics.isEmpty()) return
-        var idx = 0
-        for (i in lyrics.indices) {
-            if (lyrics[i].time <= sec + 0.15) idx = i else break
+        val lines = lyrics
+        if (lines.isEmpty()) return
+        val time = sec + 0.15
+        val current = activeLyricIndex
+        if (current in lines.indices && lines[current].time <= time &&
+            (current == lines.lastIndex || lines[current + 1].time > time)) return
+        var start = 0
+        var end = lines.size
+        while (start < end) {
+            val middle = (start + end) ushr 1
+            if (lines[middle].time <= time) start = middle + 1 else end = middle
         }
-        if (idx != activeLyricIndex) activeLyricIndex = idx
+        activeLyricIndex = (start - 1).coerceAtLeast(0)
     }
 
     // ── Smooth Fade-out / Fade-in for AppAudioArbiter ───────────────────────────────────────────────

@@ -1,27 +1,21 @@
 package com.iduanju.jiebudiao.ui.sports
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
 @Composable
 fun SportsStateDestinationScreen(
@@ -88,7 +82,7 @@ fun SportsStateDestinationScreen(
             onSetFilter = vm::setLeagueFilter,
         )
     } else {
-        LoadingOrErrorPage("赛事地址无效", null, onBack)
+        SportsPage("赛事", onBack) { SportsNotice("赛事地址无效") }
     }
 }
 
@@ -114,7 +108,7 @@ private fun SportsLeagueStateScreen(
     val refresh = if (active == "matches") onRetry else ({ onSelectTab(active) })
     val title = when (active) {
         "matches" -> "全部赛程"
-        "standings" -> "完整榜"
+        "standings" -> "完整榜单"
         "teams" -> "球队列表"
         else -> tabLabel(active)
     }
@@ -162,15 +156,6 @@ private fun SportsLeagueStateScreen(
                 if (showEmpty && articles.isEmpty()) item { SportsNotice("暂无资讯") }
             }
         }
-    }
-}
-
-@Composable
-private fun LoadingOrErrorPage(title: String, error: String?, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(18.dp)) {
-        TextButton(onClick = onBack) { Text("返回") }
-        Text(title, color = IdjThemeColors.text, fontSize = 22.sp)
-        error?.let { Text(it, color = IdjThemeColors.danger, modifier = Modifier.padding(top = 12.dp)) }
     }
 }
 

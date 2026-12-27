@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.iduanju.jiebudiao.ui.components.DesignTokens.Editorial
 
 enum class SizeTier { Compact, Medium, Expanded }
 
@@ -32,6 +33,33 @@ data class LayoutMetrics(
     val useRail: Boolean get() = widthDp >= 840
     val railWidth: Dp get() = 72.dp
     val railStartInset: Dp get() = if (useRail) railWidth else 0.dp
+    val editorialPadding: Dp get() = when {
+        widthDp < 360 -> 14.dp
+        tier == SizeTier.Compact -> 18.dp
+        else -> pagePadding
+    }
+    val sectionGap: Dp get() = 24.dp
+
+    fun contentWidth(paneWidth: Dp = widthDp.dp - railStartInset): Dp =
+        (paneWidth - editorialPadding * 2).coerceIn(0.dp, Editorial.maxContent)
+
+    fun heroHeight(content: Dp): Dp = if (tier == SizeTier.Compact) {
+        (content * .68f).coerceIn(196.dp, 300.dp)
+    } else {
+        (content * .46f).coerceIn(264.dp, 380.dp)
+    }
+
+    fun editorialColumns(content: Dp, portrait: Boolean, minTextWidth: Dp = 0.dp): Int {
+        val preferred = when {
+            !portrait -> wideCardCols
+            widthDp < 360 -> 2
+            else -> posterCols
+        }
+        val minimum = maxOf(minTextWidth, if (portrait) 0.dp else Editorial.minCell)
+        return (preferred downTo 2).firstOrNull { columns ->
+            content >= minimum * columns + Editorial.columnGap * (columns - 1)
+        } ?: 1
+    }
     val useTwoPageReader: Boolean get() = widthDp >= 840 && isLandscape
     /** Tablet held in portrait (600..839 wide). */
     val isTabletPortrait: Boolean get() = isTablet && tier == SizeTier.Medium

@@ -38,7 +38,6 @@ import com.iduanju.jiebudiao.ui.tv.theme.TvDimens
 
 private val PillShape = RoundedCornerShape(50)
 private val CircleShape = RoundedCornerShape(50)
-private val AccentStrongLine = Color(0x8CC8F542)
 
 /** 一组可横向滚动的 Chip 行；上报可视裁剪区给焦点引擎，避免选项较多时挤压溢出。 */
 @Composable
@@ -82,7 +81,7 @@ fun TvChip(
     val bg = chipBackground(isSelected, focus.focused, c)
     val stroke = when {
         focus.focused -> Modifier
-        isSelected -> Modifier.border(1.dp, AccentStrongLine, PillShape)
+        isSelected -> Modifier.border(1.dp, c.accent.copy(alpha = 0.55f), PillShape)
         else -> Modifier.border(1.dp, Color.White.copy(alpha = 0.1f), PillShape)
     }
     val content = if (focus.focused) c.bg else if (isSelected) c.accent else c.text
@@ -170,7 +169,7 @@ fun TvTopTab(
     }
     val stroke = when {
         focus.focused -> Modifier
-        isSelected -> Modifier.border(1.dp, AccentStrongLine, PillShape)
+        isSelected -> Modifier.border(1.dp, c.accent.copy(alpha = 0.55f), PillShape)
         else -> Modifier.border(1.dp, Color.White.copy(alpha = 0.08f), PillShape)
     }
     val color = when {

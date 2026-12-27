@@ -56,7 +56,7 @@ fun AudiobookSearchScreen(initialQuery: String, sourceId: String, initialCurrent
     LaunchedEffect(submitted, targets) { controller.submit(submitted, targets) }
     val list = rememberLazyListState()
     LaunchedEffect(submitted, currentOnly) { list.scrollToItem(0) }
-    val bottom = rootBottomInset() + if (app.audiobookPlayer.visible) 80.dp else 16.dp
+    val bottom = rootBottomInset()
     fun submit() {
         if (text.isBlank()) return
         text = text.trim()

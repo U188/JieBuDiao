@@ -1,996 +1,208 @@
 package com.iduanju.jiebudiao.music
 
-import androidx.lifecycle.viewModelScope
-
-import android.app.Activity
-import android.os.Build
-import androidx.activity.compose.PredictiveBackHandler
-import androidx.core.view.WindowCompat
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import com.iduanju.jiebudiao.ui.components.DesignTokens
-import com.iduanju.jiebudiao.ui.components.BlurredCover
-import com.iduanju.jiebudiao.ui.components.DoodleCrayonWave
-import com.iduanju.jiebudiao.ui.components.DoodleSparkle
-import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
-import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
-import com.iduanju.jiebudiao.ui.components.Motion
-import com.iduanju.jiebudiao.ui.components.continuitySharedBounds
-import com.iduanju.jiebudiao.ui.components.continuitySharedElement
-import com.iduanju.jiebudiao.ui.components.ymDashedRim
-import com.iduanju.jiebudiao.ui.components.ymDockSurface
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.rememberSwipeToDismissBoxState
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.ui.LocalNavigate
-import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
-import com.iduanju.jiebudiao.ui.home.rootBottomInset
-import kotlinx.coroutines.delay
+import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
+import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.launch
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
-
-/** Split out of MusicNowPlayingViews.kt; no behaviour change. */
 @Composable
-internal fun NowPlayingMetaAndTransport(
-    track: MusicTrack,
-    fav: Boolean,
-    store: MusicStore,
-    player: MusicPlayerController,
-    isLyricsVisible: Boolean = false,
-    onToggleLyrics: (() -> Unit)? = null,
-    onOpenAlts: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenSleep: () -> Unit,
+internal fun PlayerBottomSheet(
+    title: String, onDismiss: () -> Unit, scroll: Boolean = true, onBack: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    val go = LocalNavigate.current
-    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    track.title,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.continuitySharedElement("music-title-${track.id}"),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "${track.primaryArtistName} ▸",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.82f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable {
-                            player.showFullPlayer = false
-                            go(MusicRoutes.artist(track.primaryArtistName, track.artistId, track.source.id, track.coverURL))
-                        },
-                    )
-                    if (track.album.isNotBlank()) {
-                        Text("·", color = Color.White.copy(alpha = 0.4f), fontSize = 13.sp)
-                        Text(
-                            "${track.album} ▸",
-                            fontSize = 13.sp,
-                            color = Color.White.copy(alpha = 0.65f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable {
-                                player.showFullPlayer = false
-                                go(MusicRoutes.album(track.album, track.albumId, track.primaryArtistName, track.artistId, track.source.id, track.coverURL))
-                            },
-                        )
-                    }
-                }
-            }
-            if (onToggleLyrics != null) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (isLyricsVisible) YMColors.Lime else Color.White.copy(alpha = 0.14f))
-                        .clickable { onToggleLyrics() }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        if (isLyricsVisible) "封面" else "歌词",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isLyricsVisible) Color.Black else Color.White,
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-            }
-            IconButton(onClick = { store.toggleFavorite(track) }) {
-                Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "红心", tint = if (fav) YMColors.Pink else Color.White)
-            }
-            IconButton(onClick = onOpenAlts) {
-                Icon(Icons.Filled.SwapHoriz, "换源", tint = YMColors.Lime)
-            }
+    val colors = IdjThemeColors
+    GlassBottomSheet(onDismiss, modifier = Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .88f), maxWidth = 530.dp) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) IconButton(onBack) { Icon(Icons.Filled.ChevronLeft, "返回", tint = colors.secondary) }
+            Text(title, Modifier.weight(1f), fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+            IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "关闭", tint = colors.secondary) }
         }
-
-        player.statusMessage?.let { msg ->
-            Text(msg, fontSize = 11.5.sp, color = YMColors.Lime, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-
-        NowPlayingScrubber(player = player)
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { player.playMode = player.playMode.next }) {
-                val icon = when (player.playMode) {
-                    MusicPlayMode.LOOP_ALL -> Icons.Filled.Repeat
-                    MusicPlayMode.LOOP_ONE -> Icons.Filled.RepeatOne
-                    MusicPlayMode.SHUFFLE -> Icons.Filled.Shuffle
-                }
-                Icon(icon, player.playMode.label, tint = Color.White.copy(alpha = 0.78f))
-            }
-            IconButton(onClick = { player.previousTrack() }) {
-                Icon(Icons.Filled.SkipPrevious, "上一首", tint = Color.White, modifier = Modifier.size(34.dp))
-            }
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .continuitySharedElement("music-play-${track.id}")
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .clickable { player.togglePlayPause() },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (player.isLoading) {
-                    CircularProgressIndicator(Modifier.size(22.dp), color = Color.Black, strokeWidth = 2.5.dp)
-                } else {
-                    Icon(if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "播放/暂停", tint = Color.Black, modifier = Modifier.size(32.dp))
-                }
-            }
-            IconButton(onClick = { player.nextTrack() }) {
-                Icon(Icons.Filled.SkipNext, "下一首", tint = Color.White, modifier = Modifier.size(34.dp))
-            }
-            Row {
-                IconButton(onClick = onOpenSleep) {
-                    Icon(Icons.Filled.Bedtime, "定时", tint = if (player.sleepRemainingSec != null) YMColors.Lime else Color.White.copy(alpha = 0.78f), modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = onOpenQueue) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, "队列", tint = Color.White.copy(alpha = 0.78f))
-                }
-            }
-        }
-    }
-}
-
-/**
- * Isolated synced-lyrics stage:
- * - Receives plain immutable props (never reads `player.currentTime` directly, avoiding 250ms recomposition churn).
- * - Measures real viewport pixel height via `onSizeChanged` so opening lyrics or switching tracks snaps
- *   instantly and accurately to the vertical center on both Android phones & tablets.
- */
-@Composable
-internal fun LiveLyricsPanel(
-    trackId: String,
-    trackTitle: String,
-    trackArtist: String,
-    lyrics: List<MusicLyricLine>,
-    activeIndex: Int,
-    isVisible: Boolean,
-    showTrans: Boolean,
-    showRoma: Boolean,
-    onToggleTrans: () -> Unit,
-    onToggleRoma: () -> Unit,
-    onCloseToCover: (() -> Unit)?,
-    onSeek: (Double) -> Unit,
-) {
-    val listState = rememberLazyListState()
-    var viewportHeightPx by remember { mutableIntStateOf(0) }
-    var snappedForVisibility by remember(trackId, lyrics.size) { mutableStateOf(false) }
-
-    fun centerOffsetPx(): Int {
-        val h = if (viewportHeightPx > 0) viewportHeightPx else listState.layoutInfo.viewportSize.height
-        return -((h * 0.36f).toInt().coerceAtLeast(160))
-    }
-
-    // Immediate non-animated centered jump when opened, track switches, lyrics finish loading, or layout height settles.
-    LaunchedEffect(isVisible, trackId, lyrics.size, viewportHeightPx > 0) {
-        if (isVisible && lyrics.isNotEmpty() && viewportHeightPx > 0) {
-            val target = activeIndex.coerceIn(0, lyrics.lastIndex)
-            runCatching { listState.scrollToItem(target, centerOffsetPx()) }
-            snappedForVisibility = true
-        } else if (!isVisible) {
-            snappedForVisibility = false
-        }
-    }
-
-    // Smooth scroll as lyrics advance while visible.
-    LaunchedEffect(activeIndex, isVisible) {
-        if (isVisible && lyrics.isNotEmpty() && snappedForVisibility && viewportHeightPx > 0) {
-            val target = activeIndex.coerceIn(0, lyrics.lastIndex)
-            runCatching { listState.animateScrollToItem(target, centerOffsetPx()) }
-        }
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onCloseToCover != null) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .clickable(enabled = isVisible) { onCloseToCover() }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Filled.Album, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(13.dp))
-                    Text("封面", color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onToggleTrans, enabled = isVisible) {
-                Text("译", color = if (showTrans) YMColors.Lime else Color.White.copy(alpha = 0.45f), fontWeight = FontWeight.Bold)
-            }
-            TextButton(onClick = onToggleRoma, enabled = isVisible) {
-                Text("罗", color = if (showRoma) YMColors.Lime else Color.White.copy(alpha = 0.45f), fontWeight = FontWeight.Bold)
-            }
-        }
-
-        if (lyrics.isEmpty()) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .clickable(enabled = isVisible && onCloseToCover != null) { onCloseToCover?.invoke() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("暂无逐行同步歌词", color = Color.White.copy(alpha = 0.62f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("$trackTitle — $trackArtist", color = Color.White.copy(alpha = 0.42f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (onCloseToCover != null) {
-                        Text("轻点返回封面", color = Color.White.copy(alpha = 0.35f), fontSize = 11.5.sp)
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                userScrollEnabled = isVisible,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .onSizeChanged { sz -> if (sz.height > 0 && sz.height != viewportHeightPx) viewportHeightPx = sz.height },
-                contentPadding = PaddingValues(vertical = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                itemsIndexed(lyrics, key = { _, l -> l.id }) { idx, line ->
-                    val dist = kotlin.math.abs(idx - activeIndex)
-                    val on = dist == 0
-                    val alpha = if (on) 1f else if (dist == 1) 0.66f else if (dist == 2) 0.42f else 0.24f
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = isVisible) { onSeek(line.time) }
-                            .padding(horizontal = 8.dp),
-                    ) {
-                        Text(
-                            line.text,
-                            fontSize = if (on) 21.sp else 16.5.sp,
-                            fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (on) YMColors.Lime else Color.White.copy(alpha = alpha),
-                            lineHeight = if (on) 29.sp else 23.sp,
-                        )
-                        if (showTrans && !line.translation.isNullOrBlank()) {
-                            Text(line.translation, fontSize = 13.sp, color = Color.White.copy(alpha = if (on) 0.82f else alpha * 0.8f))
-                        }
-                        if (showRoma && !line.romaji.isNullOrBlank()) {
-                            Text(line.romaji, fontSize = 11.5.sp, color = Color.White.copy(alpha = if (on) 0.68f else alpha * 0.7f))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-internal fun fmtSec(sec: Double): String {
-    val s = sec.toInt().coerceAtLeast(0)
-    return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
-}
-
-/**
- * Isolated scrubber scope: reads `player.currentTime` / `player.duration` inside its own Composable
- * so 4 Hz progress updates never recompose `NowPlayingMetaAndTransport` or `MusicNowPlayingOverlay`.
- */
-@Composable
-internal fun NowPlayingScrubber(player: MusicPlayerController) {
-    val dur = player.duration.coerceAtLeast(1.0)
-    var dragging by remember { mutableStateOf(false) }
-    var dragFrac by remember { mutableFloatStateOf(0f) }
-    val shownFrac = if (dragging) dragFrac else (player.currentTime / dur).toFloat().coerceIn(0f, 1f)
-    val shownSec = if (dragging) dragFrac.toDouble() * dur else player.currentTime
-    Column(Modifier.fillMaxWidth()) {
-        Slider(
-            value = shownFrac,
-            onValueChange = { frac ->
-                dragging = true
-                dragFrac = frac.coerceIn(0f, 1f)
-            },
-            onValueChangeFinished = {
-                player.seekTo(dragFrac.toDouble() * dur)
-                dragging = false
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = YMColors.Lime,
-                inactiveTrackColor = Color.White.copy(alpha = 0.22f),
-            ),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(fmtSec(shownSec), fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
-            Text(fmtSec(dur), fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
-        }
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false)
+            .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 
 @Composable
 internal fun NowPlayingSignalDialog(
-    player: MusicPlayerController,
-    store: MusicStore,
-    track: MusicTrack,
-    onDismiss: () -> Unit,
-    onOpenEffects: () -> Unit,
+    player: MusicPlayerController, store: MusicStore, track: MusicTrack, onDismiss: () -> Unit, onOpenEffects: () -> Unit,
 ) {
-    player.audioRoute.refresh()
-    player.refreshSignalPathOutput()
-    val sp = player.signalPath
-    val routeInfo = player.audioRoute.info
-    val currentPref = store.settings.preferredQuality
+    val colors = IdjThemeColors
+    val route = player.audioRoute.info
+    LaunchedEffect(Unit) { player.audioRoute.refresh() }
+    LaunchedEffect(route, player.fxStore.settings, track.id) { player.refreshSignalPathOutput() }
+    val path = player.signalPath
     val tiers = MusicAudioQuality.supportedQualities(track.source)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141418),
-        title = {
-            Column {
-                Text("音质切换与信号链路", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("${track.source.fullName} · ${routeInfo.deviceName}", color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp)
-            }
-        },
-        text = {
-            Column(
-                Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.06f)).padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text("输出设备：${routeInfo.deviceName}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (routeInfo.isWiredOrDAC) YMColors.Lime else Color.White)
-                    Text(routeInfo.capabilityNote, fontSize = 11.sp, color = Color.White.copy(alpha = 0.68f), lineHeight = 15.sp)
-                }
-                Text("${track.source.fullName} 可选音质（实播：${player.activeQualityLabel.ifBlank { track.qualityLabel }}）", fontSize = 11.5.sp, color = YMColors.Lime, fontWeight = FontWeight.Bold)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    tiers.forEach { q ->
-                        val selected = currentPref == q || tiers.size == 1 ||
-                            (q == MusicAudioQuality.LOSSLESS && currentPref == MusicAudioQuality.HIRES && MusicAudioQuality.HIRES !in tiers)
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) YMColors.Lime.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
-                                .clickable {
-                                    player.switchQuality(q)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(q.platformLabel(track.source), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = if (selected) YMColors.Lime else Color.White)
-                                    if (routeInfo.isBluetooth && (q == MusicAudioQuality.HIRES || q == MusicAudioQuality.LOSSLESS)) {
-                                        Text("蓝牙重采样", fontSize = 9.5.sp, color = Color(0xFFFFB74D))
-                                    }
-                                }
-                                Text(q.platformDetail(track.source), fontSize = 11.sp, color = Color.White.copy(alpha = 0.65f))
-                            }
-                            if (selected) {
-                                Text("当前", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = YMColors.Lime)
-                            }
-                        }
+    val actual = player.activeQualityLabel
+    PlayerBottomSheet("音质与输出", onDismiss) {
+        Text(listOfNotNull(track.sourceDisplayLabel, actual.takeIf { it.isNotBlank() }?.let { "实播 · $it" }).joinToString(" · "),
+            color = colors.secondary, fontSize = 14.sp)
+        if (track.source.isNAS || track.source == MusicSourceKind.ITUNES) {
+            Text("当前音源使用固定原流", style = IdjType.meta, color = colors.secondary)
+        } else MusicChoiceGrid(tiers, store.settings.preferredQuality, { it.platformLabel(track.source) }, detail = { quality ->
+            val resampled = route.isBluetooth && quality in listOf(MusicAudioQuality.HIRES, MusicAudioQuality.LOSSLESS)
+            quality.platformDetail(track.source) + if (resampled) " · 蓝牙重采样" else ""
+        }, onSelect = player::switchQuality)
+        player.statusMessage?.let { Text(it, style = IdjType.meta, color = colors.accent) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("信号路径", Modifier.weight(1f), style = IdjType.navigationTitle, color = colors.text)
+            TextButton(onClick = onOpenEffects) { Text("均衡器") }
+        }
+        val stages = listOf(
+            "音源" to (path?.sourceStage ?: track.sourceDisplayLabel),
+            "传输" to path?.streamStage,
+            "解码" to (path?.decodeStage ?: actual),
+            "音效" to path?.processingStage,
+            "输出" to (path?.outputStage ?: route.formattedOutputStage),
+        )
+        Column {
+            stages.forEachIndexed { index, (label, value) ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(20.dp).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                        if (index > 0) Spacer(Modifier.align(Alignment.TopStart).padding(start = 3.dp).width(2.dp).fillMaxHeight(.5f).background(colors.hairline))
+                        if (index < stages.lastIndex) Spacer(Modifier.align(Alignment.BottomStart).padding(start = 3.dp).width(2.dp).fillMaxHeight(.5f).background(colors.hairline))
+                        Spacer(Modifier.size(8.dp).background(colors.accent, CircleShape))
                     }
-                }
-                Text("音频信号链路", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.6f), fontWeight = FontWeight.Bold)
-                listOf(
-                    "1. 音源" to (sp?.sourceStage ?: track.sourceDisplayLabel),
-                    "2. 传输" to (sp?.streamStage ?: "客户端直连"),
-                    "3. 解码" to (sp?.decodeStage ?: player.activeQualityLabel.ifBlank { track.qualityLabel }),
-                    "4. 音效处理" to (sp?.processingStage ?: "无处理 · 原始直通"),
-                    "5. 声学输出" to (sp?.outputStage ?: routeInfo.formattedOutputStage),
-                ).forEachIndexed { idx, (k, v) ->
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .then(if (idx == 3) Modifier.clickable { onOpenEffects() } else Modifier)
-                    ) {
-                        Text(k, fontSize = 11.sp, color = YMColors.Lime, fontWeight = FontWeight.Bold)
-                        Text(v, fontSize = 12.5.sp, color = Color.White)
-                    }
+                    Text(label, color = colors.secondary, fontSize = 13.sp)
+                    Text(value?.takeIf { it.isNotBlank() } ?: "—", Modifier.weight(1f).padding(start = 14.dp, top = 9.dp, bottom = 9.dp),
+                        color = colors.text, fontSize = 13.sp, textAlign = TextAlign.End)
                 }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = { onOpenEffects() }) { Text("打开均衡器", color = Color.White) }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = YMColors.Lime) } },
-    )
+        }
+        Text(route.capabilityNote, style = IdjType.meta, color = colors.secondary)
+    }
 }
 
 @Composable
 internal fun NowPlayingAltsDialog(
-    player: MusicPlayerController,
-    store: MusicStore,
-    track: MusicTrack,
-    alts: List<MusicAlternative>,
-    loadingAlts: Boolean,
-    onDismiss: () -> Unit,
+    player: MusicPlayerController, store: MusicStore, track: MusicTrack, alts: List<MusicAlternative>, loadingAlts: Boolean, onDismiss: () -> Unit,
 ) {
+    val colors = IdjThemeColors
     val lxStore = IdjApp.instance.lxMusicStore
-    val allLxSources = lxStore.sources
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141418),
-        title = { Text("换源 · 音源切换", color = Color.White) },
-        text = {
-            Column(
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // In-player quick auto-fallback & LX priority toggles (no need to visit Settings)
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val autoFb = store.settings.autoFallback
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (autoFb) YMColors.Lime.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, if (autoFb) YMColors.Lime else Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                            .clickable { store.updateSettings { it.copy(autoFallback = !it.autoFallback) } }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            if (autoFb) "自动换源：开" else "自动换源：关",
-                            color = if (autoFb) YMColors.Lime else Color.White.copy(alpha = 0.72f),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    if (allLxSources.isNotEmpty()) {
-                        val prefLx = lxStore.preferLXSource
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (prefLx) YMColors.Lime.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f))
-                                .border(1.dp, if (prefLx) YMColors.Lime else Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                                .clickable { lxStore.setPrefer(!prefLx) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text(
-                                if (prefLx) "优先洛雪：开" else "优先洛雪：关",
-                                color = if (prefLx) YMColors.Lime else Color.White.copy(alpha = 0.72f),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
+    val sources = lxStore.sources
+    val openedTrack = remember { track.id }
+    LaunchedEffect(track.id) { if (track.id != openedTrack) onDismiss() }
+    PlayerBottomSheet("切换音源", onDismiss) {
+        Text("${track.title} · ${track.artist}", color = colors.secondary, fontSize = 14.sp)
+        SettingsToggle(Icons.Filled.SwapHoriz, "自动换源", store.settings.autoFallback) { enabled ->
+            store.updateSettings { it.copy(autoFallback = enabled) }
+        }
+        if (sources.isNotEmpty()) {
+            SettingsToggle(Icons.Filled.GraphicEq, "优先洛雪", lxStore.preferLXSource) { lxStore.setPrefer(it) }
+            Text("洛雪音源 · 选择后启用并置顶", style = IdjType.meta, color = colors.secondary)
+            MusicChoiceGrid(sources, sources.firstOrNull { it.enabled }, { it.name },
+                detail = { if (it.enabled) "已启用" else "已停用" }, onDismiss = onDismiss, onSelect = player::switchLxSourceAndResolve)
+        }
+        Text("本曲可用线路", style = IdjType.navigationTitle, color = colors.text)
+        when {
+            loadingAlts -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = colors.accent, strokeWidth = 2.dp)
+                Text("正在检索已启用的音源…", color = colors.secondary, fontSize = 13.sp)
+            }
+            alts.isEmpty() -> Text("暂未匹配到其他可播线路", color = colors.secondary, fontSize = 13.sp)
+            else -> MusicChoiceGrid(alts, null, { it.displaySourceName }, detail = { alternative ->
+                "${alternative.qualityLabel} · ${alternative.entitlement.badge}\n${alternative.track.title} · ${alternative.track.artist}"
+            }, onDismiss = onDismiss, onSelect = player::switchToAlternative)
+        }
+    }
+}
 
-                if (allLxSources.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "快捷切换洛雪音源（点选即启用并置顶重解）",
-                            color = Color.White.copy(alpha = 0.62f),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val topEnabledId = allLxSources.firstOrNull { it.enabled }?.id
-                            allLxSources.forEach { cfg ->
-                                val isTop = cfg.id == topEnabledId
-                                Row(
-                                    Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            when {
-                                                isTop -> YMColors.Lime.copy(alpha = 0.22f)
-                                                cfg.enabled -> Color.White.copy(alpha = 0.1f)
-                                                else -> Color.White.copy(alpha = 0.04f)
-                                            },
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isTop) YMColors.Lime else Color.White.copy(alpha = 0.14f),
-                                            RoundedCornerShape(10.dp),
-                                        )
-                                        .clickable {
-                                            player.switchLxSourceAndResolve(cfg)
-                                            onDismiss()
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        if (isTop) "★ ${cfg.name}" else if (cfg.enabled) cfg.name else "${cfg.name}（停用）",
-                                        color = if (isTop) YMColors.Lime else if (cfg.enabled) Color.White else Color.White.copy(alpha = 0.55f),
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isTop) FontWeight.Bold else FontWeight.Medium,
-                                    )
-                                }
-                            }
-                        }
-                    }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun NowPlayingQueueDialog(player: MusicPlayerController, onDismiss: () -> Unit) {
+    val colors = IdjThemeColors
+    val reduced = LocalReduceMotion.current
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (player.currentIndex - 1).coerceAtLeast(0))
+    PlayerBottomSheet("播放队列 · ${player.queue.size}", onDismiss, scroll = false) {
+        LazyColumn(Modifier.fillMaxWidth(), state = list) {
+            itemsIndexed(player.queue, key = { _, track -> track.id }) { index, track ->
+                val current = index == player.currentIndex
+                fun remove() {
+                    player.removeFromQueue(track.id)
+                    if (player.queue.isEmpty()) onDismiss()
                 }
-
-                Text(
-                    "本曲可用直连线路",
-                    color = Color.White.copy(alpha = 0.62f),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
+                val dismissState = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { value ->
+                        if (value == SwipeToDismissBoxValue.EndToStart) remove()
+                        value == SwipeToDismissBoxValue.EndToStart
+                    },
+                    positionalThreshold = { it * .35f },
                 )
-                if (loadingAlts) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = YMColors.Lime, strokeWidth = 2.dp)
-                        Text("正在并行检索全部已启用音源…", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
-                    }
-                } else if (alts.isEmpty()) {
-                    Text("暂未匹配到其他可播线路，可点上方快捷切换洛雪音源，或检查音源脚本与网络。", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        alts.forEach { alt ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .clickable {
-                                        player.switchToAlternative(alt)
-                                        onDismiss()
-                                    }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("${alt.displaySourceName} · ${alt.qualityLabel}", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                    Text("${alt.track.title} - ${alt.track.artist}", color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Text(alt.entitlement.badge, color = YMColors.Lime, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                SwipeToDismissBox(state = dismissState, modifier = if (reduced) Modifier else Modifier.animateItem(),
+                    enableDismissFromStartToEnd = false,
+                    backgroundContent = {
+                        Box(Modifier.fillMaxSize().background(colors.danger.copy(.14f)).padding(end = 14.dp), contentAlignment = Alignment.CenterEnd) {
+                            Icon(Icons.Filled.DeleteOutline, "移除", tint = colors.danger)
+                        }
+                    }) {
+                    Row(Modifier.fillMaxWidth().background(colors.surface), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).heightIn(min = 64.dp).clickable {
+                            player.play(track, player.queue)
+                            onDismiss()
+                        }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            YMCoverImage(track.coverURL, Modifier.size(43.dp), corner = 8.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(track.title, color = if (current) colors.accent else colors.text, fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artist, color = if (current) colors.accent else colors.secondary, fontSize = 12.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                            if (current) Icon(if (player.isPlaying) Icons.Filled.GraphicEq else Icons.Filled.Pause, "当前曲目", tint = colors.accent)
+                            else if (track.duration > 0) Text(fmtSec(track.duration), color = colors.secondary, fontSize = 12.sp)
+                        }
+                        IconButton(onClick = ::remove) {
+                            Icon(Icons.Filled.Close, "移除${track.title}", Modifier.size(16.dp), tint = colors.secondary)
                         }
                     }
                 }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = YMColors.Lime) } },
-    )
-}
-
-@Composable
-internal fun NowPlayingQueueDialog(
-    player: MusicPlayerController,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141418),
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("播放队列 (${player.queue.size})", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("左滑歌曲可移出队列", color = Color.White.copy(alpha = 0.52f), fontSize = 11.5.sp)
-            }
-        },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(player.queue, key = { _, t -> t.id }) { idx, qTrack ->
-                    val cur = idx == player.currentIndex
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart) {
-                                player.removeFromQueue(qTrack.id)
-                                if (player.queue.isEmpty()) onDismiss()
-                                true
-                            } else false
-                        },
-                        positionalThreshold = { it * 0.35f },
-                    )
-                    SwipeToDismissBox(
-                        state = dismissState,
-                        modifier = Modifier.animateItem(),
-                        enableDismissFromStartToEnd = false,
-                        enableDismissFromEndToStart = true,
-                        backgroundContent = {
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFD93B4A))
-                                    .padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Filled.DeleteOutline, "移除", tint = Color.White, modifier = Modifier.size(16.dp))
-                                    Text("移除", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        },
-                    ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (cur) Color(0xFF232919) else Color(0xFF1C1C22))
-                                .clickable {
-                                    player.play(qTrack, player.queue)
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(qTrack.title, color = if (cur) YMColors.Lime else Color.White, fontSize = 13.5.sp, fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text(qTrack.artist, color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = YMColors.Lime) } },
-    )
-}
-
-@Composable
-internal fun NowPlayingSleepDialog(
-    player: MusicPlayerController,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141418),
-        title = { Text("睡眠定时（最后 30 秒平滑淡出）", color = Color.White, fontSize = 15.sp) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "关闭定时", 15 to "15 分钟", 30 to "30 分钟", 45 to "45 分钟", 60 to "60 分钟").forEach { (mins, label) ->
-                    Text(
-                        text = label,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.07f))
-                            .clickable {
-                                player.setSleepTimer(mins)
-                                onDismiss()
-                            }
-                            .padding(12.dp),
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消", color = YMColors.Lime) } },
-    )
-}
-
-@Composable
-internal fun NowPlayingTopBar(
-    player: MusicPlayerController,
-    track: MusicTrack,
-    onClose: () -> Unit,
-    onOpenSignal: () -> Unit,
-    onOpenEffects: () -> Unit,
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onClose) {
-            Icon(Icons.Filled.KeyboardArrowDown, "收起", tint = Color.White, modifier = Modifier.size(28.dp))
-        }
-        Column(
-            Modifier.weight(1f).clickable { onOpenSignal() },
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(track.sourceDisplayLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = YMColors.Lime)
-            val qBadge = player.activeQualityLabel.ifBlank { track.qualityLabel }
-            Text("$qBadge ▾ · 点击切换音质", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onOpenEffects() }) {
-                Icon(
-                    Icons.Rounded.Tune,
-                    "译梦均衡器",
-                    tint = if (player.fxStore.settings.on) YMColors.Lime else Color.White.copy(alpha = 0.78f),
-                )
-            }
-            IconButton(onClick = { onOpenSignal() }) {
-                Icon(Icons.Filled.GraphicEq, "音质与信号路径", tint = YMColors.Lime)
+                if (index < player.queue.lastIndex) HorizontalDivider(color = colors.hairline)
             }
         }
     }
 }
 
 @Composable
-internal fun androidx.compose.foundation.layout.ColumnScope.NowPlayingWideContent(
-    track: MusicTrack,
-    player: MusicPlayerController,
-    store: MusicStore,
-    fav: Boolean,
-    showTrans: Boolean,
-    showRoma: Boolean,
-    onToggleTrans: () -> Unit,
-    onToggleRoma: () -> Unit,
-    onOpenAlts: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenSleep: () -> Unit,
-) {
-    // Tablet Landscape: 33⅓ rpm Vinyl Turntable left + Live Lyrics right
-    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(0.46f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            YMVinylTurntable(
-                coverURL = track.coverURL,
-                isPlaying = player.isPlaying,
-                size = 270.dp,
-                coverModifier = Modifier.continuitySharedElement("music-cover-${track.id}"),
-            )
-            NowPlayingMetaAndTransport(
-                track = track,
-                fav = fav,
-                store = store,
-                player = player,
-                onOpenAlts = onOpenAlts,
-                onOpenQueue = onOpenQueue,
-                onOpenSleep = onOpenSleep,
-            )
-        }
-        Box(Modifier.weight(0.54f).fillMaxHeight()) {
-            LiveLyricsPanel(
-                trackId = track.id,
-                trackTitle = track.title,
-                trackArtist = track.artist,
-                lyrics = player.lyrics,
-                activeIndex = player.activeLyricIndex,
-                isVisible = true,
-                showTrans = showTrans,
-                showRoma = showRoma,
-                onToggleTrans = onToggleTrans,
-                onToggleRoma = onToggleRoma,
-                onCloseToCover = null,
-                onSeek = { player.seekTo(it) },
-            )
-        }
+internal fun NowPlayingSleepDialog(player: MusicPlayerController, onDismiss: () -> Unit) {
+    val colors = IdjThemeColors
+    PlayerBottomSheet("睡眠定时", onDismiss) {
+        val remaining = player.sleepRemainingSec
+        val prefix = remaining?.let { "剩余 ${fmtSec(it.toDouble())} · " }.orEmpty()
+        Text("${prefix}最后 30 秒平滑淡出", color = colors.secondary, fontSize = 14.sp)
+        MusicChoiceGrid(listOf(15, 30, 45, 60), player.sleepPresetMinutes, { "$it 分钟" },
+            onDismiss = onDismiss, onSelect = player::setSleepTimer)
+        if (remaining != null) TextButton(onClick = {
+            player.setSleepTimer(null)
+            onDismiss()
+        }, modifier = Modifier.fillMaxWidth()) { Text("关闭定时", color = colors.accent) }
     }
-}
-
-@Composable
-internal fun androidx.compose.foundation.layout.ColumnScope.NowPlayingPortraitContent(
-    track: MusicTrack,
-    player: MusicPlayerController,
-    store: MusicStore,
-    fav: Boolean,
-    showLyricsOnly: Boolean,
-    showTrans: Boolean,
-    showRoma: Boolean,
-    onToggleTrans: () -> Unit,
-    onToggleRoma: () -> Unit,
-    onShowLyrics: () -> Unit,
-    onHideLyrics: () -> Unit,
-    onToggleLyrics: () -> Unit,
-    onOpenAlts: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenSleep: () -> Unit,
-) {
-    // Keep the lyrics panel mounted so scrolling state survives the artwork crossfade.
-    val lyricsAlpha by animateFloatAsState(
-        targetValue = if (showLyricsOnly) 1f else 0f,
-        animationSpec = tween(DesignTokens.Motion.PRESS_MS),
-        label = "lyricsAlpha",
-    )
-    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-        if (!showLyricsOnly || lyricsAlpha < 0.99f) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .zIndex(if (!showLyricsOnly) 1f else 0f)
-                    .graphicsLayer { alpha = 1f - lyricsAlpha }
-                    .clickable(enabled = !showLyricsOnly) { onShowLyrics() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    YMDoodleCoverHalo(
-                        coverURL = track.coverURL,
-                        isPlaying = player.isPlaying && !showLyricsOnly,
-                        size = 248.dp,
-                        // Shared artwork bypasses the crossfade layer while it is in the overlay.
-                        coverModifier = if (showLyricsOnly) Modifier
-                        else Modifier.continuitySharedElement("music-cover-${track.id}"),
-                    )
-                    val activeLine = player.lyrics.getOrNull(player.activeLyricIndex)
-                    if (activeLine != null) {
-                        Text(
-                            activeLine.text,
-                            fontSize = 14.sp,
-                            color = Color.White.copy(alpha = 0.82f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    } else {
-                        Text("轻点封面切换逐行歌词", fontSize = 12.sp, color = Color.White.copy(alpha = 0.45f))
-                    }
-                }
-            }
-        }
-
-        Box(
-            Modifier
-                .fillMaxSize()
-                .zIndex(if (showLyricsOnly) 1f else 0f)
-                .graphicsLayer { alpha = lyricsAlpha },
-        ) {
-            LiveLyricsPanel(
-                trackId = track.id,
-                trackTitle = track.title,
-                trackArtist = track.artist,
-                lyrics = player.lyrics,
-                activeIndex = player.activeLyricIndex,
-                isVisible = showLyricsOnly,
-                showTrans = showTrans,
-                showRoma = showRoma,
-                onToggleTrans = onToggleTrans,
-                onToggleRoma = onToggleRoma,
-                onCloseToCover = onHideLyrics,
-                onSeek = { player.seekTo(it) },
-            )
-        }
-    }
-    NowPlayingMetaAndTransport(
-        track = track,
-        fav = fav,
-        store = store,
-        player = player,
-        isLyricsVisible = showLyricsOnly,
-        onToggleLyrics = onToggleLyrics,
-        onOpenAlts = onOpenAlts,
-        onOpenQueue = onOpenQueue,
-        onOpenSleep = onOpenSleep,
-    )
 }
 
 /** Vertical-drag dismiss gesture for the now-playing overlay. */

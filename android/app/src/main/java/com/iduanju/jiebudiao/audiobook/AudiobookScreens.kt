@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.*
+import com.iduanju.jiebudiao.ui.components.PosterShape
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
@@ -43,7 +44,7 @@ internal fun audioError(e: Exception) = (e as? PluginException)?.friendly ?: e.m
 
 @Composable
 internal fun AudioCover(book: Audiobook, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(14.dp)).background(IdjThemeColors.card), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(PosterShape).background(IdjThemeColors.card), contentAlignment = Alignment.Center) {
         if (book.cover.isBlank()) Icon(Icons.Default.Headphones, book.title, tint = IdjThemeColors.accent, modifier = Modifier.size(32.dp))
         else AsyncImage(book.cover, book.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }

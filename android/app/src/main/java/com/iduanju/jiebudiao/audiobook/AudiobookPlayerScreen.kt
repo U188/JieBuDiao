@@ -59,7 +59,7 @@ fun AudiobookPlayerOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { player.showPlayer = false }) { Icon(Icons.Default.KeyboardArrowDown, "收起", tint = Color.White) }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(app.plugins.audiobookPlugins().firstOrNull { it.id == book.pluginId }?.name ?: "听书", color = YMColors.Lime, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(app.plugins.audiobookPlugins().firstOrNull { it.id == book.pluginId }?.name ?: "听书", color = IdjThemeColors.ornamentGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Text("${player.currentIndex + 1} / ${player.directory.chapters.size}${if (player.directory.hasMore) "+" else ""} 章", color = Color.White.copy(alpha = .72f), fontSize = 11.sp)
                 }
                 IconButton(onClick = { chapterMenu = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "章节目录", tint = Color.White) }
@@ -90,7 +90,7 @@ fun AudiobookPlayerOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
             title = { Text("播放倍速", color = Color.White) }, text = {
                 Column { listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { speed ->
                     TextButton(onClick = { player.setSpeed(speed); speedMenu = false }, modifier = Modifier.fillMaxWidth()) {
-                        Text("${speed}×", color = if (app.audiobookStore.speed == speed) YMColors.Lime else Color.White)
+                        Text("${speed}×", color = if (app.audiobookStore.speed == speed) IdjThemeColors.ornamentGold else Color.White)
                     }
                 } }
             }, confirmButton = { TextButton(onClick = { speedMenu = false }) { Text("关闭") } })
@@ -110,7 +110,7 @@ private fun AudiobookTransport(player: AudiobookPlayerController, key: String, o
         Text(book.title, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.continuitySharedElement("$key-title"))
         Text(player.chapter?.title ?: "正在加载章节…", fontSize = 13.5.sp, color = Color.White.copy(alpha = .82f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        player.error?.let { message -> TextButton(onClick = player::resume) { Text("$message · 重试", color = YMColors.Lime) } }
+        player.error?.let { message -> TextButton(onClick = player::resume) { Text("$message · 重试", color = IdjThemeColors.ornamentGold) } }
         AudioScrubber("$key:${player.chapterId}", { player.positionMs / 1000.0 }, { player.durationMs / 1000.0 },
             { player.seek((it * 1000).toLong()) }, enabled = !player.loading)
         AudioTransport(key, player.playing, player.loading, player::toggle, player::previous, player::next,
@@ -118,8 +118,8 @@ private fun AudiobookTransport(player: AudiobookPlayerController, key: String, o
             leading = { IconButton(onClick = { player.seek(player.positionMs - 15_000) }, enabled = !player.loading) { Icon(Icons.Default.Replay10, "后退 15 秒", tint = Color.White) } },
             trailing = { IconButton(onClick = { player.seek(player.positionMs + 15_000) }, enabled = !player.loading) { Icon(Icons.Default.Forward10, "前进 15 秒", tint = Color.White) } })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = onSpeed) { Text("${IdjApp.instance.audiobookStore.speed}× 倍速", color = YMColors.Lime) }
-            TextButton(onClick = onTimer) { Icon(Icons.Default.Bedtime, null, Modifier.size(18.dp), tint = YMColors.Lime); Text(player.sleepLabel, color = YMColors.Lime) }
+            TextButton(onClick = onSpeed) { Text("${IdjApp.instance.audiobookStore.speed}× 倍速", color = IdjThemeColors.ornamentGold) }
+            TextButton(onClick = onTimer) { Icon(Icons.Default.Bedtime, null, Modifier.size(18.dp), tint = IdjThemeColors.ornamentGold); Text(player.sleepLabel, color = IdjThemeColors.ornamentGold) }
         }
     }
 }

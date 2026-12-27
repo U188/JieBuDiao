@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.novel
 
+import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.*
 import com.iduanju.jiebudiao.core.novel.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlin.math.roundToInt
@@ -67,7 +69,6 @@ internal data class ShelfEntry(
 
 private enum class ShelfFilter(val label: String) { All("全部"), Reading("在读"), Local("本地") }
 
-/** Novel shelf aligned with HomeScreen's STVTheme language: one atmospheric hero banner, borderless quick strip, open 3-col grid. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun NovelShelf(
@@ -89,7 +90,9 @@ internal fun NovelShelf(
     var selectedKeys by remember { mutableStateOf(setOf<String>()) }
     var confirmTargets by remember { mutableStateOf<List<ShelfEntry>>(emptyList()) }
     fun entryKey(e: ShelfEntry) = e.key
-    val cols = LocalLayoutMetrics.current.posterCols
+    val metrics = LocalLayoutMetrics.current
+    val inset = metrics.editorialPadding
+    val cols = metrics.posterCols
     val hero = remember(entries) { entries.firstOrNull { it.currentChapter >= 0 } ?: entries.firstOrNull() }
     val groups = remember(entries) { entries.mapNotNull { it.groupName?.takeIf { g -> g.isNotBlank() } }.distinct() }
     LaunchedEffect(groups) {
@@ -110,20 +113,16 @@ internal fun NovelShelf(
 
     LazyColumn(
         Modifier.fillMaxSize().testTag("novel.shelf"),
-        contentPadding = PaddingValues(top = if (embedded) 10.dp else 4.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(top = if (embedded) 10.dp else 4.dp, bottom = rootBottomInset()),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         if (!embedded) {
             item(key = "title") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("小说", color = c.text, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                    RoundIconButton(Icons.Rounded.Search, "搜书", onClick = onSearch)
-                    Spacer(Modifier.width(8.dp))
-                    RoundIconButton(Icons.Rounded.Add, "导入书籍", onClick = onImport)
-                }
+                EditorialMasthead("小说", Modifier.padding(horizontal = inset),
+                    actions = listOf(
+                        EditorialAction(Icons.Rounded.Search, "搜书", onSearch),
+                        EditorialAction(Icons.Rounded.Add, "导入书籍", onImport),
+                    ))
             }
         }
         if (hero != null) {
@@ -132,12 +131,12 @@ internal fun NovelShelf(
                     entry = hero,
                     onOpen = { onBook(hero) },
                     onContinue = { onContinue(hero) },
-                    modifier = Modifier.padding(horizontal = 16.dp).padding(top = 6.dp),
+                    modifier = Modifier.padding(horizontal = inset).padding(top = 6.dp),
                 )
             }
         }
         item(key = "quick") {
-            Column(Modifier.padding(horizontal = 16.dp).padding(top = if (hero != null) 16.dp else 8.dp)) {
+            Column(Modifier.padding(horizontal = inset).padding(top = if (hero != null) 16.dp else 8.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 14.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -151,52 +150,36 @@ internal fun NovelShelf(
             }
         }
         item(key = "shelf-header") {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("我的书架", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                if (entries.isNotEmpty()) {
-                    Spacer(Modifier.width(7.dp))
-                    Text("${entries.size} 本", color = c.tertiary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                Spacer(Modifier.weight(1f))
-                if (entries.isNotEmpty()) {
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!managing) {
-                            ShelfFilter.entries.forEach { f -> ShelfFilterChip(f.label, f == filter) { filter = f } }
+            Column(Modifier.padding(horizontal = inset).padding(bottom = 16.dp)) {
+                EditorialSectionHeader(
+                    "我的书架",
+                    action = when {
+                        entries.isEmpty() -> "导入"
+                        managing -> "完成"
+                        else -> "管理"
+                    },
+                    onMore = if (entries.isEmpty()) onImport else ({
+                        managing = !managing
+                        if (!managing) selectedKeys = emptySet()
+                    }),
+                )
+                if (entries.isNotEmpty() && !managing) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${entries.size} 本", color = c.tertiary, style = IdjType.meta)
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ShelfFilter.entries.forEach { filterItem ->
+                                ShelfFilterChip(filterItem.label, filterItem == filter) { filter = filterItem }
+                            }
                             if (groups.isNotEmpty()) {
                                 ShelfFilterChip("全部组", group == null) { group = null }
-                                groups.forEach { g -> ShelfFilterChip(g, group == g) { group = if (group == g) null else g } }
+                                groups.forEach { name -> ShelfFilterChip(name, group == name) { group = if (group == name) null else name } }
                             }
                         }
-                        Box(
-                            Modifier
-                                .heightIn(min = 30.dp)
-                                .clip(CircleShape)
-                                .background(if (managing) c.accentSoft else c.glass)
-                                .pressClick(0.95f) {
-                                    managing = !managing
-                                    if (!managing) selectedKeys = emptySet()
-                                }
-                                .padding(horizontal = 11.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                if (managing) "完成" else "管理",
-                                color = if (managing) c.accent else c.text,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                        }
                     }
-                } else {
-                    MoreLink("导入", onClick = onImport)
                 }
             }
         }
@@ -207,7 +190,7 @@ internal fun NovelShelf(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = inset)
                         .padding(bottom = 12.dp)
                         .dsCard(14.dp)
                         .padding(horizontal = 4.dp),
@@ -229,7 +212,7 @@ internal fun NovelShelf(
         }
         if (entries.isEmpty() && loading) {
             items(2, key = { "skeleton$it" }, contentType = { "skeleton" }) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = inset).padding(bottom = DesignTokens.Editorial.rowGap), horizontalArrangement = Arrangement.spacedBy(DesignTokens.Editorial.columnGap)) {
                     repeat(cols) { PosterSkeleton(Modifier.weight(1f), aspect = 0.71f) }
                 }
             }
@@ -247,8 +230,8 @@ internal fun NovelShelf(
         } else {
             items(rows, key = { "row|" + entryKey(it.first()) }, contentType = { "row" }) { row ->
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = inset).padding(bottom = DesignTokens.Editorial.rowGap),
+                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Editorial.columnGap),
                 ) {
                     row.forEach { entry ->
                         val k = entryKey(entry)
@@ -324,94 +307,42 @@ private fun ContinueHeroBanner(
     modifier: Modifier = Modifier,
 ) {
     val c = IdjThemeColors
-    val shape = RoundedCornerShape(20.dp)
-    val frac = entry.fraction
-    val pct = frac?.let { "${(it * 100).toInt()}%" }
-    Box(
-        modifier
-            .fillMaxWidth()
-            .shadow(if (c.dark) 0.dp else 14.dp, shape, ambientColor = Color(0x2810141C), spotColor = Color(0x3010141C))
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(Color(0xFF25344E), Color(0xFF172032), Color(0xFF121722))))
-            .pressClick(0.985f, onClick = onOpen),
+    val fraction = entry.fraction
+    val label = when {
+        fraction != null -> "最近在读 · ${(fraction * 100).toInt()}%"
+        entry.isLocal -> "本地书籍 · 离线可读"
+        else -> "继续阅读"
+    }
+    val subtitle = entry.currentChapterTitle.ifBlank {
+        listOf(entry.book.author, entry.book.kind, if (entry.isLocal) "TXT 文件" else "").filter { it.isNotBlank() }.joinToString(" · ")
+    }
+    Row(
+        modifier.fillMaxWidth().pressClick(0.985f, onClick = onOpen).padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (entry.book.cover.isNotBlank()) {
-            NovelBlurredBackdrop(entry.book.cover, Modifier.matchParentSize(), radius = 22.dp, alpha = 0.72f)
-        }
-        Box(
-            Modifier
-                .matchParentSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0f to Color(0x70111724),
-                        0.55f to Color(0xB8111724),
-                        1f to Color(0xDC0E121C),
-                    )
-                )
-                .border(1.dp, Color.White.copy(0.12f), shape),
-        )
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),
-            horizontalArrangement = Arrangement.spacedBy(15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NovelPoster(entry.book, Modifier.width(82.dp).aspectRatio(0.71f), thumb = 82.dp)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (pct != null) "最近在读 · $pct" else if (entry.isLocal) "本地书籍 · 离线可读" else "继续阅读",
-                    color = Color(0xFFF2B55C),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
-                Text(
-                    entry.book.name,
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                val subtitle = entry.currentChapterTitle.ifBlank {
-                    listOf(entry.book.author, entry.book.kind, if (entry.isLocal) "TXT 文件" else "").filter { it.isNotBlank() }.joinToString(" · ")
-                }
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        subtitle,
-                        color = Color(0xFFEEF0F3).copy(0.74f),
-                        fontSize = 12.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
-                }
-                if (frac != null || entry.totalChapters > 0) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(Color.White.copy(0.20f))) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth(frac ?: 0f).clip(CircleShape).background(Color(0xFF8AB4FF)))
-                        }
-                        val tail = when {
-                            frac != null && entry.remaining > 0 -> "余 ${entry.remaining} 章"
-                            entry.totalChapters > 0 -> "共 ${entry.totalChapters} 章"
-                            else -> ""
-                        }
-                        if (tail.isNotEmpty()) Text(tail, color = Color(0xFFEEF0F3).copy(0.70f), fontSize = 11.sp, maxLines = 1)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                PillButton(
-                    if (frac != null || entry.isLocal) "继续阅读" else "开始阅读",
-                    icon = Icons.Rounded.PlayArrow,
-                    tone = PillTone.White,
-                    small = true,
-                    onClick = onContinue,
-                )
+        NovelPoster(entry.book, Modifier.width(104.dp).aspectRatio(0.71f), thumb = 104.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, color = c.accent, style = IdjType.meta)
+            Text(entry.book.name, color = c.text, style = IdjType.heroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, color = c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (entry.totalChapters > 0) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f).height(2.dp).background(c.hairline)) {
+                        if (fraction != null) Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(c.ornamentGold))
+                    }
+                    val tail = if (fraction != null && entry.remaining > 0) "余 ${entry.remaining} 章" else "共 ${entry.totalChapters} 章"
+                    Text(tail, color = c.tertiary, style = IdjType.meta, maxLines = 1)
+                }
+            }
+            PillButton(
+                if (fraction != null || entry.isLocal) "继续阅读" else "开始阅读",
+                icon = Icons.AutoMirrored.Rounded.MenuBook,
+                small = true,
+                onClick = onContinue,
+            )
         }
     }
 }
@@ -430,7 +361,7 @@ private fun ShelfQuickOpen(icon: ImageVector, label: String, modifier: Modifier,
         ) {
             Icon(icon, null, Modifier.size(18.dp), tint = c.text)
         }
-        Text(label, color = c.secondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = c.secondary, style = IdjType.action, maxLines = 1)
     }
 }
 
@@ -470,15 +401,14 @@ private fun ShelfBookCell(
                         .border(1.5.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    if (selected) Icon(Icons.Rounded.Check, null, tint = c.onAccent, modifier = Modifier.size(14.dp))
                 }
             }
         }
         Text(
             entry.book.name,
             color = c.text,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = IdjType.workTitle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 7.dp),
@@ -493,7 +423,7 @@ private fun ShelfBookCell(
         Text(
             stat,
             color = c.tertiary,
-            fontSize = 11.5.sp,
+            style = IdjType.meta,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 2.dp),
@@ -523,7 +453,7 @@ internal fun NovelBlurredBackdrop(url: String?, modifier: Modifier = Modifier, r
 internal fun NovelPoster(
     book: NovelHit,
     modifier: Modifier,
-    corner: Dp = 9.dp,
+    corner: Dp = DesignTokens.Radii.tag,
     badge: String? = null,
     progress: Float? = null,
     rank: Int? = null,
@@ -533,9 +463,8 @@ internal fun NovelPoster(
     val shape = RoundedCornerShape(corner)
     Box(
         modifier
-            .shadow(if (c.dark) 8.dp else 6.dp, shape, ambientColor = Color.Black.copy(0.28f), spotColor = Color.Black.copy(0.32f))
             .clip(shape)
-            .background(Color(0xFF1C2331)),
+            .background(c.placeholder),
         contentAlignment = Alignment.Center,
     ) {
         if (book.cover.isNotBlank()) {
@@ -548,7 +477,6 @@ internal fun NovelPoster(
         } else {
             GeneratedBookCover(book, small = thumb != null && thumb < 74.dp)
         }
-        // Tactile left spine highlight + crease shadow + subtle inner rim
         Box(
             Modifier
                 .matchParentSize()
@@ -560,8 +488,7 @@ internal fun NovelPoster(
                         0.075f to Color.White.copy(0.10f),
                         0.12f to Color.Transparent,
                     )
-                )
-                .border(0.6.dp, Color.White.copy(0.18f), shape),
+                ),
         )
         if (rank != null) {
             val medal = when (rank) { 1 -> Color(0xFFFFC740); 2 -> Color(0xFFAEBBD6); 3 -> Color(0xFFDB8C52); else -> Color.Black }
@@ -596,7 +523,7 @@ internal fun NovelPoster(
         }
         if (progress != null) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(0.36f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0.02f, 1f)).background(Color(0xFF8AB4FF)))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0.02f, 1f)).background(c.ornamentGold))
             }
         }
     }
@@ -782,7 +709,6 @@ internal fun NovelSearchRow(
         NovelPoster(
             book = book,
             modifier = Modifier.width(thumb).aspectRatio(0.71f),
-            corner = if (lead) 8.dp else 7.dp,
             thumb = thumb,
         )
         Column(Modifier.weight(1f)) {
@@ -791,8 +717,7 @@ internal fun NovelSearchRow(
                     Text(
                         title,
                         color = c.text,
-                        fontSize = if (lead) 17.sp else 16.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = if (lead) IdjType.navigationTitle else IdjType.workTitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -867,14 +792,12 @@ internal fun NovelRankPodium(books: List<NovelHit>, onOpen: (NovelHit) -> Unit) 
                 NovelPoster(
                     book = book,
                     modifier = Modifier.fillMaxWidth().aspectRatio(0.71f),
-                    corner = 9.dp,
                     rank = idx + 1,
                 )
                 Text(
                     book.name,
                     color = c.text,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = IdjType.workTitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 7.dp),
@@ -883,7 +806,7 @@ internal fun NovelRankPodium(books: List<NovelHit>, onOpen: (NovelHit) -> Unit) 
                     Text(
                         sub,
                         color = c.secondary,
-                        fontSize = 11.5.sp,
+                        style = IdjType.meta,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
@@ -909,14 +832,13 @@ internal fun NovelRankRow(book: NovelHit, rank: Int, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RankNumeral(rank, 19, Modifier.width(24.dp))
-        NovelPoster(book, Modifier.width(56.dp).aspectRatio(0.71f), corner = 7.dp, thumb = 56.dp)
+        NovelPoster(book, Modifier.width(56.dp).aspectRatio(0.71f), thumb = 56.dp)
         Column(Modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     book.name,
                     color = c.text,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = IdjType.workTitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -931,7 +853,7 @@ internal fun NovelRankRow(book: NovelHit, rank: Int, onClick: () -> Unit) {
                 Text(
                     book.intro,
                     color = c.secondary,
-                    fontSize = 12.sp,
+                    style = IdjType.meta,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp),
@@ -941,7 +863,7 @@ internal fun NovelRankRow(book: NovelHit, rank: Int, onClick: () -> Unit) {
                 Text(
                     meta,
                     color = c.tertiary,
-                    fontSize = 11.5.sp,
+                    style = IdjType.meta,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp),

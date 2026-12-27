@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
@@ -28,10 +30,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.*
 import kotlinx.coroutines.launch
+
+@Composable
+internal fun YMDoodleCoverHalo(coverURL: String, isPlaying: Boolean, size: Dp, coverModifier: Modifier) {
+    YMCoverImage(coverURL, coverModifier.size(size), corner = 14.dp)
+}
 
 /** Shared expansion, predictive back and drag-dismiss surface for music and spoken audio. */
 @Composable
@@ -87,7 +95,7 @@ internal fun AudioPlayerSurface(
                     shape = RoundedCornerShape(corner)
                     clip = corner > 0.dp
                 }
-            }.continuitySharedBounds("$mediaKey-container").background(Color(0xFF0A0A0E))
+            }.continuitySharedBounds("$mediaKey-container").background(IdjThemeColors.mediaBase)
                 .pointerInput(mediaKey, reduceMotion) {
                     val velocity = VelocityTracker()
                     detectVerticalDragGestures(
@@ -124,8 +132,8 @@ internal fun AudioMiniPlayerBar(
     var dragX by remember(mediaKey) { mutableFloatStateOf(0f) }
     val dismiss by rememberUpdatedState(onDismiss)
     Row(modifier.testTag("${tag}Player").continuitySharedBounds("$mediaKey-container")
-        .graphicsLayer { translationX = dragX }.height(54.dp)
-        .ymDockSurface(CircleShape, shadowElevation = 14.dp)
+        .graphicsLayer { translationX = dragX }.height(48.dp)
+        .chromeSurface(IdjThemeColors, mini = true)
         .pointerInput(mediaKey) {
             detectHorizontalDragGestures(onDragEnd = {
                 if (dragX < -160f) dismiss()
@@ -135,10 +143,10 @@ internal fun AudioMiniPlayerBar(
         Row(Modifier.weight(1f).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box {
-                YMCoverImage(cover, Modifier.continuitySharedElement("$mediaKey-cover").size(40.dp)
+                YMCoverImage(cover, Modifier.continuitySharedElement("$mediaKey-cover").size(32.dp)
                     .border(1.dp, Color.White.copy(alpha = .22f), CircleShape), isCircle = true)
                 if (playing) Box(Modifier.align(Alignment.BottomEnd).size(9.dp).clip(CircleShape)
-                    .background(YMColors.Lime).border(1.5.dp, Color(0xFF0A0A0C), CircleShape))
+                    .background(IdjThemeColors.accent).border(1.5.dp, IdjThemeColors.mediaBase, CircleShape))
             }
             Column(Modifier.weight(1f)) {
                 Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg,
@@ -148,15 +156,15 @@ internal fun AudioMiniPlayerBar(
         }
         if (onPrevious != null) IconButton(onClick = onPrevious, enabled = hasPrevious && !loading,
             modifier = Modifier.size(48.dp).testTag("${tag}Previous")) {
-            Icon(Icons.Default.SkipPrevious, previousLabel, tint = YMColors.fg.copy(alpha = if (hasPrevious && !loading) 1f else .35f))
+            Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasPrevious && !loading) 1f else .35f))
         }
         IconButton(onClick = onToggle, modifier = Modifier.size(48.dp).testTag("${tag}Toggle")
             .continuitySharedElement("$mediaKey-play")) {
-            if (loading) CircularProgressIndicator(Modifier.size(18.dp), color = YMColors.accent, strokeWidth = 2.dp)
-            else Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "播放/暂停", tint = YMColors.fg)
+            if (loading) CircularProgressIndicator(Modifier.size(15.dp), color = YMColors.accent, strokeWidth = 2.dp)
+            else Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "播放/暂停", Modifier.size(19.dp), tint = YMColors.fg)
         }
         IconButton(onClick = onNext, enabled = hasNext && !loading, modifier = Modifier.size(48.dp).testTag("${tag}Next")) {
-            Icon(Icons.Default.SkipNext, nextLabel, tint = YMColors.fg.copy(alpha = if (hasNext && !loading) .85f else .35f))
+            Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasNext && !loading) .85f else .35f))
         }
     }
 }
@@ -197,7 +205,7 @@ internal fun AudioScrubber(mediaKey: String, position: () -> Double, duration: (
     Column(Modifier.fillMaxWidth()) {
         Slider(value = fraction, onValueChange = { drag = it }, enabled = enabled && total > 0,
             onValueChangeFinished = { drag?.let { onSeek(it * total) }; drag = null },
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = YMColors.Lime, inactiveTrackColor = Color.White.copy(alpha = .22f)))
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = IdjThemeColors.ornamentGold, inactiveTrackColor = Color.White.copy(alpha = .22f)))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(time(if (drag != null) fraction * total else position()), fontSize = 11.sp, color = Color.White.copy(alpha = .6f))
             Text(time(total), fontSize = 11.sp, color = Color.White.copy(alpha = .6f))

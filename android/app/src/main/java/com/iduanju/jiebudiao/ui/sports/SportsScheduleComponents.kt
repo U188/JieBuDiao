@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.ui.sports
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectable
@@ -17,15 +18,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.SportsLine
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.SportsSide
+import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -43,9 +47,9 @@ internal fun SportsMenu(selected: String, options: Map<String, String>, onSelect
     var open by remember { mutableStateOf(false) }
     Box {
         SportsAction("${options[selected]} ▾") { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Ink) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = IdjThemeColors.elevated) {
             options.forEach { (value, label) ->
-                DropdownMenuItem(text = { Text(label, color = if (value == selected) Gold else Ivory) }, onClick = {
+                DropdownMenuItem(text = { Text(label, color = if (value == selected) Gold else Ivory, style = IdjType.action) }, onClick = {
                     open = false
                     if (value != selected) onSelect(value)
                 })
@@ -73,13 +77,13 @@ private fun SportsScheduleControls(selectedDate: String, statusFilter: String, o
             items(dayCount) { index ->
                 val date = firstDay.plusDays(index.toLong())
                 val active = date == selected
-                val color = if (active) Ink else Sand
+                val color = if (active) Ivory else Sand
                 Column(Modifier.widthIn(min = 54.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
-                    .background(if (active) Gold else Ink).selectable(active, role = Role.Tab) { selectDay(date.toString()) }
+                    .background(if (active) IdjThemeColors.selectionFill else Ink).selectable(active, role = Role.Tab) { selectDay(date.toString()) }
                     .padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     val weekday = "一二三四五六日"[date.dayOfWeek.value - 1]
-                    Text(if (date == today) "今天" else "周$weekday", color = color, fontSize = 12.sp)
-                    Text(dayFormat.format(date), color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(if (date == today) "今天" else "周$weekday", color = color, style = IdjType.meta)
+                    Text(dayFormat.format(date), color = color, style = DataStyle)
                 }
             }
         }
@@ -92,15 +96,12 @@ private fun SportsScheduleControls(selectedDate: String, statusFilter: String, o
     HorizontalDivider(color = Rule, thickness = .5.dp)
     if (calendarOpen) {
         val picker = rememberDatePickerState(initialSelectedDateMillis = selected.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
-        MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = Gold, onPrimary = Ink, surface = Ink,
-            surfaceContainerHigh = Ink, onSurface = Ivory, onSurfaceVariant = Sand)) {
-            DatePickerDialog(onDismissRequest = { calendarOpen = false }, confirmButton = {
-                TextButton(enabled = picker.selectedDateMillis != null, onClick = {
-                    picker.selectedDateMillis?.let { selectDay(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
-                    calendarOpen = false
-                }) { Text("确定") }
-            }, dismissButton = { SportsAction("取消") { calendarOpen = false } }) { DatePicker(state = picker) }
-        }
+        DatePickerDialog(onDismissRequest = { calendarOpen = false }, confirmButton = {
+            TextButton(enabled = picker.selectedDateMillis != null, onClick = {
+                picker.selectedDateMillis?.let { selectDay(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
+                calendarOpen = false
+            }) { Text("确定", style = IdjType.action) }
+        }, dismissButton = { SportsAction("取消") { calendarOpen = false } }) { DatePicker(state = picker) }
     }
 }
 
@@ -182,22 +183,52 @@ internal fun ScheduleBody(sources: List<SportsHomeSource>, date: String, filter:
 
 @Composable
 internal fun ScheduleRow(match: SportsMatch, open: (() -> Unit)?, subtitle: String? = null, play: (() -> Unit)? = null) {
-    val status = if (match.isLive) match.period?.takeIf { it.length <= 8 } ?: match.phase.label else match.phase.label
     val kickoff = match.nbaTime ?: "—"
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compact = maxWidth.value / LocalDensity.current.fontScale < 310
-        val info = if (compact) listOfNotNull(kickoff, status, subtitle).joinToString(" · ") else subtitle
-        SportsFixtureRow(match, open, leading = {
-            if (!compact) Text(kickoff, modifier = Modifier.padding(end = 12.dp), color = Sand, fontSize = 14.sp)
-        }, subtitle = info) {
-            Column(horizontalAlignment = Alignment.End) {
-                match.nbaScore?.let { Text(it, color = Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
-                if (!compact) Text(status, color = if (match.isLive) Gold else Sand, fontSize = 12.sp)
+    val link = if (open == null) Modifier else Modifier.clickable(onClickLabel = "查看详情", onClick = open)
+    BoxWithConstraints(Modifier.fillMaxWidth().then(link).padding(horizontal = Gutter)) {
+        val score = match.nbaScore
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val timeWidth = with(density) { measurer.measure("00:00", DataStyle).size.width.toDp() }
+        val scoreWidth = with(density) { measurer.measure(score.orEmpty(), IdjType.matchScore).size.width.toDp() }
+        val remaining = maxWidth - timeWidth - (if (play != null) 48.dp else 0.dp) - 56.dp - 76.dp * density.fontScale
+        val stacked = scoreWidth > remaining
+        val compact = stacked || remaining < 124.dp * density.fontScale
+        Column {
+            Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(kickoff, Modifier.width(timeWidth), color = Sand, style = DataStyle, textAlign = TextAlign.Center)
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (match.home.isBlank() || match.away.isBlank()) {
+                        Text(match.title, color = Ivory, style = TeamNameStyle)
+                    } else {
+                        ScheduleTeam(match.homeSide, match.home)
+                        ScheduleTeam(match.awaySide, match.away)
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (!stacked && score != null) Text(score, color = Ivory, style = IdjType.matchScore)
+                    if (!compact) Box(Modifier.widthIn(max = remaining)) { MatchStatus(match) }
+                }
+                if (play != null) IconButton(onClick = play) {
+                    Icon(Icons.Default.PlayArrow, if (match.isLive) "看直播" else "看回放", tint = Gold)
+                }
             }
-            if (play != null) IconButton(onClick = play) {
-                Icon(Icons.Default.PlayArrow, if (match.isLive) "看直播" else "看回放", tint = Gold)
+            if (stacked && score != null) Text(score, Modifier.align(Alignment.End), color = Ivory, style = IdjType.matchScore)
+            if (compact) {
+                Box(Modifier.padding(bottom = 8.dp)) { MatchStatus(match, subtitle) }
+            } else if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, Modifier.padding(bottom = 8.dp), color = Sand, style = IdjType.meta)
             }
+            HorizontalDivider(color = Rule, thickness = .5.dp)
         }
+    }
+}
+
+@Composable
+private fun ScheduleTeam(side: SportsSide?, name: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (side?.logo != null) AsyncImage(side.logo, null, Modifier.size(28.dp))
+        Text(side?.shortName ?: name, color = Ivory, style = TeamNameStyle)
     }
 }
 
@@ -209,7 +240,7 @@ internal fun SportsSectionNotice(title: String, vararg sections: SportsSection<*
     val updated = affected.mapNotNull { it.fetchedAtMs }.minOrNull()?.let(::sportsUpdateTime)
     Row(Modifier.fillMaxWidth().padding(start = Gutter).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(listOfNotNull(title, "加载失败".takeIf { failed }, updated?.let { "缓存更新于 $it" }).joinToString(" · "),
-            color = Sand, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            color = Sand, style = TimeStyle, modifier = Modifier.weight(1f))
         if (sections.none { it.loading }) SportsAction(if (failed) "重试" else "刷新", onRetry)
     }
 }
