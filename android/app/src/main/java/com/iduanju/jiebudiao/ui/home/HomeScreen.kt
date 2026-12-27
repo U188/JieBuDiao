@@ -10,33 +10,28 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.iduanju.jiebudiao.ui.components.*
-import dev.chrisbanes.haze.hazeSource
+import com.iduanju.jiebudiao.ui.LocalDockScroll
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -48,7 +43,6 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
@@ -100,10 +94,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -246,9 +241,8 @@ object HomeFmt {
 
 fun formatCount(n: Long) = HomeFmt.count(n)
 
-/** Cross-screen handoff when user picks "仅搜此文件夹" from a Home folder long-press menu. */
-object SearchFolderJump {
-    var folderId: String? = null
+internal object HomeSearchJump {
+    var scope: String? = null
 }
 
 internal fun folderIconVector(icon: String, locked: Boolean): ImageVector = when {
@@ -261,18 +255,45 @@ internal fun folderIconVector(icon: String, locked: Boolean): ImageVector = when
     else -> Icons.Outlined.Folder
 }
 
-/** A feed tells the home header whether it is scrolled; the header then pins (iOS `onScrolled`). */
-internal val LocalFeedScrolled = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+internal object HomeHeaderSpacing {
+    val titleToSource = 16.dp
+    val sourceToCategory = 12.dp
+    val categoryToContent = 16.dp
+    val titleToContent = 16.dp
+
+    fun categoryTop(hasSourceRow: Boolean): Dp = if (hasSourceRow) sourceToCategory else titleToContent
+
+    fun contentTop(hasCategoryRow: Boolean): Dp = if (hasCategoryRow) 0.dp else titleToContent
+}
+
+internal val LocalHomeSourceRowVisible = staticCompositionLocalOf { false }
+private val LocalFeedScroll = staticCompositionLocalOf<(ScrollableState?) -> Unit> { {} }
+private val LocalHeaderVisibility = staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(1f) }
 
 @Composable
-internal fun ReportScrolled(scrolled: () -> Boolean) {
-    val report = LocalFeedScrolled.current
-    val latest by rememberUpdatedState(scrolled)
-    LaunchedEffect(report) { snapshotFlow { latest() }.collect { report(it) } }
+internal fun ReportScrolled(list: ScrollableState) {
+    val report = LocalFeedScroll.current
+    DisposableEffect(report, list) {
+        report(list)
+        onDispose { report(null) }
+    }
 }
 
 @Composable
-internal fun ReportScrolled(list: LazyListState) = ReportScrolled { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 12 }
+internal fun homeCategoryTopGap(): Dp =
+    HomeHeaderSpacing.categoryTop(LocalHomeSourceRowVisible.current)
+
+@Composable
+internal fun Modifier.homeHeaderMotion(visibility: State<Float> = LocalHeaderVisibility.current): Modifier {
+    return clipToBounds().layout { measurable, constraints ->
+        val header = measurable.measure(constraints)
+        val fraction = visibility.value
+        val height = (header.height * fraction).toInt()
+        layout(header.width, height) {
+            if (height > 0) header.placeWithLayer(0, height - header.height) { alpha = fraction }
+        }
+    }
+}
 
 /** Space the floating tab bar (beside the tablet rail: only the system bar) covers at the bottom of a root page. */
 @Composable
@@ -287,6 +308,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     val topEntries by remember { derivedStateOf { homeTopBarEntries(allManageable) } }
     val pages by remember { derivedStateOf { homePages() } }
     val pager = rememberPagerState { pages.size }
+    val reduced = LocalReduceMotion.current
     var editingFolder by remember { mutableStateOf<com.iduanju.jiebudiao.data.HomeFolder?>(null) }
     var showCreateFolder by remember { mutableStateOf(false) }
     var createFolderSeedKey by remember { mutableStateOf<String?>(null) }
@@ -312,14 +334,14 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         tabScrollJob?.cancel()
         tabScrollJob = scope.launch {
             // Direct jump across >1 tab prevents sweeping intermediate plugin tabs and cancelled-animation snap-backs.
-            if (kotlin.math.abs(clamped - pager.currentPage) <= 1) {
+            if (!reduced && kotlin.math.abs(clamped - pager.currentPage) <= 1) {
                 pager.animateScrollToPage(clamped)
             } else {
                 pager.scrollToPage(clamped)
             }
         }
     }
-    val scrolled = remember { mutableStateMapOf<String, Boolean>() }
+    val feeds = remember { mutableStateMapOf<String, ScrollableState>() }
     val current by remember { derivedStateOf { pages[pager.currentPage.coerceIn(0, pages.size - 1)] } }
     LaunchedEffect(current.key) {
         val f = settings.homeFolders.firstOrNull { current.key in it.sourceKeys }
@@ -341,27 +363,33 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             }
         }
     }
-    val density = LocalDensity.current
-    // 漫画 / 小说 own their lists, so their scroll is followed from outside; the other feeds report it (ReportScrolled).
-    val feedScrollConnection = remember(density) {
-        val offsets = HashMap<String, Float>()
-        val threshold = with(density) { 8.dp.toPx() }
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
-                val page = current
-                if (page.target != HomeSource.manga && page.target != HomeSource.novel) return Offset.Zero
-                val v = ((offsets[page.key] ?: 0f) - consumed.y).coerceAtLeast(0f)
-                offsets[page.key] = v
-                if ((scrolled[page.key] == true) != (v > threshold)) scrolled[page.key] = v > threshold
-                return Offset.Zero
+    val feed = feeds[current.key]
+    val dock = LocalDockScroll.current
+    var hideHeader by remember(feed) { mutableStateOf(false) }
+    LaunchedEffect(feed, dock) {
+        if (feed == null) return@LaunchedEffect
+        snapshotFlow {
+            when {
+                !feed.canScrollBackward -> false
+                feed.isScrollInProgress -> feed.lastScrolledForward
+                else -> null
             }
+        }.collectLatest { forward ->
+            if (forward == null) return@collectLatest
+            if (forward) delay(48L)
+            hideHeader = forward
+            if (forward) dock?.collapse() else dock?.expand()
         }
     }
+    val headerVisibility = animateFloatAsState(
+        if (hideHeader) 0f else 1f,
+        if (reduced) snap() else tween(if (hideHeader) 185 else 255, easing = FastOutSlowInEasing),
+        label = "homeHeaderVisibility",
+    )
     var novelFullScreen by remember { mutableStateOf(false) }
     val immersive by remember { derivedStateOf { current.target == HomeSource.novel && novelFullScreen } }
     LaunchedEffect(immersive) { onImmersiveChanged(immersive) }
     DisposableEffect(Unit) { onDispose { onImmersiveChanged(false) } }
-    val pinned by remember { derivedStateOf { scrolled[current.key] == true } }
     val ctx = LocalContext.current
     var folderUnlockInProgress by remember { mutableStateOf(false) }
     var pendingFolderUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -451,217 +479,103 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         showOnboarding = false
     }
 
-    val haze = remember { dev.chrisbanes.haze.HazeState() }
+    val active = activeFolderEntry ?: activeGroupEntry ?: HomeTopEntry.Source(current)
+    val hasSourceRow = activeFolderEntry != null || activeGroupEntry != null
+    val menu = remember { ChannelMenuState() }
+    val metrics = LocalLayoutMetrics.current
+    val titleInset = if (metrics.useRail) 0.dp else metrics.pagePadding - 5.dp
     Box(Modifier.fillMaxSize().background(c.bg)) {
-        Box(Modifier.fillMaxSize()) { AmbientGlow(visible = !pinned) }
-        val metrics = LocalLayoutMetrics.current
+        AmbientGlow(visible = feed?.canScrollBackward != true)
+        val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
+        val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
+        fun openSearch(scope: String?) {
+            HomeSearchJump.scope = scope
+            onSearch()
+        }
+        val continueFolderSelection: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
+            if (members.any { it.key == current.key }) {
+                editingFolder = f
+            } else {
+                val targetKey = f.lastActiveKey
+                val targetPage = members.firstOrNull { it.key == targetKey } ?: members.firstOrNull()
+                if (targetPage != null) {
+                    settings.setFolderLastActive(f.id, targetPage.key)
+                    val updated = homePages()
+                    val idx = updated.indexOfFirst { it.key == targetPage.key }
+                    if (idx >= 0) jumpToPage(idx)
+                }
+            }
+        }
+        val selectFolderAction: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
+            if (f.locked && f.id !in settings.unlockedFolderIds) {
+                withFolderAuth(f) { homeToast = "已解锁「${f.name}」文件夹"; continueFolderSelection(f, members) }
+            } else continueFolderSelection(f, members)
+        }
+        val selectGroupAction: (HomeTopEntry.Group) -> Unit = { g ->
+            if (g.members.none { it.key == current.key }) {
+                val last = HomeTypeGroupLastActive.map[g.group.type]
+                val target = g.members.firstOrNull { it.key == last } ?: g.members.firstOrNull()
+                if (target != null) {
+                    HomeTypeGroupLastActive.map[g.group.type] = target.key
+                    val idx = pages.indexOfFirst { it.key == target.key }
+                    if (idx >= 0) jumpToPage(idx)
+                }
+            }
+        }
         Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
-            // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
-            if (!immersive) Column(Modifier.dsPinned(pinned, haze).padding(top = 6.dp)) {
-                val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
-                val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
-                val continueFolderSelection: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
-                    if (members.any { it.key == current.key }) {
-                        editingFolder = f
-                    } else {
-                        val targetKey = f.lastActiveKey
-                        val targetPage = members.firstOrNull { it.key == targetKey } ?: members.firstOrNull()
-                        if (targetPage != null) {
-                            settings.setFolderLastActive(f.id, targetPage.key)
-                            val updated = homePages()
-                            val idx = updated.indexOfFirst { it.key == targetPage.key }
-                            if (idx >= 0) jumpToPage(idx)
-                        }
-                    }
-                }
-                val selectFolderAction: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
-                    if (f.locked && f.id !in settings.unlockedFolderIds) {
-                        withFolderAuth(f) { homeToast = "已解锁「${f.name}」文件夹"; continueFolderSelection(f, members) }
-                    } else continueFolderSelection(f, members)
-                }
-                val selectGroupAction: (HomeTopEntry.Group) -> Unit = { g ->
-                    if (g.members.none { it.key == current.key }) {
-                        val last = HomeTypeGroupLastActive.map[g.group.type]
-                        val target = g.members.firstOrNull { it.key == last } ?: g.members.firstOrNull()
-                        if (target != null) {
-                            HomeTypeGroupLastActive.map[g.group.type] = target.key
-                            val idx = pages.indexOfFirst { it.key == target.key }
-                            if (idx >= 0) jumpToPage(idx)
-                        }
-                    }
-                }
-                if (metrics.useRail) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(end = metrics.pagePadding),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.weight(1f)) {
-                            ChannelBar(
-                                entries = topEntries,
-                                activeKey = current.key,
-                                onSelectSource = { p ->
-                                    val idx = pages.indexOfFirst { it.key == p.key }
-                                    if (idx >= 0) jumpToPage(idx)
-                                },
-                                onSelectFolder = selectFolderAction,
-                                onSelectGroup = selectGroupAction,
-                                 onEditFolder = { f -> withFolderAuth(f) { editingFolder = f } },
-                                onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
-                                onRenameSource = { renamingPage = it },
-                                 onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
-                                 onToast = { homeToast = it },
-                                  onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
-                                  onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Row(
-                            Modifier.height(38.dp)
-                                .ymControlSurface(CircleShape, floating = true)
-                                .testTag("home.filter").pressClick(label = "筛选与全部频道") { HomeChannelSheetOpen.value = true }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomChannels) c.accent else c.secondary, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(channelBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
-                    }
-                    activeFolderEntry?.let { fe ->
-                        FolderMemberStrip(
-                            folder = fe.folder,
-                            members = fe.members,
-                            activeKey = current.key,
-                            horizontalPadding = metrics.pagePadding,
-                            onSelectMember = { m ->
-                                settings.setFolderLastActive(fe.folder.id, m.key)
-                                val idx = pages.indexOfFirst { it.key == m.key }
-                                if (idx >= 0) jumpToPage(idx)
-                            },
-                            onManageFolder = { editingFolder = fe.folder },
-                            onRenameSource = { renamingPage = it },
-                            onToast = { homeToast = it },
-                        )
-                    }
-                    activeGroupEntry?.let { ge ->
-                        FolderMemberStrip(
-                            folder = com.iduanju.jiebudiao.data.HomeFolder(id = "type:" + ge.group.type, name = ge.group.label, icon = ge.group.icon, sourceKeys = ge.members.map { it.key }),
-                            members = ge.members,
-                            activeKey = current.key,
-                            horizontalPadding = metrics.pagePadding,
-                            onSelectMember = { m ->
-                                HomeTypeGroupLastActive.map[ge.group.type] = m.key
-                                val idx = pages.indexOfFirst { it.key == m.key }
-                                if (idx >= 0) jumpToPage(idx)
-                            },
-                            onManageFolder = {},
-                            onRenameSource = { renamingPage = it },
-                            onToast = { homeToast = it },
-                            manageable = false,
-                        )
-                    }
-                } else {
-                    Row(
-                        Modifier.padding(horizontal = metrics.pagePadding).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .continuitySharedBounds(
-                                    key = "search-bar-capsule",
-                                    durationMs = Motion.MENU_DRAWER,
-                                )
-                                .ymControlSurface(CircleShape, floating = true)
-                                .testTag("home.search")
-                                .pressClick(0.98f, label = "搜索") {
-                                    activeFolderEntry?.let { SearchFolderJump.folderId = it.folder.id }
-                                        ?: activeGroupEntry?.let { SearchFolderJump.folderId = it.token }
-                                    onSearch()
-                                }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.Search, null, tint = c.secondary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                activeFolderEntry?.let { "在「${it.folder.name}」${it.members.size} 个片源中搜索" }
-                                    ?: activeGroupEntry?.let { "在「${it.group.label}」${it.members.size} 个片源中搜索" }
-                                    ?: "搜索你想看的作品",
-                                color = c.secondary,
-                                fontSize = 14.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(
-                            Modifier
-                                .height(42.dp)
-                                .ymControlSurface(CircleShape, floating = true)
-                                .testTag("home.filter")
-                                .pressClick(label = "筛选与全部频道") { HomeChannelSheetOpen.value = true }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomChannels) c.accent else c.secondary, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(channelBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    ChannelBar(
-                        entries = topEntries,
+            if (!immersive) Column(Modifier.homeHeaderMotion(headerVisibility)) {
+                ChannelMasthead(
+                    modifier = Modifier.padding(start = titleInset, end = metrics.pagePadding / 2),
+                    entries = topEntries,
+                    active = active,
+                    menu = menu,
+                    onEditFolder = { editingFolder = it },
+                    onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
+                    onRenameSource = { renamingPage = it },
+                    onSearch = {
+                        openSearch(activeFolderEntry?.token ?: activeGroupEntry?.let { "folder:${it.token}" }
+                            ?: current.key.takeIf { current.kind.isImported })
+                    },
+                    onOpenChannelSheet = { HomeChannelSheetOpen.value = true },
+                    channelButtonLabel = channelBtnLabel,
+                    onSearchFolder = { openSearch("folder:$it") },
+                    onToast = { homeToast = it },
+                    onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
+                    onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
+                )
+                if (hasSourceRow) Spacer(Modifier.height(HomeHeaderSpacing.titleToSource))
+                activeFolderEntry?.let { fe ->
+                    FolderMemberStrip(
+                        folder = fe.folder,
+                        members = fe.members,
                         activeKey = current.key,
-                        onSelectSource = { p ->
-                            val idx = pages.indexOfFirst { it.key == p.key }
+                        horizontalPadding = metrics.pagePadding,
+                        onSelectMember = { m ->
+                            settings.setFolderLastActive(fe.folder.id, m.key)
+                            val idx = pages.indexOfFirst { it.key == m.key }
                             if (idx >= 0) jumpToPage(idx)
                         },
-                        onSelectFolder = selectFolderAction,
-                        onSelectGroup = selectGroupAction,
-                         onEditFolder = { f -> withFolderAuth(f) { editingFolder = f } },
-                        onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
+                        onManageFolder = { editingFolder = fe.folder },
                         onRenameSource = { renamingPage = it },
-                         onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
-                         onToast = { homeToast = it },
-                          onFolderSensitive = { folder, action -> withFolderAuth(folder, action) },
-                          onFolderEnableLock = { folder, action -> withLockPrerequisite(folder, action) },
+                        onToast = { homeToast = it },
                     )
-                    activeFolderEntry?.let { fe ->
-                        FolderMemberStrip(
-                            folder = fe.folder,
-                            members = fe.members,
-                            activeKey = current.key,
-                            horizontalPadding = metrics.pagePadding,
-                            onSelectMember = { m ->
-                                settings.setFolderLastActive(fe.folder.id, m.key)
-                                val idx = pages.indexOfFirst { it.key == m.key }
-                                if (idx >= 0) jumpToPage(idx)
-                            },
-                            onManageFolder = { editingFolder = fe.folder },
-                            onRenameSource = { renamingPage = it },
-                            onToast = { homeToast = it },
-                        )
-                    }
-                    activeGroupEntry?.let { ge ->
-                        FolderMemberStrip(
-                            folder = com.iduanju.jiebudiao.data.HomeFolder(id = "type:" + ge.group.type, name = ge.group.label, icon = ge.group.icon, sourceKeys = ge.members.map { it.key }),
-                            members = ge.members,
-                            activeKey = current.key,
-                            horizontalPadding = metrics.pagePadding,
-                            onSelectMember = { m ->
-                                HomeTypeGroupLastActive.map[ge.group.type] = m.key
-                                val idx = pages.indexOfFirst { it.key == m.key }
-                                if (idx >= 0) jumpToPage(idx)
-                            },
-                            onManageFolder = {},
-                            onRenameSource = { renamingPage = it },
-                            onToast = { homeToast = it },
-                            manageable = false,
-                        )
-                    }
+                }
+                activeGroupEntry?.let { ge ->
+                    FolderMemberStrip(
+                        folder = com.iduanju.jiebudiao.data.HomeFolder(id = "type:" + ge.group.type, name = ge.group.label, icon = ge.group.icon, sourceKeys = ge.members.map { it.key }),
+                        members = ge.members,
+                        activeKey = current.key,
+                        horizontalPadding = metrics.pagePadding,
+                        onSelectMember = { m ->
+                            HomeTypeGroupLastActive.map[ge.group.type] = m.key
+                            val idx = pages.indexOfFirst { it.key == m.key }
+                            if (idx >= 0) jumpToPage(idx)
+                        },
+                        onManageFolder = {},
+                        onRenameSource = { renamingPage = it },
+                        onToast = { homeToast = it },
+                        manageable = false,
+                    )
                 }
                 editingFolder?.let { f ->
                     HomeFolderEditorDialog(
@@ -747,7 +661,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 if (HomeChannelSheetOpen.value) ChannelSheet(
                     allItems = allManageable,
                     visibleItems = pages,
-                    currentKey = pages.getOrNull(selectedPage)?.key.orEmpty(),
+                    currentKey = current.key,
                     onDismiss = { HomeChannelSheetOpen.value = false },
                     onPickKey = { key, sub ->
                         val settings = IdjApp.instance.settings
@@ -779,9 +693,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             }
             HorizontalPager(
                 pager,
-                Modifier.fillMaxSize()
-                    .then(if (GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)
-                    .nestedScroll(feedScrollConnection),
+                Modifier.fillMaxSize(),
                 userScrollEnabled = !immersive,
                 beyondViewportPageCount = 0,
                 key = { pages.getOrNull(it)?.key ?: it },
@@ -789,8 +701,10 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 val page = pages.getOrElse(index) { pages.first() }
                 val primaryKey = pages.firstOrNull { it.kind != HomePageKind.FEATURE }?.key
                 val isPrimary = page.key == primaryKey
-                val report = remember(page.key) { { on: Boolean -> if ((scrolled[page.key] == true) != on) scrolled[page.key] = on } }
-                CompositionLocalProvider(LocalFeedScrolled provides report) {
+                val report: (ScrollableState?) -> Unit = remember(page.key) {
+                    { state -> if (state == null) feeds.remove(page.key) else feeds[page.key] = state }
+                }
+                CompositionLocalProvider(LocalFeedScroll provides report, LocalHeaderVisibility provides headerVisibility, LocalHomeSourceRowVisible provides hasSourceRow) {
                     when (val target = page.target) {
                         "empty-plugins" -> HomePluginsEmptyPage()
                         is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
@@ -802,6 +716,16 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         else -> FeedPage(target as HomeSource, onOpenDetail)
                     }
                 }
+            }
+        }
+        HomeChannelFan(menu, topEntries, active, titleInset) { entry ->
+            when (entry) {
+                is HomeTopEntry.Source -> {
+                    val index = pages.indexOfFirst { it.key == entry.token }
+                    if (index >= 0) jumpToPage(index)
+                }
+                is HomeTopEntry.Folder -> selectFolderAction(entry.folder, entry.members)
+                is HomeTopEntry.Group -> selectGroupAction(entry)
             }
         }
     }
@@ -931,7 +855,8 @@ private fun AiPage(onOpen: (String) -> Unit) {
             selected = aiTabs[sel],
             label = { it },
             onSelect = { HomeSubSel.map[HomeSource.ai.label] = aiTabs.indexOf(it) },
-            modifier = Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 12.dp),
+            modifier = Modifier.homeHeaderMotion().padding(horizontal = metrics.pagePadding)
+                .padding(top = homeCategoryTopGap(), bottom = HomeHeaderSpacing.categoryToContent),
         )
         AnimatedContent(
             targetState = sel,
@@ -943,7 +868,7 @@ private fun AiPage(onOpen: (String) -> Unit) {
             label = "aiSubTab",
         ) { activeIdx ->
             if (activeIdx == 1) com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpen, aiOnly = true)
-            else FeedPage(HomeSource.ai, onOpen)
+            else FeedPage(HomeSource.ai, onOpen, contentFollowsCategory = true)
         }
     }
 }

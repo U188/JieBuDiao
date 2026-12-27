@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
@@ -75,6 +76,8 @@ import com.iduanju.jiebudiao.core.util.SearchResultGrouper
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.home.HomePosterCard
+import com.iduanju.jiebudiao.ui.home.HomeSearchJump
+import com.iduanju.jiebudiao.ui.home.HomeTypeGroup
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedVisibility
@@ -121,26 +124,29 @@ fun SearchScreen(
     var verify by vm.verify
     var searchGen by vm.gen
 
-    // Reactive multi-source list: enabled video/shortdrama plugins + enabled CMS sites (zero built-in third-party sources)
+    var source by vm.source
     val sources by remember { derivedStateOf {
         val adult = ia.cms.adultUnlocked
         val st = ia.settings
-        ia.plugins.visible(adult).filter { it.type == "video" || it.type == "shortdrama" }
+        val folder = st.homeFolders.firstOrNull { source == "folder:${it.id}" && (!it.locked || it.id in st.unlockedFolderIds) }
+        ia.plugins.visible(adult).filter {
+            it.type == "video" || it.type == "shortdrama" ||
+                (it.type == "live" && (source == "plugin:${it.id}" || source == "folder:type:live" || folder?.sourceKeys?.contains("plugin:${it.id}") == true))
+        }
             .map { "plugin:" + it.id to st.displayLabel("plugin:" + it.id, it.name) } +
             if (st.enableCMS) ia.cms.visibleSites.map { "cms:" + it.key to st.displayLabel("cms:" + it.key, it.name) } else emptyList()
     } }
 
-    var source by vm.source // "__all__" | "folder:<id>" | "plugin:<id>" | "cms:<key>"
     var groupSameTitle by vm.groupSameTitle
     var showSourcePicker by remember { mutableStateOf(false) }
     var scopeMenuOpen by remember { mutableStateOf(false) }
     var pickedGroup by remember { mutableStateOf<SearchResultGrouper.Group?>(null) }
     val sourceLabelById = remember(sources) { sources.toMap() }
     LaunchedEffect(Unit) {
-        val jumpFid = com.iduanju.jiebudiao.ui.home.SearchFolderJump.folderId
-        if (jumpFid != null) {
-            com.iduanju.jiebudiao.ui.home.SearchFolderJump.folderId = null
-            source = "folder:$jumpFid"
+        val scope = HomeSearchJump.scope
+        HomeSearchJump.scope = null
+        if (scope != null) {
+            source = scope
         } else if (source.isEmpty() && initialSource.isEmpty() && sources.size > 1) {
             source = "__all__"
         }
@@ -151,7 +157,7 @@ fun SearchScreen(
         source.startsWith("folder:") -> {
             val fid = source.removePrefix("folder:")
             if (fid.startsWith("type:")) {
-                val label = com.iduanju.jiebudiao.ui.home.HomeTypeGroup.ofType(fid.removePrefix("type:"))?.label ?: "分组"
+                val label = HomeTypeGroup.ofType(fid.removePrefix("type:"))?.label ?: "分组"
                 "「${label}」大类"
             } else {
                 ia.settings.homeFolders.firstOrNull { it.id == fid }?.let { "「${it.name}」组内" } ?: "分组片源"
@@ -171,8 +177,9 @@ fun SearchScreen(
             add(SearchScopeSection("内置分类", buildList {
                 add(SearchScopeEntry("__all__", Icons.Rounded.Layers, "全站并发", sources.size, selected = source == "__all__"))
                 listOf(
-                    com.iduanju.jiebudiao.ui.home.HomeTypeGroup.SHORTDRAMA to Icons.Outlined.Bolt,
-                    com.iduanju.jiebudiao.ui.home.HomeTypeGroup.LIVE to Icons.Outlined.LiveTv,
+                    HomeTypeGroup.SHORTDRAMA to Icons.Outlined.Bolt,
+                    HomeTypeGroup.VIDEO to Icons.Outlined.Movie,
+                    HomeTypeGroup.LIVE to Icons.Outlined.LiveTv,
                 ).forEach { (group, icon) ->
                     val n = visiblePlugins.count { it.type == group.type }
                     if (n > 0) {
@@ -322,7 +329,7 @@ fun SearchScreen(
                                 if (folder?.locked == true && fid !in ia.settings.unlockedFolderIds) emptyList()
                                 else {
                                     val fKeys = folder?.sourceKeys?.toSet().orEmpty()
-                                    sources.map { it.first }.filter { it in fKeys }.ifEmpty { sources.take(6).map { it.first } }
+                                    sources.map { it.first }.filter { it in fKeys }
                                 }
                             }
                         } else {
@@ -379,7 +386,7 @@ fun SearchScreen(
     LaunchedEffect(sources, initialSource) {
         // folder:type:<group>（短剧/直播等大类）也是合法范围：只要该类型仍有可见插件，不能因 sources 变化被重置
         val typeGroupOk = source.startsWith("folder:type:") &&
-            com.iduanju.jiebudiao.ui.home.HomeTypeGroup.ofType(source.removePrefix("folder:").removePrefix("type:"))
+            HomeTypeGroup.ofType(source.removePrefix("folder:").removePrefix("type:"))
                 ?.let { g -> ia.plugins.visible(ia.cms.adultUnlocked).any { it.type == g.type } } == true
         val validSpecial = source == "__all__" ||
             (source.startsWith("folder:") && (typeGroupOk || ia.settings.homeFolders.any { "folder:${it.id}" == source }))

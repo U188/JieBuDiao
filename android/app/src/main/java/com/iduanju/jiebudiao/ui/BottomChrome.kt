@@ -54,11 +54,16 @@ internal fun ExpandDockAtTop(list: androidx.compose.foundation.gestures.Scrollab
     }
 }
 
-internal class DockScroll(private val enabled: Boolean, private val density: Float) : NestedScrollConnection {
+internal class DockScroll(private val followNestedScroll: Boolean, private val density: Float) : NestedScrollConnection {
     var compact by mutableStateOf(false)
         private set
     var useCompactInset by mutableStateOf(false)
     private var travel = 0f
+
+    fun collapse() {
+        travel = 0f
+        compact = true
+    }
 
     fun expand() {
         travel = 0f
@@ -67,15 +72,13 @@ internal class DockScroll(private val enabled: Boolean, private val density: Flo
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (!enabled || source != NestedScrollSource.UserInput || abs(consumed.x) > abs(consumed.y)) return Offset.Zero
+        if (!followNestedScroll || source != NestedScrollSource.UserInput || abs(consumed.x) > abs(consumed.y)) return Offset.Zero
         if (compact && consumed.y > 0f && available.y > 0f) expand()
         val delta = consumed.y / density
         if (delta * travel < 0f) travel = 0f
         travel += delta
-        if (!compact && travel <= -32f) {
-            compact = true
-            travel = 0f
-        } else if (compact && travel >= 16f) expand()
+        if (!compact && travel <= -32f) collapse()
+        else if (compact && travel >= 16f) expand()
         return Offset.Zero
     }
 
@@ -112,7 +115,7 @@ internal data class BottomChromeMetrics(
 internal fun rememberBottomChrome(dock: Boolean, music: Boolean, audio: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
     val textHeight = (34 * LocalDensity.current.fontScale).dp
     return BottomChromeMetrics(dock, music, audio, rail, maxOf(54.dp, textHeight + 16.dp),
-        maxOf(48.dp, textHeight + 10.dp), scroll.useCompactInset)
+        if (music) maxOf(48.dp, textHeight + 10.dp) else 48.dp, music && scroll.useCompactInset)
 }
 
 internal typealias DockItem = Pair<String, @Composable (Boolean) -> Unit>
@@ -137,13 +140,13 @@ internal fun BottomChrome(
 ) {
     val reduced = LocalReduceMotion.current
     val progress = key(metrics.dock && metrics.music) {
-        animateFloatAsState(if (scroll.compact) 1f else 0f,
+        animateFloatAsState(if (metrics.dock && scroll.compact) 1f else 0f,
             if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 530f, visibilityThreshold = .001f),
             label = "dockCollapse", finishedListener = { scroll.useCompactInset = scroll.compact && it == 1f })
     }
     val colors = IdjThemeColors
     val threshold = with(LocalDensity.current) { 24.dp.toPx() }
-    val expand = if (scroll.compact) Modifier.semantics {
+    val expand = if (metrics.dock && scroll.compact) Modifier.semantics {
         customActions = listOf(CustomAccessibilityAction("展开导航") { scroll.expand(); true })
     }.pointerInput(scroll, threshold) {
         var distance = 0f
@@ -178,15 +181,17 @@ internal fun BottomChrome(
                             layout(row.width, row.height) {
                                 if (progress.value < .32f) row.placeWithLayer(0, 0) {
                                     alpha = 1f - (progress.value / .32f).coerceIn(0f, 1f)
-                                    translationY = progress.value * 12.dp.toPx()
+                                    if (selected == 0) translationX = -progress.value * 36.dp.toPx()
+                                    translationY = progress.value * (if (selected == 0) 28.dp else 12.dp).toPx()
                                 }
                             }
                         })
                     Box(Modifier.size(metrics.compactHeight).layout { measurable, constraints ->
                         val home = measurable.measure(constraints)
                         layout(home.width, home.height) {
-                            if (progress.value > .22f) home.placeWithLayer(0, 0) {
-                                alpha = ((progress.value - .22f) / .32f).coerceIn(0f, 1f)
+                            val start = if (selected == 0) 0f else .22f
+                            if (progress.value > start) home.placeWithLayer(0, 0) {
+                                alpha = ((progress.value - start) / .32f).coerceIn(0f, 1f)
                             }
                         }
                     }.then(expand).clickable(onClickLabel = "首页") { onSelect(0) }

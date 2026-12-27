@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -224,7 +223,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     val chips = rememberLazyListState()
     val chips2 = rememberLazyListState()
     val chips3 = rememberLazyListState()
-    ReportScrolled { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 12 }
+    ReportScrolled(grid)
 
     DisposableEffect(key, activeCat, grid) {
         onDispose {
@@ -240,106 +239,115 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     val nearEnd by remember(grid) { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 6 } }
     LaunchedEffect(nearEnd, items.size) { if (nearEnd && items.isNotEmpty()) more() }
 
-    val cols = LocalLayoutMetrics.current.posterCols
+    val metrics = LocalLayoutMetrics.current
+    val cols = metrics.posterCols
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    Box(Modifier.fillMaxSize()) {
-        GlassPullToRefresh(
-            isRefreshing = refreshing,
-            onRefresh = { vm.launch { more(reset = true) } },
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = rootBottomInset() + 56.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (treeMode) stickyHeader("chips", "chips") {
-                    Column(Modifier.fillMaxWidth().background(c.bg)) {
-                        // Plugin-provided isHome node replaces the synthetic 推荐 chip (same rule as flat mode).
-                        val homeNode = catTree.firstOrNull { it.isHome }
-                        val tree0 = catTree.filterNot { it.isHome }
-                        val level0 = listOf("" to (homeNode?.name ?: "推荐")) + tree0.map { it.id to it.name }
-                        val sel0 = if (adaptivePath.isEmpty() || adaptivePath[0].isHome) 0 else (tree0.indexOfFirst { it.id == adaptivePath[0].id } + 1).coerceAtLeast(1)
-                        CategoryChips(level0, sel0, chips) { i ->
-                            applyPath(if (i == 0) emptyList() else selectCatPath(key, emptyList(), tree0[i - 1]))
-                        }
-                        val lvl1Parent = adaptivePath.getOrNull(0)
-                        if (lvl1Parent != null && lvl1Parent.children.isNotEmpty()) {
-                            val sel1 = adaptivePath.getOrNull(1)?.let { n -> lvl1Parent.children.indexOfFirst { it.id == n.id } } ?: -1
-                            CategoryChips(lvl1Parent.children.map { it.id to it.name }, sel1, chips2) { j ->
-                                applyPath(selectCatPath(key, adaptivePath.take(1), lvl1Parent.children[j]))
-                            }
-                        }
-                        val lvl2Parent = adaptivePath.getOrNull(1)
-                        if (lvl2Parent != null && lvl2Parent.children.isNotEmpty()) {
-                            val sel2 = adaptivePath.getOrNull(2)?.let { n -> lvl2Parent.children.indexOfFirst { it.id == n.id } } ?: -1
-                            CategoryChips(lvl2Parent.children.map { it.id to it.name }, sel2, chips3) { k ->
-                                applyPath(selectCatPath(key, adaptivePath.take(2), lvl2Parent.children[k]))
-                            }
+    val hasCategoryRow = treeMode || cats.size > 1
+    Column(Modifier.fillMaxSize()) {
+        if (hasCategoryRow) {
+            Column(Modifier.fillMaxWidth().homeHeaderMotion().padding(horizontal = metrics.pagePadding).padding(top = homeCategoryTopGap(), bottom = HomeHeaderSpacing.categoryToContent)) {
+                if (treeMode) {
+                    // Plugin-provided isHome node replaces the synthetic 推荐 chip (same rule as flat mode).
+                    val homeNode = catTree.firstOrNull { it.isHome }
+                    val tree0 = catTree.filterNot { it.isHome }
+                    val level0 = listOf("" to (homeNode?.name ?: "推荐")) + tree0.map { it.id to it.name }
+                    val sel0 = if (adaptivePath.isEmpty() || adaptivePath[0].isHome) 0 else (tree0.indexOfFirst { it.id == adaptivePath[0].id } + 1).coerceAtLeast(1)
+                    CategoryChips(level0, sel0, chips) { i ->
+                        applyPath(if (i == 0) emptyList() else selectCatPath(key, emptyList(), tree0[i - 1]))
+                    }
+                    val lvl1Parent = adaptivePath.getOrNull(0)
+                    if (lvl1Parent != null && lvl1Parent.children.isNotEmpty()) {
+                        val sel1 = adaptivePath.getOrNull(1)?.let { n -> lvl1Parent.children.indexOfFirst { it.id == n.id } } ?: -1
+                        CategoryChips(lvl1Parent.children.map { it.id to it.name }, sel1, chips2) { j ->
+                            applyPath(selectCatPath(key, adaptivePath.take(1), lvl1Parent.children[j]))
                         }
                     }
-                } else if (cats.size > 1) stickyHeader("chips", "chips") {
-                    Box(Modifier.fillMaxWidth().background(c.bg)) {
-                        CategoryChips(cats, safeSel, chips) { i ->
-                            sel = i
-                            FeedGridCache.selectedTab[key] = i
+                    val lvl2Parent = adaptivePath.getOrNull(1)
+                    if (lvl2Parent != null && lvl2Parent.children.isNotEmpty()) {
+                        val sel2 = adaptivePath.getOrNull(2)?.let { n -> lvl2Parent.children.indexOfFirst { it.id == n.id } } ?: -1
+                        CategoryChips(lvl2Parent.children.map { it.id to it.name }, sel2, chips3) { k ->
+                            applyPath(selectCatPath(key, adaptivePath.take(2), lvl2Parent.children[k]))
                         }
+                    }
+                } else {
+                    CategoryChips(cats, safeSel, chips) { i ->
+                        sel = i
+                        FeedGridCache.selectedTab[key] = i
                     }
                 }
-                val heroVisible = showHero && isHomeCat && items.size >= 5
-                val gridItems = if (heroVisible) items.drop(5) else items
-                if (heroVisible) item("hero", full, "hero") {
-                    PosterHero(adaptivePath.lastOrNull()?.name ?: cats.getOrNull(safeSel)?.second ?: "", items.take(5), onOpen, horizontalPadding = 0.dp)
-                }
-                if (isPrimary && isHomeCat) {
-                    val watching = IdjApp.instance.library.continueWatching.take(10)
-                    if (watching.isNotEmpty()) item("watching", full, "watching") {
-                        Box(Modifier.padding(vertical = 6.dp)) { ContinueRow(watching, onOpen) }
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
+            GlassPullToRefresh(
+                isRefreshing = refreshing,
+                onRefresh = { vm.launch { more(reset = true) } },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = metrics.pagePadding,
+                        end = metrics.pagePadding,
+                        top = HomeHeaderSpacing.contentTop(hasCategoryRow),
+                        bottom = rootBottomInset() + 56.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val heroVisible = showHero && isHomeCat && items.size >= 5
+                    val gridItems = if (heroVisible) items.drop(5) else items
+                    if (heroVisible) item("hero", full, "hero") {
+                        PosterHero(adaptivePath.lastOrNull()?.name ?: cats.getOrNull(safeSel)?.second ?: "", items.take(5), onOpen, horizontalPadding = 0.dp)
                     }
-                }
-                items(gridItems, key = { it.seriesId }, contentType = { "poster" }) { HomePosterCard(it, onOpen) }
-                if (items.isEmpty()) {
-                    val v = verify
-                    when {
-                        v != null -> item("state", full, "state") { com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { vm.launch { more() } } }
-                        error != null -> item("state", full, "state") { ErrorState("加载失败", note = error) { vm.launch { more() } } }
-                        loading || !bucket.loaded -> items(cols * 3, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton() }
-                        else -> item("state", full, "state") {
-                            EmptyState("该分类暂无内容", note = "部分采集站的父分类不直接提供资源，请选择动作片、国产剧等具体分类。", icon = Icons.Rounded.VideoLibrary)
+                    if (isPrimary && isHomeCat) {
+                        val watching = IdjApp.instance.library.continueWatching.take(10)
+                        if (watching.isNotEmpty()) item("watching", full, "watching") {
+                            Box(Modifier.padding(vertical = 6.dp)) { ContinueRow(watching, onOpen) }
                         }
                     }
-                } else item("footer", full, "footer") {
-                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                    items(gridItems, key = { it.seriesId }, contentType = { "poster" }) { HomePosterCard(it, onOpen) }
+                    if (items.isEmpty()) {
                         val v = verify
                         when {
-                            loading && !refreshing -> GlassSpinner(size = 24.dp)
-                            v != null -> com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { vm.launch { more() } }
-                            error != null -> GlassTextButton(error!! + " · 点击重试", color = c.secondary, fontSize = 13.sp) { vm.launch { more() } }
+                            v != null -> item("state", full, "state") { com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { vm.launch { more() } } }
+                            error != null -> item("state", full, "state") { ErrorState("加载失败", note = error) { vm.launch { more() } } }
+                            loading || !bucket.loaded -> items(cols * 3, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton() }
+                            else -> item("state", full, "state") {
+                                EmptyState("该分类暂无内容", note = "部分采集站的父分类不直接提供资源，请选择动作片、国产剧等具体分类。", icon = Icons.Rounded.VideoLibrary)
+                            }
+                        }
+                    } else item("footer", full, "footer") {
+                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                            val v = verify
+                            when {
+                                loading && !refreshing -> GlassSpinner(size = 24.dp)
+                                v != null -> com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { vm.launch { more() } }
+                                error != null -> GlassTextButton(error!! + " · 点击重试", color = c.secondary, fontSize = 13.sp) { vm.launch { more() } }
+                            }
                         }
                     }
                 }
             }
-        }
-        val showBackToTop by remember(grid, cols) {
-            derivedStateOf {
-                grid.firstVisibleItemIndex >= cols * 2 || (grid.firstVisibleItemIndex > 0 && grid.firstVisibleItemScrollOffset > 280)
-            }
-        }
-        Column(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = rootBottomInset()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            AnimatedVisibility(
-                visible = showBackToTop,
-                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
-            ) {
-                BackToTopDisc(Modifier.testTag("home.dynamic.backToTop")) {
-                    scope.launch { grid.animateScrollToItem(0) }
+            val showBackToTop by remember(grid, cols) {
+                derivedStateOf {
+                    grid.firstVisibleItemIndex >= cols * 2 || (grid.firstVisibleItemIndex > 0 && grid.firstVisibleItemScrollOffset > 280)
                 }
             }
-            RefreshDisc(refreshing, !loading, Modifier) {
-                scope.launch { grid.animateScrollToItem(0) }
-                vm.launch { more(reset = true) }
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = rootBottomInset()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AnimatedVisibility(
+                    visible = showBackToTop,
+                    enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                ) {
+                    BackToTopDisc(Modifier.testTag("home.dynamic.backToTop")) {
+                        scope.launch { grid.animateScrollToItem(0) }
+                    }
+                }
+                RefreshDisc(refreshing, !loading, Modifier) {
+                    scope.launch { grid.animateScrollToItem(0) }
+                    vm.launch { more(reset = true) }
+                }
             }
         }
     }

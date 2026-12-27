@@ -31,6 +31,7 @@ internal data class HomePageRef(
  */
 internal enum class HomeTypeGroup(val type: String, val label: String, val icon: String) {
     SHORTDRAMA("shortdrama", "短剧", "bolt"),
+    VIDEO("video", "4K影院", "film"),
     LIVE("live", "直播", "live"),
     COMIC("comic", "漫画", "comic");
 
@@ -110,7 +111,7 @@ internal fun homeTopBarEntries(allManageable: List<HomePageRef> = allManageableH
         }
     }
 
-    // Built-in type big-categories (短剧 / 直播 / 漫画): collapse unclaimed, visible plugins
+    // Built-in type big-categories (短剧 / 4K影院 / 直播 / 漫画): collapse unclaimed, visible plugins
     // of one collapsible type into a single top-bar entry instead of one tab per plugin.
     val folderClaimed = claimed.toSet()
     val visibleUnclaimed = allManageable.filter { it.key !in folderClaimed && !settings.isHiddenOnHome(it.key) }

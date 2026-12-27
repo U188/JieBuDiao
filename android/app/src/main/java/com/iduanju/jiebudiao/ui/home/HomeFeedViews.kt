@@ -129,7 +129,7 @@ import kotlinx.coroutines.withContext
 
 
 @Composable
-internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
+internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit, contentFollowsCategory: Boolean = false) {
     val subs = remember(source) { source.subs() }
     if (subs.isEmpty()) { EmptyState("「${source.label}」Android 版尚未移植", Modifier.padding(top = 80.dp)); return }
     val tab = subs.getOrNull(HomeSubSel.map[source.label] ?: 0) ?: subs.first()
@@ -139,31 +139,39 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
     // 修订号参与 key：同步重建了首页缓存后必须重新拉取，否则会一直停在骨架屏。
     LaunchedEffect(tab, HomeCacheRevision.value) { boards.firstOrNull()?.let { BoardCache.load(it) } }
 
-    val subTabs: @Composable (Modifier) -> Unit = { m ->
-        ContinuityCapsuleTabs(subs, tab, { it.subLabel }, { HomeSubSel.map[source.label] = subs.indexOf(it) }, m)
-    }
-    if (tab == HomeTab.ActorRank) {
-        com.iduanju.jiebudiao.ui.profile.ActorRankList(rootBottomInset(), list) { subTabs(Modifier.padding(bottom = 6.dp)) }
-        return
-    }
     val metrics = LocalLayoutMetrics.current
-    val library = IdjApp.instance.library
-    val watching by remember { derivedStateOf { library.continueWatching.take(10) } }
-    val scope = rememberCoroutineScope()
-    var refreshing by remember(tab) { mutableStateOf(false) }
-    GlassPullToRefresh(refreshing, {
-        if (!refreshing) scope.launch {
-            refreshing = true
-            try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
+    Column(Modifier.fillMaxSize()) {
+        if (subs.size > 1) {
+            ContinuityCapsuleTabs(subs, tab, { it.subLabel }, { HomeSubSel.map[source.label] = subs.indexOf(it) },
+                Modifier.homeHeaderMotion().padding(horizontal = metrics.pagePadding).padding(top = homeCategoryTopGap(), bottom = HomeHeaderSpacing.categoryToContent))
         }
-    }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset())) {
-            if (subs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
-            item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
-            if (source == HomeSource.hongguo && watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
+        val hasCategoryRow = subs.size > 1 || contentFollowsCategory
+        if (tab == HomeTab.ActorRank) {
+            com.iduanju.jiebudiao.ui.profile.ActorRankList(
+                bottomPadding = rootBottomInset(),
+                state = list,
+                topPadding = HomeHeaderSpacing.contentTop(hasCategoryRow),
+            )
+            return@Column
+        }
+        val library = IdjApp.instance.library
+        val watching by remember { derivedStateOf { library.continueWatching.take(10) } }
+        val scope = rememberCoroutineScope()
+        var refreshing by remember(tab) { mutableStateOf(false) }
+        GlassPullToRefresh(refreshing, {
+            if (!refreshing) scope.launch {
+                refreshing = true
+                try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
             }
-            itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
+        }, Modifier.fillMaxSize()) {
+            val top = HomeHeaderSpacing.contentTop(hasCategoryRow)
+            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = top, bottom = rootBottomInset())) {
+                item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
+                if (source == HomeSource.hongguo && watching.isNotEmpty()) item("watching", "watching") {
+                    Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
+                }
+                itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
+            }
         }
     }
 }
@@ -193,7 +201,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     val tabs = remember(p.id, cats) { buildPluginSubTabs(p, cats.orEmpty()) }
     if (!bootstrapped && cats == null) {
         val metrics = LocalLayoutMetrics.current
-        Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.fillMaxSize().padding(top = HomeHeaderSpacing.titleToContent), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             SkeletonBlock(Modifier.padding(horizontal = metrics.pagePadding).fillMaxWidth().height(if (metrics.tier == SizeTier.Compact) 178.dp else 204.dp), 22.dp)
             Row(Modifier.padding(horizontal = metrics.pagePadding), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(if (metrics.tier == SizeTier.Compact) 3 else 5) { PosterSkeleton(Modifier.weight(1f)) }
@@ -231,37 +239,40 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
         }
     }
 
-    if (active is PluginSubTab.ActorRank) {
-        com.iduanju.jiebudiao.ui.profile.ActorRankList(rootBottomInset(), list, preferredPluginId = p.id) {
-            if (tabs.size > 1) subTabs(Modifier.padding(bottom = 6.dp))
-        }
-        return
-    }
-
-    val boards = (active as PluginSubTab.Group).boards
-    LaunchedEffect(p.id, active.id, HomeCacheRevision.value) { boards.firstOrNull()?.let { BoardCache.load(it) } }
     val metrics = LocalLayoutMetrics.current
-    val library = IdjApp.instance.library
-    val watching by remember { derivedStateOf { library.continueWatching.take(10) } }
-    var refreshing by remember(p.id, active.id) { mutableStateOf(false) }
-
-    GlassPullToRefresh(refreshing, {
-        if (!refreshing) scope.launch {
-            refreshing = true
-            try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
+    Column(Modifier.fillMaxSize()) {
+        if (tabs.size > 1) {
+            subTabs(Modifier.homeHeaderMotion().padding(horizontal = metrics.pagePadding).padding(top = homeCategoryTopGap(), bottom = HomeHeaderSpacing.categoryToContent))
         }
-    }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset())) {
-            if (tabs.size > 1) stickyHeader("tabs", "tabs") {
-                Box(Modifier.fillMaxWidth().background(IdjThemeColors.bg)) {
-                    subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp))
+        val hasCategoryRow = tabs.size > 1
+        if (active is PluginSubTab.ActorRank) {
+            com.iduanju.jiebudiao.ui.profile.ActorRankList(
+                bottomPadding = rootBottomInset(),
+                state = list,
+                preferredPluginId = p.id,
+                topPadding = HomeHeaderSpacing.contentTop(hasCategoryRow),
+            )
+            return@Column
+        }
+        val boards = (active as PluginSubTab.Group).boards
+        LaunchedEffect(p.id, active.id, HomeCacheRevision.value) { boards.firstOrNull()?.let { BoardCache.load(it) } }
+        val library = IdjApp.instance.library
+        val watching by remember { derivedStateOf { library.continueWatching.take(10) } }
+        var refreshing by remember(p.id, active.id) { mutableStateOf(false) }
+        GlassPullToRefresh(refreshing, {
+            if (!refreshing) scope.launch {
+                refreshing = true
+                try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
+            }
+        }, Modifier.fillMaxSize()) {
+            val top = HomeHeaderSpacing.contentTop(hasCategoryRow)
+            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = top, bottom = rootBottomInset())) {
+                item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
+                if (isPrimary && watching.isNotEmpty()) item("watching", "watching") {
+                    Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
                 }
+                itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
             }
-            item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
-            if (isPrimary && watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
-            }
-            itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
         }
     }
 }
@@ -270,14 +281,14 @@ private const val HERO_PICKS = 5
 
 /** Hero of the first board: its top picks, a skeleton while they load, or a retry block. */
 @Composable
-private fun FeedHero(board: BoardSpec?, onOpen: (String) -> Unit) {
+private fun FeedHero(board: BoardSpec?, onOpen: (String) -> Unit, horizontalPadding: Dp = LocalLayoutMetrics.current.pagePadding) {
     val items = board?.let { BoardCache.items[it.id] }
     val picks = remember(items) { items?.take(HERO_PICKS).orEmpty() }
     val failed = board?.let { BoardCache.failed[it.id] }
     when {
         picks.isNotEmpty() -> PosterHero(board!!.title, picks, onOpen)
         items == null && failed != null -> ErrorState("加载失败", note = failed) { BoardCache.load(board, force = true) }
-        items == null -> SkeletonBlock(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(if (LocalLayoutMetrics.current.tier == SizeTier.Compact) 178.dp else 204.dp), 22.dp)
+        items == null -> SkeletonBlock(Modifier.padding(horizontal = horizontalPadding).fillMaxWidth().height(if (LocalLayoutMetrics.current.tier == SizeTier.Compact) 178.dp else 204.dp), 22.dp)
     }
 }
 
@@ -293,6 +304,9 @@ private const val HERO_CTA = "查看详情"
 private val CtaPad = 14.dp
 private val CtaIcon = 14.dp
 private val CtaGap = 6.dp
+private val HeroActiveDotWidth = 16.dp
+private val HeroDotSize = 5.dp
+private val HeroDotGap = 4.dp
 
 private fun heroKicker(board: String, i: Int) = if (board.isEmpty()) "TOP ${i + 1}" else "$board · TOP ${i + 1}"
 private fun heroMeta(s: HGSeries) = listOf(
@@ -352,7 +366,7 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
             }
             val pillHeight = with(density) { 16.sp.toDp() + 12.dp }.coerceAtLeast(32.dp)
             val touchHeight = maxOf(48.dp, pillHeight)
-            val dotsWidth = if (picks.size > 1) (14 + (picks.size - 1) * 9).dp else 0.dp
+            val dotsWidth = if (picks.size > 1) HeroActiveDotWidth + (HeroDotSize + HeroDotGap) * (picks.size - 1) else 0.dp
             val stackedFooter = picks.size > 1 && infoWidth < ctaWidth + dotsWidth + 8.dp
             val footerHeight = touchHeight + if (stackedFooter) 12.dp else 0.dp
             val infoHeight = picks.mapIndexed { i, s ->
@@ -444,10 +458,10 @@ private fun HeroCta(i: Int, m: HeroMetrics, style: TextStyle, resumeFraction: Fl
 private fun HeroDots(i: Int, count: Int, pager: PagerState) {
     if (count <= 1) return
     val current = pager.currentPage
-    Row(Modifier.testTag("home.hero.dots.$i").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" }, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.testTag("home.hero.dots.$i").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" }, horizontalArrangement = Arrangement.spacedBy(HeroDotGap), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { n ->
-            val w by animateDpAsState(if (n == current) 16.dp else 5.dp, DS.select(), label = "dot")
-            Box(Modifier.size(w, 5.dp).clip(CircleShape).background(if (n == current) IdjThemeColors.ornamentGold else Color.White.copy(0.38f)))
+            val width by animateDpAsState(if (n == current) HeroActiveDotWidth else HeroDotSize, DS.select(), label = "dot")
+            Box(Modifier.size(width, HeroDotSize).clip(CircleShape).background(if (n == current) IdjThemeColors.ornamentGold else Color.White.copy(0.38f)))
         }
     }
 }

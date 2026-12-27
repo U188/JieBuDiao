@@ -2,35 +2,26 @@ package com.iduanju.jiebudiao.ui.home
 
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.iduanju.jiebudiao.ui.components.*
-import dev.chrisbanes.haze.hazeSource
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -43,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Delete
@@ -85,6 +75,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -93,9 +84,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.PlatformTextStyle
@@ -119,8 +112,6 @@ import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -955,76 +946,52 @@ private fun SheetTile(text: String, on: Boolean, modifier: Modifier, onClick: ()
     }
 }
 
-/** Mixed Top-Bar supporting standalone tabs + Folder tabs + long-press context menus. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ChannelBar(
+internal fun ChannelMasthead(
+    modifier: Modifier = Modifier,
     entries: List<HomeTopEntry>,
-    activeKey: String,
-    onSelectSource: (HomePageRef) -> Unit,
-    onSelectFolder: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit,
-    onSelectGroup: (HomeTopEntry.Group) -> Unit = {},
+    active: HomeTopEntry,
+    menu: ChannelMenuState,
     onEditFolder: (com.iduanju.jiebudiao.data.HomeFolder) -> Unit,
     onNewFolderWithSource: (String) -> Unit,
     onRenameSource: (HomePageRef) -> Unit,
+    onSearch: () -> Unit,
+    onOpenChannelSheet: () -> Unit,
+    channelButtonLabel: String,
     onSearchFolder: (String) -> Unit,
-    onToggleFolderLock: (com.iduanju.jiebudiao.data.HomeFolder) -> Unit = { f ->
-        IdjApp.instance.settings.updateFolder(f.copy(locked = !f.locked))
-    },
     onToast: (String) -> Unit,
-    onFolderSensitive: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
-    onFolderEnableLock: ((com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit)? = null,
+    onFolderSensitive: (com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit,
+    onFolderEnableLock: (com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit,
 ) {
-    val c = IdjThemeColors
     val app = IdjApp.instance
     val settings = app.settings
-    val haptic = LocalHapticFeedback.current
-    val state = rememberLazyListState()
+    val colors = IdjThemeColors
+    val haptics = rememberHaptics()
     val visibleTokens = remember(entries) { entries.map { it.token } }
-    val activeIdx = remember(entries, activeKey, settings.unlockedFolderIds) {
-        entries.indexOfFirst { e ->
-            when (e) {
-                is HomeTopEntry.Source -> e.page.key == activeKey
-                is HomeTopEntry.Folder -> (!e.folder.locked || e.folder.id in settings.unlockedFolderIds) && e.members.any { it.key == activeKey }
-                is HomeTopEntry.Group -> e.members.any { it.key == activeKey }
-            }
-        }.coerceAtLeast(0)
-    }
-    LaunchedEffect(activeIdx) {
-        val info = state.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.index == activeIdx }
-        if (item != null) {
-            val center = (info.viewportEndOffset - info.viewportStartOffset) / 2
-            state.animateScrollBy((item.offset + item.size / 2 - center).toFloat(), DS.select())
-        } else if (entries.isNotEmpty()) state.animateScrollToItem(activeIdx)
-    }
+    var menuToken by menu.optionsToken
+    var subFolderExpanded by remember(menuToken) { mutableStateOf(false) }
 
-    var menuToken by remember { mutableStateOf<String?>(null) }
-    var subFolderExpanded by remember { mutableStateOf(false) }
-
-    LazyRow(
-        state = state,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).fadeEnd(0.92f),
-        contentPadding = PaddingValues(start = 20.dp, end = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalAlignment = Alignment.Bottom,
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        itemsIndexed(entries, key = { _, e -> e.token }, contentType = { _, _ -> "channel" }) { i, entry ->
-            val on = i == activeIdx
-            Box {
-                when (entry) {
-                    is HomeTopEntry.Source -> {
-                        ChannelTab(
-                            label = entry.page.label,
-                            on = on,
-                            onClick = { onSelectSource(entry.page) },
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                subFolderExpanded = false
-                                menuToken = entry.token
-                            },
-                        )
-                        DropdownMenu(
+        Box(Modifier.weight(1f)) {
+            Box(Modifier.onSizeChanged { menu.titleWidth.intValue = it.width }) {
+                ChannelTab(
+                    token = active.token,
+                    label = active.title,
+                    onClick = {
+                        haptics.select()
+                        if (entries.any { it.token != active.token }) menu.expanded = true else onOpenChannelSheet()
+                    },
+                    onLongClick = {
+                        haptics.longPress()
+                        menuToken = active.token
+                    },
+                )
+                entries.firstOrNull { it.token == menuToken }?.let { entry ->
+                    when (entry) {
+                        is HomeTopEntry.Source -> DropdownMenu(
                             expanded = menuToken == entry.token,
                             onDismissRequest = { menuToken = null },
                         ) {
@@ -1040,7 +1007,7 @@ internal fun ChannelBar(
                             if (entry.page.canHideFromHome) {
                                 DropdownMenuItem(
                                     text = { Text(if (subFolderExpanded) "加入文件夹 ▾" else "加入文件夹 ▸") },
-                                    leadingIcon = { Icon(Icons.Outlined.Folder, null, tint = c.accent, modifier = Modifier.size(18.dp)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Folder, null, tint = colors.accent, modifier = Modifier.size(18.dp)) },
                                     onClick = { subFolderExpanded = !subFolderExpanded },
                                 )
                                 if (subFolderExpanded) {
@@ -1055,7 +1022,7 @@ internal fun ChannelBar(
                                         )
                                     }
                                     DropdownMenuItem(
-                                        text = { Text("   + 新建文件夹并移入…", color = c.accent, fontWeight = FontWeight.SemiBold) },
+                                        text = { Text("   + 新建文件夹并移入…", color = colors.accent, fontWeight = FontWeight.SemiBold) },
                                         onClick = {
                                             menuToken = null
                                             onNewFolderWithSource(entry.page.key)
@@ -1081,77 +1048,62 @@ internal fun ChannelBar(
                                 HorizontalDivider()
                                 when (entry.page.target) {
                                     HomeSource.manga -> DropdownMenuItem(
-                                        text = { Text("关闭「漫画」入口", color = c.danger) },
-                                        leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
+                                        text = { Text("关闭「漫画」入口", color = colors.danger) },
+                                        leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
                                         onClick = { menuToken = null; settings.updateShowMangaTab(false); onToast("已关闭「漫画」入口") },
                                     )
                                     HomeSource.novel -> DropdownMenuItem(
-                                        text = { Text("关闭「小说」入口", color = c.danger) },
-                                        leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
+                                        text = { Text("关闭「小说」入口", color = colors.danger) },
+                                        leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
                                         onClick = { menuToken = null; settings.updateShowNovelTab(false); onToast("已关闭「小说」入口") },
                                     )
                                     is PluginStore.Installed -> {
                                         val pl = entry.page.target
                                         DropdownMenuItem(
-                                            text = { Text("停用该插件", color = c.danger) },
-                                            leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("停用该插件", color = colors.danger) },
+                                            leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
                                             onClick = { menuToken = null; app.plugins.setEnabled(pl.id, false); onToast("已停用「${entry.page.label}」") },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("彻底卸载插件", color = c.danger) },
-                                            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("彻底卸载插件", color = colors.danger) },
+                                            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
                                             onClick = { menuToken = null; app.plugins.remove(pl.id); onToast("已卸载「${pl.name}」") },
                                         )
                                     }
                                     is CMSSite -> {
                                         val site = entry.page.target
                                         DropdownMenuItem(
-                                            text = { Text("停用采集站", color = c.danger) },
-                                            leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("停用采集站", color = colors.danger) },
+                                            leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
                                             onClick = { menuToken = null; app.cms.setEnabled(site.key, false); onToast("已停用「${entry.page.label}」") },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("删除采集站", color = c.danger) },
-                                            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("删除采集站", color = colors.danger) },
+                                            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
                                             onClick = { menuToken = null; app.cms.remove(site.key); onToast("已删除「${site.name}」") },
                                         )
                                     }
                                 }
                             }
                         }
-                    }
-
-                    is HomeTopEntry.Folder -> {
-                        val lockedNow = entry.folder.locked && entry.folder.id !in settings.unlockedFolderIds
-                        ChannelTab(
-                            label = entry.folder.name,
-                            on = on,
-                            leadingIcon = folderIconVector(entry.folder.icon, lockedNow),
-                            badgeText = if (lockedNow) "锁" else "${entry.members.size}",
-                            onClick = { onSelectFolder(entry.folder, entry.members) },
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                menuToken = entry.token
-                            },
-                        )
-                        DropdownMenu(
+                        is HomeTopEntry.Folder -> DropdownMenu(
                             expanded = menuToken == entry.token,
                             onDismissRequest = { menuToken = null },
                         ) {
                             DropdownMenuItem(
                                 text = { Text("编辑文件夹") },
                                 leadingIcon = { Icon(Icons.Outlined.Edit, null, modifier = Modifier.size(18.dp)) },
-                                onClick = { menuToken = null; val action = { onEditFolder(entry.folder) }; if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action() },
+                                onClick = { menuToken = null; val action = { onEditFolder(entry.folder) }; onFolderSensitive(entry.folder, action) },
                             )
                             DropdownMenuItem(
                                 text = { Text("添加 / 移出片源") },
                                 leadingIcon = { Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp)) },
-                                onClick = { menuToken = null; val action = { onEditFolder(entry.folder) }; if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action() },
+                                onClick = { menuToken = null; val action = { onEditFolder(entry.folder) }; onFolderSensitive(entry.folder, action) },
                             )
                             DropdownMenuItem(
                                 text = { Text("仅搜此文件夹") },
-                                leadingIcon = { Icon(Icons.Filled.Search, null, tint = c.accent, modifier = Modifier.size(18.dp)) },
-                                onClick = { menuToken = null; val action = { onSearchFolder(entry.folder.id) }; if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action() },
+                                leadingIcon = { Icon(Icons.Filled.Search, null, tint = colors.accent, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuToken = null; val action = { onSearchFolder(entry.folder.id) }; onFolderSensitive(entry.folder, action) },
                             )
                             DropdownMenuItem(
                                 text = { Text("整组停用片源") },
@@ -1164,7 +1116,7 @@ internal fun ChannelBar(
                                         entry.members.mapNotNull { (it.target as? CMSSite)?.key }.forEach { app.cms.setEnabled(it, false) }
                                         onToast("已整组停用「${entry.folder.name}」片源")
                                     }
-                                    if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action()
+                                    onFolderSensitive(entry.folder, action)
                                 },
                             )
                             DropdownMenuItem(
@@ -1173,7 +1125,7 @@ internal fun ChannelBar(
                                 onClick = {
                                     menuToken = null
                                     val action = { if (!entry.folder.locked) settings.updateFolder(entry.folder.copy(locked = true)) else { settings.markFolderUnlocked(entry.folder.id, true); settings.updateFolder(entry.folder.copy(locked = false)); settings.markFolderUnlocked(entry.folder.id, false) } }
-                                    if (entry.folder.locked && onFolderSensitive != null) onFolderSensitive(entry.folder, action) else if (!entry.folder.locked && onFolderEnableLock != null) onFolderEnableLock(entry.folder, action) else action()
+                                    if (entry.folder.locked) onFolderSensitive(entry.folder, action) else onFolderEnableLock(entry.folder, action)
                                 },
                             )
                             DropdownMenuItem(
@@ -1187,69 +1139,79 @@ internal fun ChannelBar(
                             )
                             HorizontalDivider()
                             DropdownMenuItem(
-                                text = { Text("解散文件夹", color = c.danger) },
-                                leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
+                                text = { Text("解散文件夹", color = colors.danger) },
+                                leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     menuToken = null
                                     val action = { settings.dissolveFolder(entry.folder.id); onToast("已解散「${entry.folder.name}」，片源已放回顶栏") }
-                                    if (onFolderSensitive != null) onFolderSensitive(entry.folder, action) else action()
+                                    onFolderSensitive(entry.folder, action)
+                                },
+                            )
+                        }
+                        is HomeTopEntry.Group -> DropdownMenu(
+                            expanded = menuToken == entry.token,
+                            onDismissRequest = { menuToken = null },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("仅搜此大类") },
+                                leadingIcon = { Icon(Icons.Filled.Search, null, tint = colors.accent, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuToken = null; onSearchFolder(entry.token) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("置顶此大类") },
+                                leadingIcon = { Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuToken = null
+                                    entries.forEach { e ->
+                                        if (e is HomeTopEntry.Group && e.group == entry.group) {
+                                            settings.setHomeHiddenBatch(e.members.map { it.key }, false)
+                                        }
+                                    }
+                                    settings.pinTopBarToken(entry.token, visibleTokens)
+                                    onToast("已置顶「${entry.group.label}」")
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("整组停用片源", color = colors.danger) },
+                                leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuToken = null
+                                    val pIds = entry.members.mapNotNull { (it.target as? PluginStore.Installed)?.id }
+                                    if (pIds.isNotEmpty()) app.plugins.setEnabledBatch(pIds.toSet(), false)
+                                    onToast("已整组停用「${entry.group.label}」片源")
                                 },
                             )
                         }
                     }
-
-                is HomeTopEntry.Group -> {
-                    ChannelTab(
-                        label = entry.group.label,
-                        on = on,
-                        leadingIcon = folderIconVector(entry.group.icon, false),
-                        badgeText = "${entry.members.size}",
-                        onClick = { onSelectGroup(entry) },
-                        onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menuToken = entry.token
-                        },
-                    )
-                    DropdownMenu(
-                        expanded = menuToken == entry.token,
-                        onDismissRequest = { menuToken = null },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("仅搜此大类") },
-                            leadingIcon = { Icon(Icons.Filled.Search, null, tint = c.accent, modifier = Modifier.size(18.dp)) },
-                            onClick = { menuToken = null; onSearchFolder(entry.token) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("置顶此大类") },
-                            leadingIcon = { Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                menuToken = null
-                                entries.forEach { e ->
-                                    if (e is HomeTopEntry.Group && e.group == entry.group) {
-                                        settings.setHomeHiddenBatch(e.members.map { it.key }, false)
-                                    }
-                                }
-                                settings.pinTopBarToken(entry.token, visibleTokens)
-                                onToast("已置顶「${entry.group.label}」")
-                            },
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("整组停用片源", color = c.danger) },
-                            leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                menuToken = null
-                                val pIds = entry.members.mapNotNull { (it.target as? PluginStore.Installed)?.id }
-                                if (pIds.isNotEmpty()) app.plugins.setEnabledBatch(pIds.toSet(), false)
-                                onToast("已整组停用「${entry.group.label}」片源")
-                            },
-                        )
-                    }
                 }
             }
         }
+        Box(
+            Modifier.size(48.dp).testTag("home.search").pressClick(label = "搜索当前频道", onClick = onSearch)
+                .padding(end = 4.dp),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Box(Modifier.size(32.dp).ymControlSurface(CircleShape, floating = false), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Search, null, tint = colors.secondary, modifier = Modifier.size(17.dp))
+            }
+        }
+        Box(
+            Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("home.filter")
+                .pressClick(label = "筛选与全部频道", onClick = onOpenChannelSheet),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier.heightIn(min = 28.dp).ymControlSurface(CircleShape, floating = false).padding(horizontal = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(Icons.Filled.FilterList, null, tint = colors.secondary, modifier = Modifier.size(12.dp))
+                Text(channelButtonLabel, color = colors.secondary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
-}
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1273,7 +1235,7 @@ internal fun FolderMemberStrip(
     var memberMenuKey by remember { mutableStateOf<String?>(null) }
 
     LazyRow(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1440,117 +1402,105 @@ internal fun HomeFolderEditorDialog(
     }
 }
 
-/** Yimeng-inspired editorial channel tab: 24 sp heavy ink + hand-drawn scribble ring & wavy crayon underline. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChannelTab(
-    label: String,
-    on: Boolean,
-    leadingIcon: ImageVector? = null,
-    badgeText: String? = null,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
-) {
-    val c = IdjThemeColors
-    val drawn = remember { Animatable(if (on) 1f else 0f) }
-    LaunchedEffect(on) {
-        if (on) {
-            drawn.snapTo(0.02f)
-            drawn.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
-        } else {
-            drawn.snapTo(0f)
+private fun ChannelTab(token: String, label: String, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val colors = IdjThemeColors
+    val interaction = remember { MutableInteractionSource() }
+    val reduceMotion = LocalReduceMotion.current
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val activeTextStyle = LocalTextStyle.current.copy(
+        fontSize = 27.sp,
+        lineHeight = 34.sp,
+        fontWeight = FontWeight.ExtraBold,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
+    val measuredWidth = textMeasurer.measure(label, style = activeTextStyle, maxLines = 1).size.width
+    val labelWidth = with(density) { measuredWidth.toDp() + 18.dp }
+    val markerColor = colors.accentWarm
+    val selection = remember { Animatable(1f) }
+    var lastToken by remember { mutableStateOf(token) }
+    LaunchedEffect(token, reduceMotion) {
+        val changed = token != lastToken
+        lastToken = token
+        if (reduceMotion) selection.snapTo(1f) else if (changed) {
+            selection.snapTo(0f)
+            selection.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 520f))
         }
     }
     Box(
-        Modifier.heightIn(min = 44.dp)
+        Modifier
+            .height(56.dp)
+            .pressScale(interaction, scale = 0.88f, dim = 0.65f)
             .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
-                role = Role.Tab,
+                role = Role.Button,
+                onClickLabel = "切换频道",
                 onClick = onClick,
+                onLongClickLabel = "频道选项",
                 onLongClick = onLongClick,
             )
-            .semantics { contentDescription = "home.channel.$label" },
-        contentAlignment = Alignment.BottomStart,
+            .semantics {
+                selected = true
+                heading()
+            }
+            .padding(horizontal = 5.dp)
+            .width(labelWidth),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.padding(bottom = 7.dp).drawBehind {
-                val p = drawn.value.coerceIn(0f, 1f)
-                if (p > 0.03f) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val rx = size.width * 0.56f + 6.dp.toPx()
-                    val ry = size.height * 0.54f + 2.dp.toPx()
-                    val fullPath = androidx.compose.ui.graphics.Path()
-                    for (k in 0..32) {
-                        val t = k.toFloat() / 32f
-                        val ang = t * 2.0 * kotlin.math.PI * 1.08 - 0.35
-                        val wob = (1.0 + 0.045 * kotlin.math.sin(ang * 3.0 + label.hashCode())).toFloat()
-                        val x = cx + kotlin.math.cos(ang).toFloat() * wob * rx
-                        val y = cy + kotlin.math.sin(ang).toFloat() * wob * ry
-                        if (k == 0) fullPath.moveTo(x, y) else fullPath.lineTo(x, y)
-                    }
-                    val pm = androidx.compose.ui.graphics.PathMeasure()
-                    pm.setPath(fullPath, false)
-                    val seg = androidx.compose.ui.graphics.Path()
-                    pm.getSegment(0f, pm.length * p, seg, true)
-                    drawPath(seg, color = c.accent.copy(alpha = 0.28f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-                }
-            },
+            Modifier
+                .width(labelWidth)
+                .height(52.dp)
+                .clearAndSetSemantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (leadingIcon != null) {
-                    Icon(
-                        leadingIcon,
-                        null,
-                        tint = if (on) c.accent else c.secondary,
-                        modifier = Modifier.size(if (on) 16.dp else 14.dp).padding(end = 3.dp),
-                    )
-                }
-                Text(
-                    label,
-                    color = if (on) c.text else c.secondary,
-                    fontSize = if (on) 24.sp else 17.sp,
-                    fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Normal,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                if (badgeText != null) {
-                    Spacer(Modifier.width(4.dp))
-                    Box(
-                        Modifier.clip(CircleShape)
-                            .background(if (on) c.accent else c.card)
-                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                    ) {
-                        Text(
-                            badgeText,
-                            color = if (on) c.onAccent else c.secondary,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                        )
+            Box(
+                Modifier
+                    .width(labelWidth + 12.dp)
+                    .height(52.dp)
+                    .offset(x = (-6).dp)
+                    .graphicsLayer {
+                        val selectedProgress = selection.value
+                        alpha = selectedProgress
+                        scaleX = 0.84f + selectedProgress * 0.16f
+                        scaleY = 0.78f + selectedProgress * 0.22f
+                        rotationZ = (1f - selectedProgress) * -2.4f
                     }
-                }
-            }
-        }
-        if (drawn.value > 0.03f) {
-            androidx.compose.foundation.Canvas(
-                Modifier.offset(x = 1.dp).size(34.dp, 7.dp),
-            ) {
-                val fullPath = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(2f, size.height * 0.72f)
-                    quadraticTo(size.width * 0.48f, size.height * 0.12f, size.width - 2f, size.height * 0.52f)
-                }
-                val pm = androidx.compose.ui.graphics.PathMeasure()
-                pm.setPath(fullPath, false)
-                val seg = androidx.compose.ui.graphics.Path()
-                pm.getSegment(0f, pm.length * drawn.value.coerceIn(0f, 1f), seg, true)
-                drawPath(
-                    path = seg,
-                    color = c.accent,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
-                )
-            }
+                    .drawBehind {
+                        val selectedProgress = selection.value.coerceIn(0f, 1f)
+                        if (selectedProgress > 0f) {
+                            drawScribbleEllipse(
+                                markerColor.copy(alpha = selectedProgress * 0.24f),
+                                strokeWidth = 1.8.dp.toPx(),
+                                seed = 11,
+                                inset = 0.8.dp.toPx(),
+                            )
+                            drawScribbleEllipse(
+                                markerColor.copy(alpha = selectedProgress * 0.88f),
+                                strokeWidth = 1.25.dp.toPx(),
+                                seed = 29,
+                                inset = 1.8.dp.toPx(),
+                            )
+                        }
+                    },
+            )
+            Text(
+                label,
+                modifier = Modifier.graphicsLayer {
+                    val selectedProgress = selection.value
+                    alpha = selectedProgress
+                    scaleX = 0.82f + selectedProgress * 0.18f
+                    scaleY = 0.82f + selectedProgress * 0.18f
+                    translationY = (1f - selectedProgress) * 4.dp.toPx()
+                },
+                style = activeTextStyle,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

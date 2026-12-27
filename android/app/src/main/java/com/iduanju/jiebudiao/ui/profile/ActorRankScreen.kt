@@ -151,7 +151,13 @@ fun ActorRankScreen(onBack: () -> Unit) {
 }
 
 @Composable
-fun ActorRankList(bottomPadding: Dp = 24.dp, state: LazyListState = rememberLazyListState(), preferredPluginId: String? = null, header: (@Composable () -> Unit)? = null) {
+fun ActorRankList(
+    bottomPadding: Dp = 24.dp,
+    state: LazyListState = rememberLazyListState(),
+    preferredPluginId: String? = null,
+    topPadding: Dp = 8.dp,
+    header: (@Composable () -> Unit)? = null,
+) {
     val store = ActorRanking
     var gender by rememberSaveable { mutableStateOf(ActorGender.All) }
     val navigate = LocalNavigate.current
@@ -186,7 +192,8 @@ fun ActorRankList(bottomPadding: Dp = 24.dp, state: LazyListState = rememberLazy
         ActorRanking.refreshAsync()
     }) {
         val shown = list
-        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
+        val metrics = LocalLayoutMetrics.current
+        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(start = metrics.pagePadding, end = metrics.pagePadding, top = topPadding, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (header != null) item("header", "header") { header() }
             item("title", "title") {

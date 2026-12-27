@@ -287,7 +287,7 @@ fun RootScreen(initialRoute: String? = null) {
             return (musicOverlayOpenProgress * (1f - dismiss)).coerceIn(0f, 1f)
         }
 
-        val chromeColors = if (route == "music" || route.startsWith("music/")) musicColors else IdjThemeColors
+        val chromeColors = if (route == "home" || route == "music" || route.startsWith("music/")) musicColors else IdjThemeColors
         val rootBg = chromeColors.bg
         val rootBackdrop = rememberGlassBackdrop(rootBg)
 
@@ -416,13 +416,15 @@ fun RootScreen(initialRoute: String? = null) {
                         ) {
                             composable("home") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    HomeScreen(
-                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                        onSearch = { nav.navigate("search") },
-                                        onPlay = { nav.navigate(Routes.player(it, 0)) },
-                                        onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
-                                        onImmersiveChanged = { novelImmersive = it },
-                                    )
+                                    MusicTheme {
+                                        HomeScreen(
+                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                            onSearch = { nav.navigate("search") },
+                                            onPlay = { nav.navigate(Routes.player(it, 0)) },
+                                            onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
+                                            onImmersiveChanged = { novelImmersive = it },
+                                        )
+                                    }
                                 }
                             }
                             composable("tvbox") {
