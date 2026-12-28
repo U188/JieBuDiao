@@ -20,7 +20,7 @@ import com.iduanju.jiebudiao.core.plugin.SportsStandings
 import com.iduanju.jiebudiao.core.plugin.SportsTeam
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 
 /** Cache policy from section 11.5; values are already parsed host models, never plugin envelopes. */
 enum class SportsCacheKind {
@@ -50,18 +50,17 @@ data class SportsCacheKey(
     }
 
     /** Includes pluginId and every named input; null is explicit. */
-    val canonical: String
-        get() = buildString {
-            append(kind.name.lowercase())
-            append("|pluginId=")
-            append(escapeCachePart(pluginId))
-            args.sortedBy { it.first }.forEach { (name, value) ->
-                append('|')
-                append(escapeCachePart(name))
-                append('=')
-                append(escapeCachePart(value ?: "<null>"))
-            }
+    val canonical: String = buildString {
+        append(kind.name.lowercase())
+        append("|pluginId=")
+        append(escapeCachePart(pluginId))
+        args.sortedBy { it.first }.forEach { (name, value) ->
+            append('|')
+            append(escapeCachePart(name))
+            append('=')
+            append(escapeCachePart(value ?: "<null>"))
         }
+    }
 
     companion object {
         fun scoped(kind: SportsCacheKind, pluginId: String, version: String, entryHash: String?, vararg args: Pair<String, String?>) =
@@ -86,7 +85,9 @@ class SportsCache private constructor(
 ) {
     private data class Entry(val value: Any, val storedAtMs: Long, val ttlMs: Long)
 
-    private val entries = ConcurrentHashMap<String, Entry>()
+    private val entries = Collections.synchronizedMap(object : LinkedHashMap<String, Entry>(128, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SportsCache.Entry>) = size > 128
+    })
 
     constructor(nowMs: () -> Long = System::currentTimeMillis) : this(null, nowMs)
 
@@ -121,16 +122,12 @@ class SportsCache private constructor(
     }
 
     fun invalidatePlugin(pluginId: String) {
-        val marker = "|pluginId=${escapeCachePart(pluginId)}"
-        entries.keys.filter { it.contains(marker) }.forEach(entries::remove)
+        val marker = "pluginId=${escapeCachePart(pluginId)}"
+        fun matches(key: String) = key.substringAfter('|').substringBefore('|') == marker
+        synchronized(entries) { entries.keys.removeAll(::matches) }
         val prefs = preferences ?: return
         val editor = prefs.edit()
-        prefs.all.keys.filter { it.startsWith(PREFERENCE_PREFIX) }.forEach { name ->
-            val matches = runCatching {
-                JSONObject(prefs.getString(name, "{}") ?: "{}").optString("key").contains(marker)
-            }.getOrDefault(false)
-            if (matches) editor.remove(name)
-        }
+        prefs.all.keys.filter { it.startsWith(PREFERENCE_PREFIX) && matches(it) }.forEach(editor::remove)
         editor.apply()
     }
 
@@ -156,12 +153,13 @@ class SportsCache private constructor(
             val model = SportsModelCodec.decode(key.kind, root.opt("model")) ?: return@runCatching null
             Entry(model, storedAt, ttl)
         }.getOrNull()
-        if (entry == null) preferences?.edit()?.remove(preferenceKey(key))?.apply()
+        if (entry == null) preferences.edit().remove(preferenceKey(key)).apply()
         else entries[key.canonical] = entry
         return entry
     }
 
     private fun persist(key: SportsCacheKey, entry: Entry) {
+        val prefs = preferences ?: return
         val model = runCatching { SportsModelCodec.encode(key.kind, entry.value) }.getOrNull() ?: run {
             invalidate(key)
             return
@@ -172,7 +170,7 @@ class SportsCache private constructor(
             .put("storedAtMs", entry.storedAtMs)
             .put("ttlMs", entry.ttlMs)
             .put("model", model)
-        preferences?.edit()?.putString(preferenceKey(key), root.toString())?.apply()
+        prefs.edit().putString(preferenceKey(key), root.toString()).apply()
     }
 
     companion object {

@@ -1,0 +1,375 @@
+package com.iduanju.jiebudiao.ui.home
+
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.iduanju.jiebudiao.core.hongguo.HGSeries
+import com.iduanju.jiebudiao.data.Catalog
+import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
+import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
+import com.iduanju.jiebudiao.ui.components.SkeletonBlock
+import com.iduanju.jiebudiao.ui.components.pressClick
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+internal const val HERO_PICKS = 5
+private val FoldEase = CubicBezierEasing(.22f, .76f, .23f, 1f)
+private val FoldFilters = Array(28) { level ->
+    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(.72f + level * .01f) })
+}
+private val FoldShade = Brush.verticalGradient(
+    0f to Color(0x19E2EDF5), .19f to Color(0x10172A39), .55f to Color(0x61112535), 1f to Color(0xB50B1E30),
+)
+
+internal fun HGSeries.openPreview(onOpen: (String) -> Unit) {
+    Catalog.rememberPreview(seriesId, title, cover)
+    onOpen(seriesId)
+}
+
+internal fun HGSeries.rankLabel(position: Int) = (rank.takeIf { it > 0 } ?: position).toString().padStart(2, '0')
+
+@Composable
+private fun foldHeight(): Dp {
+    val metrics = LocalLayoutMetrics.current
+    val width = metrics.widthDp.dp - metrics.railStartInset
+    return when {
+        width >= 700.dp -> (width * .36f).coerceIn(260.dp, 364.dp)
+        width <= 375.dp && metrics.heightDp <= 600 -> (width * .58f).coerceIn(182.dp, 208.dp)
+        else -> (width * .61f).coerceIn(196.dp, 318.dp)
+    }
+}
+
+@Composable
+internal fun FoldSkeleton(modifier: Modifier = Modifier) {
+    SkeletonBlock(modifier.fillMaxWidth().height(foldHeight()), 18.dp)
+}
+
+@Composable
+internal fun PosterHero(
+    picks: List<HGSeries>, focus: MutableState<String?>, onOpen: ((String) -> Unit)?,
+    modifier: Modifier = Modifier, rankTitle: String? = null, source: String = "",
+) {
+    val index = picks.indexOfFirst { it.seriesId == focus.value }.coerceAtLeast(0)
+    val motion = remember(picks.map { it.seriesId }) { FoldMotion(index, picks.size) }
+    val film = picks[index]
+    val open = onOpen?.let { action -> { film.openPreview(action) } }
+    val number = if (rankTitle != null) "$rankTitle ${film.rankLabel(index + 1)}"
+        else "${(index + 1).toString().padStart(2, '0')} / ${picks.size.toString().padStart(2, '0')}"
+    val meta = listOf(source, HomeFmt.meta(film)).filter { it.isNotBlank() }.joinToString(" · ")
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val solo = picks.size == 1
+        val wide = maxWidth >= 640.dp
+        val height = foldHeight()
+        val framesWidth = when {
+            solo -> minOf(maxWidth * .44f, 240.dp)
+            picks.size == 2 -> minOf(maxWidth, height * 1.55f)
+            wide -> minOf(maxWidth * .65f, height * 2)
+            else -> maxWidth
+        }
+        val frames: @Composable () -> Unit = {
+            FoldFrames(picks, index, focus, motion, open, framesWidth, if (solo) framesWidth * 4 / 3 else height)
+        }
+        if (solo || wide) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(
+                if (wide) (maxWidth * .04f).coerceIn(23.dp, 54.dp) else 18.dp,
+            )) {
+                frames()
+                FoldCaption(film, index, number, meta, open, motion, stacked = true, wide = wide)
+            }
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                frames()
+                Spacer(Modifier.height(if (LocalLayoutMetrics.current.heightDp <= 600) 4.dp else 10.dp))
+                FoldCaption(film, index, number, meta, open, motion, stacked = false, wide = false)
+            }
+        }
+    }
+}
+
+private class FoldMotion(initial: Int, private val count: Int) {
+    var weights by mutableStateOf(FloatArray(count) { if (it == initial) 1f else 0f })
+        private set
+    private var settling: Job? = null
+    private var start = weights
+    private var left = initial
+    private var right = initial
+    private val span get() = if (left == right) 0 else 1
+    private var origin = 0f
+    private var position = 0f
+
+    fun beginDrag() {
+        settling?.cancel()
+        start = weights
+        val main = start.indices.maxBy { start[it] }
+        val other = if (start[main] == 1f) main else start.indices.maxBy { if (it == main) -1f else start[it] }
+        left = minOf(main, other)
+        right = maxOf(main, other)
+        origin = if (left == right) 0f else start[right] / (start[left] + start[right])
+        position = origin
+    }
+
+    fun dragBy(delta: Float) {
+        val next = (position - delta).coerceIn(-left.toFloat(), (count - 1 - right + span).toFloat())
+        if (next == position) return
+        position = next
+        weights = when {
+            position <= 0f -> adjacent(left + position)
+            position >= span -> adjacent(right + (position - span))
+            position < origin -> blend(start, left, (origin - position) / origin)
+            else -> blend(start, right, (position - origin) / (1f - origin))
+        }
+    }
+
+    private fun adjacent(index: Float) = FloatArray(count) { (1f - abs(index - it)).coerceAtLeast(0f) }
+
+    private fun blend(from: FloatArray, target: Int, progress: Float) = FloatArray(count) {
+        from[it] * (1f - progress) + if (it == target) progress else 0f
+    }
+
+    fun destination(velocity: Float): Int {
+        val offset = (position - (velocity * .06f).coerceIn(-.45f, .45f)).roundToInt()
+        return (if (offset <= 0) left + offset else right + offset - span).coerceIn(weights.indices)
+    }
+
+    fun settle(target: Int, reduced: Boolean, scope: CoroutineScope) {
+        settling?.cancel()
+        val from = weights
+        if (from[target] == 1f) return
+        if (reduced) {
+            weights = FloatArray(count) { if (it == target) 1f else 0f }
+            return
+        }
+        settling = scope.launch {
+            animate(0f, 1f, animationSpec = tween(280, easing = FoldEase)) { progress, _ ->
+                if (progress > 0f) weights = blend(from, target, progress)
+            }
+        }
+    }
+
+    fun heightFraction(slot: Int): Float {
+        val current = weights
+        var distance = 0f
+        for (other in current.indices) distance += abs(slot - other) * current[other]
+        return .93f - .06f * distance + .07f * current[slot]
+    }
+}
+
+private class FoldWindow(private val inset: Float, private val vertical: Float, private val radius: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) = Outline.Rounded(
+        RoundRect(inset, vertical, size.width - inset, size.height - vertical, CornerRadius(radius)),
+    )
+}
+
+@Composable
+private fun FoldFrames(
+    picks: List<HGSeries>, index: Int, focus: MutableState<String?>, motion: FoldMotion,
+    open: (() -> Unit)?, width: Dp, height: Dp,
+) {
+    val gap = (width * .015f).coerceIn(4.dp, 9.dp)
+    val available = width - gap * (picks.size - 1)
+    val expanded = when (picks.size) {
+        1 -> width
+        2 -> available * .52f
+        else -> minOf(width * (if (width < 324.dp) .47f else .51f), height * .75f)
+    }
+    val folded = if (picks.size == 1) width else (available - expanded) / (picks.size - 1)
+    val scope = rememberCoroutineScope()
+    val reduced = LocalReduceMotion.current
+    fun select(target: Int) {
+        motion.settle(target, reduced, scope)
+        focus.value = picks[target].seriesId
+    }
+    val step = with(LocalDensity.current) { maxOf(66.dp, width * .28f).toPx() }
+    val drag = rememberDraggableState { delta -> motion.dragBy(delta / step) }
+    val dark = IdjThemeColors.dark
+    val shadow = if (dark) Color.Black else Color(0xFF203C55)
+    Box(Modifier.size(width, height + 12.dp).testTag("home.hero.pager")
+        .drawWithCache {
+            val shade = Brush.radialGradient(listOf(shadow.copy(if (dark) .46f else .21f), Color.Transparent),
+                center = Offset.Zero, radius = 1f)
+            val extra = (expanded - folded).toPx()
+            onDrawBehind {
+                val weights = motion.weights
+                var left = 0f
+                for (slot in weights.indices) {
+                    val exposure = weights[slot]
+                    val panel = folded.toPx() + extra * exposure
+                    val base = center.y + height.toPx() * motion.heightFraction(slot) * .5f + (6.dp - 3.dp * exposure).toPx()
+                    translate(left + panel * .5f, base) {
+                        scale(panel * .61f, (7.dp + 7.dp * exposure).toPx(), Offset.Zero) {
+                            drawCircle(shade, radius = 1f, center = Offset.Zero, alpha = .45f + .55f * exposure)
+                        }
+                    }
+                    left += panel + gap.toPx()
+                }
+            }
+        }
+        .draggable(drag, Orientation.Horizontal, enabled = picks.size > 1,
+            onDragStarted = { motion.beginDrag() },
+            onDragStopped = { velocity -> select(motion.destination(velocity / step)) }),
+        contentAlignment = Alignment.CenterStart) {
+        picks.forEachIndexed { slot, film ->
+            val active = index == slot
+            val action = when { !active -> "展开"; open != null -> "查看详情"; else -> "已展开" }
+            Box(Modifier.size(maxOf(expanded, folded), height).graphicsLayer {
+                val weights = motion.weights
+                val exposure = weights[slot]
+                val extra = (expanded - folded).toPx()
+                var left = slot * (folded + gap).toPx()
+                for (before in 0 until slot) left += extra * weights[before]
+                val inset = (size.width - folded.toPx() - extra * exposure) * .5f
+                val vertical = size.height * (1f - motion.heightFraction(slot)) * .5f
+                translationX = left - inset
+                translationY = (2.dp - 7.dp * exposure).toPx()
+                shape = FoldWindow(inset.coerceAtLeast(0f), vertical, (12.dp + 7.dp * exposure).toPx())
+                clip = true
+                shadowElevation = (5.dp + 14.dp * exposure).toPx()
+                ambientShadowColor = shadow.copy(alpha = .42f)
+                spotShadowColor = shadow.copy(alpha = if (dark) .8f else .55f)
+            }.testTag("home.hero.page.$slot")
+                .semantics { contentDescription = "$action：${film.title}，第 ${slot + 1} 部" }
+                .selectable(active, remember { MutableInteractionSource() }, null, enabled = !active || open != null, role = Role.Button) {
+                    if (active) open?.invoke() else select(slot)
+                }, contentAlignment = Alignment.Center) {
+                FoldCover(film, slot, motion, height)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoldCover(film: HGSeries, slot: Int, motion: FoldMotion, height: Dp) {
+    val colors = IdjThemeColors
+    var loaded by remember(film.cover) { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(colors.selectionFill), contentAlignment = Alignment.Center) {
+        if (!loaded) Icon(Icons.Outlined.Movie, null, Modifier.size(22.dp), tint = colors.secondary)
+        if (film.cover.isNotBlank()) AsyncImage(film.cover, null, Modifier.matchParentSize().graphicsLayer {
+            colorFilter = FoldFilters.getOrNull((motion.weights[slot] * FoldFilters.size).roundToInt())
+        }, contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { loaded = false })
+        val metrics = LocalLayoutMetrics.current
+        val line = (metrics.widthDp * .0345f).coerceIn(12.5f, 16f) + 2f
+        val bottom = if (metrics.widthDp >= 550) 26.dp else 15.dp
+        val lines = with(LocalDensity.current) { ((height * .69f - bottom - 6.dp) / line.sp.toDp()).toInt().coerceAtLeast(1) }
+        val vertical = remember(film.title, lines) {
+            val title = film.title
+            val count = title.codePointCount(0, title.length)
+            (0 until minOf(lines, count)).joinToString("\n") { position ->
+                if (position == lines - 1 && count > lines) "…"
+                else String(Character.toChars(title.codePointAt(title.offsetByCodePoints(0, position))))
+            }
+        }
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - motion.weights[slot] }.background(FoldShade),
+            contentAlignment = Alignment.BottomCenter) {
+            Text(vertical, Modifier.graphicsLayer {
+                translationY = -height.toPx() * (1f - motion.heightFraction(slot)) * .5f
+            }.padding(bottom = bottom).clearAndSetSemantics {}, color = Color.White, fontWeight = FontWeight.Medium,
+                fontSize = (line - 2f).sp, lineHeight = line.sp, textAlign = TextAlign.Center, softWrap = false,
+                style = androidx.compose.ui.text.TextStyle(shadow = Shadow(Color.Black.copy(.6f), blurRadius = 5f)))
+        }
+    }
+}
+@Composable
+private fun FoldCaption(
+    film: HGSeries, index: Int, number: String, meta: String, open: (() -> Unit)?, motion: FoldMotion, stacked: Boolean, wide: Boolean,
+) {
+    val colors = IdjThemeColors
+    val metrics = LocalLayoutMetrics.current
+    val size = when {
+        wide -> (metrics.widthDp * .036f).coerceIn(28f, 36f)
+        metrics.widthDp < 356 -> 23f
+        else -> 26f
+    }
+    val action = if (open == null) Modifier else Modifier.pressClick(.99f, label = "${film.title}详情", onClick = open)
+    val info: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier.graphicsLayer {
+            val exposure = motion.weights[index]
+            alpha = .7f + exposure * .3f
+            translationY = (1f - exposure) * 3.dp.toPx()
+        }) {
+            Text(film.title, Modifier.testTag("home.hero.title.$index"), color = colors.text, fontSize = size.sp,
+                lineHeight = (size * 1.22f).sp, letterSpacing = (-.35).sp, fontWeight = FontWeight.ExtraBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(if (wide) 12.dp else 6.dp))
+            val label: @Composable (Modifier) -> Unit = { limit ->
+                Text(number, limit, color = colors.accent, fontSize = if (wide) 12.5.sp else 11.5.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (stacked || meta.isEmpty()) {
+                label(Modifier)
+                if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 4.dp), color = colors.secondary,
+                    fontSize = if (wide) 13.sp else 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    label(Modifier.widthIn(max = (metrics.widthDp * .36f).dp))
+                    Spacer(Modifier.size(1.dp, 10.dp).background(colors.secondary.copy(.34f)))
+                    Text(meta, color = colors.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+    if (stacked) {
+        Column(Modifier.fillMaxWidth().then(action), verticalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 4.dp)) {
+            info(Modifier)
+            if (open != null) HomeMore("详情", Modifier.testTag("home.hero.cta.$index"))
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().then(action), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            info(Modifier.weight(1f))
+            if (open != null) HomeMore("详情", Modifier.testTag("home.hero.cta.$index"))
+        }
+    }
+}
+
+@Composable
+internal fun HomeMore(text: String, modifier: Modifier = Modifier) {
+    val ink = IdjThemeColors.secondary
+    Row(modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) {
+        Text(text, color = ink, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = ink)
+    }
+}

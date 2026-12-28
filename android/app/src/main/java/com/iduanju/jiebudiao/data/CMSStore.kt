@@ -75,7 +75,13 @@ class CMSStore(ctx: Context) {
         }
         return out!!
     }
-    fun remove(key: String) { onMainSync { sites.removeAll { it.key == key }; save() } }
+    fun remove(key: String) {
+        onMainSync {
+            sites.removeAll { it.key == key }
+            com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate("cms:$key")
+            save()
+        }
+    }
     fun setEnabled(key: String, on: Boolean) { onMainSync { val i = sites.indexOfFirst { it.key == key }; if (i >= 0) { sites[i] = sites[i].copy(enabled = on); save() } } }
     fun cacheCategories(key: String, cats: List<CMSCategory>) {
         onMainSync {

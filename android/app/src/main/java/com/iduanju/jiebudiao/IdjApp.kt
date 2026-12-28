@@ -25,8 +25,7 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         private set
     lateinit var pluginAccounts: com.iduanju.jiebudiao.plugin.PluginAccountManager
         private set
-    lateinit var manga: com.iduanju.jiebudiao.manga.MangaStore
-        private set
+    val manga by lazy { com.iduanju.jiebudiao.manga.MangaStore(this) }
     lateinit var huangguo: com.iduanju.jiebudiao.core.huangguo.HuangguoClient
         private set
     lateinit var updater: com.iduanju.jiebudiao.update.AppUpdater
@@ -35,10 +34,8 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         private set
     lateinit var musicStore: com.iduanju.jiebudiao.music.MusicStore
         private set
-    lateinit var lxMusicStore: com.iduanju.jiebudiao.music.LXMusicSourceStore
-        private set
-    lateinit var musicFreeStore: com.iduanju.jiebudiao.music.MusicFreePluginStore
-        private set
+    val lxMusicStore by lazy { com.iduanju.jiebudiao.music.LXMusicSourceStore(this) }
+    val musicFreeStore by lazy { com.iduanju.jiebudiao.music.MusicFreePluginStore(this) }
     lateinit var musicPlayer: com.iduanju.jiebudiao.music.MusicPlayerController
         private set
     lateinit var audiobookStore: com.iduanju.jiebudiao.audiobook.AudiobookStore
@@ -87,15 +84,12 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         tvbox = com.iduanju.jiebudiao.tvbox.TVBoxStore(this)
         plugins = com.iduanju.jiebudiao.plugin.PluginStore(this)
         pluginAccounts = com.iduanju.jiebudiao.plugin.PluginAccountManager(this)
-        manga = com.iduanju.jiebudiao.manga.MangaStore(this)
         huangguo = com.iduanju.jiebudiao.core.huangguo.HuangguoClient(filesDir, com.iduanju.jiebudiao.huangguo.PrefsMap(this), com.iduanju.jiebudiao.huangguo.WebViewCookieJar)
         com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled = settings.adStripEnabled
         updater = com.iduanju.jiebudiao.update.AppUpdater(this)
         webdav = com.iduanju.jiebudiao.data.WebDAVSync(this)
         com.iduanju.jiebudiao.music.AppAudioArbiter.init(this)
         musicStore = com.iduanju.jiebudiao.music.MusicStore(this)
-        lxMusicStore = com.iduanju.jiebudiao.music.LXMusicSourceStore(this)
-        musicFreeStore = com.iduanju.jiebudiao.music.MusicFreePluginStore(this)
         musicPlayer = com.iduanju.jiebudiao.music.MusicPlayerController(this, musicStore)
         audiobookStore = com.iduanju.jiebudiao.audiobook.AudiobookStore(this)
         audiobookPlayer = com.iduanju.jiebudiao.audiobook.AudiobookPlayerController(this, audiobookStore)

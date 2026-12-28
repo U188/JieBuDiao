@@ -27,17 +27,29 @@ import kotlinx.coroutines.withContext
 object Catalog {
     private const val DETAIL_TTL_MS = 5 * 60_000L
     private val coverAlternatives = android.util.LruCache<String, List<String>>(512)
-    private val previewHints = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+    private val previewHints = android.util.LruCache<String, Pair<String, String>>(512)
     private val channelHints = java.util.concurrent.ConcurrentHashMap<String, LiveKey>()
-    private val detailCache = java.util.concurrent.ConcurrentHashMap<String, Pair<HGSeriesDetail, Long>>()
-    private val detailLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private class DetailSlot {
+        @Volatile var cached: Pair<HGSeriesDetail, Long>? = null
+
+        fun fresh(): HGSeriesDetail? {
+            val hit = cached ?: return null
+            return hit.first.takeIf { android.os.SystemClock.elapsedRealtime() - hit.second < DETAIL_TTL_MS }
+        }
+    }
+
+    private val details = object : LinkedHashMap<String, DetailSlot>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DetailSlot>) = size > 64
+    }
+
+    private fun detailSlot(sid: String) = synchronized(details) { details.getOrPut(sid) { DetailSlot() } }
 
     fun rememberPreview(sid: String, title: String, cover: String) {
         if (sid.isNotEmpty() && (title.isNotEmpty() || cover.isNotEmpty())) {
             synchronized(previewHints) {
                 if (cover.isNotBlank()) coverAlternatives.put(sid, (listOf(cover) + coverAlternatives.get(sid).orEmpty()).distinct().take(3))
-                val old = previewHints[sid]
-                previewHints[sid] = title.ifBlank { old?.first.orEmpty() } to cover.ifBlank { old?.second.orEmpty() }
+                val old = previewHints.get(sid)
+                previewHints.put(sid, title.ifBlank { old?.first.orEmpty() } to cover.ifBlank { old?.second.orEmpty() })
             }
         }
     }
@@ -52,15 +64,15 @@ object Catalog {
     fun knownCovers(sid: String): List<String> = coverAlternatives.get(sid).orEmpty()
 
     fun peekCover(sid: String): String {
-        previewHints[sid]?.second?.takeIf { it.isNotEmpty() }?.let { return it }
-        detailCache[sid]?.first?.cover?.takeIf { it.isNotEmpty() }?.let { return it }
+        previewHints.get(sid)?.second?.takeIf { it.isNotEmpty() }?.let { return it }
+        synchronized(details) { details[sid] }?.fresh()?.cover?.takeIf { it.isNotEmpty() }?.let { return it }
         IdjApp.instance.library.peekCoverSafe(sid).takeIf { it.isNotEmpty() }?.let { return it }
         return ""
     }
 
     fun peekTitle(sid: String): String {
-        previewHints[sid]?.first?.takeIf { it.isNotEmpty() }?.let { return it }
-        detailCache[sid]?.first?.title?.takeIf { it.isNotEmpty() }?.let { return it }
+        previewHints.get(sid)?.first?.takeIf { it.isNotEmpty() }?.let { return it }
+        synchronized(details) { details[sid] }?.fresh()?.title?.takeIf { it.isNotEmpty() }?.let { return it }
         IdjApp.instance.library.peekTitleSafe(sid).takeIf { it.isNotEmpty() }?.let { return it }
         return ""
     }
@@ -106,17 +118,27 @@ object Catalog {
 
     /** Clears cached details for a plugin (and legacy Hongguo keys when the Hongguo plugin changes). */
     fun invalidatePlugin(pluginId: String) {
-        val it = detailCache.entries.iterator()
-        while (it.hasNext()) {
-            val key = it.next().key
-            if (PluginVideo.pluginId(key) == pluginId || (pluginId == "com.iduanju.hongguo" && isHongguo(key))) {
-                it.remove()
+        fun belongsToPlugin(key: String) = PluginVideo.pluginId(key) == pluginId ||
+            (pluginId == "com.iduanju.hongguo" && isHongguo(key))
+        synchronized(details) {
+            details.keys.removeAll(::belongsToPlugin)
+            synchronized(previewHints) {
+                previewHints.snapshot().keys.filter(::belongsToPlugin).forEach { key ->
+                    previewHints.remove(key)
+                    coverAlternatives.remove(key)
+                }
             }
         }
     }
 
     fun invalidateAll() {
-        detailCache.clear()
+        synchronized(details) {
+            details.clear()
+            synchronized(previewHints) {
+                previewHints.evictAll()
+                coverAlternatives.evictAll()
+            }
+        }
     }
 
     private val directVideos = java.util.concurrent.ConcurrentHashMap<String, Pair<HGSeriesDetail, HGStream>>()
@@ -147,23 +169,25 @@ object Catalog {
 
     private inline fun <T> friendly(f: () -> T): T = try { f() } catch (e: PluginException) { throw ProviderException(e.friendly) }
 
-    private fun cachedDetail(sid: String): HGSeriesDetail? {
-        val hit = detailCache[sid] ?: return null
-        if (System.currentTimeMillis() - hit.second < DETAIL_TTL_MS && hit.first.episodes.isNotEmpty()) return hit.first
-        detailCache.remove(sid, hit)
-        return null
+    private fun publish(sid: String, slot: DetailSlot, detail: HGSeriesDetail) {
+        val cacheable = detail.episodes.isNotEmpty() && !isLive(sid) && !detail.isLive
+        synchronized(details) {
+            if (details[sid] !== slot) return
+            if (cacheable) slot.cached = detail to android.os.SystemClock.elapsedRealtime()
+            rememberPreview(sid, detail.title, detail.cover)
+        }
     }
 
     fun detail(sid: String, web: Boolean = true): HGSeriesDetail {
         if (isLegacyChannel(sid)) throw ProviderException.invalid("Android 已移除 Telegram 频道功能")
-        cachedDetail(sid)?.let { cached ->
+        val slot = detailSlot(sid)
+        slot.fresh()?.let { cached ->
             if (!web || !isHongguo(sid) || cached.cast.isNotEmpty() || cached.tags.isNotEmpty()) return cached
         }
-        val lock = detailLocks.computeIfAbsent(sid) { Any() }
-        return synchronized(lock) {
-            cachedDetail(sid)?.let { cached ->
+        return synchronized(slot) {
+            slot.fresh()?.let { cached ->
                 if (!web || !isHongguo(sid) || cached.cast.isNotEmpty() || cached.tags.isNotEmpty()) return@synchronized cached
-                val enriched = enrich(sid, cached) ?: cached
+                val enriched = enrich(sid, cached, slot) ?: cached
                 return@synchronized enriched
             }
             val loaded = when {
@@ -182,8 +206,7 @@ object Catalog {
                     }
                 }
             }
-            if (loaded.episodes.isNotEmpty() && !isLive(sid) && !loaded.isLive) detailCache[sid] = loaded to System.currentTimeMillis()
-            rememberPreview(sid, loaded.title, loaded.cover)
+            publish(sid, slot, loaded)
             loaded
         }
     }
@@ -196,13 +219,14 @@ object Catalog {
         if (TVBoxId.isTVBox(sid)) runInterruptible(Dispatchers.IO) { detail(sid, web = false) } else withContext(Dispatchers.IO) { detail(sid, web = false) }
 
     /** Second-pass official web enrichment for Hongguo (cast / tags / rating), mirroring iOS Catalog.enriched. */
-    fun enrich(sid: String, base: HGSeriesDetail): HGSeriesDetail? {
+    fun enrich(sid: String, base: HGSeriesDetail): HGSeriesDetail? = enrich(sid, base, detailSlot(sid))
+
+    private fun enrich(sid: String, base: HGSeriesDetail, slot: DetailSlot): HGSeriesDetail? {
         if (!isHongguo(sid) || activeHongguoPlugin() != null || (base.cast.isNotEmpty() && base.tags.isNotEmpty())) return null
         val w = try { com.iduanju.jiebudiao.core.hongguo.HGDetailExtras.webDetail(sid) } catch (_: Exception) { return null }
-        val cur = cachedDetail(sid) ?: base
+        val cur = slot.fresh() ?: base
         val out = com.iduanju.jiebudiao.core.hongguo.HGDetailExtras.enrich(cur, w)
-        if (out.episodes.isNotEmpty()) detailCache[sid] = out to System.currentTimeMillis()
-        rememberPreview(sid, out.title, out.cover)
+        publish(sid, slot, out)
         return out
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -47,7 +48,7 @@ internal val LocalBottomInset = compositionLocalOf { 12.dp }
 internal val LocalDockScroll = compositionLocalOf<DockScroll?> { null }
 
 @Composable
-internal fun ExpandDockAtTop(list: androidx.compose.foundation.gestures.ScrollableState) {
+internal fun ExpandDockAtTop(list: ScrollableState) {
     val scroll = LocalDockScroll.current ?: return
     LaunchedEffect(scroll, list) {
         snapshotFlow { list.canScrollBackward }.collect { if (!it) scroll.expand() }
@@ -59,8 +60,15 @@ internal class DockScroll(private val followNestedScroll: Boolean, private val d
         private set
     var useCompactInset by mutableStateOf(false)
     private var travel = 0f
+    private var switchedThisDrag = false
+    var homeFeed: ScrollableState? = null
+        set(value) {
+            field = value
+            switchedThisDrag = false
+            expand()
+        }
 
-    fun collapse() {
+    private fun collapse() {
         travel = 0f
         compact = true
     }
@@ -72,7 +80,20 @@ internal class DockScroll(private val followNestedScroll: Boolean, private val d
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (!followNestedScroll || source != NestedScrollSource.UserInput || abs(consumed.x) > abs(consumed.y)) return Offset.Zero
+        if (source != NestedScrollSource.UserInput || abs(consumed.x) > abs(consumed.y)) return Offset.Zero
+        val feed = homeFeed
+        if (feed != null) {
+            if (switchedThisDrag || !feed.isScrollInProgress || !feed.canScrollBackward) return Offset.Zero
+            val distance = if (compact) consumed.y else -consumed.y
+            travel = (travel + distance / density).coerceAtLeast(0f)
+            val threshold = if (compact) 56f else 80f
+            if (travel >= threshold) {
+                switchedThisDrag = true
+                if (compact) expand() else collapse()
+            }
+            return Offset.Zero
+        }
+        if (!followNestedScroll) return Offset.Zero
         if (compact && consumed.y > 0f && available.y > 0f) expand()
         val delta = consumed.y / density
         if (delta * travel < 0f) travel = 0f
@@ -82,8 +103,16 @@ internal class DockScroll(private val followNestedScroll: Boolean, private val d
         return Offset.Zero
     }
 
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (homeFeed != null) {
+            switchedThisDrag = false
+            travel = 0f
+        }
+        return Velocity.Zero
+    }
+
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        if (compact && available.y > 0f && abs(available.x) < available.y) expand()
+        if (homeFeed == null && compact && available.y > 0f && abs(available.x) < available.y) expand()
         return Velocity.Zero
     }
 }

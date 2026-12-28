@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.plugin
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import com.iduanju.jiebudiao.core.plugin.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,50 +91,43 @@ class PluginStore(private val ctx: Context,
     val plugins = mutableStateListOf<Installed>()
     private val live = HashMap<String, PluginVideo>()
     private val sportsLive = HashMap<String, PluginSports>()
-    private val danmakuCaps = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     private val manifestCache = java.util.concurrent.ConcurrentHashMap<String, PluginManifest>()
-    private val capsCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+    private val capsCache = mutableStateMapOf<String, Set<String>>()
     private val extraDomainsCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
-    private val entryHashCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val hashScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * Entry-script hash of an installed plugin. Records installed before entryHash existed are
      * backfilled once on IO at startup (see init); this getter never does file IO on the caller thread.
      */
-    fun installedEntryHash(id: String): String? {
-        plugins.firstOrNull { it.id == id }?.entryHash?.let { return it }
-        return entryHashCache[id]
-    }
+    fun installedEntryHash(id: String): String? = plugins.firstOrNull { it.id == id }?.entryHash
 
     private fun backfillEntryHashes() {
-        if (plugins.none { it.entryHash == null }) return
+        val missing = plugins.filter { it.entryHash == null }
+        if (missing.isEmpty()) return
         hashScope.launch {
-            var changed = false
-            for (rec in plugins.toList()) {
-                if (rec.entryHash != null) continue
-                val h = runCatching {
-                    val b = PluginBundle.parse(File(File(root, rec.id), "bundle.idjplugin").readText())
-                    PluginManifest.fileHash(b.source.toByteArray(Charsets.UTF_8))
-                }.getOrNull() ?: continue
-                entryHashCache[rec.id] = h
-                val idx = plugins.indexOfFirst { it.id == rec.id }
-                if (idx >= 0 && plugins[idx].entryHash == null) {
-                    plugins[idx] = plugins[idx].copy(entryHash = h)
+            val hashes = missing.mapNotNull { record ->
+                val bundle = runCatching { PluginBundle.parse(File(root, "${record.id}/bundle.idjplugin").readText()) }.getOrNull()
+                    ?: return@mapNotNull null
+                record to PluginManifest.fileHash(bundle.source.toByteArray(Charsets.UTF_8))
+            }
+            onMainSync {
+                var changed = false
+                for ((record, hash) in hashes) {
+                    val index = plugins.indexOfFirst { it === record }
+                    if (index < 0) continue
+                    plugins[index] = record.copy(entryHash = hash)
                     changed = true
                 }
+                if (changed) save()
             }
-            if (changed) save()
         }
     }
     val logs = HashMap<String, ArrayDeque<String>>()
 
     init {
         try { val a = JSONArray(sp.getString(KEY, "[]")); for (i in 0 until a.length()) plugins.add(Installed.of(a.getJSONObject(i))) } catch (_: Exception) {}
-        plugins.forEach {
-            extraDomainsCache[it.id] = it.extraDomains
-            refreshDanmakuCap(it.id)
-        }
+        plugins.forEach { extraDomainsCache[it.id] = it.extraDomains }
         backfillEntryHashes()
     }
 
@@ -160,9 +154,10 @@ class PluginStore(private val ctx: Context,
         return cap in caps
     }
 
-    fun hasDanmakuCapability(id: String): Boolean = danmakuCaps.getOrPut(id) {
-        hasCapability(id, "danmaku")
-    }
+    fun hasDanmakuCapability(id: String): Boolean = hasCapability(id, "danmaku")
+
+    internal fun knownCapability(plugin: Installed, cap: String): Boolean =
+        capsCache[plugin.id]?.contains(cap) ?: (cap in plugin.capabilities.orEmpty())
 
     fun videoPlugins(adultUnlocked: Boolean, capability: String? = null): List<Installed> =
         visible(adultUnlocked).filter {
@@ -174,23 +169,15 @@ class PluginStore(private val ctx: Context,
             it.enabled && it.type == "music" && (capability == null || hasCapability(it.id, capability))
         }
 
-    private fun refreshDanmakuCap(id: String, bundle: PluginBundle? = null) {
-        if (bundle != null) {
-            manifestCache[id] = bundle.manifest
-            val caps = buildStaticCaps(bundle)
-            capsCache[id] = caps
-            danmakuCaps[id] = "danmaku" in caps
-        } else {
-            val caps = detectCapsFromDisk(id)
-            capsCache[id] = caps
-            danmakuCaps[id] = "danmaku" in caps
-        }
+    private fun cacheCapabilities(id: String, bundle: PluginBundle) {
+        manifestCache[id] = bundle.manifest
+        capsCache[id] = buildStaticCaps(bundle)
     }
 
     private fun buildStaticCaps(b: PluginBundle): Set<String> {
         val out = HashSet<String>(b.manifest.capabilities)
-        for (name in KNOWN_OPTIONAL_EXPORTS) {
-            if (Regex("""(?:async\s+)?$name\s*(?:\(|:)""").containsMatchIn(b.source)) out.add(name)
+        for ((name, pattern) in OPTIONAL_EXPORT_PATTERNS) {
+            if (name !in out && name in b.source && pattern.containsMatchIn(b.source)) out.add(name)
         }
         return out
     }
@@ -209,17 +196,14 @@ class PluginStore(private val ctx: Context,
             live.clear()
             sportsLive.clear()
         }
-        danmakuCaps.clear()
         manifestCache.clear()
         capsCache.clear()
         extraDomainsCache.clear()
         onMainSync {
             plugins.clear()
             runCatching { val a = JSONArray(sp.getString(KEY, "[]")); for (i in 0 until a.length()) plugins.add(Installed.of(a.getJSONObject(i))) }
-            plugins.forEach {
-                extraDomainsCache[it.id] = it.extraDomains
-                    refreshDanmakuCap(it.id)
-            }
+            plugins.forEach { extraDomainsCache[it.id] = it.extraDomains }
+            backfillEntryHashes()
             subscriptions.clear()
             runCatching { val a = JSONArray(sp.getString(SUBS, "[]")); for (i in 0 until a.length()) subscriptions.add(PluginSubscription.fromJSON(a.getJSONObject(i))) }
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
@@ -242,11 +226,18 @@ class PluginStore(private val ctx: Context,
 
     /** Replaces the stored settings for [id] and drops the live instance so the next call reloads them. */
     fun setPluginSettings(id: String, values: Map<String, String>) {
+        if (settingsStore.get(id) == values) return
         settingsStore.setAll(id, values)
         synchronized(live) {
             invalidateLive(live, id) { it.inst.close() }
             sportsLive.remove(id)?.inst?.close()
         }
+        onMainSync { invalidateContent(id) }
+    }
+
+    private fun invalidateContent(id: String) {
+        com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
+        com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(id)
     }
 
     /** Validates + test-loads in a fresh engine before saving (a broken plugin never gets installed). */
@@ -266,10 +257,10 @@ class PluginStore(private val ctx: Context,
             probe.close()
         }
         dir.mkdirs(); File(dir, "bundle.idjplugin").writeText(text)
-        entryHashCache.remove(b.manifest.id)
         synchronized(live) { live.remove(b.manifest.id)?.inst?.close(); sportsLive.remove(b.manifest.id)?.inst?.close() }
-        refreshDanmakuCap(b.manifest.id, b)
+        cacheCapabilities(b.manifest.id, b)
         val m = b.manifest
+        val entryHash = PluginManifest.fileHash(b.source.toByteArray(Charsets.UTF_8))
         // 升级后剪除新 manifest 已删除的设置键，避免旧 secret 残留。
         settingsStore.prune(m.id, m.settings.map { it.key }.toSet())
         var rec: Installed? = null
@@ -285,7 +276,7 @@ class PluginStore(private val ctx: Context,
                 origin = origin,
                 extraDomains = prev?.extraDomains.orEmpty(),
                 capabilities = m.capabilities,
-                entryHash = PluginManifest.fileHash(b.source.toByteArray(Charsets.UTF_8)),
+                entryHash = entryHash,
                 homeGroupKey = m.homeGroupKey,
                 homeGroupLabel = m.homeGroupLabel,
             )
@@ -293,12 +284,9 @@ class PluginStore(private val ctx: Context,
             val i = plugins.indexOfFirst { it.id == m.id }
             if (i >= 0) plugins[i] = r else plugins.add(r)
             save()
-            com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(m.id)
-            com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(m.id)
-            com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(m.id)
-            // 版本变化才失效首页分类/分页缓存；同版本重装不闪烁重载，首次安装无缓存可清。
-            if (com.iduanju.jiebudiao.ui.home.FeedGridCache.shouldInvalidate(prev?.version, m.version)) {
-                com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate(m.id)
+            if (prev == null || prev.version != r.version || prev.entryHash != r.entryHash ||
+                prev.type != r.type || prev.capabilities != r.capabilities || prev.adult != r.adult) {
+                invalidateContent(m.id)
             }
             com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
@@ -317,20 +305,15 @@ class PluginStore(private val ctx: Context,
     fun remove(id: String) {
         synchronized(live) { live.remove(id)?.inst?.close(); sportsLive.remove(id)?.inst?.close() }
         settingsStore.remove(id)
-        danmakuCaps.remove(id)
         manifestCache.remove(id)
         capsCache.remove(id)
         extraDomainsCache.remove(id)
-        entryHashCache.remove(id)
         File(root, id).deleteRecursively()
         onMainSync {
             plugins.removeAll { it.id == id }
             runCatching { com.iduanju.jiebudiao.IdjApp.instance.settings.removeSourceFromFolder(id) }
             save()
-            com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
-            com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(id)
-            com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(id)
-            com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate(id)
+            invalidateContent(id)
             com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
         }
@@ -344,9 +327,7 @@ class PluginStore(private val ctx: Context,
         runCatching { File(dir, "cookies.json").delete() }
         runCatching { File(dir, "storage.json").delete() }
         onMainSync {
-            com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
-            com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(id)
-            com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(id)
+            invalidateContent(id)
             com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
         }
@@ -529,11 +510,10 @@ class PluginStore(private val ctx: Context,
         }
         for (id in ids) {
             settingsStore.remove(id)
-            danmakuCaps.remove(id)
             manifestCache.remove(id)
             capsCache.remove(id)
             extraDomainsCache.remove(id)
-                    File(root, id).deleteRecursively()
+            File(root, id).deleteRecursively()
         }
         onMainSync {
             val before = plugins.size
@@ -541,14 +521,7 @@ class PluginStore(private val ctx: Context,
             removed = before - plugins.size
             if (removed > 0) {
                 save()
-                for (id in ids) {
-                    com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
-                    com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(id)
-                    com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(id)
-                    // Same as single remove(): without this the feed's category/page cache survives
-                    // a batch uninstall, and a later reinstall (prev=null) never invalidates it.
-                    com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate(id)
-                }
+                ids.forEach(::invalidateContent)
                 com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
                 com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
             }
@@ -570,7 +543,7 @@ class PluginStore(private val ctx: Context,
         live[id]?.takeIf { it.inst.broken == null }?.let { return it }
         val text = File(root, "$id/bundle.idjplugin").takeIf { it.exists() }?.readText() ?: throw PluginException("E_INTERNAL", "插件未安装")
         val b = PluginBundle.parse(text)
-        refreshDanmakuCap(id, b)
+        cacheCapabilities(id, b)
         val initialExtra = extraDomains(id)
         val host = settingsStore.hostFor(b.manifest, File(root, id), initialExtra) { log(id, it) }.apply {
             onVerifyRequired = { url ->
@@ -804,7 +777,7 @@ class PluginStore(private val ctx: Context,
         const val SUBS = "stv.plugins.subscriptions"
         private const val AUTO_SUB_REFRESH_AT = "stv.plugins.subscriptions.autoRefreshAt"
         const val AUTO_SUB_REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1000
-        private val KNOWN_OPTIONAL_EXPORTS = listOf(
+        private val OPTIONAL_EXPORT_PATTERNS by lazy { listOf(
             "danmaku", "filterPanel", "peopleRank", "person", "suggestions",
             "charts", "playlists", "searchPlaylists", "playlistDetail", "daily", "fm", "lyrics", "artist", "album", "trackDetail", "accountPlaylists",
             "authQrStart", "authQrPoll",
@@ -813,7 +786,7 @@ class PluginStore(private val ctx: Context,
             // type: "novel" (SPEC_ZH §6.6)
             "chapters", "content", "contentBatch", "reviews", "paragraphComments", "audioPlay",
             "accountBookshelf", "accountSetBookshelf", "accountReportNovelProgress",
-        )
+        ).associateWith { name -> Regex("""$name\s*(?:\(|:)""") } }
         private val http: okhttp3.OkHttpClient get() = com.iduanju.jiebudiao.core.plugin.PluginInstallHttp.client
 
         /**

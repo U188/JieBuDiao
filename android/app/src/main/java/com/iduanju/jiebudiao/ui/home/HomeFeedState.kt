@@ -1,9 +1,13 @@
 package com.iduanju.jiebudiao.ui.home
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.plugin.PluginStore
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 
 /** 一个首页子榜 Tab：它背后的榜单列表（手机端 SegmentedTabs / 电视端子榜 Chip 共用）。 */
@@ -14,6 +18,8 @@ data class HomeFeedTab(val id: String, val label: String, val boards: List<Board
  * 由手机端 HomeScreen 与电视端 TvHomeScreen 共用；缓存仍是原来的 BoardCache / PluginEditorialCache。
  */
 class HomeFeedState : ViewModel() {
+    private val homeRequests = mutableMapOf<String, Deferred<String?>>()
+
     /** 当前首页应显示的页面（原 homePages()）：读取插件、站点与设置的状态，组合时会随之刷新。 */
     internal fun pages(): List<HomePageRef> = homePages()
 
@@ -67,26 +73,40 @@ class HomeFeedState : ViewModel() {
     /** 插件首页引导（原 PluginEditorialPage.bootstrap）：拉首页与分类，用首页内容给首个榜单做种子；返回失败原因。 */
     suspend fun bootstrap(p: PluginStore.Installed, force: Boolean): String? {
         if (!force && PluginEditorialCache.categories[p.id] != null) return null
-        return try {
-            seedFromHome(p)
-            null
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (PluginEditorialCache.categories[p.id] == null) (e as? com.iduanju.jiebudiao.core.plugin.PluginException)?.friendly ?: (e.message ?: "加载失败") else null
-        }
+        val key = FeedGridCache.generation("plugin:${p.id}")
+        return homeRequests.getOrPut(key) {
+            viewModelScope.async(start = CoroutineStart.LAZY) {
+                try {
+                    seedFromHome(p)
+                    null
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (PluginEditorialCache.categories[p.id] != null) null
+                    else (error as? com.iduanju.jiebudiao.core.plugin.PluginException)?.friendly ?: error.message ?: "加载失败"
+                } finally {
+                    homeRequests.remove(key)
+                }
+            }
+        }.await()
     }
 
     private suspend fun seedFromHome(p: PluginStore.Installed) {
-        // 与手机端原实现一致：先拉首页（会填充分类），再读分类
+        val key = "plugin:${p.id}"
+        val generation = FeedGridCache.generation(key)
         val (cats, homePage) = withContext(Dispatchers.IO) {
             val video = IdjApp.instance.plugins.video(p.id)
-            val first = video.list("", 1)
-            video.categories to first
+            val page = video.list("", 1)
+            video.categories to page.distinctFrom(emptyList())
+        }
+        if (generation != FeedGridCache.generation(key)) return
+        val board = (buildPluginSubTabs(p, cats).firstOrNull() as? PluginSubTab.Group)?.boards?.firstOrNull()
+        if (board != null) BoardCache.seedDistinct(board.id, homePage.items)
+        else {
+            FeedGridCache.seedPluginHome(key, cats, homePage)
+            if (cats.isEmpty()) BoardCache.seedDistinct(BoardSpec.Plugin(p.id, "", "推荐").id, homePage.items)
         }
         PluginEditorialCache.categories[p.id] = cats
-        val first = (buildPluginSubTabs(p, cats).firstOrNull() as? PluginSubTab.Group)?.boards?.firstOrNull()
-        if (first != null && homePage.items.isNotEmpty()) BoardCache.seed(first.id, homePage.items)
     }
 
     /** 榜单首页数据（原 BoardCache.load），返回进行中的任务。 */

@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.home.BoardCache
-import com.iduanju.jiebudiao.ui.home.HomeCacheRevision
+import com.iduanju.jiebudiao.ui.home.FeedGridCache
 import com.iduanju.jiebudiao.ui.home.HomeFeedState
 import com.iduanju.jiebudiao.ui.home.PluginEditorialCache
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -64,7 +64,7 @@ internal fun HomeBoardLoaders(feed: HomeFeedState, context: TvHomeContext): Bool
     val page = context.page ?: return false
     val plugin = page.ref?.target as? PluginStore.Installed
     val firstBoard = context.boards.firstOrNull()
-    val rev = HomeCacheRevision.value
+    val rev = FeedGridCache.generation(page.key)
     var bootstrapComplete by remember(page.key, rev) { mutableStateOf(false) }
     var firstBoardLoadReturned by remember(page.key, context.boards, rev) { mutableStateOf(false) }
     LaunchedEffect(page.key, rev) {

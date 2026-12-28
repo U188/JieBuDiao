@@ -671,8 +671,8 @@ class PluginAccountManager(ctx: Context) {
 
     /** 登录态变化后清掉该插件的首页分类与榜单缓存（含失败记录），让「官方关注」等依赖登录的列表重新请求。须在主线程调用。 */
     private fun invalidatePluginCaches(pluginId: String) {
+        com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(pluginId)
         com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(pluginId)
-        com.iduanju.jiebudiao.ui.home.BoardCache.invalidate(pluginId)
         IdjApp.instance.plugins.log(pluginId, "登录状态变化，已刷新首页分类与榜单缓存")
     }
 

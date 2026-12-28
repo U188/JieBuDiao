@@ -1,15 +1,11 @@
 package com.iduanju.jiebudiao.ui.category
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.*
@@ -20,14 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -55,24 +45,30 @@ internal fun CategoryHeader(
     onSearch: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    val marker = detailMarker
+    val compact = filtering && LocalLayoutMetrics.current.widthDp < 360
+    val sourceInk = if (filtering) colors.secondary else colors.accent
     var showSources by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 53.dp else if (filtering) 58.dp else 56.dp), verticalAlignment = Alignment.CenterVertically) {
         PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.width(32.dp), iconSize = 19.dp, onClick = onBack)
-        Text(if (filtering) "找片" else "榜单", Modifier.drawBehind {
-            drawScribbleEllipse(marker.copy(alpha = .45f), 1.dp.toPx(), seed = 11)
-            drawScribbleEllipse(marker, 1.6.dp.toPx(), inset = 1.dp.toPx())
-        }.padding(horizontal = 9.dp, vertical = 3.dp), color = colors.text, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+        if (filtering) {
+            Text("找片", Modifier.semantics { heading() }, color = colors.text, fontSize = if (compact) 21.sp else 23.sp, fontWeight = FontWeight.Bold)
+        } else {
+            val marker = detailMarker
+            Text("榜单", Modifier.drawBehind {
+                drawScribbleEllipse(marker.copy(alpha = .45f), 1.dp.toPx(), seed = 11)
+                drawScribbleEllipse(marker, 1.6.dp.toPx(), inset = 1.dp.toPx())
+            }.padding(horizontal = 9.dp, vertical = 3.dp), color = colors.text, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+        }
         Box(Modifier.heightIn(min = 44.dp).pressClick(onClick = onSwitch).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            Text(if (filtering) "榜单" else "找片", color = colors.secondary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(if (filtering) "榜单" else "找片", color = colors.secondary, fontSize = if (filtering) 15.sp else 16.sp, fontWeight = FontWeight.Medium)
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             if (sources.size > 1 && current != null) {
                 Row(Modifier.heightIn(min = 44.dp).pressClick(label = "切换片源：${current.name}") { showSources = true },
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(current.name, Modifier.weight(1f, fill = false), color = colors.accent, fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp), tint = colors.accent)
+                    Text(current.name, Modifier.weight(1f, fill = false), color = sourceInk, fontSize = if (compact) 12.sp else 13.sp,
+                        fontWeight = if (filtering) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp), tint = sourceInk)
                 }
             }
         }
@@ -97,119 +93,73 @@ internal fun CategoryHeader(
     }
 }
 
-internal data class FilterPick(val row: HGFilterRow, val option: HGFilterOption)
-
-private val HGFilterRow.multiple get() = FilterSelection.isMulti(selectType, type)
 private val unrestricted = HGFilterOption("", "不限")
-private val glassTints = listOf(
-    Color(0xFFD8E5ED), Color(0xFFB3C9DE), Color(0xFFECB6AE), Color(0xFFB1D3CA), Color(0xFFC3BADD),
-    Color(0xFFE6C190), Color(0xFFADCDDB), Color(0xFFEFC9C9), Color(0xFFAFC5BB), Color(0xFFC8C6DC),
-)
-
-private fun HGFilterOption.chosen(ids: List<String>) = if (id.isEmpty()) ids.isEmpty() else id in ids
 
 @Composable
 internal fun CategoryFilters(
-    panel: HGPanel,
-    choices: Map<String, List<String>>,
-    picks: List<FilterPick>,
-    activeType: String?,
-    onType: (String) -> Unit,
-    onSelect: (HGFilterRow, String) -> Unit,
-    onReset: () -> Unit,
+    picks: List<String>,
+    canFilter: Boolean,
+    pinned: Boolean,
+    onTop: () -> Unit,
     onExpand: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    val marker = detailMarker
-    val width = LocalLayoutMetrics.current.widthDp
-    val row = panel.rows.firstOrNull { it.type == activeType } ?: panel.rows.firstOrNull { it.multiple } ?: panel.rows.firstOrNull() ?: return
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            panel.rows.forEach { dimension ->
-                val focused = dimension.type == row.type
-                val count = choices[dimension.type].orEmpty().size
-                Row(Modifier.heightIn(min = 44.dp).semantics { selected = focused }.pressClick { onType(dimension.type) }
-                    .padding(horizontal = if (width < 360) 4.dp else 7.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(dimension.name, Modifier.drawBehind {
-                        if (focused) drawArc(marker, 190f, 150f, false, Offset(0f, size.height + 1.dp.toPx()),
-                            Size(size.width, 7.dp.toPx()), style = Stroke(2.dp.toPx()))
-                    }, color = if (focused) colors.text else colors.secondary, fontSize = if (focused) 17.sp else 14.sp,
-                        fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-                    if (count > 0 || focused && dimension.multiple) {
-                        Text(if (count > 0) "$count" else "多选", color = colors.accent, fontSize = 10.sp)
-                    }
+    val title = if (picks.isEmpty()) "全部影片" else picks.joinToString(" · ")
+    Column(Modifier.fillMaxWidth().background(colors.bg)) {
+        if (pinned) Spacer(Modifier.height(1.dp)) else Hairline()
+        Row(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            val top = if (pinned) Modifier.testTag("filter.expand").pressClick(label = "回到取景器，$title", onClick = onTop)
+                else Modifier.semantics { heading() }
+            Row(Modifier.weight(1f).then(top).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (pinned) Icon(Icons.Rounded.KeyboardArrowUp, null, Modifier.size(16.dp), tint = colors.text)
+                Text(title, color = colors.text, fontSize = if (pinned) 16.sp else 18.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (canFilter) {
+                Row(Modifier.pressClick(onClick = onExpand).heightIn(min = 44.dp).padding(start = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Tune, null, Modifier.size(17.dp), tint = colors.accent)
+                    Text(if (picks.isEmpty()) "筛选" else "筛选 (${picks.size})", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-        Box(Modifier.padding(start = 5.dp).size(1.dp, 16.dp).background(colors.hairline))
-        Row(Modifier.heightIn(min = 44.dp).pressClick(label = "全部筛选", onClick = onExpand).padding(start = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Rounded.Tune, null, Modifier.size(17.dp), tint = colors.accent)
-            Text("全部", color = colors.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-        }
     }
-    key(row.type) {
-        val ids = choices[row.type].orEmpty()
-        val options = remember(row) { listOf(unrestricted) + row.items }
-        LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(top = 6.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (width >= 600) 18.dp else 12.dp)) {
-            itemsIndexed(options) { index, option ->
-                GlassFilter(option, index, option.chosen(ids)) { onSelect(row, option.id) }
-            }
-        }
-    }
-    if (picks.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(picks) { (dimension, option) ->
-                    Box(Modifier.heightIn(min = 44.dp).testTag("filter.pick.${option.name}").pressClick(label = "移除 ${option.name}") {
-                        onSelect(dimension, if (dimension.multiple) option.id else "")
-                    }, contentAlignment = Alignment.Center) {
-                        Row(Modifier.background(colors.selectionFill, CircleShape).padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(option.name, color = colors.accent, fontSize = 12.sp)
-                            Icon(Icons.Rounded.Close, null, Modifier.size(13.dp), tint = colors.accent)
-                        }
-                    }
-                }
-            }
-            Row(Modifier.heightIn(min = 44.dp).testTag("filter.reset").pressClick(onClick = onReset).padding(start = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(Icons.Rounded.Refresh, null, Modifier.size(17.dp), tint = colors.accent)
-                Text("重置", color = colors.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            }
-        }
-    }
-    Hairline(Modifier.padding(top = 6.dp, bottom = 14.dp))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GlassFilter(option: HGFilterOption, index: Int, chosen: Boolean, onClick: () -> Unit) {
+private fun FilterOptions(row: HGFilterRow, ids: List<String>, onSelect: (HGFilterRow, String) -> Unit) {
     val colors = IdjThemeColors
-    val width = LocalLayoutMetrics.current.widthDp
-    val diameter = when { width >= 600 -> 64.dp; width < 360 -> 50.dp; else -> 54.dp }
-    val tint = glassTints[index % glassTints.size]
-    val gradient = if (chosen) {
-        Brush.linearGradient(0f to Color(0xFF6491AB), .37f to Color(0xFF426F8A), .38f to Color(0xFF315E7A), 1f to Color(0xFF234D69))
-    } else {
-        Brush.linearGradient(0f to lerp(tint, Color.White, .66f), .37f to lerp(tint, Color.White, .4f),
-            .38f to tint, 1f to lerp(tint, Color.White, .52f))
-    }
-    Box(Modifier.size(diameter).semantics { selected = chosen }.pressClick(onClick = onClick)
-        .then(if (chosen) Modifier.border(2.dp, colors.accent, CircleShape) else Modifier), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize().padding(3.dp).shadow(2.dp, CircleShape).background(gradient)
-            .border(1.dp, Color.White.copy(alpha = .72f), CircleShape).padding(4.dp), contentAlignment = Alignment.Center) {
-            Text(option.name, color = if (chosen) Color.White else Color(0xFF223946),
-                fontWeight = FontWeight.SemiBold, fontSize = if (option.name.length > 2) 11.sp else 13.sp, lineHeight = 15.sp,
-                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val compact = LocalLayoutMetrics.current.widthDp < 360
+    Row(Modifier.padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(row.name, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        if (FilterSelection.isMulti(row.selectType, row.type)) {
+            Text("可多选", Modifier.padding(start = 8.dp), color = colors.secondary, fontSize = 12.sp)
         }
-        if (chosen && option.id.isNotEmpty()) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.BottomEnd).size(19.dp)
-            .background(colors.accent, CircleShape).border(2.dp, colors.bg, CircleShape).padding(3.dp), tint = colors.onAccent)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (row.items.size >= 4) 5 else 4
+        val cell = (maxWidth.value / columns).toInt().dp
+        FlowRow(Modifier.fillMaxWidth()) {
+            (listOf(unrestricted) + row.items).forEach { option ->
+                val chosen = if (option.id.isEmpty()) ids.isEmpty() else option.id in ids
+                val span = if (option.name.length > 4) 2 else 1
+                Box(Modifier.width(cell * span).semantics { selected = chosen }.pressClick { onSelect(row, option.id) }
+                    .heightIn(min = 44.dp).padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
+                    val fill = if (chosen) Modifier.background(colors.selectionFill, RoundedCornerShape(9.dp)) else Modifier
+                    Text(option.name, Modifier.fillMaxWidth().then(fill).padding(horizontal = 3.dp, vertical = 7.dp),
+                        color = if (chosen) colors.accent else colors.secondary,
+                        fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = if (compact) 13.sp else 14.sp, textAlign = TextAlign.Center,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CategoryFilterSheet(
     panel: HGPanel?,
@@ -217,33 +167,27 @@ internal fun CategoryFilterSheet(
     onSelect: (HGFilterRow, String) -> Unit,
     onReset: () -> Unit,
     resultLabel: String,
+    canView: Boolean,
     onDismiss: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    GlassBottomSheet(onDismiss, title = "全部筛选", doneText = "关闭") {
+    GlassBottomSheet(onDismiss, maxWidth = 580.dp, contentPadding = PaddingValues(horizontal = 18.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("筛选", Modifier.weight(1f).semantics { heading() }, color = colors.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            PlainIconButton(Icons.Rounded.Close, "关闭", onClick = onDismiss)
+        }
         if (panel == null) SkeletonBlock(Modifier.fillMaxWidth().height(220.dp), 16.dp)
         else LazyColumn(Modifier.weight(1f, fill = false)) {
             items(panel.rows) { row ->
-                Row(Modifier.padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(row.name, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    if (row.multiple) Text("可多选", Modifier.padding(start = 8.dp), color = colors.secondary, fontSize = 12.sp)
-                }
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    (listOf(unrestricted) + row.items).forEach { option ->
-                        val chosen = option.chosen(choices[row.type].orEmpty())
-                        Box(Modifier.heightIn(min = 44.dp).semantics { selected = chosen }.pressClick { onSelect(row, option.id) },
-                            contentAlignment = Alignment.Center) {
-                            Text(option.name, Modifier.background(if (chosen) colors.accent else colors.bg, CircleShape)
-                                .padding(horizontal = 13.dp, vertical = 7.dp), color = if (chosen) colors.onAccent else colors.text, fontSize = 13.sp)
-                        }
-                    }
-                }
+                FilterOptions(row, choices[row.type].orEmpty(), onSelect)
+                if (row != panel.rows.last()) Hairline(Modifier.padding(top = 5.dp))
             }
         }
         Hairline(Modifier.padding(vertical = 8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassButton("重置", Modifier.weight(1f), tone = ButtonTone.Glass, shape = CircleShape, onClick = onReset)
-            GlassButton(resultLabel, Modifier.weight(1f), shape = CircleShape, onClick = onDismiss)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlassTextButton("重置", Modifier.weight(.45f).testTag("filter.reset"), color = colors.secondary,
+                enabled = choices.isNotEmpty(), fontSize = 14.sp, onClick = onReset)
+            GlassButton(resultLabel, Modifier.weight(1f), shape = CircleShape, enabled = canView, onClick = onDismiss)
         }
     }
 }

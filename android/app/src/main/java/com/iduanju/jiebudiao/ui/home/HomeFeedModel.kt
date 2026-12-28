@@ -187,10 +187,8 @@ internal fun allManageableHomePages(): List<HomePageRef> {
     return app.settings.orderedKeys(byKey.keys.toList()).mapNotNull { byKey[it] }
 }
 
-internal fun homePages(): List<HomePageRef> {
+internal fun homePages(entries: List<HomeTopEntry> = homeTopBarEntries()): List<HomePageRef> {
     val settings = IdjApp.instance.settings
-    val all = allManageableHomePages()
-    val entries = homeTopBarEntries(all)
     val flat = buildList {
         for (e in entries) {
             when (e) {
@@ -227,8 +225,18 @@ internal object PluginEditorialCache {
     val categories = mutableStateMapOf<String, List<com.iduanju.jiebudiao.core.cms.CMSCategory>>()
     val selectedTab = mutableStateMapOf<String, Int>()
     fun invalidate(pluginId: String) {
+        BoardCache.invalidate(pluginId)
+        FeedGridCache.invalidate("plugin:$pluginId")
         categories.remove(pluginId)
         selectedTab.remove(pluginId)
+    }
+
+    fun clearAll() {
+        BoardCache.clearAll()
+        FeedGridCache.clearAll()
+        categories.clear()
+        selectedTab.clear()
+        HomeCacheRevision.bump()
     }
 }
 

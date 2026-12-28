@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material.icons.outlined.Camera
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
@@ -23,12 +22,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -77,37 +79,38 @@ internal fun CategoryViewfinder(
         val width = maxWidth
         val wide = width >= 540.dp
         val compact = width < 330.dp
-        val lens = if (wide) 224.dp else (width * .515f).coerceAtMost(204.dp)
+        val lens = if (wide) 222.dp else (width * .47f).coerceIn(128.dp, 206.dp)
         if (series != null) {
-            AsyncImage(series.cover, null, Modifier.matchParentSize().graphicsLayer { alpha = .2f }, contentScale = ContentScale.Crop)
+            val mist = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(.12f) }) }
+            AsyncImage(series.cover, null, Modifier.matchParentSize(), alpha = .23f, colorFilter = mist, contentScale = ContentScale.Crop)
             val clear = colors.bg.copy(alpha = 0f)
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(colors.bg, clear)))
-                .background(Brush.verticalGradient(0f to colors.bg, .35f to clear, .7f to clear, 1f to colors.bg)))
+                .background(Brush.verticalGradient(0f to colors.bg, .48f to clear, .75f to clear, 1f to colors.bg)))
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = lens + 22.dp).padding(start = 3.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-            Column(Modifier.weight(1f).padding(end = 6.dp, start = if (wide) width * .08f else 0.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = if (wide) 24.dp else 12.dp, bottom = if (wide) 32.dp else 22.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 10.dp, start = if (wide) width * .08f else 0.dp)) {
                 when {
                     series != null -> {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Icon(Icons.Outlined.Camera, null, Modifier.size(17.dp), tint = colors.accent)
+                        if (count > 1) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text((index + 1).toString().padStart(2, '0'), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
-                            Box(Modifier.size(22.dp, 1.dp).background(colors.accent.copy(alpha = .55f)))
+                            Box(Modifier.size(34.dp, 1.5.dp).background(colors.hairline)) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth((index + 1f) / count).background(colors.accent))
+                            }
                             Text(count.toString().padStart(2, '0'), fontSize = 12.sp, color = colors.secondary, maxLines = 1)
                         }
-                        Column(Modifier.heightIn(min = 48.dp).pressClick { open() }.padding(vertical = 8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                val titleSize = if (wide) 34 else if (compact) 23 else 27
-                                Text(series.title, Modifier.weight(1f, fill = false), color = colors.text, fontSize = titleSize.sp,
-                                    lineHeight = (titleSize * 1.26f).sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Icon(Icons.Filled.NorthEast, null, Modifier.size(16.dp), tint = colors.accent)
-                            }
+                        Column(Modifier.fillMaxWidth().pressClick(onClick = ::open).heightIn(min = 48.dp)
+                            .padding(vertical = if (wide) 14.dp else if (compact) 6.dp else 8.dp)) {
+                            val titleSize = (width.value * .082f).coerceIn(23f, 36f)
+                            Text(series.title, color = colors.text, fontSize = titleSize.sp, lineHeight = (titleSize * 1.23f).sp,
+                                fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             val info = listOfNotNull(HomeFmt.progress(series), series.tags.firstOrNull()).joinToString(" · ")
-                            if (info.isNotBlank()) Text(info, Modifier.padding(top = 4.dp), color = colors.secondary,
-                                fontSize = if (compact) 12.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (info.isNotBlank()) Text(info, Modifier.padding(top = 6.dp), color = colors.secondary,
+                                fontSize = if (wide) 15.sp else if (compact) 12.sp else 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        GlassButton("抽一部", size = ButtonSize.Small, icon = Icons.Rounded.Shuffle,
-                            enabled = count > 1, shape = CircleShape) { step(Random.nextInt(1, count)) }
+                        if (count > 1) {
+                            ViewfinderAction("抽一部", Icons.Rounded.Shuffle) { step(Random.nextInt(1, count)) }
+                        }
                     }
                     loading -> {
                         SkeletonBlock(Modifier.fillMaxWidth(.65f).height(22.dp), 8.dp)
@@ -116,7 +119,7 @@ internal fun CategoryViewfinder(
                     else -> {
                         Text("暂无匹配", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Text("试试减少筛选条件", Modifier.padding(top = 3.dp, bottom = 8.dp), color = colors.secondary, fontSize = 12.sp)
-                        GlassButton("重置筛选", size = ButtonSize.Small, shape = CircleShape, onClick = onReset)
+                        ViewfinderAction("重置筛选", onClick = onReset)
                     }
                 }
             }
@@ -141,12 +144,27 @@ internal fun CategoryViewfinder(
 }
 
 @Composable
+private fun ViewfinderAction(label: String, icon: ImageVector? = null, onClick: () -> Unit) {
+    val colors = IdjThemeColors
+    val wide = LocalLayoutMetrics.current.widthDp >= 600
+    Box(Modifier.pressClick(onClick = onClick).heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+        Row(Modifier.background(colors.accent, CircleShape).heightIn(min = if (wide) 39.dp else 35.dp).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = colors.onAccent)
+            Text(label, fontSize = if (wide) 14.sp else 13.sp, color = colors.onAccent, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
 private fun FilmLens(
     series: HGSeries?, count: Int, index: Int, turns: Int, dragging: Boolean,
     onStep: (Int) -> Unit, onDrag: (Boolean) -> Unit, onOpen: () -> Unit,
 ) {
+    val colors = IdjThemeColors
     val reduced = LocalReduceMotion.current
     val rotation = animateFloatAsState(turns * 20f, if (dragging || reduced) snap() else tween(300), label = "lensRing")
+    val dragAngle = remember { mutableFloatStateOf(0f) }
     val shutter = remember { Animatable(1f) }
     LaunchedEffect(series?.seriesId, reduced) {
         if (series == null || reduced || dragging) shutter.snapTo(1f)
@@ -182,10 +200,11 @@ private fun FilmLens(
                     remainder -= shift
                     onStep(shift)
                 }
+                dragAngle.floatValue = remainder * 20f
             }
         } finally { onDrag(false) }
     }
-    Box(Modifier.fillMaxSize().shadow(10.dp, CircleShape).then(drag)
+    Box(Modifier.fillMaxSize().shadow(6.dp, CircleShape).background(if (colors.dark) colors.elevated else colors.surface).then(drag)
         .pressClick(scale = .99f, enabled = series != null, label = series?.let { "${it.title}，第 ${index + 1} 部，查看详情" }, onClick = onOpen)
         .semantics {
             if (count > 1) customActions = listOf(
@@ -193,56 +212,33 @@ private fun FilmLens(
                 CustomAccessibilityAction("下一部") { onStep(1); true },
             )
         }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize().graphicsLayer { rotationZ = rotation.value + if (dragging) dragAngle.floatValue else 0f }) {
             val radius = size.width / 2f
-            drawCircle(Brush.linearGradient(listOf(Color.White, Color(0xFFCEDBE2), Color(0xFF8396A1))))
-            repeat(150) { tick ->
-                rotate(tick * 2.4f) {
-                    drawLine(Color(0xFF81939E), Offset(radius, radius * .04f), Offset(radius, radius * .09f), radius * .012f)
-                }
-            }
-            drawCircle(Color.White, radius * .928f)
-            drawCircle(Brush.linearGradient(listOf(Color(0xFF506574), Color(0xFF14222D), Color(0xFF385264))), radius * .91f)
-            drawCircle(Color(0xFF101D28), radius * .78f)
-            drawCircle(Color(0xFF697A84), radius * .76f, style = Stroke(1.dp.toPx()))
-        }
-        Canvas(Modifier.fillMaxSize().graphicsLayer { rotationZ = rotation.value }) {
-            val radius = size.width / 2f
-            repeat(90) { tick ->
-                val major = tick % 5 == 0
-                val ink = if (tick % 15 == 0) Color(0xFFF4A276) else Color.White.copy(alpha = if (major) .96f else .6f)
-                rotate(tick * 4f) {
-                    drawLine(ink, Offset(radius, radius * .13f), Offset(radius, radius * if (major) .22f else .17f), radius * if (major) .018f else .01f)
+            repeat(54) { tick ->
+                val major = tick % 3 == 0
+                val ink = colors.secondary.copy(alpha = if (major) .85f else .38f)
+                rotate(tick * 360f / 54f) {
+                    drawLine(ink, Offset(radius, radius * .06f), Offset(radius, radius * if (major) .15f else .11f), radius * if (major) .018f else .0135f)
                 }
             }
         }
-        Canvas(Modifier.align(Alignment.TopCenter).fillMaxWidth(.06f).fillMaxHeight(.15f)) {
+        Canvas(Modifier.align(Alignment.TopCenter).fillMaxWidth(.06f).fillMaxHeight(.05f)) {
             drawPath(Path().apply {
-                moveTo(0f, size.height * .34f)
-                lineTo(size.width, size.height * .34f)
-                lineTo(center.x, size.height * .7f)
+                moveTo(0f, 0f)
+                lineTo(size.width, 0f)
+                lineTo(center.x, size.height)
                 close()
-            }, Color(0xFFF19162))
+            }, colors.accent)
         }
-        Box(Modifier.fillMaxSize(.74f).clip(CircleShape).background(Color(0xFF15232E))) {
-            if (series != null) AsyncImage(series.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.fillMaxSize(.81f).clip(CircleShape).background(colors.selectionFill), contentAlignment = Alignment.Center) frame@{
+            if (series == null) {
+                Icon(Icons.Outlined.Camera, null, Modifier.fillMaxSize(.38f), tint = colors.tertiary)
+                return@frame
+            }
+            AsyncImage(series.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Canvas(Modifier.fillMaxSize()) {
                 val radius = size.width / 2f
-                val progress = if (series == null) 0f else shutter.value
-                if (series != null) {
-                    repeat(4) { corner ->
-                        rotate(corner * 90f) {
-                            val start = Offset(radius * .43f, radius * .43f)
-                            val cornerPath = Path().apply {
-                                moveTo(start.x, start.y + radius * .18f)
-                                lineTo(start.x, start.y)
-                                lineTo(start.x + radius * .18f, start.y)
-                            }
-                            drawPath(cornerPath, Color.Black.copy(alpha = .2f), style = Stroke(2.dp.toPx()))
-                            drawPath(cornerPath, Color.White, style = Stroke(1.2.dp.toPx()))
-                        }
-                    }
-                }
+                val progress = shutter.value
                 if (progress < 1f) {
                     val blade = Path().apply {
                         moveTo(radius * .93f, radius * .88f)
@@ -259,8 +255,7 @@ private fun FilmLens(
                         }
                     }
                 }
-                drawCircle(Brush.radialGradient(.73f to Color.Transparent, 1f to Color(0x730E2633), radius = radius))
-                drawCircle(Brush.linearGradient(0f to Color(0x55FFFFFF), .36f to Color(0x17FFFFFF), .37f to Color.Transparent, 1f to Color.Transparent))
+                drawCircle(Brush.radialGradient(.92f to Color.Transparent, 1f to Color(0x29143A48), radius = radius))
             }
         }
     }

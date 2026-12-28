@@ -34,8 +34,6 @@ import com.iduanju.jiebudiao.music.MusicTrack
 import com.iduanju.jiebudiao.novel.NovelProgressStore
 import com.iduanju.jiebudiao.novel.NovelSyncBus
 import com.iduanju.jiebudiao.plugin.PluginStore
-import com.iduanju.jiebudiao.ui.home.BoardCache
-import com.iduanju.jiebudiao.ui.home.HomeCacheRevision
 import com.iduanju.jiebudiao.ui.home.HomeFingerprint
 import com.iduanju.jiebudiao.ui.home.HomeStateSnapshot
 import com.iduanju.jiebudiao.ui.home.PluginEditorialCache
@@ -305,12 +303,10 @@ private suspend fun AppBackup.applyHomeRestore(app: IdjApp) {
 
 /** 一起清掉依赖首页结构的派生缓存（榜单、插件首页分类、搜索热词、剧星榜），最后推进修订号让首页重载。 */
 private fun AppBackup.resetHomeCaches() {
-    BoardCache.clearAll()
-    PluginEditorialCache.categories.clear()
-    PluginEditorialCache.selectedTab.clear()
+    PluginEditorialCache.clearAll()
+    Catalog.invalidateAll()
     clearSearchHotCache()
     invalidateActorRanking()
-    HomeCacheRevision.bump()
 }
 
 private fun AppBackup.mergePluginCookiesFile(file: File, incArr: JSONArray) {

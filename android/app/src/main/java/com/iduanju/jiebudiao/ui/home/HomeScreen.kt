@@ -10,6 +10,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.iduanju.jiebudiao.ui.components.*
+import com.iduanju.jiebudiao.ui.ExpandDockAtTop
 import com.iduanju.jiebudiao.ui.LocalDockScroll
 
 import androidx.compose.animation.Crossfade
@@ -95,7 +96,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -126,8 +127,8 @@ import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -165,7 +166,7 @@ sealed interface BoardSpec {
     }
 
     data class Plugin(val pluginId: String, val catId: String, override val title: String, override val isRank: Boolean = false) : BoardSpec {
-        override val id get() = "pl-$pluginId-$catId"
+        override val id = "pl:$pluginId:$catId"
         override val route get() = "plugin-board/${android.net.Uri.encode(pluginId)}/${android.net.Uri.encode(catId)}/${android.net.Uri.encode(title)}/$isRank"
         override fun fetch(page: Int, offset: Int, sessionId: String?, seenIds: List<String>) =
             IdjApp.instance.plugins.video(pluginId).listBoard(catId, page = page, offset = if (seenIds.isEmpty()) null else offset, sessionId = sessionId, seenIds = seenIds)
@@ -176,42 +177,55 @@ sealed interface BoardSpec {
 object BoardCache {
     val items = mutableStateMapOf<String, List<HGSeries>>()
     val failed = mutableStateMapOf<String, String>()
-    private val loading = HashSet<String>()
+    private val loading = mutableMapOf<String, Job>()
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
 
-    fun seed(boardId: String, list: List<HGSeries>) {
+    fun seed(boardId: String, list: List<HGSeries>) = seedDistinct(boardId, list.distinctBy { it.seriesId })
+
+    internal fun seedDistinct(boardId: String, list: List<HGSeries>) {
         if (list.isNotEmpty() && !items.containsKey(boardId)) {
-            items[boardId] = list.distinctBy { it.seriesId }
+            items[boardId] = list
             failed.remove(boardId)
         }
     }
 
     fun invalidate(pluginId: String) {
-        val prefix = "pl-$pluginId-"
+        val prefix = "pl:$pluginId:"
+        loading.keys.filter { it.startsWith(prefix) }.forEach { loading.remove(it)?.cancel() }
         items.keys.filter { it.startsWith(prefix) }.forEach { items.remove(it) }
         failed.keys.filter { it.startsWith(prefix) }.forEach { failed.remove(it) }
     }
 
     /** 清空缓存并把「加载中」标记一起复位；重建后由调用方推进 [HomeCacheRevision] 触发首页重载。 */
     fun clearAll() {
-        synchronized(loading) { loading.clear() }
+        val pending = loading.values.toList()
+        loading.clear()
+        pending.forEach { it.cancel() }
         items.clear()
         failed.clear()
     }
 
     /** The running request (null when there is nothing to load), for callers that show its progress. */
-    fun load(b: BoardSpec, force: Boolean = false): kotlinx.coroutines.Job? {
-        synchronized(loading) { if (b.id in loading || (!force && items.containsKey(b.id))) return null; loading.add(b.id) }
+    fun load(b: BoardSpec, force: Boolean = false): Job? {
+        val id = b.id
+        loading[id]?.let { return it }
+        if (!force && items.containsKey(id)) return null
         // Repository lifetime, not the current composition: even an early navigation away keeps the result.
-        return scope.launch {
+        val request = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                android.util.Log.i("IDJ", "board fetch ${b.id}")
-                val r = withContext(Dispatchers.IO) { b.fetch(page = 1).items }
-                items[b.id] = r.distinctBy { it.seriesId }; failed.remove(b.id)
+                val result = withContext(Dispatchers.IO) { b.fetch(page = 1).items.distinctBy { it.seriesId } }
+                items[id] = result
+                failed.remove(id)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
-            } catch (e: Exception) { failed[b.id] = e.message ?: "加载失败"; android.util.Log.w("IDJ", "board ${b.id} failed: $e") }
-            finally { synchronized(loading) { loading.remove(b.id) } }
+            } catch (e: Exception) {
+                if (loading[id] === coroutineContext[Job]) failed[id] = e.message ?: "加载失败"
+            } finally {
+                if (loading[id] === coroutineContext[Job]) loading.remove(id)
+            }
         }
+        loading[id] = request
+        request.start()
+        return request
     }
 }
 
@@ -284,13 +298,31 @@ internal fun homeCategoryTopGap(): Dp =
     HomeHeaderSpacing.categoryTop(LocalHomeSourceRowVisible.current)
 
 @Composable
-internal fun Modifier.homeHeaderMotion(visibility: State<Float> = LocalHeaderVisibility.current): Modifier {
-    return clipToBounds().layout { measurable, constraints ->
-        val header = measurable.measure(constraints)
-        val fraction = visibility.value
-        val height = (header.height * fraction).toInt()
-        layout(header.width, height) {
-            if (height > 0) header.placeWithLayer(0, height - header.height) { alpha = fraction }
+internal fun HomeFeedFrame(
+    modifier: Modifier = Modifier,
+    visibility: State<Float> = LocalHeaderVisibility.current,
+    header: @Composable ColumnScope.() -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val fullyShown = remember(visibility) { derivedStateOf { visibility.value == 1f } }
+    Layout(modifier = modifier.fillMaxSize().clipToBounds(), content = {
+        Column(content = header)
+        Box(Modifier.fillMaxSize(), content = content)
+    }) { children, constraints ->
+        val bar = children[0].measure(constraints.copy(minHeight = 0))
+        val height = bar.height
+        val reserved = if (fullyShown.value) height else 0
+        val body = children[1].measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight - reserved))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            if (height == 0) {
+                body.place(0, 0)
+            } else {
+                bar.placeWithLayer(0, 0) {
+                    alpha = visibility.value
+                    translationY = (visibility.value - 1f) * height
+                }
+                body.placeWithLayer(0, 0) { translationY = visibility.value * height }
+            }
         }
     }
 }
@@ -301,12 +333,17 @@ internal fun rootBottomInset(): Dp =
     com.iduanju.jiebudiao.ui.LocalBottomInset.current
 
 @Composable
+private fun HomeGlow(feed: ScrollableState?) {
+    AmbientGlow(visible = feed?.canScrollBackward != true)
+}
+
+@Composable
 fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay: (String) -> Unit = {}, onOpenManga: (String) -> Unit = {}, onImmersiveChanged: (Boolean) -> Unit = {}) {
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
     val allManageable by remember { derivedStateOf { allManageableHomePages() } }
     val topEntries by remember { derivedStateOf { homeTopBarEntries(allManageable) } }
-    val pages by remember { derivedStateOf { homePages() } }
+    val pages by remember { derivedStateOf { homePages(topEntries) } }
     val pager = rememberPagerState { pages.size }
     val reduced = LocalReduceMotion.current
     var editingFolder by remember { mutableStateOf<com.iduanju.jiebudiao.data.HomeFolder?>(null) }
@@ -364,25 +401,17 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     }
     val feed = feeds[current.key]
     val dock = LocalDockScroll.current
-    var hideHeader by remember(feed) { mutableStateOf(false) }
-    LaunchedEffect(feed, dock) {
-        if (feed == null) return@LaunchedEffect
-        snapshotFlow {
-            when {
-                !feed.canScrollBackward -> false
-                feed.isScrollInProgress -> feed.lastScrolledForward
-                else -> null
-            }
-        }.collectLatest { forward ->
-            if (forward == null) return@collectLatest
-            if (forward) delay(48L)
-            hideHeader = forward
-            if (forward) dock?.collapse() else dock?.expand()
+    if (feed != null && dock != null) {
+        DisposableEffect(feed, dock) {
+            dock.homeFeed = feed
+            onDispose { dock.homeFeed = null }
         }
+        ExpandDockAtTop(feed)
     }
+    val hideHeader = feed != null && dock?.compact == true
     val headerVisibility = animateFloatAsState(
         if (hideHeader) 0f else 1f,
-        if (reduced) snap() else tween(if (hideHeader) 185 else 255, easing = FastOutSlowInEasing),
+        if (reduced) snap() else tween(280, easing = FastOutSlowInEasing),
         label = "homeHeaderVisibility",
     )
     var novelFullScreen by remember { mutableStateOf(false) }
@@ -484,7 +513,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     val metrics = LocalLayoutMetrics.current
     val titleInset = if (metrics.useRail) 0.dp else metrics.pagePadding - 5.dp
     Box(Modifier.fillMaxSize().background(c.bg)) {
-        AmbientGlow(visible = feed?.canScrollBackward != true)
+        HomeGlow(feed)
         val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
         val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
         fun openSearch(scope: String?) {
@@ -521,10 +550,10 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 }
             }
         }
-        Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
-            if (!immersive) Column(Modifier.homeHeaderMotion(headerVisibility)) {
+        HomeFeedFrame(if (immersive) Modifier else Modifier.statusBarsPadding(), headerVisibility, header = {
+            if (!immersive) {
                 val filterSource = (current.target as? PluginStore.Installed)?.takeIf { plugin ->
-                    (plugin.type == "video" || plugin.type == "shortdrama") && IdjApp.instance.plugins.hasCapability(plugin.id, "filterPanel")
+                    (plugin.type == "video" || plugin.type == "shortdrama") && IdjApp.instance.plugins.knownCapability(plugin, "filterPanel")
                 }
                 ChannelMasthead(
                     modifier = Modifier.padding(start = titleInset, end = metrics.pagePadding / 2),
@@ -649,6 +678,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     pendingAuthFolderId = null
                 })
             }
+        }) {
             HorizontalPager(
                 pager,
                 Modifier.fillMaxSize(),
@@ -809,18 +839,19 @@ private fun AiPage(onOpen: (String) -> Unit) {
     val sel = (HomeSubSel.map[HomeSource.ai.label] ?: 0).coerceIn(0, 1)
     val metrics = LocalLayoutMetrics.current
     val reduceMotion = LocalReduceMotion.current
-    Column(Modifier.fillMaxSize()) {
+    HomeFeedFrame(header = {
         ContinuityCapsuleTabs(
             items = aiTabs,
             selected = aiTabs[sel],
             label = { it },
             onSelect = { HomeSubSel.map[HomeSource.ai.label] = aiTabs.indexOf(it) },
-            modifier = Modifier.homeHeaderMotion().padding(horizontal = metrics.pagePadding)
+            modifier = Modifier.padding(horizontal = metrics.pagePadding)
                 .padding(top = homeCategoryTopGap(), bottom = HomeHeaderSpacing.categoryToContent),
         )
+    }) {
         AnimatedContent(
             targetState = sel,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxSize(),
             transitionSpec = {
                 val dir = (targetState - initialState).coerceIn(-1, 1)
                 Motion.tabEnter(dir, reduceMotion) togetherWith Motion.tabExit(dir, reduceMotion)
