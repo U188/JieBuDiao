@@ -44,7 +44,7 @@ import kotlin.math.abs
 internal fun AudioSourceSwitch(
     name: String, action: String, index: Int, count: Int, onSelect: (Int) -> Unit, onClick: () -> Unit,
     modifier: Modifier = Modifier, expanded: Boolean = false, compact: Boolean = false,
-    jacket: @Composable (Int, Modifier) -> Unit,
+    singleJacket: Boolean = false, muted: Boolean = false, jacket: @Composable (Int, Modifier) -> Unit,
 ) {
     val colors = IdjThemeColors
     val select by rememberUpdatedState(onSelect)
@@ -63,13 +63,14 @@ internal fun AudioSourceSwitch(
     Row(modifier.heightIn(min = 48.dp).then(swipe).pressClick(onClick = onClick),
         horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
         if (index < 0) Icon(Icons.Filled.Add, null, Modifier.size(19.dp), tint = colors.accent)
+        else if (singleJacket) jacket(index, Modifier.rotate(5f))
         else Box(Modifier.size(38.dp, 30.dp), contentAlignment = Alignment.CenterStart) {
             for (step in 2 downTo 0) {
                 jacket((index + step) % count, Modifier.offset(x = (13 - 6 * step).dp).rotate(8f - 11f * step))
             }
         }
-        Text(name, Modifier.weight(1f, fill = false), style = IdjType.action,
-            color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(name, Modifier.weight(1f, fill = false), style = if (muted) IdjType.meta else IdjType.action,
+            color = if (muted) colors.secondary else colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(Icons.Filled.KeyboardArrowDown, action, Modifier.size(16.dp).rotate(if (expanded) 180f else 0f), tint = colors.secondary)
     }
 }
@@ -81,11 +82,12 @@ internal fun DiscoverSourcePicker(
 ) {
     val colors = IdjThemeColors
     val selected = session.source
+    val discovery = onRefresh != null
     val index = sources.indexOf(selected)
     var expanded by remember { mutableStateOf(false) }
     AudioSourceSwitch(selected?.name ?: "添加音源", if (selected == null) "添加音源" else "切换音源", index, sources.size,
         onSelect = { onSelect(sources[it].id) }, onClick = { expanded = true },
-        modifier = Modifier.widthIn(max = LocalLayoutMetrics.current.contentWidth() * .58f)) { slot, placement ->
+        modifier = Modifier.widthIn(max = LocalLayoutMetrics.current.contentWidth() * .58f), muted = discovery) { slot, placement ->
         RecordJacket(slot, placement.size(24.dp).border(1.dp, colors.bg, RoundedCornerShape(4.dp)))
     }
     if (!expanded) return
@@ -100,7 +102,8 @@ internal fun DiscoverSourcePicker(
             val names = remember(sources) { sources.groupingBy { it.name }.eachCount() }
             LazyVerticalGrid(GridCells.Fixed(columns), Modifier.weight(1f, fill = false),
                 state = rememberLazyGridState(index / columns * columns), contentPadding = PaddingValues(vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(if (discovery) 16.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (discovery) 20.dp else 18.dp)) {
                 itemsIndexed(sources, key = { _, source -> source.id }) { slot, source ->
                     val active = slot == index
                     val note = remember(source, names) { if (names[source.name] != 1) source.id else source.rackLabel() }
@@ -111,14 +114,17 @@ internal fun DiscoverSourcePicker(
                         Box(Modifier.widthIn(max = 94.dp).fillMaxWidth().aspectRatio(1f)
                             .offset(y = if (active) (-5).dp else 0.dp)) {
                             val outline = if (active) Modifier.border(2.dp, colors.accent, RoundedCornerShape(10.dp)) else Modifier
-                            RecordJacket(slot, Modifier.fillMaxSize().then(outline).padding(4.dp))
+                            val jacket = Modifier.fillMaxSize().then(outline).padding(4.dp)
+                            RecordJacket(slot, if (discovery) jacket.spreadShadow(RoundedCornerShape(10.dp)) else jacket)
                             if (active) Icon(Icons.Filled.Check, null, Modifier.align(Alignment.TopEnd)
                                 .size(21.dp).background(colors.accent, CircleShape).padding(3.dp), tint = colors.onAccent)
                         }
-                        Text(source.name, Modifier.padding(top = 6.dp), style = IdjType.action.copy(fontSize = 13.sp,
+                        Text(source.name, Modifier.padding(top = if (discovery) 10.dp else 6.dp), style = IdjType.action.copy(fontSize = 13.sp,
+                            lineHeight = if (discovery) 18.sp else IdjType.action.lineHeight,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium), textAlign = TextAlign.Center,
                             color = if (active) colors.accent else colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (note.isNotBlank()) Text(note, color = colors.secondary, style = IdjType.meta, textAlign = TextAlign.Center,
+                        if (note.isNotBlank()) Text(note, Modifier.padding(top = if (discovery) 4.dp else 0.dp),
+                            color = colors.secondary, style = IdjType.meta, textAlign = TextAlign.Center,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -149,7 +155,7 @@ private val jacketColors = listOf(Color(0xFF40749A), Color(0xFF427A71), Color(0x
 internal fun sourceJacketColor(index: Int) = jacketColors[index % jacketColors.size]
 
 @Composable
-private fun RecordJacket(index: Int, modifier: Modifier) {
+internal fun RecordJacket(index: Int, modifier: Modifier) {
     val tone = sourceJacketColor(index)
     Canvas(modifier.clip(RoundedCornerShape(10))) {
         val side = size.minDimension

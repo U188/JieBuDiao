@@ -62,24 +62,21 @@ internal fun Modifier.chartsSwipe(index: Int, count: Int, pick: (Int) -> Unit): 
 @Composable
 internal fun MusicM1OverviewBar(
     title: String, sources: List<MusicCatalogSource>, source: MusicCatalogSource?, onBack: () -> Unit,
-    onSearch: (() -> Unit)?, onPick: () -> Unit, onSelect: (String) -> Unit,
+    onSearch: (() -> Unit)?, onPick: () -> Unit, onSelect: (String) -> Unit, refresh: (() -> Unit)?,
 ) {
     val colors = IdjThemeColors
     val metrics = LocalLayoutMetrics.current
     val pad = metrics.editorialPadding
     val index = sources.indexOf(source)
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = pad - 13.dp, end = if (onSearch == null) pad else pad - 10.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = pad - 13.dp, end = pad - 10.dp)) {
         val density = LocalDensity.current
-        val longTitle = title.length > 3
-        val compactWidth = if (longTitle) 356.dp else 330.dp
-        val compact = maxWidth < compactWidth * density.fontScale
-        val titleSize = if (longTitle) with(density) { minOf(20f, (maxWidth * .064f).toSp().value).sp }
-            else if (compact) 19.sp else 23.sp
+        val titleWidth = (maxWidth - 152.dp).coerceAtLeast(0.dp)
+        val compact = maxWidth < (if (onSearch == null) 352.dp else 398.dp) * density.fontScale
         Row(Modifier.fillMaxWidth().heightIn(min = if (metrics.heightDp < 600) 52.dp else 62.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.Filled.ChevronLeft, "返回发现", Modifier.size(26.dp), tint = colors.text) }
-            Text(title, Modifier.semantics { heading() }, color = colors.text,
-                style = IdjType.masthead.copy(fontSize = titleSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.widthIn(max = titleWidth).semantics { heading() }, color = colors.text,
+                style = IdjType.navigationTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Box(Modifier.weight(1f).padding(start = 6.dp), contentAlignment = Alignment.CenterEnd) {
                 Row(Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp).chartsSwipe(index, sources.size) { onSelect(sources[it].id) }
                     .pressClick(label = "切换音源，当前${source?.name ?: "无音源"}", onClick = onPick),
@@ -92,12 +89,14 @@ internal fun MusicM1OverviewBar(
                             }
                         }
                     } else if (source == null) Icon(Icons.Filled.Extension, null, Modifier.size(18.dp), tint = colors.accent)
-                    Text(source?.name ?: "切换音源", color = colors.text, style = IdjType.action,
+                    Text(source?.name ?: "切换音源", color = colors.secondary, style = MusicType.credit,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (onSearch != null) IconButton(onSearch) {
                 Icon(Icons.Filled.Search, "搜索音乐", Modifier.size(23.dp), tint = colors.text)
+            } else IconButton({ refresh?.invoke() }, enabled = refresh != null) {
+                Icon(Icons.Filled.Refresh, "刷新榜单", Modifier.size(22.dp))
             }
         }
     }
@@ -123,7 +122,7 @@ internal fun MusicM1OverviewSources(
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     ChartJacket(slot, Modifier.widthIn(max = 82.dp).fillMaxWidth().aspectRatio(1f)
                         .offset(y = if (active) (-4).dp else 0.dp).then(outline).padding(4.dp))
-                    Text(item.name, Modifier.padding(top = 6.dp), color = if (active) colors.accent else colors.text,
+                    Text(item.name, Modifier.padding(top = 10.dp), color = if (active) colors.accent else colors.text,
                         style = IdjType.action.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
                         textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (names[item.name] != 1) Text(item.id, color = colors.secondary, style = IdjType.meta,
@@ -159,25 +158,49 @@ private fun ChartJacket(slot: Int, modifier: Modifier) {
 
 @Composable
 internal fun MusicM1ChartLeaders(
-    size: Int, same: Boolean, playing: Boolean, loading: Boolean, listen: () -> Unit,
+    chartCount: Int, queue: List<MusicTrack>, current: Int?, playing: Boolean, loading: Boolean, listen: () -> Unit,
 ) {
     val colors = IdjThemeColors
     val metrics = LocalLayoutMetrics.current
-    val compact = metrics.widthDp <= 340 || LocalDensity.current.fontScale > 1.15f
-    val label = if (playing) "暂停连听" else if (same) "继续连听" else "连听 $size 首"
-    Row(Modifier.fillMaxWidth().padding(horizontal = metrics.editorialPadding).padding(bottom = if (metrics.heightDp < 600) 3.dp else 6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text("榜首", Modifier.weight(1f).semantics { heading() }, color = colors.text,
-            style = IdjType.category.copy(fontSize = if (compact) 15.sp else 17.sp, fontWeight = FontWeight.ExtraBold))
-        Box(Modifier.heightIn(min = 48.dp).pressClick(enabled = !loading, label = "$label，各榜榜首", onClick = listen),
-            contentAlignment = Alignment.Center) {
-            Row(Modifier.background(colors.accent, CircleShape).padding(horizontal = if (compact) 9.dp else 14.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (loading) GlassSpinner(size = 16.dp, color = colors.onAccent)
-                else Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(18.dp), tint = colors.onAccent)
-                Text(label, color = colors.onAccent, style = IdjType.action.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+    val short = metrics.heightDp < 600
+    val shape = RoundedCornerShape(23.dp)
+    val label = if (playing) "暂停连听" else if (current != null) "继续连听" else "榜首连听"
+    val summary = if (current == null) "$chartCount 个榜单 · ${queue.size} 首"
+        else "${current + 1} / ${queue.size} · ${queue[current].title}"
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = metrics.editorialPadding)
+        .padding(top = 5.dp, bottom = if (short) 6.dp else 14.dp)) {
+        val density = LocalDensity.current
+        val compact = maxWidth < 324.dp * density.fontScale
+        val side = if (compact || short) 46.dp else (maxWidth * .21f).coerceAtMost(80.dp)
+        val inset = if (compact) 14.dp else 18.dp
+        val gap = if (compact) 10.dp else 18.dp
+        val titleWidth = with(density) { IdjType.masthead.fontSize.toDp() * 4 }
+        val showFan = maxWidth >= inset * 2 + gap * 2 + side * 1.4f + titleWidth + 48.dp
+        Row(Modifier.fillMaxWidth().spreadShadow(shape, 7.dp, 20.dp, .14f)
+            .background(Brush.linearGradient(listOf(colors.selectionFill, colors.surface)), shape)
+            .pressClick(enabled = !loading, label = "$label，各榜榜首共 ${queue.size} 首", onClick = listen)
+            .padding(horizontal = inset, vertical = if (short) 8.dp else 18.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+            if (showFan) {
+                Box(Modifier.size(side * 1.4f, side), contentAlignment = Alignment.Center) {
+                    val cover = RoundedCornerShape(10.dp)
+                    for (slot in minOf(queue.lastIndex, 2) downTo 0) {
+                        val track = queue[((current ?: 0) + slot) % queue.size]
+                        val tilt = when (slot) { 1 -> -14f; 2 -> 15f; else -> 0f }
+                        SpreadArtwork(track.coverURL, Modifier.offset(x = side * (tilt / 65f)).rotate(tilt)
+                            .size(if (slot == 0) side else side * .91f).spreadShadow(cover).clip(cover))
+                    }
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (short) 0.dp else 5.dp)) {
+                Text("榜首连听", Modifier.semantics { heading() }, color = colors.text, style = IdjType.masthead)
+                Text(summary, color = colors.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.size(48.dp).spreadShadow(CircleShape, 8.dp, 22.dp, .18f).background(colors.accent, CircleShape),
+                contentAlignment = Alignment.Center) {
+                if (loading) GlassSpinner(size = 18.dp, color = colors.onAccent)
+                else Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(22.dp), tint = colors.onAccent)
             }
         }
     }
-    Hairline()
 }

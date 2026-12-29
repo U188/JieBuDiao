@@ -156,7 +156,7 @@ private fun RecordCaption(
     val colors = IdjThemeColors
     val fallback = remember(track) { listOf(track.artist, track.sourceDisplayLabel).filter { it.isNotBlank() }.joinToString(" · ") }
     val live by remember(player) {
-        derivedStateOf { player.lyrics.getOrNull(player.activeLyricIndex)?.takeIf { it.time <= player.currentTime + .15 }?.text }
+        derivedStateOf { player.lyrics.getOrNull(player.activeLyricIndex)?.takeIf { it.timed && it.time <= player.currentTime + .15 }?.text }
     }
     val target = scrub.value?.target
     val message = when {
@@ -172,7 +172,7 @@ private fun RecordCaption(
         target != null -> colors.accent
         else -> colors.secondary
     }
-    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = !player.isLoading,
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !player.isLoading,
         onClickLabel = if (failed) "重试" else "查看歌词") {
         if (failed) player.play(track) else onLyrics()
     }, contentAlignment = Alignment.Center) {

@@ -46,7 +46,7 @@ internal fun MusicM3ChartScreen(chart: MusicChart?, onBack: () -> Unit) {
             if (tracks.isEmpty()) EmptyState("本榜暂无曲目", actionText = "返回", onAction = onBack)
             else {
                 M3DetailActions(tracks, "播放全榜", chart.name, "存整榜")
-                DetailHeading("榜单歌曲", "")
+                DetailHeading("榜单歌曲", "按榜单原序")
             }
         }
     }
@@ -72,6 +72,8 @@ internal fun MusicM3AlbumDetailScreen(
                 when {
                     tracks.isEmpty() -> EmptyState("暂无专辑曲目", actionText = "返回", onAction = onBack)
                     related -> {
+                        Text("当前来源仅提供相关歌曲，无法确认专辑曲序。", Modifier.padding(vertical = 8.dp),
+                            color = IdjThemeColors.secondary, style = MusicType.credit)
                         M3DetailActions(tracks, "播放相关歌曲", album.name)
                         DetailHeading("相关歌曲", "${tracks.size} 首")
                     }
@@ -106,15 +108,15 @@ private fun AlbumCover(
         val side = maxWidth * if (large) .39f else .46f
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.pressClick(.98f, label = "查看专辑封套", onClick = open)) {
-                if (album.relatedOnly) YMCoverImage(cover, Modifier.size(side * .8f), corner = 7.dp)
+                if (album.relatedOnly) YMCoverImage(cover, Modifier.size(side * .8f), corner = 12.dp)
                 else RecordSleeve(cover, album.name, side, playing = false)
             }
             Column(Modifier.weight(1f)) {
                 M3DetailTitle(source.name, album.name)
-                if (album.artist.isNotBlank()) Box(Modifier.heightIn(min = 46.dp).pressClick(enabled = canOpen) {
+                if (album.artist.isNotBlank()) Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(enabled = canOpen) {
                     go(MusicRoutes.artist(album.artist, album.artistId ?: artistId, source.id, cover))
                 }, contentAlignment = Alignment.CenterStart) {
-                    Text(album.artist, color = if (canOpen) colors.accent else colors.secondary, style = IdjType.category,
+                    Text(album.artist, color = if (canOpen) colors.accent else colors.secondary, style = MusicType.credit,
                         textDecoration = if (canOpen) TextDecoration.Underline else TextDecoration.None,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }

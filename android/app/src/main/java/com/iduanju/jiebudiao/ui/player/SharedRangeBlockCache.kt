@@ -509,16 +509,16 @@ internal object SharedRangeBlockCache {
             onInterest?.let { runCatching { it(interest) } }
             if (owner) {
                 flight.task.run()
-                runCatching { flight.task.get() }.getOrNull()?.let { bytes ->
+                val bytes = runCatching { flight.task.get() }.getOrNull()
+                synchronized(lock) {
                     // Complete exact blocks only: the task already enforced the
                     // exact length, so a partial can never reach the cache.
-                    synchronized(lock) {
+                    if (inFlight.remove(key, flight) && bytes != null) {
                         cache.put(key, bytes)?.let { replaced -> cacheBytes -= replaced.size }
                         cacheBytes += bytes.size
                         evictLocked()
                     }
                 }
-                synchronized(lock) { inFlight.remove(key, flight) }
                 flight.call?.let { untrackCall(it) }
             }
             return awaitFlight(flight, interest)
@@ -595,8 +595,9 @@ internal object SharedRangeBlockCache {
             task.run()
             val result = runCatching { task.get() }.getOrNull()
             synchronized(lock) {
-                if (result != null && result.length > 0L) lengths[key] = LengthEntry(result.length, now, result.headers)
-                lengthInFlight.remove(key, task)
+                if (lengthInFlight.remove(key, task) && result != null && result.length > 0L) {
+                    lengths[key] = LengthEntry(result.length, now, result.headers)
+                }
             }
         }
         return runCatching { task.get()?.length }.getOrNull()
@@ -701,6 +702,14 @@ internal object SharedRangeBlockCache {
     fun shutdown() {
         cancelInFlightCalls()
         synchronized(lock) { warmer.shutdownNow() }
+    }
+
+    fun clearCompleted() = synchronized(lock) {
+        inFlight.clear()
+        lengthInFlight.clear()
+        cache.clear()
+        cacheBytes = 0L
+        lengths.clear()
     }
 
     private fun headerHash(headers: Map<String, String>): String {

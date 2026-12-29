@@ -506,6 +506,8 @@ object MusicFreeRuntime {
             headers = headers,
             actualSource = MusicSourceKind.PLUGIN,
             qualityLabel = qualityLabel(q, cfg.name),
+            sourceLabel = "MusicFree · ${cfg.name}",
+            recordingId = track.id,
             entitlement = MusicEntitlement.FULL,
             isCached = false,
         )

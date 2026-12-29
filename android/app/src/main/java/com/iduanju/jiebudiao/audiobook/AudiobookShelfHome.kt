@@ -2,10 +2,11 @@ package com.iduanju.jiebudiao.audiobook
 
 import android.net.Uri
 import android.text.format.DateUtils
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -14,38 +15,40 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.Audiobook
 import com.iduanju.jiebudiao.core.plugin.AudiobookProgress
-import com.iduanju.jiebudiao.music.M3ListenButton
 import com.iduanju.jiebudiao.music.PlayerBottomSheet
-import com.iduanju.jiebudiao.novel.NovelPoster
+import com.iduanju.jiebudiao.music.chartsSwipe
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
@@ -62,7 +65,7 @@ internal class AudiobookShelfItems(history: List<AudiobookProgress>, favorites: 
 
 @Composable
 internal fun AudiobookShelfHome(
-    onDiscover: () -> Unit,
+    enabledSources: Set<String>,
     onSearch: () -> Unit,
     onManageSources: () -> Unit,
 ) {
@@ -73,12 +76,11 @@ internal fun AudiobookShelfHome(
     val history = store.recents
     val favorites = store.favorites
     val shelf = remember(history, favorites) { AudiobookShelfItems(history, favorites) }
-    val sourceNames = app.plugins.plugins.associate { it.id to it.name }
-    val enabledSources = app.plugins.audiobookPlugins().map { it.id }.toSet()
+    val sourceNames = rememberAudiobookSourceNames()
     var selectedKey by rememberSaveable { mutableStateOf(shelf.recentKeys.firstOrNull()) }
     var showFavorites by rememberSaveable { mutableStateOf(false) }
     val selected = shelf.recent.firstOrNull { it.book.key == selectedKey } ?: shelf.recent.firstOrNull()
-    val columns = if (LocalLayoutMetrics.current.widthDp < 288 * LocalDensity.current.fontScale) 2 else 3
+    val layout = audiobookLayout()
     val list = rememberLazyListState()
     val bottom = rootBottomInset()
     LaunchedEffect(shelf.recentKeys) {
@@ -86,33 +88,30 @@ internal fun AudiobookShelfHome(
     }
     val cell: @Composable RowScope.(Audiobook) -> Unit = { book ->
         val available = book.pluginId in enabledSources
-        AudiobookFavoriteCell(book, shelf.progress[book.key], sourceNames[book.pluginId] ?: book.pluginId, available,
+        val status = if (!available) "来源失效" else shelf.progress[book.key]?.chapterTitle?.substringBefore(" · ")
+        AudiobookTile(book, Modifier.weight(1f), source = sourceNames[book.pluginId] ?: book.pluginId, status = status?.ifBlank { "已开始" },
             onOpen = {
                 showFavorites = false
                 go(if (available) audiobookDetailRoute(book) else "audiobook/library?tab=favorites&manage=${Uri.encode(book.key)}")
-            }, modifier = Modifier.weight(1f))
+            })
     }
 
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("audiobookShelfHome"),
+    LazyColumn(state = list, modifier = Modifier.widthIn(max = 520.dp).fillMaxSize().testTag("audiobookShelfHome"),
         contentPadding = PaddingValues(bottom = bottom + 20.dp)) {
         if (selected == null && favorites.isEmpty()) item("emptyShelf") {
             Column(Modifier.fillParentMaxHeight(.65f).fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
                 val noSources = enabledSources.isEmpty()
-                Icon(if (noSources) Icons.Rounded.Tune else Icons.Rounded.MenuBook, null,
+                Icon(if (noSources) Icons.Rounded.Tune else Icons.AutoMirrored.Rounded.MenuBook, null,
                     Modifier.size(64.dp).background(colors.selectionFill, RoundedCornerShape(20.dp)).padding(16.dp), tint = colors.accent)
                 Text(if (noSources) "还没有可用的听书源" else "书架还是空的", style = IdjType.sectionTitle, color = colors.text)
                 if (noSources) PillButton("管理听书源", onClick = onManageSources)
-                else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PillButton("搜书", icon = Icons.Rounded.Search, onClick = onSearch)
-                    TextButton(onClick = onDiscover) { Text("去发现", color = colors.accent) }
-                }
+                else PillButton("搜书", icon = Icons.Rounded.Search, onClick = onSearch)
             }
         }
         if (selected != null) item("desk") {
             val book = selected.book
-            ShelfHeading("最近收听", "历史", history = true) { go("audiobook/library?tab=history") }
             AudiobookDesk(
                 lineup = shelf.recent,
                 selectedProgress = selected,
@@ -121,70 +120,92 @@ internal fun AudiobookShelfHome(
                 sourceAvailable = book.pluginId in enabledSources,
                 noSources = enabledSources.isEmpty(),
                 onSelect = { selectedKey = it },
+                onHistory = { go("audiobook/library?tab=history") },
                 onOpen = { go(audiobookDetailRoute(it)) },
                 onDirectory = { go(audiobookDetailRoute(book) + "?directory=true&chapter=${Uri.encode(selected.chapterId)}") },
                 onManageSources = onManageSources,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
             )
         }
         if (favorites.isNotEmpty()) {
             item("collectionHeader") {
                 if (shelf.wall.isEmpty()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 24.dp)
                         .clip(RoundedCornerShape(16.dp)).background(colors.surface)
                         .clickable(role = Role.Button) { showFavorites = true }.heightIn(min = 56.dp).padding(horizontal = 15.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Favorite, null, Modifier.size(19.dp), tint = colors.accent)
-                        Text("全部收藏", Modifier.weight(1f), style = IdjType.category, fontWeight = FontWeight.SemiBold, color = colors.text)
-                        Text("${favorites.size} 本", style = IdjType.action, color = colors.secondary)
+                        Text("全部收藏", Modifier.weight(1f), style = audiobookListTitle, color = colors.text)
+                        Text("${favorites.size} 本", style = IdjType.meta, color = colors.tertiary)
                         Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp), tint = colors.secondary)
                     }
                 } else {
-                    if (selected != null) Spacer(Modifier.height(7.dp))
-                    ShelfHeading("我的收藏", "全部 ${favorites.size} 本") { showFavorites = true }
-                    Spacer(Modifier.height(8.dp))
+                    EditorialSectionHeader("我的收藏", Modifier.padding(horizontal = 16.dp), "全部 ${favorites.size} 本", largeTargets = true) { showFavorites = true }
+                    Spacer(Modifier.height(4.dp))
                 }
             }
-            favoriteRows(shelf.wall, columns, Modifier.padding(horizontal = 16.dp), cell)
+            val columns = if (selected == null) layout.gridColumns else layout.wallColumns
+            val maxWidth = if (selected == null) layout.width else layout.deskCover / 1.42f * columns + layout.gap * (columns - 1)
+            favoriteRows(shelf.wall, columns, layout.gap,
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).wrapContentWidth().widthIn(max = maxWidth), cell)
         }
     }
     if (showFavorites && favorites.isNotEmpty()) PlayerBottomSheet("全部收藏", { showFavorites = false }, scroll = false) {
         val sources = remember(favorites) { favorites.map { it.pluginId }.distinct() }
         var filter by rememberSaveable(sources) { mutableStateOf("") }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { OptionChip("全部来源", filter.isEmpty(), minHeight = 36.dp) { filter = "" } }
+        if (sources.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { OptionChip("全部来源", filter.isEmpty(), minHeight = 48.dp) { filter = "" } }
             items(sources, key = { it }) { id ->
-                OptionChip(sourceNames[id] ?: id, filter == id, minHeight = 36.dp) { filter = id }
+                OptionChip(sourceNames[id] ?: id, filter == id, minHeight = 48.dp) { filter = id }
             }
         }
         key(filter) {
+            val books = remember(favorites, filter) {
+                if (filter.isEmpty()) favorites else favorites.filter { it.pluginId == filter }
+            }
             LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(vertical = 4.dp)) {
-                val books = if (filter.isEmpty()) favorites else favorites.filter { it.pluginId == filter }
-                favoriteRows(books, columns, Modifier, cell)
+                favoriteRows(books, layout.gridColumns, layout.gap, Modifier, cell)
             }
         }
     }
 }
 
 @Composable
-private fun ShelfHeading(title: String, action: String, history: Boolean = false, onClick: () -> Unit) {
+private fun DeskHeading(stamp: String, narrow: Boolean, onHistory: () -> Unit) {
     val colors = IdjThemeColors
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = IdjType.navigationTitle, color = colors.text)
-        Row(Modifier.clickable(role = Role.Button, onClickLabel = if (history) "收听历史" else "全部收藏", onClick = onClick)
-            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (history) Icon(Icons.Rounded.Schedule, null, Modifier.size(17.dp), tint = colors.secondary)
-            Text(action, color = colors.secondary, style = IdjType.action)
-            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(15.dp), tint = colors.secondary)
+    val title: @Composable () -> Unit = {
+        Text("最近收听", Modifier.semantics { heading() }, style = audiobookHeading, color = colors.text)
+    }
+    val time: @Composable (Modifier) -> Unit = { modifier ->
+        Text(stamp, modifier, style = IdjType.meta, color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = if (narrow) 14.dp else 16.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (narrow) Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            title()
+            if (stamp.isNotBlank()) time(Modifier)
+        } else {
+            title()
+            if (stamp.isNotBlank()) {
+                Spacer(Modifier.size(1.dp, 14.dp).background(colors.hairline))
+                time(Modifier.weight(1f))
+            } else Spacer(Modifier.weight(1f))
+        }
+        Row(Modifier.clickable(role = Role.Button, onClickLabel = "收听历史", onClick = onHistory)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Rounded.Schedule, null, Modifier.size(16.dp), tint = colors.tertiary)
+            Text("历史", color = colors.tertiary, style = IdjType.meta)
+            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(15.dp), tint = colors.tertiary)
         }
     }
 }
 
 private fun LazyListScope.favoriteRows(
-    books: List<Audiobook>, columns: Int, modifier: Modifier, cell: @Composable RowScope.(Audiobook) -> Unit,
+    books: List<Audiobook>, columns: Int, gap: Dp, modifier: Modifier, cell: @Composable RowScope.(Audiobook) -> Unit,
 ) {
-    items(books.chunked(columns), key = { row -> "favorite:${row.first().key}" }) { row ->
-        Row(modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    val rows = books.chunked(columns)
+    items(rows, key = { row -> "favorite:${row.first().key}" }) { row ->
+        Row(modifier.fillMaxWidth().padding(bottom = if (row === rows.last()) 0.dp else 26.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
             row.forEach { book -> cell(book) }
             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
@@ -200,6 +221,7 @@ private fun AudiobookDesk(
     sourceAvailable: Boolean,
     noSources: Boolean,
     onSelect: (String) -> Unit,
+    onHistory: () -> Unit,
     onOpen: (Audiobook) -> Unit,
     onDirectory: () -> Unit,
     onManageSources: () -> Unit,
@@ -220,176 +242,38 @@ private fun AudiobookDesk(
             System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
         else -> ""
     }
-    val layout = LocalLayoutMetrics.current
-    val coverWidth = when {
-        layout.heightDp <= 450 -> 76.dp
-        layout.heightDp <= 680 -> (layout.widthDp.dp * .28f).coerceAtMost(96.dp)
-        else -> (layout.widthDp.dp * .298f).coerceAtMost(121.dp)
-    }
-    val deskHeight = coverWidth * 1.37f + 19.dp
-    val stacked = layout.widthDp < 288 * LocalDensity.current.fontScale
-    val progressFraction = selectedProgress.takeIf { it.durationMs > 0 }?.let {
-        (it.positionMs.toFloat() / it.durationMs.toFloat()).coerceIn(0f, 1f)
-    } ?: 0f
-
-    Column(
-        modifier
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.Transparent, colors.selectionFill.copy(alpha = .58f), Color.Transparent),
-                ),
-            )
-            .padding(bottom = 6.dp),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(deskHeight)
-                .pointerInput(lineup.map { it.book.key }, selectedBook.key) {
-                    if (lineup.size < 2) return@pointerInput
-                    var drag = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { drag = 0f },
-                        onHorizontalDrag = { change, amount ->
-                            drag += amount
-                            change.consume()
-                        },
-                        onDragEnd = {
-                            if (kotlin.math.abs(drag) >= 24.dp.toPx()) {
-                                val delta = if (drag < 0f) 1 else -1
-                                onSelect(lineup[(selectedIndex + delta + lineup.size) % lineup.size].book.key)
-                            }
-                        },
-                    )
-                },
-        ) {
+    val layout = audiobookLayout()
+    val short = layout.short
+    val coverWidth = layout.deskCover
+    val shape = RoundedCornerShape(24.dp)
+    Column(modifier.dropShadow(shape, audiobookPanelShadow).clip(shape).background(colors.surface)
+        .border(1.dp, colors.hairline.copy(alpha = if (colors.dark) .9f else .45f), shape)
+        .padding(top = if (short) 0.dp else 5.dp)) {
+        DeskHeading(stamp, layout.narrow, onHistory)
+        Box(Modifier.fillMaxWidth().height(coverWidth / .73f + if (short) 29.dp else 33.dp).deskLight(selectedIndex)
+            .chartsSwipe(selectedIndex, lineup.size) { onSelect(lineup[it].book.key) }, contentAlignment = Alignment.BottomCenter) {
             lineup.forEachIndexed { index, record ->
                 val book = record.book
-                val saved = book.key in favoriteKeys
                 val center = index == selectedIndex
-                val relative = when {
+                val side = when {
                     center -> 0
                     lineup.size == 2 -> index - selectedIndex
                     (index - selectedIndex + lineup.size) % lineup.size == 1 -> 1
                     else -> -1
                 }
-                val offset = if (lineup.size == 2) (index * 2 - 1) * .56f else relative * 1.06f
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset(x = coverWidth * offset, y = (-7).dp)
-                        .graphicsLayer {
-                            val scale = if (center) 1f else .83f
-                            scaleX = scale
-                            scaleY = scale
-                            rotationY = -26f * relative
-                            cameraDistance = 12f * density
-                        }
-                        .zIndex(if (center) 1f else 0f)
-                        .width(coverWidth)
-                        .aspectRatio(.73f)
-                        .shadow(12.dp, RoundedCornerShape(8.dp))
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = if (center) "打开《${book.title}》详情" else "查看《${book.title}》进度",
-                        ) { if (center) onOpen(book) else onSelect(book.key) }
-                        .semantics {
-                            contentDescription = "${book.title}，${book.narrator.ifBlank { book.author }}" + if (saved) "，已收藏" else ""
-                        },
-                ) {
-                    NovelPoster(book.asNovelCard(), Modifier.fillMaxSize(), corner = 8.dp)
-                    if (saved) FavoriteRibbon(Modifier.align(Alignment.TopEnd).padding(end = coverWidth * .08f))
+                key(book.key) {
+                    DeskVolume(book, coverWidth, side, lineup.size == 2, index, book.key in favoriteKeys, !center || sourceAvailable) {
+                        if (center) onOpen(book) else onSelect(book.key)
+                    }
                 }
             }
         }
-
-        Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                selectedBook.title,
-                color = colors.text,
-                style = IdjType.heroTitle,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(selectedBook) },
-            )
-            Text(
-                listOf(selectedBook.narrator.ifBlank { selectedBook.author }, sourceName, stamp)
-                    .filter { it.isNotBlank() }.joinToString(" · "),
-                color = colors.secondary,
-                style = IdjType.meta,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            val panel = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.hairline.copy(alpha = .72f), RoundedCornerShape(18.dp))
-                    .padding(start = 14.dp, top = 10.dp, end = 10.dp, bottom = 10.dp)
-            val chapter: @Composable (Modifier) -> Unit = { size ->
-                Column(
-                    size.heightIn(min = 48.dp).clickable(enabled = sourceAvailable, role = Role.Button,
-                        onClickLabel = "打开目录", onClick = onDirectory),
-                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (sourceAvailable) Icon(Icons.Rounded.FormatListNumbered, null, Modifier.size(16.dp), tint = colors.accent)
-                        Text(
-                            selectedProgress.chapterTitle.ifBlank { "章节目录" },
-                            color = colors.text,
-                            style = IdjType.action,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (selectedProgress.durationMs > 0) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text(audioTime(selectedProgress.positionMs), color = colors.accent, style = IdjType.meta, fontWeight = FontWeight.SemiBold)
-                            Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(4.dp)).background(colors.hairline)) {
-                                Box(Modifier.fillMaxWidth(progressFraction).fillMaxHeight().background(colors.accent))
-                            }
-                            Text(
-                                audioTime(selectedProgress.durationMs),
-                                color = colors.tertiary,
-                                style = IdjType.meta,
-                            )
-                        }
-                    } else {
-                        Text("已听至 ${audioTime(selectedProgress.positionMs)}", color = colors.accent, style = IdjType.meta)
-                    }
-                }
-            }
-            val action: @Composable () -> Unit = {
-                val size = if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(min = 96.dp)
-                if (!sourceAvailable) PillButton("管理听书源", size, small = true, height = 48.dp, onClick = onManageSources)
-                else {
-                    val label = when {
-                        loading -> "取消加载"
-                        playing -> "暂停"
-                        current && player.error != null -> "重试"
-                        else -> "继续听"
-                    }
-                    M3ListenButton(label, size, pause = playing || loading, capsule = true) {
-                        if (current) player.toggle() else player.start(selectedProgress, rewind = false)
-                    }
-                }
-            }
-            if (stacked) {
-                Column(panel, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    chapter(Modifier.fillMaxWidth())
-                    action()
-                }
-            } else {
-                Row(panel, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    chapter(Modifier.weight(1f))
-                    action()
-                }
-            }
+        Column(Modifier.padding(horizontal = if (layout.width <= 345.dp) 14.dp else 16.dp)
+            .padding(top = if (short) 10.dp else 12.dp, bottom = if (short) 14.dp else 17.dp)) {
+            AudiobookLead(selectedBook, selectedBook.narratorCredit(), sourceName, onOpen, selectedProgress,
+                if (sourceAvailable) null else onManageSources)
+            Hairline(Modifier.padding(top = if (short) 9.dp else 12.dp))
+            DeskChapter(selectedProgress, current, sourceAvailable, onDirectory)
             if (!sourceAvailable) {
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.WarningAmber, null, Modifier.size(15.dp), tint = colors.warning)
@@ -402,64 +286,92 @@ private fun AudiobookDesk(
 }
 
 @Composable
-private fun FavoriteRibbon(modifier: Modifier) {
-    Box(modifier.size(20.dp, 27.dp).drawBehind {
-        val ribbon = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width, size.height)
-            lineTo(size.width / 2, size.height * .82f)
-            lineTo(0f, size.height)
-            close()
-        }
-        drawPath(ribbon, Color(0xFFFCFDFE))
-    }, contentAlignment = Alignment.TopCenter) {
-        Icon(Icons.Rounded.Favorite, null, Modifier.padding(top = 4.dp).size(13.dp), tint = Color(0xFF356785))
+private fun DeskVolume(
+    book: Audiobook, width: Dp, side: Int, pair: Boolean, index: Int, saved: Boolean, enabled: Boolean, onClick: () -> Unit,
+) {
+    val center = side == 0
+    val offset = if (pair) (index * 2 - 1) * (if (center) .27f else .52f) else side * .66f
+    val duration = if (LocalReduceMotion.current) 0 else 320
+    val shift = animateFloatAsState(offset, tween(duration), label = "deskShift")
+    val turn = animateFloatAsState(side.toFloat(), tween(duration), label = "deskTurn")
+    val depth = animateFloatAsState(if (center) 0f else 1f, tween(duration), label = "deskDepth")
+    AudiobookJacket(book, Modifier.width(width).zIndex(if (center) 1f else 0f).graphicsLayer {
+        transformOrigin = TransformOrigin(.5f, .85f)
+        translationX = size.width * shift.value
+        translationY = -15.dp.toPx() - size.height * .06f * depth.value
+        rotationY = -turn.value * (if (pair) 25f else 29f)
+        rotationZ = turn.value * (if (pair) 8f else 9f)
+        scaleX = 1f - depth.value * (if (pair) .3f else .33f)
+        scaleY = scaleX
+        cameraDistance = 850f * density
+    }.clickable(enabled = enabled, role = Role.Button, onClickLabel = if (center) "打开详情" else "查看进度", onClick = onClick)
+        .semantics {
+            contentDescription = "${book.title}，${book.narrator.ifBlank { book.author }}" + if (saved) "，已收藏" else ""
+        }, featured = true) {
+        if (!center) Spacer(Modifier.matchParentSize().background(Color(0x301D3546)))
+        if (saved) FavoriteRibbon(Modifier.align(if (side < 0) Alignment.TopStart else Alignment.TopEnd).padding(horizontal = width * .08f))
     }
 }
 
 @Composable
-private fun AudiobookFavoriteCell(
-    book: Audiobook,
-    progress: AudiobookProgress?,
-    sourceName: String,
-    sourceAvailable: Boolean,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+private fun DeskChapter(progress: AudiobookProgress, current: Boolean, available: Boolean, onDirectory: () -> Unit) {
     val colors = IdjThemeColors
-    Column(
-        modifier
-            .semantics { contentDescription = "${book.title}，${book.narrator.ifBlank { book.author }}" }
-            .clickable(role = Role.Button, onClickLabel = "打开《${book.title}》详情", onClick = onOpen),
-    ) {
-        Box {
-            NovelPoster(book.asNovelCard(), Modifier.fillMaxWidth().aspectRatio(.71f), corner = 7.dp)
-            val status = when {
-                !sourceAvailable -> "来源失效"
-                progress == null -> null
-                else -> progress.chapterTitle.ifBlank { "已开始" }
-            }
-            if (status != null) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f))))
-                        .padding(top = 18.dp, bottom = 6.dp, start = 5.dp, end = 5.dp),
-                ) {
-                    Text(status, color = Color.White, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+    val player = IdjApp.instance.audiobookPlayer
+    val live = current && !player.loading && player.error == null
+    Column(Modifier.fillMaxWidth().clickable(enabled = available, role = Role.Button, onClickLabel = "打开目录", onClick = onDirectory)
+        .heightIn(min = 48.dp).padding(top = 10.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(progress.chapterTitle, Modifier.weight(1f), style = audiobookListTitle,
+                color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (available) {
+                Icon(Icons.Rounded.FormatListNumbered, null, Modifier.size(17.dp), tint = colors.accent)
+                Text("目录", style = IdjType.action, color = colors.accent)
             }
         }
-        Text(book.title, color = colors.text, style = IdjType.workTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text(
-            listOf(book.narrator.ifBlank { book.author }, sourceName).filter { it.isNotBlank() }.joinToString(" · "),
-            color = colors.secondary,
-            style = IdjType.meta,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 3.dp),
-        )
+        AudiobookProgressLine(progress, live, Modifier.fillMaxWidth(), bookmark = true)
+    }
+}
+
+@Composable
+private fun Modifier.deskLight(index: Int): Modifier {
+    val colors = IdjThemeColors
+    val (wash, shade) = when (index) {
+        1 -> Color(0xFFEBBF94) to Color(0xFF996458)
+        2 -> Color(0xFF7E99DB) to Color(0xFF465E95)
+        else -> Color(0xFF79B7AE) to Color(0xFF265966)
+    }
+    return drawWithCache {
+        val width = size.width
+        val height = size.height
+        val light = Brush.radialGradient(0f to shade, .58f to wash.copy(alpha = .57f), 1f to wash.copy(alpha = 0f),
+            center = Offset(width / 2f, height * .98f), radius = height * .93f)
+        val halo = Offset(width / 2f, height * .18f + width * .43f)
+        val leaf = Path().apply {
+            moveTo(0f, height * .7f)
+            quadraticTo(width * .28f, height * .72f, width * .5f, height * .87f)
+            quadraticTo(width * .72f, height * .72f, width, height * .7f)
+            lineTo(width, height)
+            lineTo(0f, height)
+            close()
+        }
+        val edge = Brush.verticalGradient(listOf(colors.surface, shade), height * .7f, height)
+        val glow = if (colors.dark) .35f else 1f
+        onDrawBehind {
+            drawRect(light, alpha = if (colors.dark) .54f else 1f)
+            drawCircle(Color.White, width * .43f, halo, alpha = .13f * glow)
+            drawCircle(Color.White, width * .43f, halo, alpha = .5f * glow, style = Stroke(1.dp.toPx()))
+            drawCircle(Color.White, width * .43f + 10.dp.toPx(), halo, alpha = .25f * glow, style = Stroke(1.dp.toPx()))
+            repeat(3) { layer -> translate(top = height * .03f * layer) { drawPath(leaf, edge) } }
+            translate(top = height * .095f) { drawPath(leaf, colors.surface) }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteRibbon(modifier: Modifier) {
+    Box(modifier.size(20.dp, 27.dp).drawBehind {
+        drawPath(ribbonPath(size.width, size.height), Color(0xFFFCFDFE))
+    }, contentAlignment = Alignment.TopCenter) {
+        Icon(Icons.Rounded.Favorite, null, Modifier.padding(top = 4.dp).size(13.dp), tint = Color(0xFF356785))
     }
 }

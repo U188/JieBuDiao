@@ -110,8 +110,8 @@ internal fun M3PlaylistTools(
                 verticalAlignment = Alignment.CenterVertically) {
                 when {
                     !choices.picking -> Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text("曲目", Modifier.semantics { heading() }, color = colors.text, style = IdjType.navigationTitle)
-                        Text("${tracks.size} 首", Modifier.padding(start = 7.dp), color = colors.secondary, style = IdjType.action,
+                        Text("曲目", Modifier.semantics { heading() }, color = colors.text, style = MusicType.section)
+                        Text("${tracks.size} 首", Modifier.padding(start = 7.dp), color = colors.secondary, style = IdjType.meta,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     order.isEmpty() -> Text("已选 0 首", Modifier.weight(1f), color = colors.accent, style = IdjType.action)
@@ -205,7 +205,7 @@ internal fun M3PlaylistRow(tracks: List<MusicTrack>, index: Int, local: Boolean,
                 if (active) Icon(if (playing) Icons.Filled.GraphicEq else Icons.Filled.Pause, "当前曲目，第 ${index + 1} 首",
                     Modifier.size(21.dp), tint = colors.accent)
                 else Text((index + 1).toString().padStart(2, '0'), Modifier.widthIn(min = 21.dp), style = IdjType.meta, color = colors.secondary)
-                YMCoverImage(track.coverURL, Modifier.size(if (narrow) 38.dp else 44.dp), corner = 8.dp)
+                YMCoverImage(track.coverURL, Modifier.size(if (narrow) 38.dp else 44.dp), corner = 10.dp)
                 val credit = listOfNotNull(track.artist, track.album, if (local) track.sourceDisplayLabel else null)
                     .filter(String::isNotBlank).joinToString(" · ")
                 M3PlaylistLabel(track.m3Title, credit, Modifier.weight(1f), active || rank > 0)
@@ -226,13 +226,24 @@ internal fun M3PlaylistRow(tracks: List<MusicTrack>, index: Int, local: Boolean,
         Hairline(Modifier.align(Alignment.BottomStart).padding(start = if (narrow) 73.dp else 83.dp))
     }
     if (actions) TrackMenu(track, tracks) { actions = false }
-    if (info) GlassBottomSheet({ info = false }, title = "歌曲信息", doneText = "完成", scroll = true) {
+    if (info) M3TrackInfo(track, "歌单第 ${index + 1} 首", active, { info = false }, { actions = true }, ::play)
+}
+
+@Composable
+internal fun M3TrackInfo(
+    track: MusicTrack, position: String, active: Boolean, dismiss: () -> Unit, actions: () -> Unit, play: () -> Unit,
+) {
+    val colors = IdjThemeColors
+    val playing = active && IdjApp.instance.musicPlayer.isPlaying
+    PlayerBottomSheet("歌曲信息", dismiss) {
         M3PlaylistSummary(track.coverURL, track.m3Title, track.artist)
-        if (track.album.isNotBlank()) Text("专辑　${track.album}", style = IdjType.body, color = colors.secondary)
-        Text("来源　${track.sourceDisplayLabel}", style = IdjType.body, color = colors.secondary)
-        val time = if (track.duration.isFinite() && track.duration > 0) " · ${track.formattedDuration}" else ""
-        Text("歌单第 ${index + 1} 首$time", Modifier.padding(vertical = 8.dp), style = IdjType.body, color = colors.secondary)
-        M3ListenButton(verb, Modifier.fillMaxWidth(), pause = playing) { info = false; play() }
+        if (track.album.isNotBlank()) Text("专辑　${track.album}", style = MusicType.body, color = colors.secondary)
+        val time = track.formattedDuration.takeIf { track.duration.isFinite() && track.duration > 0 }
+        Text(listOfNotNull(track.sourceDisplayLabel, position, time).filter(String::isNotBlank).joinToString(" · "),
+            style = IdjType.meta, color = colors.secondary)
+        M3Action("歌曲操作", Modifier.fillMaxWidth()) { dismiss(); actions() }
+        val label = when { playing -> "暂停"; active -> "继续播放"; else -> "从这首播放" }
+        M3ListenButton(label, Modifier.fillMaxWidth(), pause = playing) { dismiss(); play() }
     }
 }
 
@@ -240,9 +251,9 @@ internal fun M3PlaylistRow(tracks: List<MusicTrack>, index: Int, local: Boolean,
 internal fun M3PlaylistLabel(title: String, credit: String, modifier: Modifier, highlighted: Boolean = false) {
     val colors = IdjThemeColors
     Column(modifier) {
-        Text(title, style = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+        Text(title, style = MusicType.row,
             color = if (highlighted) colors.accent else colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (credit.isNotBlank()) Text(credit, Modifier.padding(top = 3.dp), style = IdjType.meta.copy(fontSize = 13.sp),
+        if (credit.isNotBlank()) Text(credit, Modifier.padding(top = 5.dp), style = MusicType.credit,
             color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -254,7 +265,7 @@ internal fun M3PlaylistSummary(cover: String, title: String, note: String) {
         YMCoverImage(cover, Modifier.size(76.dp), corner = 11.dp)
         Column(Modifier.weight(1f)) {
             Text(title, style = IdjType.navigationTitle, color = IdjThemeColors.text)
-            Text(note, Modifier.padding(top = 4.dp), style = IdjType.action, color = IdjThemeColors.secondary)
+            if (note.isNotBlank()) Text(note, Modifier.padding(top = 5.dp), style = MusicType.credit, color = IdjThemeColors.secondary)
         }
     }
 }

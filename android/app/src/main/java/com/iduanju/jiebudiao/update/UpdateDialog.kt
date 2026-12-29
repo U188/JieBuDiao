@@ -26,6 +26,7 @@ import com.iduanju.jiebudiao.ui.components.DialogAction
 import com.iduanju.jiebudiao.ui.components.GlassAlert
 import com.iduanju.jiebudiao.ui.components.GlassProgressBar
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.launch
 
 /** 发现新版本 / 回退历史版本: notes, then 下载 → progress → 安装 (system installer). */
@@ -80,19 +81,23 @@ fun UpdateDialog(u: AppUpdater) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (isDowngrade) {
                 Text(
-                    "提示：Android 系统不支持直接覆盖降级。如安装提示冲突，请先在「数据备份与迁移」导出备份，卸载当前版本后再安装此旧版 APK。",
-                    color = c.accentWarm,
+                    "卸载会清除本机数据和应用内下载的安装包。如无法覆盖降级，请先在「我的 → 备份与同步」导出备份，另行保存旧版 APK 后再卸载。",
+                    color = c.warning,
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                 )
             }
             when (phase) {
                 is AppUpdater.Phase.Downloading -> {
-                    val p = if (phase.total > 0) phase.read.toFloat() / phase.total else 0f
-                    GlassProgressBar({ p }, height = 5.dp)
-                    Text("正在下载 ${(p * 100).toInt()}%", color = c.secondary, fontSize = 12.sp)
+                    if (phase.total > 0) {
+                        val fraction = (phase.read.toFloat() / phase.total).coerceIn(0f, 1f)
+                        GlassProgressBar({ fraction }, height = 5.dp)
+                        Text("正在下载 ${(fraction * 100).toInt()}%", color = c.secondary, style = IdjType.meta)
+                    } else {
+                        Text("已下载 ${phase.read / 1024} KB", color = c.secondary, style = IdjType.meta)
+                    }
                 }
-                is AppUpdater.Phase.Failed -> Text(phase.message, color = c.accentWarm, fontSize = 13.sp, lineHeight = 18.sp)
+                is AppUpdater.Phase.Failed -> Text(phase.message, color = c.danger, fontSize = 13.sp, lineHeight = 18.sp)
                 else -> {}
             }
             hint?.let { Text(it, color = c.accent, fontSize = 13.sp, lineHeight = 18.sp) }
@@ -102,6 +107,7 @@ fun UpdateDialog(u: AppUpdater) {
 }
 
 /** Android 历史版本列表：支持查看全部 Android 发布版本，点击即可升级或下载旧版回退。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReleaseListDialog(u: AppUpdater, onDismiss: () -> Unit) {
     val c = IdjThemeColors
@@ -127,27 +133,25 @@ fun ReleaseListDialog(u: AppUpdater, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = "Android 版本列表",
         icon = Icons.Outlined.History,
-        message = "当前版本 ${u.currentVersion.joinToString(".")} · 点击任意版本可升级或回退",
+        message = "当前版本 ${u.currentVersion.joinToString(".")}",
         actions = listOf(
-            DialogAction("刷新") { if (!loading) reload() },
+            DialogAction(if (loading) "刷新中…" else "刷新", enabled = !loading) { reload() },
             DialogAction("关闭", ButtonTone.Plain) { onDismiss() },
         ),
     ) {
+        error?.let { Text(it, color = c.danger, fontSize = 13.sp, lineHeight = 18.sp) }
         when {
             loading && releases.isEmpty() -> {
                 Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(strokeWidth = 2.dp, color = c.accent)
                 }
             }
-            error != null && releases.isEmpty() -> {
-                Text(error ?: "加载失败", color = c.accentWarm, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            releases.isEmpty() -> {
+            releases.isEmpty() && error == null -> {
                 Text("暂无可用的 Android 发布版本", color = c.secondary, fontSize = 13.sp)
             }
-            else -> {
+            releases.isNotEmpty() -> {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = if (error != null) 10.dp else 0.dp).heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(releases, key = { _, item -> item.tag }) { index, rel ->
@@ -184,10 +188,11 @@ fun ReleaseListDialog(u: AppUpdater, onDismiss: () -> Unit) {
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                                itemVerticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -196,13 +201,13 @@ fun ReleaseListDialog(u: AppUpdater, onDismiss: () -> Unit) {
                                     Text(
                                         "v${rel.versionName}",
                                         color = c.text,
-                                        fontSize = 14.sp,
+                                        style = IdjType.category,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
                                         badge,
                                         color = if (isCurrent || index == 0) c.accent else c.secondary,
-                                        fontSize = 11.sp,
+                                        style = IdjType.dockLabel,
                                         fontWeight = FontWeight.Medium,
                                     )
                                 }
@@ -211,12 +216,12 @@ fun ReleaseListDialog(u: AppUpdater, onDismiss: () -> Unit) {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     if (date.isNotEmpty()) {
-                                        Text(date, color = c.tertiary, fontSize = 11.sp)
+                                        Text(date, color = c.tertiary, style = IdjType.meta)
                                     }
                                     Text(
                                         actionText,
                                         color = c.accent,
-                                        fontSize = 12.sp,
+                                        style = IdjType.meta,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }

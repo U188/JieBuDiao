@@ -11,7 +11,7 @@ import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -118,7 +118,7 @@ internal class DockScroll(private val followNestedScroll: Boolean, private val d
     }
 }
 
-private val DockHeight = 56.dp
+internal val DockHeight = 56.dp
 private val BarGap = 4.dp
 
 internal data class BottomChromeMetrics(
@@ -133,7 +133,7 @@ internal data class BottomChromeMetrics(
     val margin = if (rail) 16.dp else 6.dp
     val travel = if (dock) DockHeight + BarGap else 0.dp
     val height = when {
-        audio -> travel + 48.dp
+        audio -> travel + compactHeight
         music -> travel + expandedHeight
         dock -> DockHeight
         else -> 0.dp
@@ -144,10 +144,9 @@ internal data class BottomChromeMetrics(
 @Composable
 internal fun rememberBottomChrome(dock: Boolean, music: Boolean, audio: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
     val fontScale = LocalDensity.current.fontScale
-    val textHeight = (34 * fontScale).dp
-    val expandedHeight = if (music) musicM2ExpandedHeight(fontScale) else maxOf(54.dp, textHeight + 16.dp)
-    return BottomChromeMetrics(dock, music, audio, rail, expandedHeight,
-        if (music) maxOf(48.dp, textHeight + 10.dp) else 48.dp, music && scroll.useCompactInset)
+    val compactHeight = if (music || audio) maxOf(48.dp, (37 * fontScale).dp + 10.dp) else 48.dp
+    return BottomChromeMetrics(dock, music, audio, rail, musicM2ExpandedHeight(fontScale),
+        compactHeight, music && scroll.useCompactInset)
 }
 
 internal typealias DockItem = Pair<String, @Composable (Boolean) -> Unit>
@@ -159,6 +158,11 @@ internal data class DockNavigation(
     val inMusic: Boolean,
 ) {
     val items get() = if (inMusic) music else host
+
+    fun widthFor(available: Dp): Dp {
+        val margin = if (available - 38.dp < 48.dp * maxOf(host.size, music.size)) 8.dp else 14.dp
+        return (available - margin * 2).coerceIn(1.dp, 420.dp)
+    }
 }
 
 @Composable
@@ -189,10 +193,7 @@ internal fun BottomChrome(
     } else Modifier
     BoxWithConstraints(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         .navigationBarsPadding().padding(bottom = metrics.margin), contentAlignment = Alignment.BottomCenter) {
-        val maxSlots = maxOf(navigation.host.size, navigation.music.size)
-        val margin = if (maxWidth - 38.dp < 48.dp * maxSlots) 8.dp else 14.dp
-        val width = if (metrics.rail) 360.dp else minOf(420.dp, maxWidth - margin * 2)
-        val barWidth = width.coerceAtLeast(1.dp)
+        val barWidth = if (metrics.rail) 360.dp else navigation.widthFor(maxWidth)
         Box(Modifier.width(barWidth).heightIn(min = metrics.height), contentAlignment = Alignment.BottomStart) {
             if (metrics.dock) {
                 Box(Modifier.fillMaxWidth().height(maxOf(DockHeight, metrics.compactHeight)), contentAlignment = Alignment.BottomStart) {
@@ -207,7 +208,7 @@ internal fun BottomChrome(
                         ))
                         layout(widthPx, constraints.maxHeight) { pill.place(0, constraints.maxHeight - pill.height) }
                     }.chromeSurface(colors))
-                    DockTabs(navigation, selected, onSelect, barWidth, Modifier.fillMaxWidth().height(DockHeight)
+                    DockTabs(navigation, selected, onSelect, Modifier.fillMaxWidth().height(DockHeight)
                         .layout { measurable, constraints ->
                             val row = measurable.measure(constraints)
                             layout(row.width, row.height) {
@@ -236,7 +237,7 @@ internal fun BottomChrome(
             val exit = Motion.outgoingFade(Motion.EXPAND_FULL, reduced)
             AnimatedVisibility(metrics.audio, Modifier.padding(bottom = metrics.travel), enter, exit) {
                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                    AudiobookMiniPlayer(Modifier.width(barWidth))
+                    AudiobookMiniPlayer(Modifier.width(barWidth).height(metrics.compactHeight))
                 }
             }
             AnimatedVisibility(metrics.music, Modifier.align(Alignment.BottomEnd), enter, exit) {
@@ -262,31 +263,38 @@ internal fun BottomChrome(
 }
 
 @Composable
-private fun DockTabs(navigation: DockNavigation, selected: Int, onSelect: (Int) -> Unit, width: Dp, modifier: Modifier) {
-    val items = navigation.items
-    val slots = ((width - 10.dp) / 48.dp).toInt().coerceAtLeast(2)
-    val overflow = !navigation.inMusic && items.size > slots
-    val last = slots - 1
-    var menu by remember(navigation, slots) { mutableStateOf(false) }
-    fun visible(group: List<DockItem>): List<DockItem> {
-        if (group.size <= slots) return group
+internal fun DockTabs(navigation: DockNavigation, selected: Int, onSelect: ((Int) -> Unit)?, modifier: Modifier) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.BottomEnd) {
+        val slots = ((maxWidth - 10.dp) / 48.dp).toInt().coerceAtLeast(3)
+        val menuIndex = slots - 2
+        val items = navigation.items
         val more: DockItem = "更多" to { active ->
-            Icon(Icons.Filled.MoreHoriz, if (active) group.getOrNull(selected)?.first else null,
-                modifier = Modifier.size(18.dp), tint = if (active) IdjThemeColors.accent else IdjThemeColors.secondary)
+            Icon(Icons.Outlined.GridView, null, Modifier.size(20.dp), tint = if (active) IdjThemeColors.accent else IdjThemeColors.secondary)
         }
-        return group.take(last) + more
-    }
-    Box(modifier, contentAlignment = Alignment.BottomEnd) {
-        val musicInMenu = navigation.host.size > slots && navigation.musicIndex >= last
+        fun fold(group: List<DockItem>) = if (group.size <= slots) group else group.take(menuIndex) + more + group.last()
         val tabs = navigation.copy(
-            host = visible(navigation.host),
-            musicIndex = if (musicInMenu) -1 else navigation.musicIndex,
+            host = fold(navigation.host), music = fold(navigation.music),
+            musicIndex = if (menuIndex == 1 || navigation.host.size > slots && navigation.musicIndex >= menuIndex) -1 else navigation.musicIndex,
         )
-        SwipeableGlassTabBar(selected.coerceAtMost(tabs.items.lastIndex), tabs) { index ->
-            if (overflow && index == last) menu = true else onSelect(index)
+        if (items.size <= slots) {
+            SwipeableGlassTabBar(selected, tabs, onSelect)
+            return@BoxWithConstraints
+        }
+        val activeIndex = if (selected == items.lastIndex) tabs.items.lastIndex else minOf(selected, menuIndex)
+        if (onSelect == null) {
+            SwipeableGlassTabBar(activeIndex, tabs, null)
+            return@BoxWithConstraints
+        }
+        var menu by remember(navigation, slots) { mutableStateOf(false) }
+        SwipeableGlassTabBar(activeIndex, tabs) { index ->
+            when (index) {
+                menuIndex -> menu = true
+                tabs.items.lastIndex -> onSelect(items.lastIndex)
+                else -> onSelect(index)
+            }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            for (index in last until items.size) {
+            for (index in menuIndex until items.lastIndex) {
                 val (label, icon) = items[index]
                 DropdownMenuItem(text = { Text(label) }, leadingIcon = { icon(index == selected) }, onClick = {
                     menu = false

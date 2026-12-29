@@ -28,10 +28,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -48,7 +50,7 @@ import kotlinx.coroutines.ensureActive
 
 @Composable
 internal fun DiscoverTab(
-    listState: LazyListState, pad: Dp, bottom: Dp, masthead: @Composable () -> Unit,
+    listState: LazyListState, bottom: Dp, masthead: @Composable () -> Unit,
     session: MusicCatalogSession, isCurrent: () -> Boolean, onOpenCharts: () -> Unit, onOpenDaily: () -> Unit,
     onOpenPlaylists: () -> Unit, onOpenPlaylist: (MusicPlaylist) -> Unit, onOpenChart: (MusicChart) -> Unit,
 ) {
@@ -56,10 +58,12 @@ internal fun DiscoverTab(
     val go = LocalNavigate.current
     val player = IdjApp.instance.musicPlayer
     val store = IdjApp.instance.musicStore
+    val today by rememberMusicDate()
+    LaunchedEffect(session, today) { if (isCurrent()) session.refreshIfNeeded() }
     val charts = session.charts
     val hot = charts.firstOrNull { it.name.contains("热歌") || it.name.contains("热榜") || it.name.contains("热门") }
     val chart = hot ?: charts.firstOrNull()
-    val daily = session.daily?.tracks.orEmpty()
+    val daily = session.daily?.takeIf { session.dailyDate == today }?.tracks.orEmpty()
     val radar = session.fm?.tracks.orEmpty()
     val local = if (source?.isNas == true) store.nasTracks else emptyList()
     val quick = daily.isNotEmpty() || radar.isNotEmpty() || local.isNotEmpty()
@@ -83,34 +87,38 @@ internal fun DiscoverTab(
         else player.play(queue.first(), queue)
     }
     val scale = LocalDensity.current.fontScale
-    Column(Modifier.fillMaxSize().padding(horizontal = pad)) {
-        masthead()
-        if (session.refreshing && (quick || chart != null || sheets.isNotEmpty())) {
-            Text("正在刷新", Modifier.fillMaxWidth().background(IdjThemeColors.selectionFill).padding(7.dp),
-                style = IdjType.action, color = IdjThemeColors.accent, textAlign = TextAlign.Center)
-        }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            val width = minOf(maxWidth, 540.dp)
-            val spread = MusicM1SpreadLayout(width, pad)
-            val hasPlaylists = sheets.isNotEmpty() || CatalogSection.Playlists in session.failures
-            GlassPullToRefresh(session.refreshing, { session.refreshIfNeeded(force = true) }, Modifier.width(width).fillMaxHeight()) {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom)) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val width = minOf(maxWidth, 540.dp)
+        val spread = MusicM1SpreadLayout(width, LocalLayoutMetrics.current.heightDp.dp)
+        val pad = spread.shelfGap
+        val hasPlaylists = sheets.isNotEmpty() || CatalogSection.Playlists in session.failures
+        Column(Modifier.width(width).fillMaxHeight()) {
+            Box(Modifier.padding(horizontal = pad)) { masthead() }
+            if (session.refreshing && (quick || chart != null || sheets.isNotEmpty())) {
+                Text("正在刷新", Modifier.fillMaxWidth().background(IdjThemeColors.selectionFill).padding(7.dp),
+                    style = IdjType.meta, color = IdjThemeColors.accent, textAlign = TextAlign.Center)
+            }
+            GlassPullToRefresh(session.refreshing, { session.refreshIfNeeded(force = true) }, Modifier.fillMaxSize()) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom + 16.dp)) {
                     if (source == null) item("install") {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             EmptyState("添加音乐音源", note = "安装音乐插件，或连接个人 NAS", actionText = "管理插件") { go("plugins") }
                             TextButton({ go(MusicSourcePage.NAS.route) }) { Text("连接个人 NAS") }
                         }
                     }
-                    if (session.loading && !session.refreshing && !quick && chart == null && sheets.isEmpty()) {
+                    val loading = session.loading && !quick && chart == null && sheets.isEmpty()
+                    if (loading) {
                         item("loading") { MusicM1SpreadLoading(spread) }
                     }
                     if (quick && source != null) item("cover") {
-                        DiscoverCover(source, daily, radar, local, spread, onOpenDaily)
+                        DiscoverCover(source, daily, radar, local, spread, today, onOpenDaily)
                     }
                     items(session.failures.filterNot { it == CatalogSection.Playlists }, key = { "retry:${it.name}" }) { section ->
                         RetrySection(session, section)
                     }
                     if (hasPlaylists) item("playlists") {
+                        if (quick) Spacer(Modifier.height(spread.sectionGap))
                         if (sheets.isNotEmpty()) {
                             BatchShelf("推荐歌单", sheets, 3, onOpenPlaylists) { batch ->
                                 MusicM1SpreadPlaylists(batch, spread, onOpenPlaylist)
@@ -118,44 +126,50 @@ internal fun DiscoverTab(
                         } else ShelfHeading("推荐歌单")
                         if (CatalogSection.Playlists in session.failures) RetrySection(session, CatalogSection.Playlists)
                     }
-                    if (moods) item("moods") {
-                        if (hasPlaylists) Spacer(Modifier.height(18.dp))
+                    if (moods && !loading) item("moods") {
+                        if (hasPlaylists || quick) Spacer(Modifier.height(spread.sectionGap))
                         BatchShelf("心情频道", curatedMusicMoods, 6) { batch ->
-                            val columns = if (width < 300.dp * scale) 2 else 3
-                            Hairline()
-                            batch.chunked(columns).forEach { row ->
+                            val columns = if (width < 320.dp || scale > 1.15f) 3 else 6
+                            batch.chunked(columns).forEachIndexed { rowIndex, row ->
+                                if (rowIndex > 0) Spacer(Modifier.height(20.dp))
                                 Row(Modifier.fillMaxWidth()) {
                                     row.forEach { scene ->
-                                        MoodButton(scene, scene == mood, Modifier.weight(1f)) { mood = scene }
+                                        MoodButton(scene, scene == mood, spread.narrow, Modifier.weight(1f)) { mood = scene }
                                     }
                                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
-                            Hairline()
                         }
                     }
                     if (source?.isNas == true) {
                         if (local.isEmpty()) item("sync") {
                             EmptyState("尚未同步歌曲", actionText = "前往 NAS 设置") { go(MusicSourcePage.NAS.route) }
                         } else {
-                            item("nas") { ShelfHeading("个人 NAS · ${local.size} 首") }
-                            items(local.size) { index -> DiscoverSong(local, index) }
+                            item("nas") {
+                                Spacer(Modifier.height(spread.sectionGap))
+                                ShelfHeading("个人 NAS", note = "${local.size} 首")
+                            }
+                            items(local.size) { index -> DiscoverSong(local, index, local.size, spread.narrow) }
                         }
                     } else if (source != null && !session.loading && session.failures.isEmpty() && !quick && sheets.isEmpty() && chart == null && !moods) {
                         item("empty") { EmptyState("当前音源暂无发现内容", actionText = "刷新") { session.refreshIfNeeded(true) } }
                     }
                     if (chart != null) {
+                        val count = minOf(5, chart.tracks.size)
                         item("songs") {
-                            if (hasPlaylists || moods) Spacer(Modifier.height(18.dp))
+                            if (quick || hasPlaylists || moods) Spacer(Modifier.height(spread.sectionGap))
                             ShelfHeading(if (hot != null) "热门歌曲" else chart.name, action = "完整榜单", onOpen = { onOpenChart(chart) })
                         }
-                        items(minOf(5, chart.tracks.size), key = { "hot:$it" }) { index -> DiscoverSong(chart.tracks, index) }
+                        items(count, key = { "hot:$it" }) { index -> DiscoverSong(chart.tracks, index, count, spread.narrow) }
                     }
                     if (charts.size > 1) item("charts") {
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(spread.sectionGap))
                         ShelfHeading("精品榜单", action = "全部榜单", onOpen = onOpenCharts)
-                        charts.take(3).forEachIndexed { index, entry ->
-                            ChartLink(entry, index) { onOpenChart(entry) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spread.shelfGap)) {
+                            charts.take(3).forEachIndexed { index, entry ->
+                                ChartLink(entry, index, Modifier.weight(1f)) { onOpenChart(entry) }
+                            }
+                            if (charts.size == 2) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -206,22 +220,38 @@ private fun RetrySection(session: MusicCatalogSession, section: CatalogSection) 
 }
 
 @Composable
-private fun ShelfHeading(title: String, shuffle: (() -> Unit)? = null, action: String = "全部", onOpen: (() -> Unit)? = null) {
-    val colors = IdjThemeColors
-    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(min = 44.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = IdjType.sectionTitle, color = colors.text,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (shuffle != null) Row(Modifier.heightIn(min = 44.dp).pressClick(onClick = shuffle),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp), tint = colors.secondary)
-            Text("换一批", style = IdjType.action, color = colors.secondary)
+internal fun Modifier.spreadTitle(): Modifier {
+    val ink = IdjThemeColors.accent.copy(.65f)
+    return drawBehind {
+        val mark = Path().apply {
+            moveTo(0f, size.height + 4.dp.toPx())
+            quadraticTo(13.dp.toPx(), size.height, 37.dp.toPx(), size.height + 2.dp.toPx())
         }
-        if (onOpen != null) Row(Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+        drawPath(mark, ink, style = Stroke(1.6.dp.toPx()))
+    }
+}
+
+@Composable
+private fun ShelfHeading(title: String, shuffle: (() -> Unit)? = null, action: String = "全部", onOpen: (() -> Unit)? = null,
+    note: String? = null) {
+    val colors = IdjThemeColors
+    val gap = if (LocalLayoutMetrics.current.heightDp <= 660) 12.dp else 16.dp
+    Row(Modifier.fillMaxWidth().padding(bottom = if (onOpen != null || shuffle != null) gap - 8.dp else gap).heightIn(min = 32.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, Modifier.weight(1f).spreadTitle().semantics { heading() }, style = IdjType.sectionTitle, color = colors.text,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (note != null) Text(note, style = IdjType.meta, color = colors.tertiary)
+        if (shuffle != null) Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(onClick = shuffle),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Filled.Refresh, null, Modifier.size(14.dp), tint = colors.secondary)
+            Text("换一批", style = IdjType.meta, color = colors.secondary)
+        }
+        if (onOpen != null) Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .pressClick(label = if (action == "全部") "全部$title" else action, onClick = onOpen),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-            if (action != "全部") Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.padding(end = 5.dp).size(16.dp), tint = colors.secondary)
-            Text(action, style = IdjType.action, color = if (action == "全部") colors.accent else colors.secondary)
+            if (action != "全部") Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.padding(end = 6.dp).size(14.dp), tint = colors.secondary)
+            Text(action, style = IdjType.meta, color = if (action == "全部") colors.accent else colors.secondary)
         }
     }
 }
@@ -250,7 +280,7 @@ internal fun RecommendedPlaylists(model: MusicHomeViewModel, sourceId: String, o
 }
 
 @Composable
-private fun MoodButton(scene: MusicMood, loading: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun MoodButton(scene: MusicMood, loading: Boolean, narrow: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = IdjThemeColors
     val icon = when (scene.id) {
         "focus" -> Icons.Filled.Headphones
@@ -265,32 +295,48 @@ private fun MoodButton(scene: MusicMood, loading: Boolean, modifier: Modifier, o
         "ktv" -> Icons.Filled.Mic
         else -> Icons.Filled.Coffee
     }
-    Row(modifier.heightIn(min = 54.dp).pressClick(onClick = onClick), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-        if (loading) GlassSpinner(size = 19.dp, color = colors.accent)
-        else Icon(icon, null, Modifier.size(19.dp), tint = colors.accent)
-        Text(scene.title, style = IdjType.action, color = colors.text, textAlign = TextAlign.Center,
+    Column(modifier.pressClick(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(if (narrow) 38.dp else 43.dp).spreadShadow(CircleShape).background(colors.surface, CircleShape),
+            contentAlignment = Alignment.Center) {
+            if (loading) GlassSpinner(size = 19.dp, color = colors.accent)
+            else Icon(icon, null, Modifier.size(21.dp), tint = colors.accent)
+        }
+        Text(scene.title, style = IdjType.category.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.text, textAlign = TextAlign.Center,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun DiscoverSong(queue: List<MusicTrack>, index: Int) {
+private fun DiscoverSong(queue: List<MusicTrack>, index: Int, count: Int, narrow: Boolean) {
     val track = queue[index]
     val colors = IdjThemeColors
     val player = IdjApp.instance.musicPlayer
     val active = player.hasActiveSession && player.currentTrack?.id == track.id
     val playing = active && player.isPlaying
     var menu by remember(track.id) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).heightIn(min = 56.dp).pressClick { menu = true }, verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text((index + 1).toString().padStart(2, '0'), style = IdjType.score.copy(fontSize = 16.sp), color = colors.tertiary)
-            YMCoverImage(track.coverURL, Modifier.size(43.dp), corner = 8.dp)
-            Column(Modifier.weight(1f)) {
-                Text(track.title, style = IdjType.category, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (track.artist.isNotBlank()) Text(track.artist, style = IdjType.meta, color = colors.secondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val top = if (index == 0) 20.dp else 0.dp
+    val bottom = if (index == count - 1) 20.dp else 0.dp
+    val shape = RoundedCornerShape(top, top, bottom, bottom)
+    val leading = index < 3
+    val duration = track.duration > 0 && track.duration.isFinite()
+    Row(Modifier.fillMaxWidth().background(colors.surface, shape)
+        .padding(start = 14.dp, end = 4.dp, top = if (index == 0) 6.dp else 0.dp, bottom = if (index == count - 1) 6.dp else 0.dp)
+        .heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 56.dp).pressClick(label = "歌曲操作，${track.title}") { menu = true },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (narrow) 7.dp else 11.dp)) {
+            Text((index + 1).toString().padStart(2, '0'), style = IdjType.score.copy(fontSize = if (leading) 18.sp else 15.sp),
+                fontWeight = if (leading) FontWeight.Bold else FontWeight.Medium, color = if (leading) colors.accent else colors.tertiary)
+            YMCoverImage(track.coverURL, Modifier.size(if (narrow) 42.dp else 46.dp).spreadShadow(RoundedCornerShape(10.dp)), corner = 10.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(track.title, style = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (track.artist.isNotBlank() || duration) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (track.artist.isNotBlank()) Text(track.artist, Modifier.weight(1f, fill = false),
+                        style = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.secondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (duration) Text(track.formattedDuration, style = IdjType.meta, color = colors.tertiary, maxLines = 1)
+                }
             }
         }
         IconButton({ if (active) player.togglePlayPause() else player.play(track, queue) }, enabled = !active || !player.isLoading) {
@@ -306,24 +352,23 @@ private fun DiscoverSong(queue: List<MusicTrack>, index: Int) {
 private val chartTones = listOf(Color(0xFF376280), Color(0xFF486C68), Color(0xFF7B5860))
 
 @Composable
-private fun ChartLink(chart: MusicChart, index: Int, onClick: () -> Unit) {
+private fun ChartLink(chart: MusicChart, index: Int, modifier: Modifier, onClick: () -> Unit) {
     val colors = IdjThemeColors
-    Hairline()
-    Row(Modifier.fillMaxWidth().pressClick(onClick = onClick).padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(62.dp).clip(RoundedCornerShape(10.dp)).background(chartTones[index]).drawBehind {
+    val shape = RoundedCornerShape(14.dp)
+    Column(modifier.pressClick(onClick = onClick), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.32f).spreadShadow(shape).clip(shape).background(chartTones[index]).drawBehind {
             repeat(16) { ring -> drawCircle(Color.White.copy(.3f), (5 + ring * 6).dp.toPx(),
                 Offset(size.width * .85f, size.height * 1.08f), style = Stroke(.8.dp.toPx())) }
-        }, contentAlignment = Alignment.Center) {
-            Text((index + 1).toString().padStart(2, '0'), style = IdjType.score, color = Color.White)
+        }.padding(10.dp), contentAlignment = Alignment.BottomStart) {
+            Text((index + 1).toString().padStart(2, '0'), style = IdjType.score.copy(fontSize = 26.sp, lineHeight = 30.sp), color = Color.White)
         }
-        Column(Modifier.weight(1f)) {
-            Text(chart.name, style = IdjType.category, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(chart.name, style = IdjType.workTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             chart.tracks.firstOrNull()?.let { first ->
                 Text(listOf(first.title, first.artist).filter { it.isNotBlank() }.joinToString(" · "),
-                    style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    style = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Icon(Icons.Filled.ChevronRight, null, Modifier.size(18.dp), tint = colors.tertiary)
     }
 }

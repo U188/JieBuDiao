@@ -5,11 +5,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.iduanju.jiebudiao.ui.components.dsCard
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 
 /** iOS LicensesView (我的 → 开源许可), Android libraries + the shared ports. */
 @Composable
@@ -43,9 +41,9 @@ fun LicensesScreen(onBack: () -> Unit) {
 /** One card per project, like iOS. */
 private fun LazyListScope.license(name: String, license: String?, note: String?) = item(name, "license") {
     val c = IdjThemeColors
-    Column(Modifier.fillMaxWidth().dsCard(18.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(name, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        license?.let { Text(it, color = c.secondary, fontSize = 14.sp, lineHeight = 19.sp) }
-        note?.let { Text(it, color = c.secondary, fontSize = 12.sp, lineHeight = 17.sp) }
+    Column(Modifier.fillMaxWidth().clipProfilePanel().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(name, color = c.text, style = profileRowTitle)
+        license?.let { Text(it, color = c.secondary, style = IdjType.body) }
+        note?.let { Text(it, color = c.tertiary, style = profileSubtitle) }
     }
 }

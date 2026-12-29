@@ -74,9 +74,9 @@ private fun ChartHeading(chart: MusicChart, saved: Boolean, onOpen: () -> Unit, 
             Text(chart.name, Modifier.align(Alignment.CenterVertically), style = IdjType.sectionTitle,
                 color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text("$update${chart.tracks.size} 首", Modifier.align(Alignment.CenterVertically), color = colors.secondary,
-                style = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(Modifier.heightIn(min = 48.dp).semantics { selected = saved }.pressClick(label = action, onClick = onSave),
+        Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { selected = saved }.pressClick(label = action, onClick = onSave),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(if (saved) Icons.Filled.Check else Icons.Filled.Add, null, Modifier.size(17.dp), tint = tint)
             Text(if (saved) "已存" else "存歌单", color = tint, style = IdjType.action)
@@ -91,8 +91,8 @@ private fun ChartPoster(
     val track = chart.tracks.getOrNull(rank)
     val cover = track?.coverURL.orEmpty().ifBlank { chart.coverURLs.firstOrNull().orEmpty() }
     val caption = if (track == null) "暂无第 ${rank + 1} 名" else "第 ${rank + 1} 名 ${track.title}"
-    val shape = RoundedCornerShape(11.dp)
-    Box(Modifier.size(side).shadow(4.dp, shape).chartsSwipe(rank, rankCount, pick)) {
+    val shape = RoundedCornerShape(13.dp)
+    Box(Modifier.size(side).spreadShadow(shape).chartsSwipe(rank, rankCount, pick)) {
         Box(Modifier.matchParentSize().clip(shape).pressClick(.985f, label = "查看${chart.name}，$caption", onClick = onOpen)) {
             SpreadArtwork(cover, Modifier.matchParentSize())
             Canvas(Modifier.matchParentSize()) {
@@ -154,10 +154,10 @@ private fun ChartChoice(
             fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontWeight = weight, fontSize = 16.sp, maxLines = 1)
         Column(Modifier.weight(1f).padding(start = if (compact) 4.dp else 7.dp)) {
             Text(song.title, color = if (focused) colors.accent else colors.text,
-                style = IdjType.workTitle.copy(fontSize = if (compact) 15.sp else 16.sp, fontWeight = weight),
+                style = MusicType.row.copy(fontWeight = weight),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (song.artist.isNotBlank()) Text(song.artist, Modifier.padding(top = 2.dp), color = colors.secondary,
-                style = IdjType.meta.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (song.artist.isNotBlank()) Text(song.artist, Modifier.padding(top = 4.dp), color = colors.secondary,
+                style = MusicType.credit, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

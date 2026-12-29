@@ -24,7 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -37,7 +36,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.iduanju.jiebudiao.music.AudioSourceSwitch
 import com.iduanju.jiebudiao.music.sourceJacketColor
-import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -47,17 +45,12 @@ internal fun DiscoveryMasthead(
     sources: List<AudioDiscoverySource>, source: AudioDiscoverySource?, expanded: Boolean,
     onShelf: () -> Unit, onToggle: () -> Unit, onSelect: (Int) -> Unit,
 ) {
-    val metrics = LocalLayoutMetrics.current
-    val compact = metrics.widthDp.coerceAtMost(520) <= 336 * LocalDensity.current.fontScale
-    Row(Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = if (metrics.heightDp <= 450) 48.dp else 60.dp)
-        .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        AudiobookTabs(false, { if (it) onShelf() }, small = compact)
-        if (source == null) return@Row
-        Spacer(Modifier.weight(1f))
+    AudiobookMasthead(shelf = false, onSelect = { if (it) onShelf() }) { compact ->
+        if (source == null) return@AudiobookMasthead
         AudioSourceSwitch(source.name, "切换听书源", sources.indexOf(source), sources.size, onSelect, onToggle,
             Modifier.padding(start = 10.dp).testTag("audiobookSources").semantics {
                 stateDescription = if (expanded) "已展开" else "已收起"
-            }, expanded, compact) { slot, placement ->
+            }, expanded, compact, singleJacket = audiobookLayout().textOnlyReaders) { slot, placement ->
             SourceJacket(slot, placement.size(21.dp, 27.dp).border(1.dp, IdjThemeColors.bg, RoundedCornerShape(2.dp)))
         }
     }
@@ -67,7 +60,7 @@ internal fun DiscoveryMasthead(
 internal fun Modifier.discoveryEntrance(page: Boolean): Modifier {
     if (LocalReduceMotion.current) return this
     val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, tween(if (page) 250 else 230, easing = LinearOutSlowInEasing)) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(if (page) 250 else 280, easing = LinearOutSlowInEasing)) }
     return graphicsLayer {
         val remaining = 1f - progress.value
         if (page) {
@@ -104,7 +97,7 @@ internal fun DiscoverySourceRack(
                     .clickable(interactionSource = null, indication = null, onClick = onDismiss)
                     .semantics { contentDescription = "收起听书源" })
                 Column(Modifier.width(rackWidth).discoveryEntrance(page = false)
-                    .shadow(16.dp, RoundedCornerShape(bottomStart = 25.dp, bottomEnd = 25.dp)).background(colors.bg)
+                    .shadow(16.dp, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)).background(colors.bg)
                     .verticalScroll(rememberScrollState()).semantics { paneTitle = "切换听书源" },
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth()) {
@@ -161,7 +154,7 @@ private fun SourceBook(
         Text(name, Modifier.padding(top = 20.dp), style = IdjType.action, textAlign = TextAlign.Center,
             color = if (selected) colors.accent else colors.text, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (note.isNotBlank()) Text(note, Modifier.padding(top = 2.dp), style = IdjType.meta, color = colors.secondary,
+        if (note.isNotBlank()) Text(note, Modifier.padding(top = 4.dp), style = IdjType.meta, color = colors.tertiary,
             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

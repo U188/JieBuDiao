@@ -144,7 +144,7 @@ internal fun M3PlaylistPoster(tracks: List<MusicTrack>, group: Int, turn: (Int) 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = maxWidth
         val height = if (tiles.size <= 3) (width * .39f).coerceIn(110.dp, 168.dp) else (width * .61f).coerceIn(176.dp, 264.dp)
-        Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(20.dp)).pointerInput(tiles, choices) {
+        Box(Modifier.fillMaxWidth().height(height).spreadShadow(RoundedCornerShape(20.dp), 9.dp, 24.dp, .16f).clip(RoundedCornerShape(20.dp)).pointerInput(tiles, choices) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 fun normalized(point: Offset) = Offset(point.x / size.width, point.y / size.height)
@@ -206,8 +206,7 @@ internal fun M3PlaylistPoster(tracks: List<MusicTrack>, group: Int, turn: (Int) 
         val hint = when {
             draft != null -> tracks[sequence.last()].let { "${sequence.size} · ${it.title} · ${it.artist}" }
             sequence.isNotEmpty() -> "已选 ${sequence.size} 首" + (seconds?.let { " · ${it / 60}:${(it % 60).toString().padStart(2, '0')}" } ?: "")
-            tracks.size == 1 -> "点选串听"
-            else -> "划选串听"
+            else -> "一笔串听"
         }
         Text(hint, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = IdjType.action,
             color = colors.accent, maxLines = 2, overflow = TextOverflow.Ellipsis)

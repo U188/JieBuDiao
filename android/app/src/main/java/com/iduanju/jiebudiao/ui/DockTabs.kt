@@ -128,10 +128,11 @@ private fun tabVisibility(mode: Float, music: Boolean, index: Int): Float {
 }
 
 @Composable
-internal fun SwipeableGlassTabBar(selected: Int, navigation: DockNavigation, onSelect: (Int) -> Unit) {
+internal fun SwipeableGlassTabBar(selected: Int, navigation: DockNavigation, onSelect: ((Int) -> Unit)?) {
     val reduced = LocalReduceMotion.current
     val haptic = LocalHapticFeedback.current
-    val select by rememberUpdatedState(onSelect)
+    val interactive = onSelect != null
+    val select by rememberUpdatedState(onSelect ?: {})
     val inMusic = navigation.inMusic
     val count = navigation.items.size
     val host = navigation.host
@@ -145,22 +146,21 @@ internal fun SwipeableGlassTabBar(selected: Int, navigation: DockNavigation, onS
     val mode = animateFloatAsState(if (inMusic) 1f else 0f, motion, label = "dockMode")
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val style = IdjType.dockLabel.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
+    val style = IdjType.dockLabel.copy(fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 5.dp)) {
         val width = constraints.maxWidth.toFloat()
         val slot = width / count
         val hostSlot = width / host.size
         val musicSlot = width / music.size
         val anchor = (entry + .5f) * hostSlot
-        val labels = remember(measurer, host.map { it.first }, music.map { it.first }, width, density) {
-            listOf(host, music).all { group ->
-                group.all { (name, _) ->
-                    val size = measurer.measure(name, style.copy(fontWeight = FontWeight.Bold), softWrap = false).size
-                    size.width <= width / group.size && size.height <= with(density) { 20.dp.toPx() }
-                }
+        val labels = remember(measurer, navigation.items.map { it.first }, slot, density) {
+            navigation.items.all { (name, _) ->
+                val size = measurer.measure(name, style.copy(fontWeight = FontWeight.Bold), softWrap = false).size
+                size.width <= slot && size.height <= with(density) { 26.dp.toPx() }
             }
         }
-        Box(Modifier.fillMaxSize().pointerInput(inMusic, count, slot, sharedIndex) {
+        Box(Modifier.fillMaxSize().pointerInput(inMusic, count, slot, sharedIndex, interactive) {
+            if (!interactive) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown()
                 fun target(x: Float) = (x / slot - .5f).coerceIn(0f, count - 1f)
@@ -204,7 +204,7 @@ internal fun SwipeableGlassTabBar(selected: Int, navigation: DockNavigation, onS
                         if (index == 0 || sharedMusic && index == (if (musicSide) 1 else entry)) return@forEachIndexed
                         val center = (index + .5f) * spacing
                         key(item.first) {
-                            DockButton(item.first, hovered == index && current, selected == index, current, labels, style,
+                            DockButton(item.first, hovered == index && current, selected == index, current && interactive, labels, style,
                                 onClick = { select(index) }, modifier = Modifier.dockSlot(spacing) {
                                     val amount = tabVisibility(mode.value, musicSide, index)
                                     translationX = lerp(anchor, center, .34f + .66f * amount) - spacing / 2
@@ -217,14 +217,14 @@ internal fun SwipeableGlassTabBar(selected: Int, navigation: DockNavigation, onS
                     }
                 }
             }
-            DockButton(host.first().first, hovered == 0, selected == 0, true, labels, style,
+            DockButton(host.first().first, hovered == 0, selected == 0, interactive, labels, style,
                 onClick = { select(0) }, modifier = Modifier.dockSlot(slot) {
                     translationX = (lerp(hostSlot, musicSlot, mode.value) - slot) / 2
                 }) { MusicDockIcon(MusicGlyph.Home, hovered == 0) }
             if (sharedMusic) {
                 val index = sharedIndex
                 val label = if (inMusic) music[1].first else host[entry].first
-                DockButton(label, hovered == index, selected == index, true, labels, style,
+                DockButton(label, hovered == index, selected == index, interactive, labels, style,
                     onClick = { select(index) }, modifier = Modifier.dockSlot(slot) {
                         translationX = lerp(anchor, 1.5f * musicSlot, mode.value) - slot / 2
                     }, labelMode = mode, hostLabel = host[entry].first, musicLabel = music[1].first) {

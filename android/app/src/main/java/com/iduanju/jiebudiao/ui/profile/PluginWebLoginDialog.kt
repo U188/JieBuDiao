@@ -6,7 +6,9 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -82,9 +84,10 @@ internal fun PluginWebLoginDialog(pluginId: String, loginUrl: String, onDismiss:
     ) {
         Column(
             Modifier
+                .widthIn(max = 760.dp)
                 .fillMaxWidth(0.96f)
                 .fillMaxHeight(0.92f)
-                .widthIn(max = 760.dp)
+                .background(colors.surface, RoundedCornerShape(20.dp))
                 .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),

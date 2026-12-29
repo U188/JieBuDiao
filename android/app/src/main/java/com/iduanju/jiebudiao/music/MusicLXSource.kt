@@ -385,7 +385,7 @@ object LXMusicRuntime {
             val q = res.optString("quality")
             val rawResult = res.opt("result")
             if (q.isNotBlank() && rawResult != null) {
-                parseMusicUrlResult(rawResult, track, q, cfg.name)?.let { return@withContext it }
+                parseMusicUrlResult(rawResult, track, q, cfg)?.let { return@withContext it }
             }
         }
         null
@@ -476,7 +476,7 @@ object LXMusicRuntime {
         raw: Any,
         track: MusicTrack,
         lxQuality: String,
-        sourceName: String,
+        source: LXMusicSourceConfig,
     ): MusicProviderHub.ResolvedAudio? {
         var urlStr: String? = null
         val headers = LinkedHashMap<String, String>()
@@ -497,7 +497,10 @@ object LXMusicRuntime {
             url = u,
             headers = headers,
             actualSource = track.source,
-            qualityLabel = qualityDisplayBadge(lxQuality, sourceName),
+            qualityLabel = qualityDisplayBadge(lxQuality, source.name),
+            sourceLabel = "洛雪 · ${source.name}",
+            recordingId = track.id,
+            lxSourceId = source.id,
             entitlement = MusicEntitlement.FULL,
             isCached = false,
         )

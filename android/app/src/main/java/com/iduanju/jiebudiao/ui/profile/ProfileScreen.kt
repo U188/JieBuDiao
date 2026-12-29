@@ -1,79 +1,48 @@
 package com.iduanju.jiebudiao.ui.profile
 
-import androidx.compose.foundation.background
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.data.WatchProgress
+import com.iduanju.jiebudiao.data.AppBackup
+import com.iduanju.jiebudiao.music.AppAudioArbiter
+import com.iduanju.jiebudiao.music.DirectMusicCoil
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
-import com.iduanju.jiebudiao.ui.home.rootBottomInset
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.player.EpisodeCache
+import com.iduanju.jiebudiao.ui.player.PlayerSession
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.IdjType
-import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
-
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import com.iduanju.jiebudiao.data.AppBackup
-import com.iduanju.jiebudiao.ui.Routes
-import com.iduanju.jiebudiao.ui.library.FavoriteManageCell
-import com.iduanju.jiebudiao.ui.library.LiveFavoriteLinkSheet
-import com.iduanju.jiebudiao.ui.library.ShelfFilm
-import com.iduanju.jiebudiao.ui.library.removeShelfFavorites
-import com.iduanju.jiebudiao.ui.library.shelfFilms
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * iOS ProfileView: 我的 · 红果账号 · 继续观看 · 我的收藏 (long-press delete + 管理), then grouped link rows —
- * (观看历史 / 剧星榜 / 我的收藏) (数据备份与迁移: WebDAV / 导出 / 恢复)
- * (外观) (片源管理 / 插件 / 开源许可 / 检查更新) (maintenance), footer.
- */
+@OptIn(coil.annotation.ExperimentalCoilApi::class, ExperimentalLayoutApi::class)
 @Composable
-fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
-    val c = IdjThemeColors
+fun ProfileScreen() {
+    val colors = IdjThemeColors
     val ia = IdjApp.instance
-    val lib = ia.library
     val go = LocalNavigate.current
+    var panel by rememberSaveable { mutableStateOf<ProfileTool?>(null) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val vm: ProfileViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "profile")
     val scope = vm.scope
     val appCtx = ctx.applicationContext
-    var message by vm::message
     var editUpdateMirror by remember { mutableStateOf(false) }
     var showStartupLog by remember { mutableStateOf(false) }
     var showCrashLog by remember { mutableStateOf(false) }
     var showReleaseList by remember { mutableStateOf(false) }
     var backupBusy by vm::backupBusy
-    // Most rows sit far above the footer that shows the outcome, so it is also announced as a toast.
-    val notify: (String) -> Unit = { message = it; GlassToast.show(it, long = true) }
+    val notify: (String) -> Unit = { GlassToast.show(it, long = true) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri == null || backupBusy) return@rememberLauncherForActivityResult
@@ -85,7 +54,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                     appCtx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入目标文件")
                 }
                 val kb = maxOf(1, bytes.size / 1024)
-                "已导出完整备份（$kb KB）"
+                "已导出本地备份（$kb KB）"
             }.onSuccess(notify).onFailure { notify("备份导出失败：${it.message ?: "未知错误"}") }
             } finally { backupBusy = false }
         }
@@ -105,217 +74,108 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
         }
     }
 
-    val watching by remember { derivedStateOf { lib.continueWatching.take(10) } }
-    val favorites by remember { derivedStateOf { ia.shelfFilms() } }
-    var linking by remember { mutableStateOf<ShelfFilm?>(null) }
-    linking?.let { LiveFavoriteLinkSheet(it) { linking = null } }
-    fun openFavorite(film: ShelfFilm, play: Boolean) {
-        film.open(play, { sid, episode -> go(Routes.player(sid, episode)) }, onOpenDetail) { linking = it }
+    ProfileDashboard { tool ->
+        if (tool.route != null) go(tool.route) else panel = tool
     }
-    val ver = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
-    val metrics = LocalLayoutMetrics.current
-    val cols = metrics.posterCols
-
-    val favoritesBlock: @Composable (Int) -> Unit = { favCols ->
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("我的收藏", color = c.text, style = IdjType.sectionTitle, modifier = Modifier.weight(1f).semantics { heading() })
-                Text(
-                    if (favorites.isEmpty()) "全部 0" else "管理 · 全部 ${favorites.size}",
-                    color = c.secondary,
-                    style = IdjType.action,
-                    modifier = Modifier.pressClick { go("library/favorites") },
-                )
-            }
-            if (favorites.isEmpty()) Text("点爱心收藏影片，点星标收藏直播", color = c.secondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp))
-            else Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                favorites.take(6).chunked(favCols).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEach { film ->
-                            FavoriteManageCell(
-                                title = film.title,
-                                cover = film.cover,
-                                live = film.live,
-                                status = if (film.live) film.status else null,
-                                channelAction = if (film.channel != null) film.playLabel else null,
-                                modifier = Modifier.weight(1f),
-                                onOpenDetail = { openFavorite(film, false) },
-                                onPlay = { openFavorite(film, true) },
-                                onRemove = {
-                                    ia.removeShelfFavorites(setOf(film.id))
-                                    notify("已移出收藏")
-                                },
-                            )
-                        }
-                        repeat(favCols - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-        }
-    }
-
-    val libraryGroupBlock: @Composable () -> Unit = {
-        GroupItem {
-            LinkRow("观看历史", ProfileIcons.history, trailing = lib.history.size.takeIf { it > 0 }?.toString()) { go("library/history") }
-            RowDivider()
-            LinkRow("我的收藏", ProfileIcons.heart, trailing = "${favorites.size}") { go("library/favorites") }
-        }
-    }
-
-    val backupGroupBlock: @Composable () -> Unit = {
-        GroupItem("数据备份与迁移") {
-            LinkRow(
-                "WebDAV 多端同步",
-                ProfileIcons.cloud,
-                trailing = ia.webdav.statusBadge ?: "未配置",
-                sub = "iOS / Android 双向合并进度、收藏与已装插件",
-            ) { go("webdav") }
-            RowDivider()
-            LinkRow(
-                if (backupBusy) "正在处理备份…" else "导出完整备份（.idjbackup）",
-                ProfileIcons.backup,
-                sub = "无损打包插件、采集站、TVBox、进度、收藏与书源",
-            ) {
-                if (!backupBusy) {
+    val active = panel
+    if (active != null) GlassBottomSheet({ panel = null }, title = active.title, doneText = "关闭", scroll = true) {
+        when (active) {
+            ProfileTool.Backup -> {
+                LinkRow(
+                    "WebDAV 多端同步",
+                    ProfileIcons.cloud,
+                    trailing = ia.webdav.statusBadge ?: "未配置",
+                    sub = "iOS / Android 双向合并进度、收藏与已装插件",
+                ) { panel = null; go("webdav") }
+                RowDivider()
+                LinkRow(
+                    "导出本地备份（.idjbackup）",
+                    ProfileIcons.backup,
+                    sub = "包含插件、采集站、TVBox、进度与收藏等。文件可能含登录信息，请妥善保管。",
+                    enabled = !backupBusy,
+                ) {
                     val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
                     exportBackupLauncher.launch("戒不掉备份-$stamp.${AppBackup.FILE_EXTENSION}")
                 }
+                RowDivider()
+                LinkRow(
+                    "从备份文件恢复",
+                    ProfileIcons.restore,
+                    sub = "保留较新的观看进度，可能覆盖本机设置和插件数据。仅恢复可信备份。",
+                    enabled = !backupBusy,
+                ) { importBackupLauncher.launch(arrayOf("*/*")) }
+                if (backupBusy) {
+                    GlassLoadingBar()
+                    Note("正在处理备份…")
+                }
             }
-            RowDivider()
-            LinkRow(
-                "从备份文件恢复",
-                ProfileIcons.restore,
-                sub = "智能合并导入，不覆盖本机更新的观看进度",
-            ) {
-                if (!backupBusy) importBackupLauncher.launch(arrayOf("*/*"))
-            }
-        }
-    }
-
-    val manageGroupBlock: @Composable () -> Unit = {
-        GroupItem {
-            val adult = ia.cms.adultUnlocked
-            val pluginCount = ia.plugins.plugins.count { !it.adult || adult }
-            val n = pluginCount + if (ia.settings.enableCMS) ia.cms.sites.count { !it.adult || adult } else 0
-            LinkRow("片源管理", ProfileIcons.sources, trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
-            RowDivider()
-            LinkRow("插件", ProfileIcons.plugin, trailing = pluginCount.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
-            RowDivider()
-            LinkRow("播放设置", ProfileIcons.play, sub = "倍速、连播、缓存与缓冲") { go("playback-settings") }
-            RowDivider()
-            LinkRow("起播性能日志", ProfileIcons.history, sub = "最近 100 条起播分段计时") { showStartupLog = true }
-            RowDivider()
-            LinkRow("崩溃日志", Icons.Outlined.BugReport, sub = "未捕获异常与堆栈记录") { showCrashLog = true }
-            RowDivider()
-            LinkRow("开源许可", ProfileIcons.license) { go("licenses") }
-            RowDivider()
-            val up = ia.updater
-            LinkRow("检查更新", ProfileIcons.update, trailing = if (up.checking) "检查中…" else up.currentVersion.joinToString(".")) {
-                scope.launch { up.manualCheck()?.let(notify) }
-            }
-            RowDivider()
-            LinkRow(
-                "版本列表与回退",
-                ProfileIcons.update,
-                sub = "查看所有 Android 历史版本，更新异常时可下载旧版回退",
-            ) { showReleaseList = true }
-            RowDivider()
-            SwitchRow(
-                "自动检测更新",
-                ProfileIcons.update,
-                "启动时自动检查 GitHub 新版本，关闭后仍可手动检查",
-                up.autoCheckEnabled,
-            ) { enabled ->
-                up.updateAutoCheckEnabled(enabled)
-                notify(if (enabled) "已开启启动自动检测更新" else "已关闭自动检测更新")
-            }
-            RowDivider()
-            LinkRow(
-                "更新加速镜像",
-                ProfileIcons.update,
-                sub = "国内更新可配置 GitHub 镜像前缀，下载强制校验 SHA-256",
-                trailing = up.mirrorLabel,
-            ) { editUpdateMirror = true }
-        }
-    }
-
-    val maintenanceGroupBlock: @Composable () -> Unit = {
-        GroupItem {
-            ActRow("重载插件运行时", ProfileIcons.reset, scope, notify) {
-                withContext(Dispatchers.IO) { ia.plugins.reloadFromDisk() }
-                "已重载所有插件运行时"
-            }
-            RowDivider()
-            ActRow("清空封面缓存", ProfileIcons.photos, scope, notify) {
-                coil.Coil.imageLoader(appCtx).let { l -> l.memoryCache?.clear(); withContext(Dispatchers.IO) { l.diskCache?.clear() } }; "封面缓存已清空"
-            }
-            RowDivider()
-            ActRow("清空播放缓存", ProfileIcons.trash, scope, notify) { withContext(Dispatchers.IO) { java.io.File(appCtx.cacheDir, "hg-play").deleteRecursively() }; "播放缓存已清空" }
-        }
-    }
-
-    val footerBlock: @Composable () -> Unit = {
-        Text(
-            message ?: "所有数据由本机直连上游，观看记录和收藏只保存在本机。\n戒不掉 $ver",
-            color = if (message != null) c.accent else c.secondary,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-    }
-
-    if (metrics.tier == SizeTier.Expanded) {
-        Box(Modifier.fillMaxSize().background(c.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 1240.dp).fillMaxSize()) {
-                EditorialMasthead("我的", Modifier.padding(horizontal = metrics.editorialPadding).padding(bottom = 14.dp))
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    LazyColumn(
-                        Modifier.weight(0.42f).fillMaxHeight(),
-                        contentPadding = PaddingValues(bottom = rootBottomInset()),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        if (watching.isNotEmpty()) item("watching", "shelf") {
-                            ContinueShelf(watching, onOpenDetail, { go("library/history") }) { lib.removeProgress(it) }
-                        }
-                        item("favorites", "header") { favoritesBlock(3) }
-                        item("library", "group") { libraryGroupBlock() }
+            ProfileTool.Storage -> {
+                LinkRow("起播性能日志", ProfileIcons.history, sub = "最近 100 条起播分段计时") { showStartupLog = true }
+                RowDivider()
+                LinkRow("崩溃日志", Icons.Outlined.BugReport, sub = "未捕获异常与堆栈记录") { showCrashLog = true }
+                RowDivider()
+                ActRow("重载插件运行时", ProfileIcons.reset, vm, notify) {
+                    withContext(Dispatchers.IO) { ia.plugins.reloadFromDisk() }
+                    "已重载所有插件运行时"
+                }
+                RowDivider()
+                ActRow("清空封面缓存", ProfileIcons.photos, vm, notify) {
+                    val loaders = listOfNotNull(coil.Coil.imageLoader(appCtx), DirectMusicCoil.cached)
+                    loaders.forEach { it.memoryCache?.clear() }
+                    withContext(Dispatchers.IO) {
+                        loaders.mapNotNull { it.diskCache }.distinct().forEach { it.clear() }
                     }
-                    LazyColumn(
-                        Modifier.weight(0.58f).fillMaxHeight(),
-                        contentPadding = PaddingValues(bottom = rootBottomInset()),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        item("backup", "group") { backupGroupBlock() }
-                        item("look", "group") { GroupItem("外观") { AppearanceRows() } }
-                        item("manage", "group") { manageGroupBlock() }
-                        item("maintenance", "group") { maintenanceGroupBlock() }
-                        item("footer", "footer") { footerBlock() }
+                    "封面缓存已清空"
+                }
+                RowDivider()
+                ActRow("清空播放缓存", ProfileIcons.trash, vm, notify) {
+                    if (PlayerSession.hasActiveSession || AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.VIDEO) return@ActRow "请先退出视频播放再清理"
+                    val cleared = withContext(Dispatchers.IO) { EpisodeCache.clear() }
+                    if (cleared) "播放缓存已清空" else "部分播放缓存未能清除"
+                }
+                var residue by remember { mutableLongStateOf(0L) }
+                LaunchedEffect(Unit) { residue = ia.tvbox.jarSandboxBytes() }
+                if (residue > 0L) {
+                    RowDivider()
+                    val size = String.format(Locale.US, "%.1f MB", residue / 1048576.0)
+                    ActRow("清理 TVBox 历史残留（$size）", ProfileIcons.reset, vm, notify) {
+                        val result = ia.tvbox.purgeJarSandboxAndResidue()
+                        residue = ia.tvbox.jarSandboxBytes()
+                        val freed = String.format(Locale.US, "%.1f MB", result.freedBytes / 1048576.0)
+                        "已清理 ${result.deletedFiles} 个残留文件，释放 $freed"
                     }
                 }
             }
-        }
-    } else {
-        Box(Modifier.fillMaxSize().background(c.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(
-                Modifier.widthIn(max = if (metrics.tier == SizeTier.Medium) 740.dp else androidx.compose.ui.unit.Dp.Unspecified).fillMaxSize(),
-                contentPadding = PaddingValues(bottom = rootBottomInset()),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-            ) {
-                item("title", "title") {
-                    EditorialMasthead("我的", Modifier.padding(horizontal = metrics.editorialPadding))
+            ProfileTool.About -> {
+                LinkRow("开源许可", ProfileIcons.license) { panel = null; go("licenses") }
+                RowDivider()
+                val up = ia.updater
+                LinkRow("检查更新", ProfileIcons.update, enabled = !up.checking,
+                    trailing = if (up.checking) "检查中…" else up.currentVersion.joinToString(".")) {
+                    scope.launch { up.manualCheck()?.let(notify) }
                 }
-                if (watching.isNotEmpty()) item("watching", "shelf") { ContinueShelf(watching, onOpenDetail, { go("library/history") }) { lib.removeProgress(it) } }
-                item("favorites", "header") { favoritesBlock(cols) }
-                item("library", "group") { libraryGroupBlock() }
-                item("backup", "group") { backupGroupBlock() }
-                item("look", "group") { GroupItem("外观") { AppearanceRows() } }
-                item("manage", "group") { manageGroupBlock() }
-                item("maintenance", "group") { maintenanceGroupBlock() }
-                item("footer", "footer") { footerBlock() }
+                RowDivider()
+                LinkRow(
+                    "版本列表与回退",
+                    ProfileIcons.update,
+                ) { showReleaseList = true }
+                RowDivider()
+                SwitchRow(
+                    "自动检测更新",
+                    ProfileIcons.update,
+                    "启动时检查新版本",
+                    up.autoCheckEnabled,
+                ) { enabled ->
+                    up.updateAutoCheckEnabled(enabled)
+                }
+                RowDivider()
+                LinkRow(
+                    "更新加速镜像",
+                    ProfileIcons.update,
+                    trailing = up.mirrorLabel,
+                ) { editUpdateMirror = true }
             }
+            else -> Unit
         }
     }
 
@@ -352,109 +212,18 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                     onValueChange = { mirrorDraft = it; mirrorErr = null },
                     placeholder = "https://gh-proxy.com/（留空直连）",
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassButton("直连", tone = ButtonTone.Glass, size = ButtonSize.Small) { mirrorDraft = ""; mirrorErr = null }
                     GlassButton("gh-proxy.com", tone = ButtonTone.Glass, size = ButtonSize.Small) { mirrorDraft = "https://gh-proxy.com/"; mirrorErr = null }
                     GlassButton("ghfast.top", tone = ButtonTone.Glass, size = ButtonSize.Small) { mirrorDraft = "https://ghfast.top/"; mirrorErr = null }
                 }
-                mirrorErr?.let { Text(it, color = c.accentWarm, fontSize = 12.sp) }
+                mirrorErr?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
             }
         }
     }
 }
 
-/** [Group] with the page gutter. */
 @Composable
-private fun GroupItem(title: String? = null, rows: @Composable ColumnScope.() -> Unit) =
-    Box(Modifier.padding(horizontal = 16.dp)) { Group(title, rows = rows) }
-
-/** iOS `ContinueRow`: 112×150 covers with the resume label and progress on the poster; long press deletes the record. */
-@Composable
-private fun ContinueShelf(list: List<WatchProgress>, onOpen: (String) -> Unit, onAll: () -> Unit, onRemove: (String) -> Unit) {
-    val c = IdjThemeColors
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("继续观看", color = c.text, style = IdjType.sectionTitle, modifier = Modifier.weight(1f).semantics { heading() })
-            Text("全部", color = c.secondary, style = IdjType.action, modifier = Modifier.pressClick(onClick = onAll))
-        }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(list, key = { it.seriesId }, contentType = { "watching" }) { p -> ContinueCover(p, onOpen, onRemove, Modifier.animateItem()) }
-        }
-    }
-}
-
-private val CoverScrim = Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(0.7f))
-
-@Composable
-private fun ContinueCover(p: WatchProgress, onOpen: (String) -> Unit, onRemove: (String) -> Unit, modifier: Modifier) {
-    val c = IdjThemeColors
-    var menu by remember { mutableStateOf(false) }
-    Box(modifier.width(112.dp)) {
-        Column(Modifier.pressLongClick(label = "${p.title}，${p.resumeLabel}", longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(112.dp, 150.dp).clip(PosterShape).background(c.glass)) {
-                AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.matchParentSize().background(CoverScrim))
-                Column(Modifier.align(Alignment.BottomCenter).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(p.resumeLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    GlassProgressBar({ p.fraction }, height = 3.dp, colors = IdjDarkColors)
-                }
-            }
-            Text(p.title, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        GlassMenu(menu, { menu = false }) {
-            GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true) { menu = false; onRemove(p.seriesId) }
-        }
-    }
-}
-
-/** 玻璃质感 + 通透度 + 电视端模式切换; its own scope so dragging the slider recomposes only these rows. */
-@Composable
-private fun AppearanceRows() {
-    val c = IdjThemeColors
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    var confirmTvSwitch by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("玻璃质感", color = c.text, fontSize = 16.sp)
-            SegmentedTabs(GlassStyle.entries, GlassStylePref.style, { it.label }, { GlassStylePref.update(it) })
-            if (GlassStylePref.style == GlassStyle.LIQUID) {
-                val strength = GlassStylePref.strength
-                Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("通透度", color = c.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Text("${(strength * 100).roundToInt()}%", color = c.secondary, fontSize = 13.sp)
-                }
-                GlassSlider(strength, { GlassStylePref.updateStrength(it) }, Modifier.testTag("profile.glass.strength"),
-                    label = "通透度", valueText = { "${(it * 100).roundToInt()}%" })
-            }
-        }
-        RowDivider()
-        LinkRow(
-            "切换为电视版界面",
-            Icons.Outlined.LiveTv,
-            sub = "横屏大字高对比焦点，适配电视与机顶盒遥控器",
-        ) {
-            confirmTvSwitch = true
-        }
-    }
-    if (confirmTvSwitch) {
-        GlassAlert(
-            onDismissRequest = { confirmTvSwitch = false },
-            title = "切换为电视版界面？",
-            message = "将进入横屏遥控器布局。随时可在左侧栏「我的 → 切换为触屏手机/平板界面」一键切回。",
-            actions = listOf(
-                DialogAction("进入电视版", ButtonTone.Primary) {
-                    confirmTvSwitch = false
-                    com.iduanju.jiebudiao.ui.tv.TvModePrefs.switchToTvUi(ctx)
-                },
-                DialogAction("取消") { confirmTvSwitch = false },
-            ),
-        )
-    }
-}
-
-/** Maintenance row: runs [work] and reports its message in the footer. */
-@Composable
-private fun ActRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, scope: kotlinx.coroutines.CoroutineScope,
+private fun ActRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, vm: ProfileViewModel,
     onDone: (String) -> Unit, work: suspend () -> String) =
-LinkRow(title, icon) { scope.launch { onDone(runCatching { work() }.getOrElse { it.message ?: "失败" }) } }
+    LinkRow(title, icon, enabled = !vm.maintenanceBusy) { vm.maintain(work, onDone) }

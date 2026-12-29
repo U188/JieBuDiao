@@ -92,11 +92,11 @@ internal fun MusicM4Rack(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(track.title, style = IdjType.heroTitle, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(song.rackLabel(), style = IdjType.action, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(track.title, style = IdjType.masthead, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(song.rackLabel(), Modifier.padding(top = 6.dp), style = MusicType.credit, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     M4Heart(track, app.musicStore.isFavorite(track))
-                    Box(Modifier.size(52.dp).clip(CircleShape).background(colors.accent).clickable(role = Role.Button) {
+                    Box(Modifier.size(52.dp).spreadShadow(CircleShape, 8.dp, 22.dp, .18f).clip(CircleShape).background(colors.accent).clickable(role = Role.Button) {
                         when {
                             active -> player.togglePlayPause()
                             song.blocked != null -> retry(song)
@@ -110,10 +110,10 @@ internal fun MusicM4Rack(
                 Row(Modifier.padding(top = if (compact) 10.dp else 16.dp).fillMaxWidth()
                     .clip(RoundedCornerShape(17.dp)).background(colors.surface).padding(vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RackAction("接着播", Icons.Filled.SkipNext) {
-                        if (song.blocked != null) retry(song) else player.addToQueueNext(track)
+                    if (!active && song.blocked == null && player.hasActiveSession) {
+                        RackAction("接着播", Icons.Filled.SkipNext) { player.addToQueueNext(track) }
+                        Box(Modifier.size(1.dp, 18.dp).background(colors.hairline))
                     }
-                    Box(Modifier.size(1.dp, 18.dp).background(colors.hairline))
                     RackAction("加入歌单", Icons.AutoMirrored.Filled.PlaylistAdd) { open(song, true) }
                     Box(Modifier.size(1.dp, 18.dp).background(colors.hairline))
                     RackAction("歌曲操作", Icons.AutoMirrored.Filled.QueueMusic) { open(song, false) }
@@ -127,7 +127,7 @@ internal fun MusicM4Rack(
 @Composable
 private fun RowScope.RackAction(label: String, icon: ImageVector, onClick: () -> Unit) {
     val colors = IdjThemeColors
-    val modifier = Modifier.weight(1f).heightIn(min = 46.dp).clickable(role = Role.Button, onClick = onClick)
+    val modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick)
     val glyph = @Composable { Icon(icon, null, Modifier.size(19.dp), tint = colors.accent) }
     val text = @Composable { Text(label, color = colors.text, style = IdjType.action) }
     if (LocalDensity.current.fontScale > 1.12f) {

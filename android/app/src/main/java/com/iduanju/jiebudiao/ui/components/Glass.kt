@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +33,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -164,11 +167,14 @@ fun Modifier.glassSurface(
 internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): Modifier {
     val base = if (colors.dark) colors.bg else colors.surface
     if (!mini) {
+        val liquid = GlassStylePref.style == GlassStyle.LIQUID
+        val opacity = if (liquid) glassLerp(.99f, .83f, GlassStylePref.strength) else .96f
+        val shade = Color(0xFF19364B).copy(alpha = if (colors.dark) .22f else .16f)
         val highlight = Color.White.copy(alpha = if (colors.dark) .72f else 1f)
         val warm = colors.ornamentGold
-        return dropShadow(CircleShape, Shadow(radius = 18.dp, color = colors.barShadow, offset = DpOffset(0.dp, 6.dp)))
-            .dropShadow(CircleShape, Shadow(radius = 5.dp, color = colors.barShadow, offset = DpOffset(0.dp, 2.dp)))
-            .background(base.copy(alpha = .88f), CircleShape)
+        return dropShadow(CircleShape, Shadow(radius = 24.dp, color = shade, offset = DpOffset(0.dp, 10.dp)))
+            .dropShadow(CircleShape, Shadow(radius = 5.dp, color = shade.copy(alpha = .10f), offset = DpOffset(0.dp, 2.dp)))
+            .background(base.copy(alpha = opacity), CircleShape)
             .background(Brush.verticalGradient(
                 0f to highlight.copy(alpha = if (colors.dark) .22f else .68f),
                 .22f to warm.copy(alpha = .08f), .5f to warm.copy(alpha = 0f),
@@ -180,7 +186,7 @@ internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): M
             ), CircleShape)
     }
     val rim = Color.White.copy(alpha = if (colors.dark) .38f else .96f)
-    val shadow = Shadow(radius = 6.dp, color = colors.barShadow, offset = DpOffset(0.dp, 1.dp))
+    val shadow = Shadow(radius = 24.dp, color = Color(0xFF19364B).copy(alpha = if (colors.dark) .22f else .16f), offset = DpOffset(0.dp, 10.dp))
     return dropShadow(CircleShape, shadow)
         .background(base.copy(alpha = .84f), CircleShape)
         .background(Brush.verticalGradient(
@@ -290,12 +296,13 @@ fun GlassIconButton(
     }
     Box(
         modifier
-            .size(size)
-            .then(surfaceMod)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .pressClick(0.92f, enabled = enabled, label = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
+        Box(Modifier.size(size).then(surfaceMod), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
+        }
     }
 }
 
@@ -533,6 +540,7 @@ fun GlassNavigationRail(
         Column(
             Modifier
                 .width(56.dp)
+                .selectableGroup()
                 .verticalScroll(rememberScrollState())
                 .ymDockSurface(RoundedCornerShape(30.dp), shadowElevation = 14.dp, backdrop = effectiveBackdrop)
                 .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -546,9 +554,9 @@ fun GlassNavigationRail(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .heightIn(min = 54.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable { onSelect(i) },
+                        .selectable(on, role = Role.Tab) { onSelect(i) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -562,10 +570,11 @@ fun GlassNavigationRail(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         label,
-                        color = if (on) c.accent else c.text.copy(alpha = 0.62f),
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
+                        color = if (on) c.accent else c.secondary,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                     )
                 }
@@ -581,10 +590,11 @@ fun GlassChip(title: String, selected: Boolean, onClick: () -> Unit) {
     val c = IdjThemeColors
     Box(
         Modifier
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight()
             .clip(PillShape)
             .background(if (selected) c.text else c.glass)
             .then(if (selected) Modifier.border(0.9.dp, c.accent.copy(alpha = 0.55f), PillShape) else Modifier.dashedCapsuleBorder(c.hairline, width = 0.9.dp, dash = 4.5.dp, gap = 3.5.dp))
-            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(

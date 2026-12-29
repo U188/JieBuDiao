@@ -21,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -87,7 +86,7 @@ internal fun NowPlayingContent(player: MusicPlayerController, store: MusicStore,
             else -> (maxWidth * .066f).coerceAtMost(36.dp)
         }
         val height = maxHeight
-        val minHeight = (if (wide) 312.dp else 468.dp) + 90.dp * (fontScale - 1f).coerceAtLeast(0f)
+        val minHeight = (if (wide) 352.dp else 510.dp) + 90.dp * (fontScale - 1f).coerceAtLeast(0f)
         val scroll = if (height < minHeight) Modifier.verticalScroll(rememberScrollState()).height(minHeight) else Modifier
         val page: @Composable (Modifier) -> Unit = { modifier ->
             Crossfade(lyrics, modifier, tween(fade), label = "playingPage") { showLyrics ->
@@ -132,7 +131,8 @@ private fun PlayerHeader(player: MusicPlayerController, lyrics: Boolean, select:
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             listOf("封面", "歌词").forEachIndexed { index, title ->
                 val selected = lyrics == (index == 1)
-                Box(Modifier.size(60.dp, 48.dp).selectable(selected, role = Role.Tab) { select(index == 1) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f, fill = false).sizeIn(minWidth = 60.dp, minHeight = 48.dp)
+                .selectable(selected, role = Role.Tab) { select(index == 1) }, contentAlignment = Alignment.Center) {
                     Text(title, fontSize = 17.sp, maxLines = 1, color = if (selected) colors.text else colors.secondary,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                     if (selected) Spacer(Modifier.align(Alignment.BottomCenter).size(21.dp, 3.dp).background(colors.accent, CircleShape))
@@ -160,29 +160,29 @@ private fun NowPlayingMetaAndTransport(
     if (onCover != null) HorizontalDivider(color = colors.hairline)
     Row(Modifier.fillMaxWidth().padding(top = if (onCover != null) 8.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onCover != null) {
-            Box(Modifier.size(46.dp).clickable(onClickLabel = "查看封面", onClick = onCover), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clickable(onClickLabel = "查看封面", onClick = onCover), contentAlignment = Alignment.Center) {
                 YMCoverImage(track.coverURL, Modifier.fillMaxSize(), isCircle = true)
                 Spacer(Modifier.size(8.dp).background(colors.text, CircleShape))
             }
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(track.title, Modifier.continuitySharedElement("music-title-${track.id}"), fontSize = if (onCover != null) 20.sp else if (compact) 22.sp else 26.sp,
-                lineHeight = if (compact || onCover != null) 28.sp else 33.sp, fontWeight = FontWeight.Bold, color = colors.text,
+            Text(track.title, Modifier.continuitySharedElement("music-title-${track.id}"), fontSize = if (compact) 21.sp else 24.sp,
+                lineHeight = if (compact) 28.sp else 32.sp, fontWeight = FontWeight.Bold, color = colors.text,
                 maxLines = if (compact || onCover != null) 1 else 2, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (track.primaryArtistName.isNotBlank()) Text(track.primaryArtistName,
                     Modifier.weight(1f, fill = false).clickable {
                         player.showFullPlayer = false
                         go(track.artistRoute())
-                    }.padding(vertical = 12.dp), color = colors.secondary, fontSize = 14.sp, lineHeight = 20.sp,
+                    }.sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight(), color = colors.secondary, style = MusicType.credit,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (track.album.isNotBlank()) {
                     if (track.primaryArtistName.isNotBlank()) Text("·", color = colors.secondary)
                     Text(track.album, Modifier.weight(1f, fill = false).clickable {
                         player.showFullPlayer = false
                         go(track.albumRoute())
-                    }.padding(vertical = 12.dp), fontSize = 14.sp, lineHeight = 20.sp, color = colors.secondary,
+                }.sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight(), style = MusicType.credit, color = colors.secondary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -215,7 +215,7 @@ private fun NowPlayingMetaAndTransport(
         Box(Modifier.size(playSize).continuitySharedElement("music-play-${track.id}")
             .pressClick(.9f, enabled = !player.isLoading, label = if (player.isLoading) "正在加载" else null) {
                 if (failed) player.play(track) else player.togglePlayPause()
-            }.shadow(5.dp, CircleShape).background(colors.accent),
+            }.spreadShadow(CircleShape, 10.dp, 24.dp, .18f).background(colors.accent, CircleShape),
             contentAlignment = Alignment.Center) {
             if (player.isLoading) CircularProgressIndicator(Modifier.size(22.dp), color = colors.onAccent, strokeWidth = 2.5.dp)
             else if (failed) Icon(Icons.Filled.Refresh, "重试", Modifier.size(28.dp), tint = colors.onAccent)

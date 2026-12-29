@@ -7,7 +7,7 @@ import com.iduanju.jiebudiao.core.plugin.*
 import kotlinx.coroutines.*
 
 internal data class AudioDiscoverySource(
-    val id: String, val name: String, val version: String,
+    val id: String, val name: String, val revision: String,
     val home: Boolean, val category: Boolean, val search: Boolean,
 )
 
@@ -29,9 +29,10 @@ internal fun AudiobookBrowsePage.discoveryChoices(): Map<String, AudioDiscoveryC
     return choices
 }
 
-internal fun AudiobookBrowsePage.narratorPicks(): List<Audiobook> =
+internal fun AudiobookBrowsePage.narratorPicks(excluded: Set<String>): List<Audiobook> =
     (items.asSequence() + sections.asSequence().flatMap { it.items })
-        .filter { it.narrator.isNotBlank() }.distinctBy { it.key }.distinctBy { it.narrator.trim() }.take(3).toList()
+        .filter { it.narrator.isNotBlank() && it.key !in excluded }
+        .distinctBy { it.key }.distinctBy { it.narrator.trim() }.take(3).toList()
 
 internal class AudioDiscoveryPage {
     var content by mutableStateOf<AudiobookBrowsePage?>(null)
@@ -46,13 +47,16 @@ internal class AudioDiscoveryPage {
 
 internal class AudioDiscoverySession(val source: AudioDiscoverySource) {
     val home = AudioDiscoveryPage()
-    val pages = linkedMapOf<String, AudioDiscoveryPage>()
+    private val pages = object : LinkedHashMap<String, AudioDiscoveryPage>(32, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AudioDiscoveryPage>) = size > 24
+    }
     var choices by mutableStateOf<Map<String, AudioDiscoveryChoice>>(emptyMap())
     var selection by mutableStateOf<AudioDiscoveryChoice?>(null)
     var featuredKey by mutableStateOf("")
     var generation = 0
     var job: Job? = null
     var pending: AudioDiscoveryPage? = null
+    fun clearPages() = pages.clear()
     val selected get() = selection?.category
     val page get() = selected?.let { pages.getOrPut(it.id) { AudioDiscoveryPage() } } ?: home
     val initial get() = home.content?.let { content ->
@@ -63,10 +67,10 @@ internal class AudioDiscoverySession(val source: AudioDiscoverySource) {
         choice.parents.lastOrNull()?.name ?: if (choice.category.id != initial?.category?.id) initial?.category?.name ?: "推荐" else null
     }
 
-    fun spotlight(content: AudiobookBrowsePage): List<Audiobook> {
+    fun spotlight(content: AudiobookBrowsePage, ranked: Set<String>): List<Audiobook> {
         val category = selected
         if (category != null && (category.isRank || category.id != initial?.category?.id)) return emptyList()
-        return content.narratorPicks()
+        return content.narratorPicks(ranked)
     }
 
     fun catalogBooks(id: String): List<Audiobook> {
@@ -126,7 +130,7 @@ internal class AudiobookDiscoveryController(
         start(session, session.home, false, { loadHome(session.source.id) }) { result ->
             session.home.content = result
             session.choices = if (session.source.category) result.discoveryChoices() else emptyMap()
-            if (refresh) session.pages.clear()
+            if (refresh) session.clearPages()
             session.selection = session.initial
             if (session.selected != null) load(session)
         }
@@ -187,8 +191,6 @@ internal class AudiobookDiscoveryController(
             }
             state.nextPage = page + 1; state.cursor = result.nextCursor
             result.nextCursor?.let { state.cursors.add(it) }
-            // Keep recent category pages without retaining an unbounded library of lists.
-            while (s.pages.size > 24) s.pages.keys.firstOrNull { it != category.id }?.let { s.pages.remove(it) } ?: break
         }
     }
 

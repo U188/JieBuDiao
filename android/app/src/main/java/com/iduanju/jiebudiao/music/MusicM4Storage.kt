@@ -4,31 +4,36 @@ import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.MediaStore.Audio.Media
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.iduanju.jiebudiao.ui.components.GlassToast
+import com.iduanju.jiebudiao.ui.home.findActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.MessageDigest
 
 internal data class LibraryNetwork(val connected: Boolean, val online: Boolean)
 
@@ -67,6 +72,7 @@ internal class LibraryFiles(
     val tracks: Map<String, MusicTrack> = emptyMap(),
     val loading: Boolean = false,
     val error: String? = null,
+    val action: String = "读取本地音乐",
     val retry: () -> Unit = {},
 )
 
@@ -79,17 +85,27 @@ internal fun rememberLibraryFiles(localIds: List<String>): LibraryFiles {
         else Manifest.permission.READ_EXTERNAL_STORAGE
     fun granted() = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     var allowed by remember { mutableStateOf(granted()) }
+    var needsSettings by rememberSaveable { mutableStateOf(false) }
     var version by remember { mutableIntStateOf(0) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { result ->
         allowed = result
-        if (!result) GlassToast.show("未授权读取音乐，可在系统应用权限中开启")
+        needsSettings = !result && context.findActivity()?.let {
+            !ActivityCompat.shouldShowRequestPermissionRationale(it, permission)
+        } == true
+        if (!result && !needsSettings) GlassToast.show("未授权读取音乐")
     }
     DisposableEffect(lifecycle) {
         val listener = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) allowed = granted()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                allowed = granted()
+                if (allowed) needsSettings = false
+            }
         }
         lifecycle.addObserver(listener)
         onDispose { lifecycle.removeObserver(listener) }
+    }
+    if (!allowed && needsSettings) return LibraryFiles(error = "请在系统设置中允许读取音乐", action = "打开应用设置") {
+        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
     }
     if (!allowed) return LibraryFiles(error = "需要授权才能查找本地音乐") { request.launch(permission) }
     DisposableEffect(resolver) {
@@ -131,7 +147,7 @@ private suspend fun readLibraryFiles(resolver: ContentResolver, localIds: List<S
             val mediaId = it.getLong(0)
             val file = it.getString(6).orEmpty()
             val path = it.getString(9).orEmpty()
-            val folder = (if (Build.VERSION.SDK_INT >= 29) path.trimEnd('/') else File(path).parentFile?.name.orEmpty())
+            val folder = (if (Build.VERSION.SDK_INT >= 29) path.trimEnd('/') else File(path).parent.orEmpty())
                 .ifBlank { "其他目录" }
             val id = "local:$mediaId:${it.getLong(7)}:${it.getLong(8)}"
             val albumId = it.getLong(4)
@@ -151,31 +167,22 @@ private suspend fun readLibraryFiles(resolver: ContentResolver, localIds: List<S
     return files
 }
 
-internal fun libraryCache(directory: File, tracks: List<MusicTrack>): Map<String, String> {
-    val files = directory.listFiles()?.asSequence()
-        ?.filter { it.extension in musicCacheFormats && it.isFile && it.length() >= MUSIC_CACHE_MIN_BYTES }
-        ?.associate { it.nameWithoutExtension to it.extension }.orEmpty()
-    if (files.isEmpty()) return emptyMap()
-    val digest = MessageDigest.getInstance("SHA-256")
-    return buildMap {
-        for (track in tracks) {
-            if (track.libraryLocal) continue
-            val stem = musicCacheStem(track, digest)
-            files[stem]?.let { put(track.id, it) }
-        }
+internal enum class NasSync { Reading, Updated, Unavailable }
+
+internal suspend fun MusicStore.syncNasIndex(config: MusicNASConfig) {
+    if (nasSyncs[config.id] == NasSync.Reading || config !in nasConfigs) return
+    nasSyncs[config.id] = NasSync.Reading
+    try {
+        val tracks = MusicProviderHub.fetchNASTracks(config)
+        currentCoroutineContext().ensureActive()
+        if (config !in nasConfigs) return
+        if (tracks.isNotEmpty()) updateNASTracks(tracks, config.id)
+        nasSyncs[config.id] = if (tracks.isEmpty()) NasSync.Unavailable else NasSync.Updated
+    } finally {
+        if (nasSyncs[config.id] == NasSync.Reading) nasSyncs.remove(config.id)
     }
 }
 
-internal suspend fun MusicM4LibraryState.syncLibraryNas(store: MusicStore, device: String) {
-    for (config in store.nasConfigs.filter { it.enabled && (device.isEmpty() || device == it.id) }) {
-        val tracks = MusicProviderHub.fetchNASTracks(config)
-        currentCoroutineContext().ensureActive()
-        if (config !in store.nasConfigs) continue
-        if (tracks.isEmpty()) {
-            failedNas += config.id
-        } else {
-            store.updateNASTracks(tracks, config.id)
-            failedNas -= config.id
-        }
-    }
+internal suspend fun MusicStore.syncLibraryNas(device: String) {
+    nasConfigs.filter { it.enabled && (device.isEmpty() || device == it.id) }.forEach { syncNasIndex(it) }
 }

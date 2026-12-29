@@ -113,7 +113,7 @@ private fun DiscoveryTool(icon: ImageVector, label: String, onClick: () -> Unit,
     val color = if (expanded) IdjThemeColors.accent else IdjThemeColors.secondary
     Row(Modifier.clickable(role = Role.Button, onClick = onClick).semantics { if (expanded) stateDescription = "已展开" }
         .sizeIn(minHeight = 48.dp, minWidth = 48.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(icon, null, Modifier.size(17.dp), tint = color)
         Text(label, style = IdjType.action, color = color, fontWeight = if (expanded) FontWeight.Bold else FontWeight.Medium)
     }
@@ -167,7 +167,7 @@ private fun DiscoveryFeed(
 internal fun DiscoveryCategory(session: AudioDiscoverySession, choice: AudioDiscoveryChoice, controller: AudiobookDiscoveryController) {
     val colors = IdjThemeColors
     val category = choice.category
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).heightIn(min = 48.dp),
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         session.backLabel?.let { label ->
             Row(Modifier.widthIn(max = 136.dp).clickable(role = Role.Button, onClickLabel = "返回$label") { controller.back() }
@@ -176,13 +176,13 @@ internal fun DiscoveryCategory(session: AudioDiscoverySession, choice: AudioDisc
                 Text(label, color = colors.accent, style = IdjType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Text(category.name, Modifier.weight(1f), style = IdjType.sectionTitle, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(category.name, Modifier.weight(1f), style = audiobookHeading, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     val children = session.page.content?.categories.orEmpty().ifEmpty { category.children }
     if (children.isNotEmpty()) LazyRow(state = session.page.rememberPosition("children"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(children, key = { it.id }) { child ->
-            ToneChip(child.name, false, small = true) { controller.select(AudioDiscoveryChoice(child, choice.parents + category)) }
+            OptionChip(child.name, false, minHeight = 48.dp) { controller.select(AudioDiscoveryChoice(child, choice.parents + category)) }
         }
     }
 }

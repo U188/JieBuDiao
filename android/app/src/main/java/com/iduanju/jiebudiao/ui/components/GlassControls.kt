@@ -68,9 +68,6 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlin.math.roundToInt
 
-// The app's own controls. Everything interactive has a ≥ 44 dp target, a TalkBack role / state, press feedback from
-// [Motion], and text that grows with the system font (min heights, never fixed ones).
-
 // MARK: buttons
 
 /** [Primary] one per screen · [Tinted] secondary accent · [Glass] neutral · [Plain] text only · [Danger] destructive. */
@@ -193,7 +190,7 @@ fun GlassSwitch(
                     .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
                 else Modifier,
             )
-            .sizeIn(minWidth = 50.dp, minHeight = if (onCheckedChange != null) 44.dp else 30.dp)
+            .sizeIn(minWidth = 50.dp, minHeight = if (onCheckedChange != null) DesignTokens.Icons.target else 30.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f },
         contentAlignment = Alignment.Center,
     ) {
@@ -224,7 +221,7 @@ fun GlassCheckbox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modif
     Box(
         modifier.then(
             if (onCheckedChange != null) Modifier.toggleable(checked, src, null, enabled, Role.Checkbox) { haptics.toggle(it); onCheckedChange(it) }
-                .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier).size(44.dp)
+                .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier).size(DesignTokens.Icons.target)
             else Modifier,
         ).graphicsLayer { alpha = if (enabled) 1f else 0.4f },
         contentAlignment = Alignment.Center,
@@ -308,7 +305,7 @@ private fun OptionRowFrame(title: String, note: String?, modifier: Modifier, ena
 // MARK: slider
 
 /**
- * 4 dp track, 22 dp white knob; tap or drag anywhere on the 40 dp row. The track is drawn from a state read in the
+ * 4 dp track, 22 dp white knob; tap or drag anywhere on the row. The track is drawn from a state read in the
  * draw phase, so a drag costs the caller only its own state write. [steps] counts the stops *between* the ends.
  */
 @Composable
@@ -340,7 +337,7 @@ fun GlassSlider(
     Canvas(
         modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(DesignTokens.Icons.target)
             .semantics {
                 if (!enabled) disabled()
                 if (label != null) contentDescription = label
@@ -458,8 +455,9 @@ fun OptionChip(text: String, selected: Boolean, modifier: Modifier = Modifier, o
     val src = remember { MutableInteractionSource() }
     Row(
         modifier.pressScale(src).graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-            .glassPill(CircleShape, selected = selected, dark = c.dark, accent = c.accent)
             .selectable(selected, src, null, enabled, Role.RadioButton) { if (!selected) haptics.select(); onClick() }
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight()
+            .glassPill(CircleShape, selected = selected, dark = c.dark, accent = c.accent)
             .heightIn(min = minHeight).padding(horizontal = 13.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
@@ -508,7 +506,7 @@ fun <T> GlassSegments(
             options.forEachIndexed { i, (label, value) ->
                 val on = i == idx
                 Box(
-                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 32.dp).clip(thumb)
+                    Modifier.weight(1f).fillMaxHeight().heightIn(min = DesignTokens.Icons.target).clip(thumb)
                         .selectable(on, remember { MutableInteractionSource() }, null, enabled, Role.Tab) { if (!on) { haptics.select(); onSelect(value) } }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,

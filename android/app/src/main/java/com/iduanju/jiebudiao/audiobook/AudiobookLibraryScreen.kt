@@ -55,14 +55,14 @@ fun AudiobookLibraryScreen(
     var managing by rememberSaveable { mutableStateOf(initialManagedKey.isNotEmpty()) }
     var sourceMenu by remember { mutableStateOf(false) }
     val history = store.recents
-    val allBooks = if (favorites) store.favorites else history.map { it.book }
-    val enabled = app.plugins.audiobookPlugins().map { it.id }.toSet()
+    val allBooks = if (favorites) store.favorites else remember(history) { history.map { it.book } }
+    val enabled = rememberAudiobookSourceIds()
     var includeUnavailable by rememberSaveable {
         mutableStateOf(allBooks.any { it.key == initialManagedKey && it.pluginId !in enabled })
     }
-    val names = app.plugins.plugins.associate { it.id to it.name }
-    val sourceIds = allBooks.map { it.pluginId }.distinct()
-    val hiddenCount = allBooks.count { it.pluginId !in enabled }
+    val names = rememberAudiobookSourceNames()
+    val sourceIds = remember(allBooks) { allBooks.map { it.pluginId }.distinct() }
+    val hiddenCount = remember(allBooks, enabled) { allBooks.count { it.pluginId !in enabled } }
     LaunchedEffect(sourceIds) { if (filter !in sourceIds) filter = "" }
     val filtered = allBooks.filter { (filter.isBlank() || filter == it.pluginId) && (includeUnavailable || it.pluginId in enabled) }
     val books = if (managing && initialManagedKey.isNotEmpty()) filtered.sortedByDescending { it.key == initialManagedKey } else filtered

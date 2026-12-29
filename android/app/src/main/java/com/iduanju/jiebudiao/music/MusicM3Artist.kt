@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -57,7 +56,7 @@ internal fun MusicM3ArtistDetailScreen(name: String, artistId: String?, sourceId
                 ArtistProfile(artist.name, source.name, cover, summary)
                 if (artist.bio.isNotBlank()) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).pressClick(.99f) { bio = true }
                     .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(artist.bio, Modifier.weight(1f), style = IdjType.action, color = IdjThemeColors.secondary,
+                    Text(artist.bio, Modifier.weight(1f), style = MusicType.body, color = IdjThemeColors.secondary,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text("看简介", style = IdjType.action, color = IdjThemeColors.accent)
                 }
@@ -65,7 +64,7 @@ internal fun MusicM3ArtistDetailScreen(name: String, artistId: String?, sourceId
                 if (tracks.isNotEmpty()) {
                     val action = if (tracks.size <= 3) null else if (expanded) "收起" else "全部 ${tracks.size} 首"
                     DetailHeading(title, "", action = action) { expanded = !expanded }
-                    M3DetailActions(tracks, if (artist.relatedOnly) "全部播放" else "播放热门")
+                    M3DetailActions(tracks, if (artist.relatedOnly) "播放相关歌曲" else "播放热门")
                 } else if (albums.isEmpty() && artist.bio.isBlank()) {
                     EmptyState("暂无歌手资料", actionText = "返回", onAction = onBack)
                 }
@@ -111,7 +110,8 @@ private fun ArtistReleases(albums: List<MusicAlbumSummary>, source: MusicCatalog
             if (reduced || kotlin.math.abs(current - index) > 1) pager.scrollToPage(index) else pager.animateScrollToPage(index)
         }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp).background(colors.surface, RoundedCornerShape(17.dp))
+    Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp)
+        .spreadShadow(RoundedCornerShape(17.dp), 6.dp, 18.dp, .12f).background(colors.surface, RoundedCornerShape(17.dp))
         .padding(horizontal = 13.dp)) {
         DetailHeading("专辑作品", "", action = "全部 ${albums.size} 张") { catalog = true }
         if (years.size > 1) {
@@ -137,15 +137,15 @@ private fun ArtistReleases(albums: List<MusicAlbumSummary>, source: MusicCatalog
             val count = years.getValue(album.m3Year)
             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-                val shape = RoundedCornerShape(7.dp)
+                val shape = RoundedCornerShape(12.dp)
                 Box(Modifier.fillMaxWidth(.36f).aspectRatio(1f).padding(3.dp)) {
                     if (count > 1) Box(Modifier.matchParentSize().rotate(7f).background(colors.selectionFill, shape))
-                    YMCoverImage(album.coverURL, Modifier.fillMaxSize().shadow(5.dp, shape), corner = 7.dp)
+                    YMCoverImage(album.coverURL, Modifier.fillMaxSize().spreadShadow(shape), corner = 12.dp)
                 }
                 Column(Modifier.weight(1f)) {
                     val tag = if (count > 1) "${album.m3Year} · $count 张" else album.m3Year
                     Text(tag, style = IdjType.meta, color = colors.accent)
-                    Text(album.name, Modifier.padding(vertical = 4.dp), style = IdjType.navigationTitle, color = colors.text,
+                    Text(album.name, Modifier.padding(vertical = 6.dp), style = MusicType.row, color = colors.text,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (album.trackCount > 0) Text("${album.trackCount} 首", style = IdjType.meta, color = colors.secondary)
                     if (canOpen) ReleaseButton("查看专辑", true) {
@@ -168,7 +168,7 @@ private fun ArtistReleases(albums: List<MusicAlbumSummary>, source: MusicCatalog
                     catalog = false
                     pick(index)
                 }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    YMCoverImage(album.coverURL, Modifier.size(46.dp), corner = 6.dp)
+                    YMCoverImage(album.coverURL, Modifier.size(46.dp), corner = 10.dp)
                     val count = if (album.trackCount > 0) " · ${album.trackCount} 首" else ""
                     M3PlaylistLabel(album.name, album.m3Year + count, Modifier.weight(1f), index == current)
                 }

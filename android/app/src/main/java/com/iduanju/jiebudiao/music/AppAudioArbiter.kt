@@ -34,10 +34,6 @@ object AppAudioArbiter {
         fun fadeInAndResume()
     }
 
-    interface VideoHooks {
-        fun pauseForMusicTakeover()
-    }
-
     const val SMART_RESUME_THRESHOLD_MS = 180_000L
     private const val POLICY_KEY = "stv.music.resumePolicy"
 
@@ -60,7 +56,6 @@ object AppAudioArbiter {
     private var headphoneUnpluggedDuringInterrupt = false
 
     var musicHooks: MusicHooks? = null
-    var videoHooks: VideoHooks? = null
 
     fun init(ctx: Context) {
         appContext = ctx.applicationContext
@@ -101,28 +96,17 @@ object AppAudioArbiter {
 
     fun claim(owner: Owner, nowMs: Long = System.currentTimeMillis()) {
         val previous = activeOwner
-        if (previous != owner) {
-            clearPendingResume()
-            activeOwner = owner // Old players may synchronously call release() while being paused.
-            interruptionHooks.values.toList().forEach { (other, pause) -> if (other != owner) pause() }
-            if (owner == Owner.AUDIOBOOK && previous == Owner.VIDEO) videoHooks?.pauseForMusicTakeover()
-        }
-        if (owner == Owner.MUSIC) {
-            if (previous == Owner.VIDEO) {
-                videoHooks?.pauseForMusicTakeover()
-            }
-            activeOwner = Owner.MUSIC
-            clearPendingResume()
-            return
-        }
+        if (previous == owner) return
+        clearPendingResume()
+        activeOwner = owner
+        interruptionHooks.values.toList().forEach { (other, pause) -> if (other != owner) pause() }
 
-        if (musicHooks?.isPlaying() == true) {
+        if (previous == Owner.MUSIC && musicHooks?.isPlaying() == true) {
             musicInterruptedAtMs = nowMs
             musicInterruptedBy = owner
             headphoneUnpluggedDuringInterrupt = false
             musicHooks?.fadeOutAndPause()
         }
-        activeOwner = owner
     }
 
     fun release(owner: Owner, nowMs: Long = System.currentTimeMillis(), inForeground: Boolean = appInForeground) {

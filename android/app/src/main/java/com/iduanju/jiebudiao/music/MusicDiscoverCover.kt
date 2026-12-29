@@ -19,14 +19,16 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val coverDateFormat = DateTimeFormatter.ofPattern("MM.dd / EEE", Locale.US)
 
 @Composable
 internal fun DiscoverCover(
     source: MusicCatalogSource, daily: List<MusicTrack>, radar: List<MusicTrack>, local: List<MusicTrack>,
-    spread: MusicM1SpreadLayout, onOpenDaily: () -> Unit,
+    spread: MusicM1SpreadLayout, today: LocalDate, onOpenDaily: () -> Unit,
 ) {
     val colors = IdjThemeColors
     val go = LocalNavigate.current
@@ -37,22 +39,25 @@ internal fun DiscoverCover(
     val mainPager = rememberPagerState { minOf(4, main.size) }
     val radioPager = rememberPagerState { radar.size }
     val pager = if (useRadio) radioPager else mainPager
-    val date = remember(tracks) { SimpleDateFormat("MM.dd / EEE", Locale.US).format(Date()).uppercase(Locale.US) }
-    Column(Modifier.fillMaxWidth()) {
+    val date = remember(today) { today.format(coverDateFormat).uppercase(Locale.US) }
+    Column(Modifier.fillMaxWidth().padding(top = if (spread.short) 0.dp else 4.dp)) {
         if (source.isNas) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("本地唱片", Modifier.weight(1f), style = IdjType.navigationTitle, color = colors.text)
-                Text("NAS 设置", Modifier.pressClick { go(MusicSourcePage.NAS.route) }.padding(vertical = 13.dp),
-                    style = IdjType.action, color = colors.accent)
+                Text("本地唱片", Modifier.weight(1f), style = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), color = colors.text)
+                Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick { go(MusicSourcePage.NAS.route) },
+                    contentAlignment = Alignment.CenterEnd) {
+                    Text("NAS 设置", style = IdjType.meta, color = colors.accent)
+                }
             }
-        } else LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(19.dp)) {
+        } else LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy((spread.page * .06f).coerceIn(20.dp, 32.dp))) {
             if (daily.isNotEmpty()) item {
                 EditionTab("每日推荐", !useRadio, if (useRadio) null else "每日推荐，查看曲单") {
                     if (useRadio) radio = false else onOpenDaily()
                 }
             }
             if (radar.isNotEmpty()) item {
-                if (daily.isEmpty()) Text("听歌雷达", Modifier.padding(vertical = 12.dp), style = IdjType.navigationTitle, color = colors.text)
+                if (daily.isEmpty()) Text("听歌雷达", Modifier.padding(vertical = 13.dp),
+                    style = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), color = colors.text)
                 else EditionTab("听歌雷达", useRadio) { radio = true }
             }
         }
@@ -65,10 +70,10 @@ private fun EditionTab(title: String, active: Boolean, label: String? = null, on
     val colors = IdjThemeColors
     Box(Modifier.heightIn(min = 48.dp).semantics { selected = active }.pressClick(label = label, onClick = onClick)
         .drawBehind {
-            if (active) drawLine(colors.accent, Offset(size.width * .28f, size.height - 5.dp.toPx()),
-                Offset(size.width * .72f, size.height - 5.dp.toPx()), 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            if (active) drawLine(colors.accent, Offset(center.x - 9.dp.toPx(), size.height - 3.dp.toPx()),
+                Offset(center.x + 9.dp.toPx(), size.height - 3.dp.toPx()), 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
         }, contentAlignment = Alignment.Center) {
         Text(title, Modifier.padding(vertical = 10.dp), color = if (active) colors.text else colors.secondary,
-            style = IdjType.category.copy(fontSize = 16.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium), maxLines = 1)
+            style = IdjType.category.copy(fontSize = 16.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal), maxLines = 1)
     }
 }

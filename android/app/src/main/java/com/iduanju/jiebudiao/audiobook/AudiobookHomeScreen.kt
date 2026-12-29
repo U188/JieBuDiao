@@ -10,11 +10,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.plugin.*
 import com.iduanju.jiebudiao.novel.NovelPoster
@@ -27,13 +29,33 @@ internal fun Audiobook.asNovelCard() = NovelHit(url = id, name = title, author =
     intro = description, latest = if (chapterCount > 0) "$chapterCount 章" else "")
 
 @Composable
+private fun rememberAudiobookPlugins(): List<PluginStore.Installed> {
+    val app = IdjApp.instance
+    return remember(app.plugins.plugins.toList(), app.cms.adultUnlocked) { app.plugins.audiobookPlugins() }
+}
+
+@Composable
+internal fun rememberAudiobookSourceIds(plugins: List<PluginStore.Installed> = rememberAudiobookPlugins()): Set<String> {
+    return remember(plugins) { plugins.mapTo(HashSet()) { it.id } }
+}
+
+@Composable
+internal fun rememberAudiobookSourceNames(): Map<String, String> {
+    val installed = IdjApp.instance.plugins.plugins.toList()
+    return remember(installed) { installed.associate { it.id to it.name } }
+}
+
+@Composable
 fun AudiobookHomeScreen() {
     val app = IdjApp.instance
     val go = LocalNavigate.current
-    val sources = app.plugins.audiobookPlugins().map { plugin ->
-        AudioDiscoverySource(plugin.id, plugin.name, plugin.version,
-            app.plugins.hasCapability(plugin.id, "home"), app.plugins.hasCapability(plugin.id, "category"),
-            app.plugins.hasCapability(plugin.id, "search"))
+    val plugins = rememberAudiobookPlugins()
+    val sources = remember(plugins) {
+        plugins.map { plugin ->
+            AudioDiscoverySource(plugin.id, plugin.name, "${plugin.version}:${plugin.entryHash}",
+                app.plugins.hasCapability(plugin.id, "home"), app.plugins.hasCapability(plugin.id, "category"),
+                app.plugins.hasCapability(plugin.id, "search"))
+        }
     }
     val model: AudiobookDiscoveryModel = viewModel()
     val controller = model.controller
@@ -48,21 +70,21 @@ fun AudiobookHomeScreen() {
     }
     DisposableEffect(controller) { onDispose { controller.activate(null) } }
     BackHandler(!shelf) { if (!controller.back()) shelf = true }
-    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().testTag("audiobookHome")) {
+    Column(Modifier.fillMaxSize().background(c.bg)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        .testTag("audiobookHome"),
+        horizontalAlignment = Alignment.CenterHorizontally) {
         if (shelf) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = LocalLayoutMetrics.current.editorialPadding),
-                verticalAlignment = Alignment.CenterVertically) {
-                AudiobookTabs(shelf, { shelf = it }, Modifier.weight(1f))
-                IconButton(onClick = { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) }) {
-                    Icon(Icons.Rounded.Search, "搜索全部听书源", tint = c.text)
-                }
-                IconButton(onClick = { go("plugins") }) {
-                    Icon(Icons.Rounded.Tune, "管理听书源", tint = c.text)
+            val store = app.audiobookStore
+            val search: () -> Unit = { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) }
+            AudiobookMasthead(shelf = true, onSelect = { shelf = it }) {
+                if (sources.isNotEmpty() && (store.recents.isNotEmpty() || store.favorites.isNotEmpty())) IconButton(onClick = search) {
+                    Icon(Icons.Rounded.Search, "搜索全部听书源", Modifier.size(22.dp), tint = c.text)
                 }
             }
             AudiobookShelfHome(
-                onDiscover = { shelf = false },
-                onSearch = { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) },
+                enabledSources = rememberAudiobookSourceIds(plugins),
+                onSearch = search,
                 onManageSources = { go("plugins") },
             )
         } else {
@@ -80,8 +102,21 @@ fun AudiobookHomeScreen() {
 }
 
 @Composable
-internal fun AudiobookTabs(shelf: Boolean, onSelect: (Boolean) -> Unit, modifier: Modifier = Modifier, small: Boolean = false) {
-    UnderlineTabs(listOf(true, false), shelf, { if (it) "我的书架" else "发现" }, small, onSelect, modifier)
+internal fun AudiobookMasthead(shelf: Boolean, onSelect: (Boolean) -> Unit, action: @Composable (Boolean) -> Unit) {
+    val layout = audiobookLayout()
+    val scale = LocalDensity.current.fontScale
+    val compact = layout.compact
+    val padding = if (layout.short) 8.dp else 10.dp
+    Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(start = 16.dp, end = if (shelf) 5.dp else 16.dp)
+        .padding(vertical = padding), horizontalAlignment = Alignment.End) {
+        val stacked = layout.width < (if (shelf) 96.dp else 133.dp) + (if (shelf) 144.dp else 120.dp) * scale
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            UnderlineTabs(listOf(true, false), shelf, { if (it) "我的书架" else "发现" }, compact, onSelect, masthead = true)
+            Spacer(Modifier.weight(1f))
+            if (!stacked) action(compact)
+        }
+        if (stacked) action(compact)
+    }
 }
 
 @Composable

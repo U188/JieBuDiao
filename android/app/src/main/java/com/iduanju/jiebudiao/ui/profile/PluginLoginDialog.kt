@@ -12,7 +12,9 @@ import androidx.webkit.WebViewFeature
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -28,8 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.plugin.PluginQrSession
 import com.iduanju.jiebudiao.plugin.PluginQrStatus
@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
  * Universal login dialog for ANY idj1 plugin declaring `permissions.login: true`.
  * Supports plugin QR login and manually imported cookies verified by accountProfile.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PluginLoginDialog(
     pluginId: String,
@@ -152,14 +153,9 @@ fun PluginLoginDialog(
         statusText = "二维码已过期，请点击刷新"
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    GlassDialog(onDismiss, title = "$pluginName 登录", maxWidth = 380.dp, contentPadding = PaddingValues(0.dp)) {
         Column(
-            Modifier
-                .padding(horizontal = 24.dp)
-                .widthIn(max = 380.dp)
-                .fillMaxWidth()
-                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, fallbackAlpha = 2.4f)
-                .padding(22.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -182,7 +178,7 @@ fun PluginLoginDialog(
                 if (errorText != null) {
                     Text(errorText!!, color = c.danger, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
                     GlassButton(
                         if (savingCookie) "校验中…" else "保存 Cookie",
                         size = ButtonSize.Small,
@@ -228,7 +224,7 @@ fun PluginLoginDialog(
                     textAlign = TextAlign.Center,
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
                     val bmp = qrBitmap
                     if (bmp != null && !expired) {
                         GlassButton("保存相册", tone = ButtonTone.Glass, size = ButtonSize.Small) {

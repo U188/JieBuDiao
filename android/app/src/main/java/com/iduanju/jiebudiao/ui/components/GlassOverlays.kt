@@ -48,8 +48,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -160,21 +158,27 @@ fun GlassAlert(
 ) {
     val c = IdjThemeColors
     GlassDialog(onDismissRequest, modifier, dismissible, maxWidth, title) {
-        if (icon != null) {
-            IconWell(icon, 44.dp)
-            Spacer(Modifier.height(12.dp))
-        }
-        Text(title, color = c.text, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            if (!message.isNullOrEmpty()) Text(message, color = c.secondary, fontSize = 14.sp, lineHeight = 21.sp, modifier = Modifier.padding(top = 8.dp))
-            if (content != null) {
-                Spacer(Modifier.height(12.dp))
-                content()
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scrollAll = maxHeight < 320.dp * LocalDensity.current.fontScale
+            val scroll = Modifier.verticalScroll(rememberScrollState())
+            Column(if (scrollAll) scroll else Modifier) {
+                if (icon != null) {
+                    IconWell(icon, 44.dp)
+                    Spacer(Modifier.height(12.dp))
+                }
+                Text(title, color = c.text, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+                Column(if (scrollAll) Modifier else Modifier.weight(1f, fill = false).then(scroll)) {
+                    if (!message.isNullOrEmpty()) Text(message, color = c.secondary, fontSize = 14.sp, lineHeight = 21.sp, modifier = Modifier.padding(top = 8.dp))
+                    if (content != null) {
+                        Spacer(Modifier.height(12.dp))
+                        content()
+                    }
+                }
+                if (actions.isNotEmpty()) {
+                    Spacer(Modifier.height(18.dp))
+                    DialogActions(actions)
+                }
             }
-        }
-        if (actions.isNotEmpty()) {
-            Spacer(Modifier.height(18.dp))
-            DialogActions(actions)
         }
     }
 }
@@ -283,13 +287,10 @@ fun GlassBottomSheet(
 
 @Composable
 private fun SheetHeader(title: String, doneText: String?, onDone: () -> Unit, leading: (@Composable () -> Unit)?) {
-    val c = IdjThemeColors
-    Box(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 14.dp, vertical = 2.dp)) {
-        if (leading != null) Box(Modifier.align(Alignment.CenterStart)) { leading() }
-        Text(title, color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 76.dp).semantics { heading() })
-        if (doneText != null) GlassTextButton(doneText, Modifier.align(Alignment.CenterEnd), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, onClick = onDone)
-    }
+    NavigationRow(title, Modifier.padding(horizontal = 14.dp), 1f, maxTitleLines = 2,
+        leading = { leading?.invoke() }, trailing = {
+            if (doneText != null) GlassTextButton(doneText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, onClick = onDone)
+        })
 }
 
 // MARK: menu

@@ -31,6 +31,7 @@ import com.iduanju.jiebudiao.core.hongguo.HGStream
 import com.iduanju.jiebudiao.core.live.LiveDanmaku
 import com.iduanju.jiebudiao.core.tvbox.Programme
 import com.iduanju.jiebudiao.data.WatchProgress
+import com.iduanju.jiebudiao.music.AppAudioArbiter
 import com.iduanju.jiebudiao.ui.UiEvidence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -620,15 +621,27 @@ class PlayerSession internal constructor(
         StartupLog.flushRebuffer(startupGen, bufSec, resumeMs / 1000.0, endReason)
     }
 
+    private val ownsAudio: Boolean
+        get() = current === this && AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.VIDEO
+
+    private fun pauseForHandoff() {
+        watchJob?.cancel()
+        stallJob?.cancel()
+        active.pause()
+    }
+
+    private fun claimAudio() {
+        if (current === this) AppAudioArbiter.claim(AppAudioArbiter.Owner.VIDEO)
+    }
+
     internal fun start() {
-        if (current !== this) current?.liveDanmaku = null
-        current = this
-        com.iduanju.jiebudiao.music.AppAudioArbiter.videoHooks = object : com.iduanju.jiebudiao.music.AppAudioArbiter.VideoHooks {
-            override fun pauseForMusicTakeover() {
-                active.playWhenReady = false
-            }
+        current?.let { previous ->
+            previous.liveDanmaku = null
+            if (previous.player !== player) previous.pauseForHandoff()
         }
-        com.iduanju.jiebudiao.music.AppAudioArbiter.claim(com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.VIDEO)
+        current = this
+        AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.VIDEO to ::pauseForHandoff
+        claimAudio()
         player.addListener(listener)
         preloadManager?.addListener(preloadListener)
         if (!queued) loadDetail()
@@ -643,6 +656,7 @@ class PlayerSession internal constructor(
 
     internal fun release() {
         released = true
+        AppAudioArbiter.interruptionHooks.remove(this)
         liveDanmaku = null
         // An open spell ends here, with its reading; clear() then drops the registry silently.
         flushRebufferSpell("release")
@@ -654,9 +668,10 @@ class PlayerSession internal constructor(
         // the next player may be loading already
         if (current === this) {
             current = null
+            MediaHeadCache.setActiveKey(null)
             CencStore.focus(null)
             EpisodeCache.abandon(null)
-            com.iduanju.jiebudiao.music.AppAudioArbiter.release(com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.VIDEO)
+            AppAudioArbiter.release(AppAudioArbiter.Owner.VIDEO)
         }
         // Queued sessions borrow NovelPlayback's player (created and released by that owner), so
         // neither a manager nor the player is released here; a session-owned manager goes first.
@@ -741,10 +756,11 @@ class PlayerSession internal constructor(
 
     fun select(index: Int) {
         val q = queue
-        if (q != null) { q.select(index); return }
+        if (q != null) { claimAudio(); q.select(index); return }
         if (index == epIndex && replay != null) { backToLive(); return }
         if (index == epIndex && error == null && mediaReady) return
         if (index !in episodes.indices) return
+        claimAudio()
         recordProgress(force = true)
         moveTo(index)
     }
@@ -795,6 +811,7 @@ class PlayerSession internal constructor(
 
     fun playReplay(p: Programme) {
         if (!channelList || !canReplay(p)) { hint = "这个频道不支持回看"; return }
+        claimAudio()
         liveDanmaku = null
         replay = p
         resetAttempts()
@@ -805,6 +822,7 @@ class PlayerSession internal constructor(
 
     fun backToLive() {
         if (replay == null) return
+        claimAudio()
         replay = null
         holding = false
         holdLocked = false
@@ -830,6 +848,7 @@ class PlayerSession internal constructor(
         val target = lines[index]
         val next = target.episodes.indexOfFirst { it.ep == episodeNumber }
         if (next < 0) return
+        claimAudio()
         if (target.episodes[next].vid != episode?.vid) liveDanmaku = null
         val at = if (episode?.ep == episodeNumber) resumeAnchor() else null
         recordProgress(force = true)
@@ -1071,6 +1090,7 @@ class PlayerSession internal constructor(
     }
 
     private fun play(ep: HGEpisode, p: Playable, startAt: Long) {
+        if (current !== this) return
         startupTrace?.let { t -> t.preview = p.preview; if (t.firstFrameMs == null) { t.kind = startupKindLabel(p); t.sniffed = p.sniffed; if (t.sniffMs == null) t.sniffMs = p.sniffMs ?: -1L; if (t.plMs == null) t.plMs = p.plMs ?: if (p.kind == MediaKind.Hls || p.hls) -1L else null } }
         if (p.preview) android.util.Log.i("IDJ", "预览兜底 ep=${StartupLog.epHash(ep.vid)} quality=${p.quality ?: "-"}")
         playable = p
@@ -1110,8 +1130,8 @@ class PlayerSession internal constructor(
         active.setPlaybackSpeed(if (live) 1f else if (holding || holdLocked) holdSpeed else speed)
         beforePrepare()
         active.prepare()
-        if (inForeground()) active.play() else active.playWhenReady = false
-        watchFirstFrame()
+        active.playWhenReady = ownsAudio && inForeground()
+        if (active.playWhenReady) watchFirstFrame()
         prefetch(ep)
         if (channelList) recordProgress(force = true)
     }
@@ -1129,7 +1149,8 @@ class PlayerSession internal constructor(
         mediaReady = true
         beforePrepare()
         status = ""
-        active.prepare(); active.play()
+        active.prepare()
+        active.playWhenReady = ownsAudio && inForeground()
     }
 
     private fun frameShown(src: String = "rendered") {
@@ -1252,7 +1273,7 @@ class PlayerSession internal constructor(
     private fun playsUnseen(): Boolean = !hasSurface() && active.playbackState == Player.STATE_READY
 
     private fun watchStall() {
-        if (stallJob?.isActive == true || queued || fixture) return
+        if (!ownsAudio || stallJob?.isActive == true || queued || fixture) return
         stallJob = scope.launch {
             if (live) {
                 delay(8_000)
@@ -1390,6 +1411,7 @@ class PlayerSession internal constructor(
 
     /** 重试: a fresh address for the same episode, from where it stopped. */
     fun retry() {
+        claimAudio()
         val q = queue
         if (q != null) { q.select(epIndex); return }
         if (detail == null) { loadDetail(); return }
@@ -1413,6 +1435,7 @@ class PlayerSession internal constructor(
     }
 
     private fun onFailed(e: PlaybackException) {
+        if (!ownsAudio) return
         if (e.errorCode in 7000..7009 && onEffectFailure()) {
             val at = active.currentPosition.coerceAtLeast(0L)
             val go = active.playWhenReady
@@ -1527,7 +1550,7 @@ class PlayerSession internal constructor(
     }
 
     private fun onEnded() {
-        if (brokeOff()) return
+        if (!ownsAudio || brokeOff()) return
         if (sleepMode == -1) {
             setSleep(0, quiet = true)
             active.pause()
@@ -1571,12 +1594,15 @@ class PlayerSession internal constructor(
 
     fun togglePlay() {
         // what the player still holds is the previous episode
-        if (!mediaReady) return
+        if (current !== this || !mediaReady) return
         if (active.isPlaying) active.pause()
         else {
+            claimAudio()
             if (live && mediaReady && active.playbackState != Player.STATE_IDLE) active.seekToDefaultPosition()
             if (active.playbackState == Player.STATE_IDLE && mediaReady && error == null) active.prepare()
             active.play()
+            if (!firstFrame) watchFirstFrame()
+            else if (active.playbackState == Player.STATE_BUFFERING) watchStall()
         }
     }
 
@@ -1587,7 +1613,7 @@ class PlayerSession internal constructor(
     }
     internal fun resumeAfterDlna(positionMs: Long, wasPlaying: Boolean) {
         if (positionMs > 0) active.seekTo(positionMs)
-        active.playWhenReady = Dlna.shouldResumeAfterCast(wasPlaying)
+        active.playWhenReady = ownsAudio && Dlna.shouldResumeAfterCast(wasPlaying)
     }
 
     fun seekBy(deltaMs: Long) {
@@ -1777,13 +1803,14 @@ class PlayerSession internal constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         /** Started last: while one screen fades into the next, both sessions are there for a moment. */
-        var current: PlayerSession? = null
-        const val MIN_FIRST_FRAME_MS = 2_000L
-        const val FIRST_FRAME_MS = 8_000L
-        const val LIVE_FIRST_FRAME_MS = 6_000L
-        const val LAST_CHANCE_MS = 17_000L
-        const val MAX_AUTO_SWITCHES = 3
+        @Volatile private var current: PlayerSession? = null
+        val hasActiveSession: Boolean get() = current != null
+        private const val MIN_FIRST_FRAME_MS = 2_000L
+        private const val FIRST_FRAME_MS = 8_000L
+        private const val LIVE_FIRST_FRAME_MS = 6_000L
+        private const val LAST_CHANCE_MS = 17_000L
+        private const val MAX_AUTO_SWITCHES = 3
     }
 }

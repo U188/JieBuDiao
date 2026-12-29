@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,7 +20,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -44,34 +45,65 @@ internal fun PlayerBottomSheet(
 
 @Composable
 internal fun NowPlayingAltsDialog(
-    player: MusicPlayerController, store: MusicStore, track: MusicTrack, alts: List<MusicAlternative>, loadingAlts: Boolean, onDismiss: () -> Unit,
+    player: MusicPlayerController, track: MusicTrack, alts: List<MusicAlternative>, loadingAlts: Boolean,
+    retry: () -> Unit, onDismiss: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    val lxStore = IdjApp.instance.lxMusicStore
-    val sources = lxStore.sources
     val openedTrack = remember { track.id }
-    LaunchedEffect(track.id) { if (track.id != openedTrack) onDismiss() }
+    if (track.id != openedTrack) {
+        LaunchedEffect(track.id) { onDismiss() }
+        return
+    }
+    val path = player.signalPath
+    val failed = player.musicM2Failed(track)
+    var pending by remember { mutableStateOf<MusicAlternative?>(null) }
+    var retryId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pending, player.isLoading) {
+        val target = pending ?: return@LaunchedEffect
+        if (player.isLoading) return@LaunchedEffect
+        if (!failed && player.isActiveRoute(target)) onDismiss()
+        else {
+            retryId = target.id
+            pending = null
+        }
+    }
+    val options = if (failed) alts else alts.filterNot(player::isActiveRoute)
     PlayerBottomSheet("切换音源", onDismiss) {
-        Text("${track.title} · ${track.artist}", color = colors.secondary, fontSize = 14.sp)
-        SettingsToggle(Icons.Filled.SwapHoriz, "自动换源", store.settings.autoFallback) { enabled ->
-            store.updateSettings { it.copy(autoFallback = enabled) }
-        }
-        if (sources.isNotEmpty()) {
-            SettingsToggle(Icons.Filled.GraphicEq, "优先洛雪", lxStore.preferLXSource) { lxStore.setPrefer(it) }
-            Text("洛雪音源 · 选择后启用并置顶", style = IdjType.meta, color = colors.secondary)
-            MusicChoiceGrid(sources, sources.firstOrNull { it.enabled }, { it.name },
-                detail = { if (it.enabled) "已启用" else "已停用" }, onDismiss = onDismiss, onSelect = player::switchLxSourceAndResolve)
-        }
-        Text("本曲可用线路", style = IdjType.navigationTitle, color = colors.text)
-        when {
-            loadingAlts -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CircularProgressIndicator(Modifier.size(18.dp), color = colors.accent, strokeWidth = 2.dp)
-                Text("正在检索已启用的音源…", color = colors.secondary, fontSize = 13.sp)
+        Column(Modifier.fillMaxWidth().background(colors.selectionFill, RoundedCornerShape(16.dp)).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(path?.sourceStage ?: track.sourceDisplayLabel, style = MusicType.row, color = colors.accent)
+            val status = when {
+                failed -> "播放失败"
+                player.isLoading -> "正在连接"
+                path == null -> "尚未连接"
+                else -> "当前"
             }
-            alts.isEmpty() -> Text("暂未匹配到其他可播线路", color = colors.secondary, fontSize = 13.sp)
-            else -> MusicChoiceGrid(alts, null, { it.displaySourceName }, detail = { alternative ->
-                "${alternative.qualityLabel} · ${alternative.entitlement.badge}\n${alternative.track.title} · ${alternative.track.artist}"
-            }, onDismiss = onDismiss, onSelect = player::switchToAlternative)
+            Text(listOf(status, player.activeQualityLabel, player.activeEntitlement.badge)
+                .filter(String::isNotBlank).joinToString(" · "), style = MusicType.credit, color = colors.secondary)
+        }
+        when {
+            loadingAlts || pending != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = colors.accent, strokeWidth = 2.dp)
+                Text(if (loadingAlts) "正在查找本曲可用线路…" else player.statusMessage.orEmpty(), color = colors.secondary, style = MusicType.credit)
+            }
+            options.isEmpty() -> {
+                Text("暂无其他可播线路", color = colors.secondary, style = MusicType.credit)
+                TextButton(retry) { Text("重新查找") }
+            }
+            else -> {
+                if (retryId != null) Text(player.statusMessage ?: "切换失败", style = MusicType.credit, color = colors.danger)
+                Text("本曲可用线路", style = MusicType.section, color = colors.text)
+                MusicChoiceGrid(options, null, { it.displaySourceName }, detail = { alternative ->
+                    listOf(alternative.qualityLabel, alternative.entitlement.badge).filter(String::isNotBlank).joinToString(" · ") +
+                        "\n" + if (alternative.id == retryId) "重试" else listOf(alternative.track.title, alternative.track.artist)
+                            .filter(String::isNotBlank).joinToString(" · ")
+                }, onSelect = { choice ->
+                    if (player.currentTrack?.id == openedTrack && !player.isLoading) {
+                        pending = choice
+                        player.switchToAlternative(choice)
+                    }
+                })
+            }
         }
     }
 }

@@ -97,12 +97,15 @@ internal fun musicCatalogs(app: IdjApp): List<MusicCatalogSource> = buildList {
     }
     val store = app.musicStore
     if (store.nasConfigs.isNotEmpty() || store.nasTracks.isNotEmpty()) {
-        add(MusicCatalogSource(MusicCatalogSource.NAS_ID, "个人 NAS", store.nasConfigs.joinToString { it.id }))
+        val revision = store.nasConfigs.joinToString(prefix = "${store.nasRevision}:") { it.id }
+        add(MusicCatalogSource(MusicCatalogSource.NAS_ID, "个人 NAS", revision))
     }
 }
 
 internal fun List<MusicCatalogSource>.selectedCatalog(preferredId: String?): MusicCatalogSource? =
     firstOrNull { it.id == preferredId } ?: firstOrNull()
+
+internal fun MusicTrack.samePlaylistRecording(other: MusicTrack?) = id == other?.id && catalogId == other.catalogId
 
 internal val MusicTrack.catalogId: String
     get() = pluginId ?: if (source.isNAS) MusicCatalogSource.NAS_ID else "com.iduanju.music.${source.id}"

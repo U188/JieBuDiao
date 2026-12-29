@@ -68,16 +68,17 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
             val plugins = app.plugins.plugins.count { it.type == "music" } + app.musicFreeStore.plugins.size
             val devices = store.nasConfigs.size
             val summary = if (plugins == 0 && devices == 0) "添加音乐插件或连接个人 NAS" else "$plugins 个音乐插件 · $devices 台 NAS"
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(17.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp)
+                .spreadShadow(RoundedCornerShape(22.dp), 7.dp, 20.dp, .13f).clip(RoundedCornerShape(22.dp))
                 .background(Brush.horizontalGradient(listOf(colors.selectionFill, colors.surface)))
                 .clickable(role = Role.Button) { open(M5Page.Accounts) }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(44.dp).background(colors.accent, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Layers, null, Modifier.size(26.dp), tint = colors.onAccent)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("音源与账号", style = IdjType.navigationTitle, color = colors.text)
-                    Text(summary, style = IdjType.meta, color = colors.secondary)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("音源与账号", style = MusicType.section, color = colors.text)
+                    Text(summary, style = MusicType.credit, color = colors.secondary)
                 }
                 Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = colors.secondary)
             }
@@ -94,7 +95,7 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
                     open(M5Page.Effects)
                 }
                 SettingsDivider()
-                SettingsLink(Icons.Outlined.Bedtime, "睡眠定时", player.sleepPresetMinutes?.let { "$it 分钟" } ?: "未开启") {
+                SettingsLink(Icons.Outlined.Bedtime, "睡眠定时", player.sleepRemainingSec?.let { "剩余 ${fmtSec(it.toDouble())}" } ?: "未开启") {
                     open(M5Page.Sleep)
                 }
                 SettingsDivider()
@@ -134,9 +135,8 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
 
 @Composable
 internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-        Text(title, Modifier.padding(start = 3.dp, bottom = 8.dp), color = IdjThemeColors.secondary,
-            style = IdjType.action.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+    Column(Modifier.fillMaxWidth().padding(top = 28.dp)) {
+        Text(title, Modifier.padding(start = 3.dp, bottom = 14.dp), color = IdjThemeColors.text, style = MusicType.section)
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(IdjThemeColors.surface), content = content)
     }
 }
@@ -152,9 +152,9 @@ internal fun SettingsLink(
     valueIcon: ImageVector? = null, onClick: () -> Unit,
 ) {
     SettingsRow(icon, title, hint, Modifier.clickable(role = Role.Button, onClick = onClick)) {
-        Row(Modifier.widthIn(max = 132.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.widthIn(max = 112.dp), verticalAlignment = Alignment.CenterVertically) {
             if (valueIcon != null) Icon(valueIcon, null, Modifier.padding(end = 5.dp).size(16.dp), tint = IdjThemeColors.accent)
-            if (value.isNotEmpty()) Text(value, Modifier.weight(1f, fill = false), style = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 19.sp),
+            if (value.isNotEmpty()) Text(value, Modifier.weight(1f, fill = false), style = MusicType.credit,
                 color = IdjThemeColors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Outlined.ChevronRight, null, Modifier.padding(start = 4.dp).size(17.dp), tint = IdjThemeColors.tertiary)
         }
@@ -173,9 +173,9 @@ private fun SettingsRow(icon: ImageVector, title: String, hint: String?, modifie
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, Modifier.size(22.dp), tint = IdjThemeColors.accent)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = IdjType.category, color = IdjThemeColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (!hint.isNullOrBlank()) Text(hint, style = IdjType.meta, color = IdjThemeColors.secondary,
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, style = MusicType.row, color = IdjThemeColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!hint.isNullOrBlank()) Text(hint, style = MusicType.credit, color = IdjThemeColors.secondary,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         trailing()

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -60,6 +61,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -395,8 +397,7 @@ fun YMTabIcon(glyph: YMTabGlyph, size: Dp = 21.dp, active: Boolean = false, modi
 
 /**
  * Floating dock surface: real-time AGSL Liquid Glass on API 33+ when [GlassStylePref.style] == [GlassStyle.LIQUID]
- * and a [GlassBackdropState] is available (explicit or via [LocalGlassBackdrop]); otherwise obsidian/warm-paper
- * translucent surface with signature dashed sketch rim.
+ * and a [GlassBackdropState] is available (explicit or via [LocalGlassBackdrop]).
  */
 @Composable
 fun Modifier.ymDockSurface(
@@ -420,9 +421,9 @@ fun Modifier.ymDockSurface(
             veil = 0f,
         )
     }
-    val fill = if (c.dark) Color(0xE60E0E12) else Color(0xF2FAF9F6)
-    val rim = if (c.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.09f)
-    val shadowCol = Color.Black.copy(alpha = if (c.dark) 0.45f else 0.12f)
+    val fill = c.surface.copy(alpha = .96f)
+    val rim = if (c.dark) Color.White.copy(alpha = .14f) else c.hairline
+    val shadowCol = Color(0xFF19364B).copy(alpha = if (c.dark) .22f else .16f)
     return this
         .shadow(shadowElevation, shape, ambientColor = shadowCol, spotColor = shadowCol)
         .clip(shape)
@@ -465,7 +466,7 @@ fun Modifier.ymControlSurface(
     val isDark = onMedia || c.dark
     val fill = when {
         onMedia -> Color(0x990B0B0F)
-        floating -> if (isDark) Color(0xD9121216) else Color(0xEBFCFBF8)
+        floating -> c.surface.copy(alpha = if (isDark) .90f else .94f)
         else -> c.card
     }
     val rim = when {
@@ -621,29 +622,49 @@ fun Modifier.rowClick(enabled: Boolean = true, onClick: () -> Unit): Modifier {
 // MARK: level 1 — underline tabs (`.ttabs`)
 
 @Composable
-fun <T> UnderlineTabs(items: List<T>, selected: T, label: (T) -> String, small: Boolean = false, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> UnderlineTabs(
+    items: List<T>, selected: T, label: (T) -> String, small: Boolean = false, onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier, masthead: Boolean = false,
+) {
     val c = IdjThemeColors
     val d = LocalDensity.current
     val pos = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val idx = items.indexOf(selected).coerceAtLeast(0)
     val target = pos[idx]
-    val uw = if (small) 22.dp else 26.dp
-    val x by animateDpAsState(with(d) { target?.let { (l, w) -> if (small) (l + (w - uw.toPx()) / 2).toDp() else (l + 1.dp.toPx()).toDp() } ?: 0.dp }, DS.select(), label = "ux")
-    Box(modifier.height(if (small) 34.dp else 40.dp)) {
-        Row(Modifier.align(if (small) Alignment.CenterStart else Alignment.BottomStart), horizontalArrangement = Arrangement.spacedBy(if (small) 24.dp else 22.dp), verticalAlignment = Alignment.Bottom) {
+    val activeStyle = when {
+        masthead -> IdjType.masthead.copy(fontSize = 28.sp, lineHeight = 36.sp)
+        small -> LocalTextStyle.current.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        else -> LocalTextStyle.current.copy(fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+    }
+    val idleStyle = LocalTextStyle.current.copy(fontSize = if (small) 16.sp else 17.sp,
+        fontWeight = if (masthead) FontWeight.Medium else FontWeight.Normal)
+    val gap = if (small && masthead) 14.dp else if (small) 24.dp else 22.dp
+    Box(modifier) {
+        Row(Modifier.align(if (small) Alignment.CenterStart else Alignment.BottomStart), horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = if (masthead) Alignment.CenterVertically else Alignment.Bottom) {
             items.forEachIndexed { i, it ->
                 val on = i == idx
                 Text(label(it),
                     color = if (on) c.text else c.secondary,
-                    fontSize = if (on) (if (small) 18.sp else 24.sp) else (if (small) 16.sp else 17.sp),
-                    fontWeight = if (on) (if (small) FontWeight.Bold else FontWeight.ExtraBold) else FontWeight.Normal,
+                    style = if (on) activeStyle else idleStyle,
                     maxLines = 1,
-                    modifier = Modifier.onGloballyPositioned { pos[i] = it.positionInParent().x to it.size.width.toFloat() }
-                        .padding(bottom = if (small) 0.dp else 6.dp)
+                    modifier = (if (masthead) Modifier else Modifier
+                    .onGloballyPositioned { pos[i] = it.positionInParent().x to it.size.width.toFloat() })
                         .selectable(on, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(it) }
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentSize()
+                    .then(if (masthead) Modifier
+                            .drawBehind {
+                                if (on) drawLine(c.accent, Offset(center.x - 11.dp.toPx(), size.height - 2.dp.toPx()),
+                                    Offset(center.x + 11.dp.toPx(), size.height - 2.dp.toPx()), 3.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                            }.padding(vertical = 6.dp).semantics { if (on) heading() } else Modifier)
                         .testTag("tabs.${label(it)}"))
             }
         }
+        if (masthead) return@Box
+        val start = with(d) { target?.let { (left, width) ->
+            if (small) (left + (width - 22.dp.toPx()) / 2).toDp() else left.toDp() + 1.dp
+        } ?: 0.dp }
+        val x by animateDpAsState(start, DS.select(), label = "ux")
         val strokeDrawn = remember { Animatable(1f) }
         LaunchedEffect(idx) {
             strokeDrawn.snapTo(0.05f)
@@ -687,7 +708,7 @@ fun <T> SegmentedTabs(items: List<T>, selected: T, label: (T) -> String, onSelec
     val trackShape = CircleShape
     val thumbShape = CircleShape
     val track = Modifier.clip(trackShape).background(c.glass).dashedCapsuleBorder(c.glassBorder, width = 1.dp, dash = 5.dp, gap = 3.5.dp)
-    BoxWithConstraints(modifier.fillMaxWidth().height(scaledHeight(40.dp)).then(track).padding(3.5.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().height(maxOf(55.dp, scaledHeight(40.dp))).then(track).padding(3.5.dp)) {
         val w = maxWidth / items.size.coerceAtLeast(1)
         val x by animateDpAsState(w * idx, DS.select(), label = "seg")
         val thumbMod = if (liquid) {
@@ -727,9 +748,10 @@ fun ToneChip(title: String, on: Boolean, neutral: Boolean = false, small: Boolea
     }
     Row(Modifier
         .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+        .pressClick(0.97f, enabled, onClick = onClick)
+        .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight()
         .clip(CircleShape).background(fill)
         .then(if (on) Modifier.border(0.9.dp, borderCol, CircleShape) else Modifier.dashedCapsuleBorder(c.hairline, width = 0.9.dp, dash = 4.5.dp, gap = 3.5.dp))
-        .pressClick(0.97f, enabled, onClick = onClick)
         .semantics { selected = on }
         .testTag("chip.$title")
         .heightIn(min = if (small) 28.dp else 32.dp).padding(horizontal = if (small) 12.dp else 14.dp),
@@ -774,8 +796,12 @@ fun RoundIconButton(icon: ImageVector, label: String, tone: Tone = Tone.Glass, s
     val bg = when (tone) { Tone.Accent -> c.accentSoft; Tone.Overlay -> Color.Black.copy(0.30f); Tone.Glass -> c.glass }
     val fg = when (tone) { Tone.Accent -> c.accent; Tone.Overlay -> Color.White; Tone.Glass -> c.text }
     val br = when (tone) { Tone.Accent -> Color.Transparent; Tone.Overlay -> Color.White.copy(0.16f); Tone.Glass -> c.hairline }
-    Box(Modifier.size(size).clip(CircleShape).background(bg).border(1.dp, br, CircleShape).pressClick(label = label, onClick = onClick),
-        contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp), tint = fg) }
+    Box(Modifier.sizeIn(minWidth = DesignTokens.Icons.target, minHeight = DesignTokens.Icons.target)
+        .pressClick(label = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).clip(CircleShape).background(bg).border(1.dp, br, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(18.dp), tint = fg)
+        }
+    }
 }
 
 @Composable
@@ -786,11 +812,13 @@ fun BackButton(tone: Tone = Tone.Glass, onClick: () -> Unit) =
 @Composable
 fun CapsuleButton(title: String, icon: ImageVector? = null, trailing: ImageVector? = null, onClick: () -> Unit) {
     val c = IdjThemeColors
-    Row(Modifier.height(36.dp).clip(CircleShape).background(c.glass).border(1.dp, c.hairline, CircleShape).pressClick(label = title, onClick = onClick)
-        .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = c.secondary)
-        Text(title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
-        if (trailing != null) Icon(trailing, null, Modifier.size(14.dp), tint = c.secondary)
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(label = title, onClick = onClick), contentAlignment = Alignment.Center) {
+        Row(Modifier.heightIn(min = 36.dp).clip(CircleShape).background(c.glass).border(1.dp, c.hairline, CircleShape)
+            .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = c.secondary)
+            Text(title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 200.dp))
+            if (trailing != null) Icon(trailing, null, Modifier.size(14.dp), tint = c.secondary)
+        }
     }
 }
 
@@ -804,7 +832,9 @@ fun PillButton(title: String, modifier: Modifier = Modifier, icon: ImageVector? 
     val bg = when (tone) { PillTone.Accent -> c.accent; PillTone.Ink -> c.text; PillTone.White -> Color.White; PillTone.Play -> c.accent }
     val fg = when (tone) { PillTone.Accent -> c.onAccent; PillTone.Ink -> c.bg; PillTone.White -> Color(0xFF0A0A0C); PillTone.Play -> c.onAccent }
     val fill = Modifier.clip(CircleShape).background(bg)
-    Row(modifier.height(height ?: if (small) 32.dp else 48.dp).then(fill).pressClick(0.98f, enabled, title, onClick)
+    Row(modifier.pressClick(0.98f, enabled, title, onClick)
+        .sizeIn(minWidth = DesignTokens.Icons.target, minHeight = DesignTokens.Icons.target).wrapContentHeight()
+        .heightIn(min = height ?: if (small) 32.dp else 48.dp).then(fill)
         .padding(horizontal = if (small) 14.dp else 22.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
         if (icon != null) Icon(icon, null, Modifier.size(if (small) 14.dp else 18.dp), tint = fg)
@@ -816,16 +846,18 @@ fun PillButton(title: String, modifier: Modifier = Modifier, icon: ImageVector? 
 @Composable
 fun MiniButton(title: String, onClick: () -> Unit) {
     val c = IdjThemeColors
-    Box(Modifier.height(30.dp).clip(CircleShape).background(c.accentSoft).pressClick(label = title, onClick = onClick).padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center) { Text(title, color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(label = title, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = 30.dp).clip(CircleShape).background(c.accentSoft).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Text(title, color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
 }
 
 // MARK: nav / search / headers
 
-/** `.nav`: 44 dp bar, 96 dp side slots, centred 17 sp title. */
 @Composable
 fun DSNavBar(title: String, modifier: Modifier = Modifier, titleAlpha: Float = 1f, leading: @Composable () -> Unit = {}, trailing: @Composable () -> Unit = {}) {
-    NavigationRow(title, modifier.padding(horizontal = 16.dp), 96.dp, titleAlpha, leading, trailing)
+    NavigationRow(title, modifier.padding(horizontal = 16.dp), titleAlpha, leading = leading, trailing = trailing)
 }
 
 @Composable

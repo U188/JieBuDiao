@@ -462,6 +462,12 @@ internal object MediaHeadCache {
         return cache
     }
 
+    fun clear(): Boolean {
+        val media = get() ?: return false
+        media.getKeys().forEach { media.removeResource(it) }
+        return media.cacheSpace == 0L
+    }
+
     /**
      * Fetches [bytes] of [url] (all of it when 0). True only when the CacheWriter ran to
      * completion; failures and aborts return false (cancellation still propagates).

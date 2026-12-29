@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.ui.profile
 
 import androidx.lifecycle.viewModelScope
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -10,20 +11,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 我的 → 数据备份与迁移 → WebDAV 多端同步 (1:1 parity with iOS WebDAVSyncView). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WebDAVSyncScreen(onBack: () -> Unit) {
     val c = IdjThemeColors
@@ -51,37 +51,22 @@ fun WebDAVSyncScreen(onBack: () -> Unit) {
         }
     }
 
-    val statusDetail = remember(sync.busy, sync.lastStatus, sync.lastSyncAt) {
-        when {
-            sync.busy != null -> sync.busy!!
-            sync.lastStatus != null -> {
-                val at = sync.lastSyncAt
-                if (at > 0L) {
-                    val fmt = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(at))
-                    "${sync.lastStatus} · $fmt"
-                } else sync.lastStatus!!
-            }
-            else -> "与 iOS / Android 多端互通：同步播放进度与删除、收藏、小说书架与阅读进度、漫画、音乐、登录态、插件及书源。"
-        }
+    val lastSuccess = remember(sync.lastSyncAt) {
+        sync.lastSyncAt.takeIf { it > 0 }?.let { SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(it)) }
     }
 
-    SettingsPage("WebDAV 多端同步", onBack) {
-        // Status card
+    ProfileSettingsPage("WebDAV 多端同步", onBack) {
         Row(
-            Modifier.fillMaxWidth().dsCard(20.dp).padding(14.dp),
+            Modifier.fillMaxWidth().profileLayer(hero = true).background(c.surface).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             IconWell(if (sync.isConfigured) Icons.Outlined.CloudUpload else Icons.Outlined.CloudOff, 46.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    if (sync.isConfigured) "多端智能合并同步" else "尚未配置 WebDAV",
-                    color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                )
-                Text(
-                    statusDetail,
-                    color = c.secondary, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (sync.isConfigured) "多端同步" else "尚未配置 WebDAV", color = c.text, style = profileRowTitle)
+                Text(sync.busy ?: sync.lastStatus ?: "同步进度、收藏、插件和登录状态等数据。请使用可信的服务器。",
+                    color = c.secondary, style = profileSubtitle)
+                if (lastSuccess != null) Text("上次同步成功：$lastSuccess", color = c.tertiary, style = IdjType.meta)
             }
         }
 
@@ -149,9 +134,9 @@ fun WebDAVSyncScreen(onBack: () -> Unit) {
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassButton(
-                text = sync.busy ?: "立即双向同步（推荐）",
+                text = sync.busy ?: "立即双向同步",
                 modifier = Modifier.fillMaxWidth(),
                 tone = ButtonTone.Primary,
                 size = ButtonSize.Large,
@@ -160,32 +145,19 @@ fun WebDAVSyncScreen(onBack: () -> Unit) {
                 loading = sync.busy != null,
             ) { runAction { sync.syncNow() } }
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassButton(
-                    text = "测试并保存",
-                    modifier = Modifier.weight(1f),
-                    tone = ButtonTone.Glass,
-                    size = ButtonSize.Regular,
-                    enabled = sync.busy == null,
-                ) { runAction { sync.testConnection() } }
-                GlassButton(
-                    text = "仅上传",
-                    modifier = Modifier.weight(1f),
-                    tone = ButtonTone.Glass,
-                    size = ButtonSize.Regular,
-                    enabled = sync.busy == null,
-                ) { runAction { sync.pushOnly() } }
-                GlassButton(
-                    text = "仅拉取",
-                    modifier = Modifier.weight(1f),
-                    tone = ButtonTone.Glass,
-                    size = ButtonSize.Regular,
-                    enabled = sync.busy == null,
-                ) { runAction { sync.pullOnly() } }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val split = maxWidth < 320.dp * LocalDensity.current.fontScale
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val available = sync.busy == null
+                    GlassButton("测试并保存", if (split) Modifier.fillMaxWidth() else Modifier.weight(1f), ButtonTone.Glass, enabled = available) {
+                        runAction { sync.testConnection() }
+                    }
+                    GlassButton("仅上传", Modifier.weight(1f), ButtonTone.Glass, enabled = available) { runAction { sync.pushOnly() } }
+                    GlassButton("仅拉取", Modifier.weight(1f), ButtonTone.Glass, enabled = available) { runAction { sync.pullOnly() } }
+                }
             }
+            if (message != sync.lastStatus && sync.busy == null) Note(message, error = isError)
         }
-
-        if (message != null) Note(message, error = isError)
 
         if (sync.isConfigured) {
             Group("管理") {

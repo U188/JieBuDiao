@@ -117,6 +117,8 @@ class WarmTracker {
         states.remove(vid)
     }
 
+    fun clear() = states.clear()
+
     /**
      * The `cache` label for one episode. [localComplete]: a complete local file backs the
      * Playable. [streamingDecrypt]: playback streams through the decrypting source, whose

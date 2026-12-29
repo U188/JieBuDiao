@@ -21,8 +21,8 @@ internal enum class TrackStyle { Standard, Ranking, Artist, Album }
 @Composable
 internal fun DetailHeading(title: String, note: String, action: String? = null, icon: ImageVector? = null, onClick: () -> Unit = {}) {
     val colors = IdjThemeColors
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.semantics { heading() }, style = IdjType.sectionTitle, color = colors.text)
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp).heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.semantics { heading() }, style = MusicType.section, color = colors.text)
         Text(note, Modifier.weight(1f).padding(horizontal = 9.dp), style = IdjType.meta, color = colors.secondary,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (action != null) Row(Modifier.heightIn(min = 48.dp).pressClick(onClick = onClick),
@@ -36,7 +36,7 @@ internal fun DetailHeading(title: String, note: String, action: String? = null, 
 @Composable
 internal fun DetailIntroduction(title: String, text: String, close: () -> Unit) {
     GlassBottomSheet(close, title = title, scroll = true, doneText = "完成") {
-        Text(text, Modifier.padding(vertical = 12.dp), style = IdjType.body, color = IdjThemeColors.text)
+        Text(text, Modifier.padding(vertical = 12.dp), style = MusicType.body, color = IdjThemeColors.text)
     }
 }
 

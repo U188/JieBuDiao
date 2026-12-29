@@ -32,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 internal enum class MusicDestination(val label: String) {
     Discover("发现"), Library("我的曲库"), Search("搜索"), Settings("音乐设置");
@@ -40,7 +41,8 @@ internal enum class MusicDestination(val label: String) {
 }
 
 @Composable
-internal fun MusicHomePage(vm: MusicHomeViewModel, searchOnly: Boolean = false) {
+internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? = null) {
+    val searchOnly = onSearchBack != null
     val destination = if (searchOnly) MusicDestination.Search else vm.destination
     val store = IdjApp.instance.musicStore
     val player = IdjApp.instance.musicPlayer
@@ -61,7 +63,6 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, searchOnly: Boolean = false) 
     LaunchedEffect(sources) { vm.pruneSources(sources) }
     LaunchedEffect(session, destination) {
         if (destination.usesCatalog && source != null) store.selectCatalog(source.id)
-        if (destination == MusicDestination.Discover) session.refreshIfNeeded()
     }
     if (destination == MusicDestination.Library) {
         LaunchedEffect(store.loginFingerprint) {
@@ -80,11 +81,14 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, searchOnly: Boolean = false) 
             Motion.tabEnter(direction, reduced) togetherWith Motion.tabExit(direction, reduced)
         }, label = "musicPage") { tab ->
             val masthead: @Composable () -> Unit = {
-                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically,
+                val discovery = tab == MusicDestination.Discover
+                val height = if (!discovery) 60.dp else if (LocalLayoutMetrics.current.heightDp <= 660) 48.dp else 56.dp
+                Row(Modifier.fillMaxWidth().padding(top = if (discovery) 8.dp else 0.dp).heightIn(min = height), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(tab.label, Modifier.weight(1f).semantics { heading() }, color = IdjThemeColors.text,
-                        style = IdjType.masthead.copy(fontSize = 28.sp, lineHeight = 36.sp))
-                    if (tab == MusicDestination.Discover) {
+                    val title = Modifier.weight(1f).semantics { heading() }
+                    Text(tab.label, if (discovery) title.spreadTitle() else title, color = IdjThemeColors.text,
+                        style = MusicType.page)
+                    if (discovery) {
                         DiscoverSourcePicker(sources, session, store::selectCatalog,
                             onManage = { go(MusicSourcePage.Accounts.route) },
                             onRefresh = { session.refreshIfNeeded(force = true) })
@@ -115,8 +119,8 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, searchOnly: Boolean = false) 
                     contentAlignment = Alignment.TopCenter) {
                     when (tab) {
                         MusicDestination.Search -> MusicM3SearchTab(listState, pad, bottom, session, sources,
-                            vm.searchHistory, vm.searchPage, store::selectCatalog, ::openPlaylist)
-                        MusicDestination.Discover -> DiscoverTab(listState, pad, bottom, masthead, session,
+                            vm.searchHistory, vm.searchPage, store::selectCatalog, ::openPlaylist, onSearchBack)
+                        MusicDestination.Discover -> DiscoverTab(listState, bottom, masthead, session,
                             isCurrent = { vm.destination == MusicDestination.Discover },
                             onOpenCharts = { go("music/charts?src=${Uri.encode(source?.id)}") },
                             onOpenDaily = { go("music/daily?src=${Uri.encode(source?.id)}") },
@@ -199,8 +203,8 @@ internal class MusicHomeViewModel(private val state: androidx.lifecycle.SavedSta
         searchPage.updateSources(sources)
     }
 
-    fun dailyFor(source: MusicCatalogSource): MusicProviderHub.DailyRecResult? =
-        current?.takeIf { it.source == source }?.daily
+    fun dailyFor(source: MusicCatalogSource, date: LocalDate): MusicProviderHub.DailyRecResult? =
+        current?.takeIf { it.source == source && it.dailyDate == date }?.daily
 
     fun sessionFor(source: MusicCatalogSource?): MusicCatalogSession {
         current?.let { previous ->
@@ -225,6 +229,8 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
     var charts by mutableStateOf<List<MusicChart>>(emptyList())
         private set
     var daily by mutableStateOf<MusicProviderHub.DailyRecResult?>(null)
+        private set
+    var dailyDate by mutableStateOf<LocalDate?>(null)
         private set
     var recommendations by mutableStateOf<MusicProviderHub.RecommendPlaylistsResult?>(null)
         private set
@@ -251,11 +257,13 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
         val catalog = source ?: return
         if (catalog.isNas || loadJob?.isActive == true) return
         val now = System.nanoTime()
+        val today = LocalDate.now()
         val sections = when {
             retry != null -> listOf(retry)
             catalog.isMusicFree -> listOf(CatalogSection.Playlists, CatalogSection.Charts)
             else -> CatalogSection.entries
-        }.filter { force || retry != null || (nextRefresh[it] ?: now) <= now }
+        }.filter { force || retry != null || (nextRefresh[it] ?: now) <= now ||
+            (it == CatalogSection.Daily && dailyDate != null && dailyDate != today) }
         if (sections.isEmpty()) return
         loadJob = scope.launch {
             loading = true
@@ -264,7 +272,10 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
                 if (section !in sections) return
                 try {
                     when (section) {
-                        CatalogSection.Daily -> daily = catalog.daily()
+                        CatalogSection.Daily -> {
+                            daily = catalog.daily()
+                            dailyDate = today
+                        }
                         CatalogSection.Charts -> charts = catalog.charts().filter { it.tracks.isNotEmpty() }.distinctBy { it.id }
                         CatalogSection.Playlists -> recommendations = catalog.playlists()
                         CatalogSection.Radio -> fm = catalog.fm()

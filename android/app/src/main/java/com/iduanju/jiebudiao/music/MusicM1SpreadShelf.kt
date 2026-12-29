@@ -28,27 +28,36 @@ internal fun MusicM1SpreadPlaylists(
         SpreadPlaylistRow(items.first(), layout, onOpen, Modifier.fillMaxWidth())
         return
     }
+    if (items.size == 2) {
+        val shape = RoundedCornerShape(12.dp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(layout.shelfGap)) {
+            items.forEach { playlist ->
+                Column(Modifier.weight(1f).pressClick { onOpen(playlist) }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SpreadArtwork(playlist.displayCoverURL, Modifier.size(layout.art / 1.75f).spreadShadow(shape).clip(shape))
+                    SpreadCaption(playlist, false, Modifier.fillMaxWidth())
+                }
+            }
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(layout.shelfGap)) {
         SpreadLead(items.first(), onOpen, Modifier.width(layout.lead).heightIn(min = layout.lead))
-        if (items.size == 2) {
-            SpreadLead(items[1], onOpen, Modifier.weight(1f).heightIn(min = layout.width - layout.lead - layout.shelfGap))
-        } else {
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SpreadPlaylistRow(items[1], layout, onOpen, Modifier.weight(1f))
-                SpreadPlaylistRow(items[2], layout, onOpen, Modifier.weight(1f))
-            }
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            SpreadPlaylistRow(items[1], layout, onOpen, Modifier.weight(1f))
+            SpreadPlaylistRow(items[2], layout, onOpen, Modifier.weight(1f))
         }
     }
 }
 
 @Composable
 private fun SpreadLead(playlist: MusicPlaylist, onOpen: (MusicPlaylist) -> Unit, modifier: Modifier) {
-    Box(modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).pressClick { onOpen(playlist) },
+    val shape = RoundedCornerShape(14.dp)
+    Box(modifier.fillMaxHeight().spreadShadow(shape).clip(shape).pressClick { onOpen(playlist) },
         contentAlignment = Alignment.BottomStart) {
         SpreadArtwork(playlist.displayCoverURL, Modifier.matchParentSize())
         SpreadCaption(playlist, true, Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9031628))))
-            .padding(start = 11.dp, end = 11.dp, top = 30.dp, bottom = 10.dp))
+            .padding(start = 14.dp, end = 14.dp, top = 32.dp, bottom = 14.dp))
     }
 }
 
@@ -56,10 +65,11 @@ private fun SpreadLead(playlist: MusicPlaylist, onOpen: (MusicPlaylist) -> Unit,
 private fun SpreadPlaylistRow(
     playlist: MusicPlaylist, layout: MusicM1SpreadLayout, onOpen: (MusicPlaylist) -> Unit, modifier: Modifier,
 ) {
-    val side = (layout.page * .16f).coerceIn(46.dp, 80.dp)
+    val side = (layout.page * .15f).coerceIn(48.dp, 80.dp)
+    val shape = RoundedCornerShape(11.dp)
     Row(modifier.fillMaxWidth().pressClick { onOpen(playlist) }, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (layout.narrow) 8.dp else 10.dp)) {
-        SpreadArtwork(playlist.displayCoverURL, Modifier.size(side).clip(RoundedCornerShape(8.dp)))
+        horizontalArrangement = Arrangement.spacedBy(if (layout.narrow) 10.dp else 12.dp)) {
+        SpreadArtwork(playlist.displayCoverURL, Modifier.size(side).spreadShadow(shape).clip(shape))
         SpreadCaption(playlist, false, Modifier.weight(1f))
     }
 }
@@ -67,17 +77,13 @@ private fun SpreadPlaylistRow(
 @Composable
 private fun SpreadCaption(playlist: MusicPlaylist, lead: Boolean, modifier: Modifier) {
     val colors = IdjThemeColors
-    val size = when {
-        LocalDensity.current.fontScale > 1.25f -> 14
-        lead -> 17
-        else -> 16
-    }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (lead) 2.dp else 3.dp)) {
-        Text(playlist.name, style = IdjType.category.copy(fontWeight = FontWeight.SemiBold, fontSize = size.sp,
-            lineHeight = (size * 1.36f).sp), color = if (lead) Color.White else colors.text,
+    val size = if (lead || LocalDensity.current.fontScale > 1.25f) 14.sp else 15.sp
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(playlist.name, style = IdjType.workTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = size),
+            color = if (lead) Color.White else colors.text,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (playlist.displayTrackCount > 0) {
-            Text("${playlist.displayTrackCount} 首", style = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 18.sp),
+            Text("${playlist.displayTrackCount} 首", style = IdjType.meta,
                 color = if (lead) Color.White.copy(.93f) else colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -92,17 +98,17 @@ internal fun MusicM1SpreadLoading(layout: MusicM1SpreadLayout) {
         GlassSpinner(size = 20.dp, color = colors.secondary)
         Text("正在加载发现内容", color = colors.secondary, style = IdjType.category)
     }
-    Row(Modifier.fillMaxWidth().padding(top = 24.dp, end = layout.page * .0125f, bottom = 54.dp),
+    Row(Modifier.fillMaxWidth().padding(top = 24.dp, end = layout.edge, bottom = 54.dp),
         horizontalArrangement = Arrangement.spacedBy(layout.page * .05f), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(15.dp)) {
             Spacer(Modifier.fillMaxWidth().height(22.dp).then(bar))
             Spacer(Modifier.fillMaxWidth(.65f).height(14.dp).then(bar))
         }
-        Spacer(Modifier.size(layout.art).background(colors.placeholder, RoundedCornerShape(9.dp)))
+        Spacer(Modifier.size(layout.art).background(colors.placeholder, RoundedCornerShape(14.dp)))
     }
-    Row(Modifier.fillMaxWidth().height(layout.lead), horizontalArrangement = Arrangement.spacedBy(layout.shelfGap)) {
-        Spacer(Modifier.size(layout.lead).background(colors.placeholder, RoundedCornerShape(12.dp)))
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth().height(maxOf(layout.lead, 116.dp)), horizontalArrangement = Arrangement.spacedBy(layout.shelfGap)) {
+        Spacer(Modifier.width(layout.lead).fillMaxHeight().background(colors.placeholder, RoundedCornerShape(14.dp)))
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             repeat(2) { Spacer(Modifier.fillMaxWidth().weight(1f).then(bar)) }
         }
     }

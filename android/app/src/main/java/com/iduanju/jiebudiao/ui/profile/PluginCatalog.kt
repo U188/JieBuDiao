@@ -15,8 +15,7 @@ internal enum class PluginTab(val title: String, val hint: String) {
     Sites("采集站", "搜索采集站名称或接口地址"),
 }
 
-internal class PluginPage(val category: String? = null, val filter: String = "all") {
-    val scroll = LazyListState()
+internal class PluginPage(val category: String? = null, val filter: String = "all", val scroll: LazyListState = LazyListState()) {
     var number by mutableIntStateOf(1)
         private set
 

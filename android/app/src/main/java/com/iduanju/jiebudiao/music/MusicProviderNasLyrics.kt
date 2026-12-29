@@ -130,9 +130,9 @@ internal fun MusicProviderHub.fetchNetEaseLyrics(songId: String, cookie: String?
 internal fun MusicProviderHub.fetchLRCLib(title: String, artist: String): List<MusicLyricLine> {
     val url = "https://lrclib.net/api/get?track_name=${enc(title)}&artist_name=${enc(artist)}"
     val json = getJson(url, mapOf("User-Agent" to "iDuanJu/1.6 (Android)")) ?: return emptyList()
-    val synced = json.optString("syncedLyrics")
-    if (synced.isBlank()) return emptyList()
-    return MusicLyricsParser.parse(synced)
+    val synced = json.optString("syncedLyrics").takeUnless { json.isNull("syncedLyrics") }
+    val plain = json.optString("plainLyrics").takeUnless { json.isNull("plainLyrics") }
+    return MusicLyricsParser.parse(synced?.takeIf(String::isNotBlank) ?: plain.orEmpty())
 }
 
 // ── Personal NAS Direct Clients (Navidrome / Emby / fnOS) ───────────────────────────────────────

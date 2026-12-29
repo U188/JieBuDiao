@@ -32,14 +32,12 @@ class MusicSettingsViewModel : ViewModel() {
     var updating by mutableStateOf<String?>(null)
         private set
     val updateNotes = mutableStateMapOf<String, String>()
-    val nasSyncs = mutableStateMapOf<String, NasSync>()
+    val updateFailures = mutableStateSetOf<String>()
     val signingOut = mutableStateSetOf<String>()
     var clearing by mutableStateOf(false)
         private set
     var clearResult by mutableStateOf<Int?>(null)
         private set
-
-    enum class NasSync { Reading, Updated, Unavailable }
 
     fun logout(id: String) {
         if (!signingOut.add(id)) return
@@ -54,18 +52,7 @@ class MusicSettingsViewModel : ViewModel() {
     }
 
     fun syncNas(config: MusicNASConfig) {
-        if (nasSyncs[config.id] == NasSync.Reading) return
-        val store = IdjApp.instance.musicStore
-        nasSyncs[config.id] = NasSync.Reading
-        launch {
-            val tracks = MusicProviderHub.fetchNASTracks(config)
-            if (config !in store.nasConfigs) {
-                nasSyncs.remove(config.id)
-                return@launch
-            }
-            if (tracks.isNotEmpty()) store.updateNASTracks(tracks, config.id)
-            nasSyncs[config.id] = if (tracks.isEmpty()) NasSync.Unavailable else NasSync.Updated
-        }
+        launch { IdjApp.instance.musicStore.syncNasIndex(config) }
     }
 
     fun clearAudioCache() {
@@ -125,6 +112,7 @@ class MusicSettingsViewModel : ViewModel() {
         if (busy) return
         updating = id
         updateNotes.remove(id)
+        updateFailures.remove(id)
         launch {
             try {
                 val message = "已更新 ${update()}"
@@ -133,6 +121,7 @@ class MusicSettingsViewModel : ViewModel() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                updateFailures.add(id)
                 updateNotes[id] = "更新失败，仍保留原版本。"
                 GlassToast.show("更新失败，请检查来源后重试")
             } finally {

@@ -34,6 +34,7 @@ internal fun musicM2ScrubAt(fraction: Float, duration: Double, cancelled: Boolea
 }
 
 internal fun List<MusicLyricLine>.musicM2LineAt(seconds: Double): String? {
+    if (firstOrNull()?.timed != true) return null
     val index = binarySearchBy(seconds + .15) { it.time }
     return getOrNull(if (index < 0) -index - 2 else index)?.text
 }
@@ -51,9 +52,13 @@ internal fun MusicM2Readout(player: MusicPlayerController, scrub: State<MusicM2S
             val delta = if (preview.cancelled) "取消" else (if (difference < 0) "−" else "+") + fmtSec(abs(difference))
             Text(delta, color = Color(0xFFC3E2F4), fontSize = 15.sp)
         }
-        Text(if (preview.cancelled) "松手保留当前进度" else "松手跳转 · 上滑取消", color = Color.White, fontSize = 13.sp)
     }
 }
+
+internal fun MusicPlayerController.seekableDuration(track: MusicTrack, failed: Boolean): Double = duration.takeIf {
+    !isLoading && !failed && signalPath != null && currentTrack?.id == track.id &&
+        it.isFinite() && it > 0 && (it > 1 || track.duration > 0)
+} ?: 0.0
 
 @Composable
 internal fun MusicM2Progress(
@@ -62,9 +67,7 @@ internal fun MusicM2Progress(
 ) {
     val colors = IdjThemeColors
     val request = player.playRequestId
-    val duration = player.duration.takeIf {
-        !player.isLoading && !failed && it.isFinite() && it > 0 && (it > 1 || track.duration > 0)
-    } ?: 0.0
+    val duration = player.seekableDuration(track, failed)
     val enabled = duration > 0 && player.showFullPlayer
     fun position() = (scrub.value?.target ?: player.currentTime).coerceIn(0.0, duration)
     val committed by rememberUpdatedState(onSeek)
@@ -134,8 +137,8 @@ internal fun MusicM2Progress(
         }
         val elapsed by remember(player) { derivedStateOf { player.currentTime.toInt() } }
         Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(fmtSec(elapsed.toDouble()), fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
-            Text(if (duration > 0) fmtSec(duration) else "--:--", fontSize = 13.sp, lineHeight = 17.sp, color = colors.secondary)
+            Text(fmtSec(elapsed.toDouble()), fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
+            Text(if (duration > 0) fmtSec(duration) else "--:--", fontSize = 12.sp, lineHeight = 17.sp, color = colors.secondary)
         }
     }
 }

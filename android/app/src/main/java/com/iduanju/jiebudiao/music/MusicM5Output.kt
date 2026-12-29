@@ -24,8 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,13 +64,7 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
         if (sheet != null) dismiss() else onBack()
     }
     Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = (pad - 12.dp).coerceAtLeast(0.dp), end = pad),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "返回上一级", Modifier.size(28.dp), tint = colors.text)
-            }
-            Text("音质与输出", Modifier.weight(1f).semantics { heading() }, color = colors.text, style = IdjType.heroTitle,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        M5Navigation("音质与输出", pad, onBack) {
             Row(Modifier.fillMaxWidth(.38f).clickable(role = Role.Button, onClickLabel = "切换浏览音源") {
                 sheet = OutputSheet.Sources
             }.heightIn(min = 48.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
@@ -93,7 +85,7 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
                 OutputHeading("当前播放", status)
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 15.dp), verticalAlignment = Alignment.CenterVertically) {
                     YMCoverImage(track.coverURL, Modifier.size(46.dp), corner = 10.dp)
-                    val origin = if (track.libraryLocal) "本地音乐" else track.sourceDisplayLabel
+                    val origin = player.signalPath?.sourceStage ?: track.sourceDisplayLabel
                     OutputLabel(track.title, listOf(track.artist, origin).filter { it.isNotBlank() }.joinToString(" · "))
                 }
                 HorizontalDivider(color = colors.hairline)
@@ -109,7 +101,7 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
                 PlaybackChain(quality, report, player.fxStore.settings) { sheet = OutputSheet.Chain }
             }
             if (device != null) item("device") {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(24.dp))
                 OutputHeading("输出设备", if (report.playing) "正在使用" else "暂停前使用")
                 OutputRow(Icons.Outlined.Headphones, device.name, device.route, "设备详情") { sheet = OutputSheet.Device }
             }
@@ -117,23 +109,9 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
     }
 
     when (sheet) {
-        OutputSheet.Sources -> GlassBottomSheet(dismiss, title = "切换浏览音源", doneText = "关闭", scroll = true) {
-            if (catalogs.isEmpty()) OutputNote("暂无可用音源")
-            Column(Modifier.selectableGroup()) {
-                catalogs.forEach { source ->
-                    OutputChoice(source.name, null, source.id == selected?.id) {
-                        store.selectCatalog(source.id)
-                        dismiss()
-                    }
-                }
-            }
-            GlassMenuItem("管理音源与账号", icon = Icons.Outlined.Layers) {
-                dismiss()
-                onManage()
-            }
-        }
+        OutputSheet.Sources -> M5SourcePicker(catalogs, selected, dismiss, onManage)
         OutputSheet.Quality -> GlassBottomSheet(dismiss, title = "首选音质", doneText = "关闭", scroll = true) {
-            OutputNote("本地与 NAS 使用原始音质。")
+            OutputNote("首选音质是优先请求的版本，实际音质以播放器回报为准。本地与 NAS 保留原流。")
             Column(Modifier.selectableGroup()) {
                 MusicAudioQuality.entries.forEach { option ->
                     val detail = when (option) {
@@ -141,9 +119,9 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
                         MusicAudioQuality.EXHIGH -> "320 kbps"
                         MusicAudioQuality.LOSSLESS, MusicAudioQuality.HIRES -> null
                     }
-                    OutputChoice(option.label, detail, option == quality) {
+                    M5Choice(option.label, detail, option == quality) {
                         dismiss()
-                        if (option == store.settings.preferredQuality) return@OutputChoice
+                        if (option == store.settings.preferredQuality) return@M5Choice
                         if (player.hasActiveSession && AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.MUSIC) {
                             player.switchQuality(option)
                         } else {
@@ -173,20 +151,21 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
 @Composable
 private fun OutputHeading(title: String, status: String) {
     val colors = IdjThemeColors
-    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, color = colors.text, style = IdjType.action, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.size(6.dp).background(colors.accent, CircleShape))
-        Text(status, Modifier.padding(start = 5.dp), color = colors.accent, style = IdjType.meta, fontWeight = FontWeight.SemiBold)
+    Box(Modifier.fillMaxWidth().heightIn(min = 32.dp), contentAlignment = Alignment.CenterStart) {
+        M5Heading(title) {
+            Spacer(Modifier.size(6.dp).background(colors.accent, CircleShape))
+            Text(status, color = colors.accent, style = IdjType.meta, fontWeight = FontWeight.SemiBold)
+        }
     }
     HorizontalDivider(color = colors.hairline)
 }
 
 @Composable
 private fun RowScope.OutputLabel(title: String, detail: String?) {
-    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-        Text(title, color = IdjThemeColors.text, style = IdjType.category, fontWeight = FontWeight.SemiBold,
+    Column(Modifier.weight(1f).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, color = IdjThemeColors.text, style = MusicType.row,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (!detail.isNullOrBlank()) Text(detail, color = IdjThemeColors.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!detail.isNullOrBlank()) Text(detail, color = IdjThemeColors.secondary, style = MusicType.credit, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -197,24 +176,9 @@ private fun OutputRow(icon: ImageVector, label: String, detail: String?, value: 
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(36.dp).background(colors.selectionFill, RoundedCornerShape(10.dp)).padding(8.dp), tint = colors.accent)
         OutputLabel(label, detail)
-        Text(value, Modifier.widthIn(max = 128.dp), color = colors.accent, style = IdjType.action, fontWeight = FontWeight.Bold,
+        Text(value, Modifier.widthIn(max = 128.dp), color = colors.accent, style = MusicType.credit,
             maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
     }
-}
-
-@Composable
-private fun OutputChoice(title: String, detail: String?, active: Boolean, select: () -> Unit) {
-    val colors = IdjThemeColors
-    Row(Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton, onClick = select).heightIn(min = 54.dp)
-        .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, style = IdjType.category, color = if (active) colors.accent else colors.text)
-            if (detail != null) Text(detail, style = IdjType.meta, color = colors.secondary)
-        }
-        if (active) Icon(Icons.Outlined.Check, null, Modifier.size(22.dp).background(colors.accent, CircleShape).padding(3.dp),
-            tint = colors.onAccent)
-    }
-    HorizontalDivider(color = colors.hairline)
 }
 
 private fun outputNote(output: String?) = if (output == null) "暂无输出格式"
@@ -228,9 +192,8 @@ private fun OutputNote(text: String) {
 @Composable
 private fun PlaybackChain(quality: MusicAudioQuality, report: MusicM5Playback, effects: MusicFXSettings, explain: () -> Unit) {
     val colors = IdjThemeColors
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("实际播放链路", Modifier.weight(1f).semantics { heading() }, style = IdjType.action, fontWeight = FontWeight.Bold,
-            color = colors.text)
+    Spacer(Modifier.height(20.dp))
+    M5Heading("实际播放链路") {
         Row(Modifier.clickable(role = Role.Button, onClick = explain).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Info, null, Modifier.size(16.dp), tint = colors.accent)
             Text("链路说明", Modifier.padding(start = 5.dp), style = IdjType.action, color = colors.accent)
@@ -259,7 +222,7 @@ private fun PlaybackChain(quality: MusicAudioQuality, report: MusicM5Playback, e
                 Spacer(Modifier.size(9.dp).background(colors.accent, CircleShape))
             }
             Column(Modifier.weight(1f).padding(horizontal = 7.dp, vertical = 9.dp)) {
-                Text(label, color = colors.text, style = IdjType.action, fontWeight = FontWeight.SemiBold)
+                Text(label, color = colors.text, style = MusicType.row)
                 Text(detail, color = colors.secondary, style = IdjType.meta)
             }
             Text(value, Modifier.weight(1f), textAlign = TextAlign.End, color = colors.accent, style = IdjType.action,

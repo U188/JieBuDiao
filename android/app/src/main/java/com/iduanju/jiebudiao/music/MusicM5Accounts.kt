@@ -41,7 +41,7 @@ internal fun M5Accounts(
     var logoutId by rememberSaveable { mutableStateOf<String?>(null) }
     M5List(list, padding) {
         item("catalog") {
-            M5Card {
+            M5Card(featured = true) {
                 if (current == null) {
                     M5Heading("暂无可用音源")
                 } else {
@@ -51,8 +51,8 @@ internal fun M5Accounts(
                             Text(current.name.take(1), style = IdjType.heroTitle, color = colors.onAccent)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(current.name, style = IdjType.sectionTitle, color = colors.text)
-                            M5Action("切换浏览音源", action = chooseSource)
+                            Text(current.name, style = IdjType.masthead, color = colors.text)
+                            if (catalogs.size > 1) M5Action("切换浏览音源", action = chooseSource)
                         }
                     }
                 }
@@ -60,17 +60,17 @@ internal fun M5Accounts(
         }
         item("plugins") {
             M5Heading("音乐插件") { M5Action("管理插件") { go("plugins") } }
-            if (plugins.isEmpty()) M5Note("暂无音乐插件")
+            if (plugins.isEmpty()) M5Note("可在插件管理中添加音乐音源。")
         }
         items(plugins, key = { "plugin:${it.id}" }) { plugin ->
-            AccountCard(plugin, duplicates[plugin.name] != 1, plugin.id in usable, current?.id == plugin.id, vm,
+            AccountCard(plugin, duplicates[plugin.name] != 1, current?.id == plugin.id, vm,
                 login = { loginId = plugin.id }, logout = { logoutId = plugin.id })
         }
         item("extensions") {
             val browsable = app.musicFreeStore.plugins.count { it.pluginID in usable }
             val resolvers = app.lxMusicStore.sources.count { it.enabled }
             M5Heading("扩展与个人曲库")
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             M5Card {
                 SettingsLink(Icons.Outlined.Layers, "MusicFree", "$browsable 个可浏览") { open(M5Page.MusicFree) }
                 SettingsDivider()
@@ -96,7 +96,7 @@ internal fun M5Accounts(
 
 @Composable
 private fun AccountCard(
-    plugin: PluginStore.Installed, duplicate: Boolean, usable: Boolean, current: Boolean,
+    plugin: PluginStore.Installed, duplicate: Boolean, current: Boolean,
     vm: MusicSettingsViewModel, login: () -> Unit, logout: () -> Unit,
 ) {
     val app = IdjApp.instance
@@ -106,8 +106,11 @@ private fun AccountCard(
     val manifest = app.plugins.manifest(id)
     val syncing = id in accounts.syncing || app.musicStore.syncingCloudPlaylists
     val signingOut = id in vm.signingOut
+    val cloudError = id in app.musicStore.cloudSyncFailures
+    val syncNote = if (cloudError) "歌单同步失败，请检查网络或重新登录" else accounts.lastSyncNote[id]
+    val failed = cloudError || syncNote?.startsWith("同步未生效") == true
     M5Card {
-        M5Heading(plugin.name) {
+        M5Heading(plugin.name, item = true) {
             GlassSwitch(plugin.enabled, { app.plugins.setEnabled(id, it) }, enabled = !signingOut, label = "启用${plugin.name}")
         }
         val status = when {
@@ -115,23 +118,23 @@ private fun AccountCard(
             signingOut -> "正在退出登录"
             profile != null -> "已登录 · ${profile.nickname}"
             manifest?.login == true -> "未登录"
-            else -> "已启用"
+            else -> "无需登录"
         }
         M5Note("$status · v${plugin.version}" + if (duplicate) " · $id" else "")
         if (plugin.enabled && !signingOut) {
-            M5Actions {
-                if (usable) M5CatalogAction(id, current)
-                if (manifest?.login == true) {
+            if (current) Text("当前音源", style = IdjType.meta, color = IdjThemeColors.accent)
+            if (manifest?.login == true) {
+                M5Actions {
                     if (profile != null && app.plugins.hasCapability(id, "accountPlaylists")) {
-                        M5Action(if (syncing) "同步中" else "同步歌单", !syncing) {
+                        M5Action(if (syncing) "同步中" else if (failed) "重试同步" else "同步歌单", !syncing) {
                             vm.launch { accounts.syncAccount(id, force = true) }
                         }
                     }
                     M5Action(if (profile == null) "登录账号" else "重新登录", !syncing, action = login)
-                    if (profile != null) M5Action("退出登录", danger = true, action = logout)
+                    if (profile != null) M5Action("退出登录", enabled = !syncing, danger = true, action = logout)
                 }
             }
-            if (profile != null) accounts.lastSyncNote[id]?.let { M5Note(it) }
+            if (profile != null) syncNote?.takeUnless { syncing }?.let { M5Note(it, error = failed) }
             else manifest?.loginInstructions?.takeIf { it.isNotBlank() }?.let { M5Note(it) }
         }
     }
@@ -142,11 +145,4 @@ private fun AccountCard(
 internal fun M5Actions(content: @Composable FlowRowScope.() -> Unit) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
-}
-
-@Composable
-internal fun M5CatalogAction(id: String, current: Boolean) {
-    M5Action(if (current) "当前音源" else "设为当前", enabled = !current) {
-        IdjApp.instance.musicStore.selectCatalog(id)
-    }
 }

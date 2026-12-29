@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,7 +55,7 @@ internal class MusicM3Recording(val track: MusicTrack, val source: MusicCatalogS
     fun current(): Boolean {
         val player = IdjApp.instance.musicPlayer
         val sessionTrack = player.currentTrack ?: return false
-        return player.hasActiveSession && sessionTrack.catalogId == track.catalogId && sessionTrack.id == track.id
+        return player.hasActiveSession && track.samePlaylistRecording(sessionTrack)
     }
 }
 
@@ -76,15 +77,15 @@ private fun M3Sleeve(track: MusicTrack, size: Dp, modifier: Modifier = Modifier)
                 Box(Modifier.fillMaxSize(factor).border(1.dp, colors.mediaInk.copy(alpha = .17f), CircleShape))
             }
         }
-        YMCoverImage(track.coverURL, Modifier.size(size), corner = size * .13f)
+        YMCoverImage(track.coverURL, Modifier.size(size), corner = (size * .13f).coerceIn(10.dp, 14.dp))
     }
 }
 
 @Composable
 internal fun M3Folio(editions: List<MusicM3Recording>, open: () -> Unit) {
     val colors = IdjThemeColors
-    val shape = RoundedCornerShape(15.dp)
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp).clip(shape)
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp).spreadShadow(shape, 6.dp, 18.dp, .12f).clip(shape)
         .background(Brush.horizontalGradient(listOf(colors.selectionFill, colors.surface)))
         .pressClick(onClick = open).padding(horizontal = 13.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -96,7 +97,7 @@ internal fun M3Folio(editions: List<MusicM3Recording>, open: () -> Unit) {
             }
         }
         Column(Modifier.weight(1f)) {
-            Text("同名唱片夹", style = IdjType.category, fontWeight = FontWeight.Bold, color = colors.text)
+            Text("同名唱片夹", style = MusicType.section, color = colors.text)
             Text("${editions.size} 条录音 · ${editions.first().title}", style = IdjType.meta, color = colors.secondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -109,16 +110,16 @@ private fun RowScope.M3Caption(
     title: String, by: String, source: String, detail: String, version: String = "", active: Boolean = false,
 ) {
     val colors = IdjThemeColors
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f, fill = false), style = IdjType.category.copy(fontSize = 16.sp),
-                color = if (active) colors.accent else colors.text, fontWeight = FontWeight.Bold,
+            Text(title, Modifier.weight(1f, fill = false), style = MusicType.row,
+                color = if (active) colors.accent else colors.text,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (version.isNotBlank()) Text(version, Modifier.padding(start = 6.dp).widthIn(max = 94.dp)
                 .background(colors.selectionFill, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
                 color = colors.accent, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (by.isNotBlank()) Text(by, color = colors.secondary, style = IdjType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (by.isNotBlank()) Text(by, color = colors.secondary, style = MusicType.credit, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(6.dp).background(colors.accent, CircleShape))
             Text(source, Modifier.weight(1f), style = IdjType.meta, color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -143,12 +144,12 @@ internal fun M3SongRow(
         else -> "播放"
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).pressLongClick(scale = .985f, label = label, longLabel = "更多操作",
+        Row(Modifier.weight(1f).pressLongClick(scale = .985f, label = label, longLabel = "歌曲操作",
             onLongClick = onMenu, onClick = onSelect).padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box {
                 M3Sleeve(record.track, size)
-                if (current || pinned) Box(Modifier.size(size).background(colors.mediaBase.copy(alpha = .55f), RoundedCornerShape(8.dp)),
+                if (current || pinned) Box(Modifier.size(size).background(colors.mediaBase.copy(alpha = .55f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center) {
                     Icon(when {
                         pinned -> Icons.Filled.Check
@@ -175,13 +176,13 @@ internal fun M3PlaylistRow(playlist: MusicPlaylist, source: String, modifier: Mo
     Row(modifier.fillMaxWidth().pressClick(onClick = onOpen).padding(vertical = 13.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(64.dp, 62.dp)) {
-            Box(Modifier.offset(x = 6.dp).size(44.dp).background(colors.accentSoft, RoundedCornerShape(8.dp)))
-            Box(Modifier.offset(3.dp, 3.dp).size(50.dp).background(colors.accentLine, RoundedCornerShape(8.dp)))
-            YMCoverImage(playlist.displayCoverURL, Modifier.offset(y = 6.dp).size(56.dp), corner = 8.dp)
+            Box(Modifier.offset(x = 6.dp).size(44.dp).background(colors.accentSoft, RoundedCornerShape(10.dp)))
+            Box(Modifier.offset(3.dp, 3.dp).size(50.dp).background(colors.accentLine, RoundedCornerShape(10.dp)))
+            YMCoverImage(playlist.displayCoverURL, Modifier.offset(y = 6.dp).size(56.dp), corner = 10.dp)
         }
         M3Caption(playlist.name, playlist.subtitle.ifBlank { playlist.playCountText.orEmpty() }, source,
             if (playlist.displayTrackCount > 0) "${playlist.displayTrackCount} 首" else "")
-        Icon(Icons.Filled.QueueMusic, null, Modifier.padding(end = 9.dp).size(21.dp), tint = colors.accent)
+        Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.padding(end = 9.dp).size(21.dp), tint = colors.accent)
     }
     M3Divider()
 }
@@ -192,7 +193,7 @@ private fun M3Divider() {
 }
 
 @Composable
-private fun M3Action(text: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true,
+internal fun M3Action(text: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val colors = IdjThemeColors
@@ -205,13 +206,17 @@ private fun M3Action(text: String, modifier: Modifier = Modifier, primary: Boole
 
 @Composable
 private fun M3Play(record: MusicM3Recording, queue: List<MusicTrack>, modifier: Modifier) {
+    val player = IdjApp.instance.musicPlayer
+    val loading = record.current() && player.isLoading
     val action = when {
         !record.current() -> "播放"
-        IdjApp.instance.musicPlayer.isPlaying -> "暂停"
+        loading -> "正在加载"
+        player.musicM2Failed(record.track) -> "重试播放"
+        player.isPlaying -> "暂停"
         else -> "继续"
     }
     val label = "$action，${record.label}，${record.source.name}"
-    M3Action(action, modifier.semantics { contentDescription = label }, primary = true) { playM3Recording(record, queue) }
+    M3Action(action, modifier.semantics { contentDescription = label }, primary = true, enabled = !loading) { playM3Recording(record, queue) }
 }
 
 @Composable
@@ -256,7 +261,7 @@ internal fun M3FlipSheet(
                 LaunchedEffect(index, reduced) {
                     if (reduced) movement.snapTo(0f) else {
                         movement.snapTo(direction.toFloat())
-                        movement.animateTo(0f, tween(220))
+                        movement.animateTo(0f, tween(280))
                     }
                 }
                 M3Sleeve(current.track, size, Modifier.graphicsLayer {
@@ -265,10 +270,10 @@ internal fun M3FlipSheet(
                 })
             }
             Text("${index + 1} / ${editions.size}  ·  ${current.source.name}", style = IdjType.meta, color = colors.secondary)
-            Text(current.title, style = IdjType.heroTitle, color = colors.text, textAlign = TextAlign.Center)
-            Text(joined(current.track.artist, current.version), style = IdjType.category, color = colors.accent, textAlign = TextAlign.Center)
+            Text(current.title, style = IdjType.masthead, color = colors.text, textAlign = TextAlign.Center)
+            Text(joined(current.track.artist, current.version), style = MusicType.credit, color = colors.accent, textAlign = TextAlign.Center)
             val album = joined(current.track.album, current.duration)
-            if (album.isNotEmpty()) Text(album, style = IdjType.action, color = colors.secondary, textAlign = TextAlign.Center)
+            if (album.isNotEmpty()) Text(album, style = IdjType.meta, color = colors.secondary, textAlign = TextAlign.Center)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             M3Action(if (pinned) "当前参照" else if (reference == null) "设为参照" else "与参照对比",
@@ -289,7 +294,7 @@ internal fun M3RecordingInfo(
             M3Sleeve(record.track, 72.dp)
             Column(Modifier.weight(1f)) {
                 Text(record.title, style = IdjType.sectionTitle, color = colors.text)
-                Text(record.source.name, style = IdjType.action, color = colors.secondary)
+                Text(record.source.name, style = IdjType.meta, color = colors.secondary)
             }
         }
         M3Metadata(record)
@@ -297,7 +302,11 @@ internal fun M3RecordingInfo(
             M3Action("用这版对照", Modifier.weight(1f), onClick = onPin)
             M3Play(record, queue, Modifier.weight(1f))
         }
-        M3Action("更多操作", Modifier.fillMaxWidth(), onClick = onMenu)
+        M3Action("歌曲操作", Modifier.fillMaxWidth(), onClick = onMenu)
+        if (record.current()) M3Action("暂停并关闭播放条", Modifier.fillMaxWidth()) {
+            if (record.current()) IdjApp.instance.musicPlayer.dismissMiniBar()
+            onDismiss()
+        }
     }
 }
 
@@ -338,9 +347,10 @@ internal fun M3CompareSheet(first: MusicM3Recording, second: MusicM3Recording, o
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             for (record in pair) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                M3Sleeve(record.track, 90.dp)
-                Text(record.title, style = IdjType.category, fontWeight = FontWeight.Bold, color = colors.text, textAlign = TextAlign.Center)
-                Text(record.source.name, style = IdjType.action, color = colors.secondary, textAlign = TextAlign.Center)
+                M3Sleeve(record.track, 90.dp, Modifier.padding(bottom = 6.dp))
+                Text(record.title, style = MusicType.row, color = colors.text, textAlign = TextAlign.Center)
+                Text(if (record === first) "参照 · ${record.source.name}" else record.source.name,
+                    style = IdjType.meta, color = if (record === first) colors.accent else colors.secondary, textAlign = TextAlign.Center)
             }
         }
         M3Metadata(first, second)

@@ -2,9 +2,11 @@ package com.iduanju.jiebudiao.audiobook
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import com.iduanju.jiebudiao.core.plugin.Audiobook
 import com.iduanju.jiebudiao.core.plugin.AudiobookProgress
 import org.json.JSONObject
@@ -14,7 +16,7 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
     constructor(ctx: Context) : this(ctx.getSharedPreferences(AudiobookLibraryState.PREFS, Context.MODE_PRIVATE))
     private var library by mutableStateOf(load())
     val recents: List<AudiobookProgress> get() = library.history
-    val favorites: List<Audiobook> get() = library.favorites.map { it.book }
+    val favorites: List<Audiobook> by derivedStateOf(structuralEqualityPolicy()) { library.favorites.map { it.book } }
     var speed by mutableStateOf(prefs.getFloat("speed", 1f).coerceIn(.5f, 3f))
         private set
 
@@ -40,7 +42,7 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
     fun exportPortable(): JSONObject = JSONObject().apply { library.toPrefs().forEach { (key, value) -> put(key, value) } }
 
     fun mergePortable(value: JSONObject) {
-        val values = AudiobookLibraryState.KEYS.associateWith { key -> value.optString(key, null) }
+        val values = AudiobookLibraryState.KEYS.associateWith { key -> if (value.isNull(key)) null else value.optString(key) }
         mergeBackup(values)
     }
 

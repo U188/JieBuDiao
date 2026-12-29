@@ -207,16 +207,16 @@ class PluginMusic(private val pluginId: String) {
         }
     }
 
-    fun accountPlaylists(): List<MusicPlaylist> {
-        if (!plugins.hasCapability(pluginId, "accountPlaylists")) return emptyList()
+    fun accountPlaylists(): List<MusicPlaylist>? {
+        if (!plugins.hasCapability(pluginId, "accountPlaylists")) return null
         val raw = runCatching {
             inst().call("accountPlaylists", JSONObject(), 20.0)
-        }.getOrNull() ?: return emptyList()
+        }.getOrNull() ?: return null
         val arr = when (raw) {
-            is JSONObject -> raw.opt("items")
+            is JSONObject -> raw.optJSONArray("items")
             is JSONArray -> raw
             else -> null
-        }
+        } ?: return null
         return PluginOut.objs(arr, 100).mapNotNull { item ->
             val rid = PluginOut.s(item.opt("id"), 120)
             val name = PluginOut.s(item.opt("name"), 160)
@@ -362,6 +362,8 @@ class PluginMusic(private val pluginId: String) {
                 headers = c.headers,
                 actualSource = MusicSourceKind.PLUGIN,
                 qualityLabel = qLabel,
+                sourceLabel = pluginName,
+                recordingId = track.id,
                 entitlement = c.ent,
                 isCached = false,
             )

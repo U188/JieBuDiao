@@ -12,6 +12,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import java.io.File
 import java.security.MessageDigest
 
 internal const val MUSIC_CACHE_MIN_BYTES = 16_001L
@@ -44,10 +45,24 @@ internal fun Context.musicNetwork(wifi: Boolean): Boolean {
 
 internal class MusicCacheCapture(val track: MusicTrack, val url: String) {
     val ready = CompletableDeferred<Boolean>()
-    @Volatile var pending: Channel<ByteArray>? = null
+    @Volatile private var pending: Channel<ByteArray>? = null
     @Volatile var cancelled = false
         private set
 
+    @Synchronized
+    fun begin(): Channel<ByteArray>? {
+        if (cancelled) return null
+        pending?.cancel()
+        return Channel<ByteArray>(8).also { pending = it }
+    }
+
+    fun isCurrent(chunks: Channel<ByteArray>) = !cancelled && pending === chunks
+
+    @Synchronized
+    fun publish(chunks: Channel<ByteArray>, partial: File, target: File): Boolean =
+        isCurrent(chunks) && partial.renameTo(target)
+
+    @Synchronized
     fun cancel() {
         cancelled = true
         pending?.cancel()
@@ -72,13 +87,12 @@ internal class MusicStreamCache(
         val range = upstream.responseHeaders.entries.firstOrNull { it.key.equals("Content-Range", true) }?.value?.firstOrNull()
         if (!capture.cancelled && dataSpec.position == 0L && dataSpec.uri.toString() == capture.url &&
             dataSpec.length == C.LENGTH_UNSET.toLong() && wholeMusicResponse(upstream.responseCode, expected, range)) {
+            val channel = capture.begin() ?: return expected
             received = 0L
             used = 0
             block = ByteArray(64 * 1024)
-            chunks = Channel<ByteArray>(8).also {
-                capture.pending = it
-                store.writeMusicCache(capture, it)
-            }
+            chunks = channel
+            store.writeMusicCache(capture, channel)
         }
         return expected
     }

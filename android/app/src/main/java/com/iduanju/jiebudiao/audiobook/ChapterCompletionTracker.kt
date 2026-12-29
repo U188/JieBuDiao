@@ -15,4 +15,6 @@ internal class ChapterCompletionTracker {
         recorded = true
         return true
     }
+
+    fun wasEndedBySeek(): Boolean = endedBySeek
 }

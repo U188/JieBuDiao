@@ -75,7 +75,7 @@ internal fun MusicM2Queue(player: MusicPlayerController, onDismiss: () -> Unit) 
         BackHandler(picked != null && !removing) { picked = null }
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (away) {
-                Row(Modifier.weight(1f).heightIn(min = 44.dp).clickable {
+                Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable {
                     picked = null
                     scope.launch { list.scrollToItem(0) }
                 }, verticalAlignment = Alignment.CenterVertically) {
@@ -84,12 +84,12 @@ internal fun MusicM2Queue(player: MusicPlayerController, onDismiss: () -> Unit) 
                 }
             } else {
                 Row(Modifier.weight(1f)) {
-                    Text("播放队列", Modifier.alignByBaseline().weight(1f, fill = false), color = colors.text, fontSize = 20.sp,
+                    Text("播放队列", Modifier.alignByBaseline().weight(1f, fill = false), color = colors.text, fontSize = 19.sp, lineHeight = 26.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(order.count.toString(), Modifier.alignByBaseline().padding(start = 7.dp), fontSize = 14.sp, color = colors.secondary)
+                    Text(order.count.toString(), Modifier.alignByBaseline().padding(start = 7.dp), fontSize = 12.sp, color = colors.secondary)
                 }
             }
-            Row(Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp).clickable { player.playMode = mode.next },
+            Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable { player.playMode = mode.next },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 Icon(mode.m2Icon, mode.label + "，切换播放模式", Modifier.size(19.dp), tint = colors.secondary)
                 if (config.screenWidthDp >= 356 && config.fontScale < 1.4f) {
@@ -101,7 +101,7 @@ internal fun MusicM2Queue(player: MusicPlayerController, onDismiss: () -> Unit) 
                     Text(label, Modifier.padding(start = 5.dp, end = 8.dp), color = colors.secondary, fontSize = 14.sp)
                 }
             }
-            Box(Modifier.sizeIn(minWidth = 46.dp, minHeight = 44.dp).clickable { organize() }, contentAlignment = Alignment.Center) {
+            Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable { organize() }, contentAlignment = Alignment.Center) {
                 Text(if (picked == null) "整理" else "完成", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             IconButton(onDismiss) { Icon(Icons.Filled.KeyboardArrowDown, "收起播放队列", tint = colors.secondary) }
@@ -145,7 +145,7 @@ internal fun MusicM2Queue(player: MusicPlayerController, onDismiss: () -> Unit) 
     if (removing) {
         val next = tracks[(player.currentIndex + 1) % tracks.size]
         val message = when {
-            tracks.size == 1 -> "移除后将停止播放并关闭队列。"
+            tracks.size == 1 -> "这是最后一首。移除后将停止播放并关闭队列。"
             player.isPlaying || player.isLoading -> "继续播放《${next.title}》。"
             else -> "切到《${next.title}》并保持暂停。"
         }

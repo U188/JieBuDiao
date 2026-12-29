@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.ui.theme.IdjColors
@@ -45,6 +47,15 @@ import com.iduanju.jiebudiao.ui.theme.materialScheme
 import com.iduanju.jiebudiao.ui.components.DesignTokens
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import coil.compose.AsyncImage
+
+internal object MusicType {
+    val page = IdjType.masthead.copy(fontSize = 28.sp, lineHeight = 36.sp)
+    val section = IdjType.sectionTitle.copy(fontWeight = FontWeight.Bold)
+    val row = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    val cover = IdjType.workTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    val credit = IdjType.action.copy(fontSize = 13.sp, lineHeight = 18.sp)
+    val body = IdjType.body.copy(lineHeight = 22.sp)
+}
 
 private val MusicMistColors = IdjColors(
     dark = false,
@@ -101,7 +112,8 @@ internal fun YMRankBadge(rank: Int, modifier: Modifier = Modifier) {
 
 internal object DirectMusicCoil {
     @Volatile
-    private var cached: coil.ImageLoader? = null
+    var cached: coil.ImageLoader? = null
+        private set
 
     fun get(ctx: android.content.Context): coil.ImageLoader =
         cached ?: synchronized(this) {

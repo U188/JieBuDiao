@@ -110,7 +110,7 @@ private fun RecommendationList(
     }
     when {
         session.loading -> MusicM1Notice("正在刷新")
-        CatalogSection.Playlists in session.failures -> MusicM1Notice("推荐刷新失败", refresh)
+        CatalogSection.Playlists in session.failures -> MusicM1Notice("刷新失败，已保留上次推荐", refresh)
     }
     fun open(row: Int, item: MusicPlaylist) {
         page.open(row, item)
@@ -187,14 +187,15 @@ private fun RecommendationToolbar(
         }
         Spacer(Modifier.weight(1f))
         val prefix = if (result.isPersonalized) "为你推荐 · " else "共 "
-        Text("$prefix${result.playlists.size} 张", color = colors.secondary, style = IdjType.meta.copy(fontSize = 13.sp),
+        Text("$prefix${result.playlists.size} 张", color = colors.secondary, style = IdjType.meta,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun RecommendationArt(item: MusicPlaylist, modifier: Modifier) {
-    SpreadArtwork(item.displayCoverURL, modifier.clip(RoundedCornerShape(6.dp, 11.dp, 11.dp, 6.dp)))
+    val shape = RoundedCornerShape(10.dp)
+    SpreadArtwork(item.displayCoverURL, modifier.spreadShadow(shape).clip(shape))
 }
 
 @Composable
@@ -224,11 +225,10 @@ private fun RecommendationTitle(item: MusicPlaylist, marked: Boolean, modifier: 
     val colors = IdjThemeColors
     val count = item.displayTrackCount
     val credit = if (caption || count <= 0) item.subtitle else if (item.subtitle.isBlank()) "$count 首" else "$count 首 · ${item.subtitle}"
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(item.name, color = if (marked) colors.accent else colors.text, style = IdjType.workTitle.copy(
-            fontSize = if (caption) 18.sp else 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold),
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(item.name, color = if (marked) colors.accent else colors.text, style = if (caption) IdjType.sectionTitle else MusicType.row,
             maxLines = lines, overflow = TextOverflow.Ellipsis)
-        if (credit.isNotBlank()) Text(credit, color = colors.secondary, style = IdjType.meta.copy(fontSize = 13.sp),
+        if (credit.isNotBlank()) Text(credit, color = colors.secondary, style = IdjType.meta,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

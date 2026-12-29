@@ -17,12 +17,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
@@ -72,8 +69,8 @@ internal fun <Detail : Any> M3RemoteDetail(
 @Composable
 internal fun M3DetailTitle(source: String, name: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (source.isNotBlank()) Text(source, style = IdjType.action, color = IdjThemeColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(name, color = IdjThemeColors.text, style = IdjType.masthead.copy(fontSize = 26.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (source.isNotBlank()) Text(source, style = IdjType.meta, color = IdjThemeColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(name, color = IdjThemeColors.text, style = IdjType.masthead, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -96,20 +93,10 @@ internal fun M3DetailList(
     }
     Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = pad - 6.dp), contentAlignment = Alignment.Center) {
-                Row(Modifier.align(Alignment.CenterStart).heightIn(min = 48.dp).pressClick(onClick = onBack),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.ChevronLeft, null, tint = colors.accent)
-                    Text("返回", color = colors.accent, style = IdjType.category)
-                }
-                Text(title, Modifier.semantics { heading() }, style = IdjType.navigationTitle, color = colors.text)
-                if (current >= 0) IconButton({
-                    if (current >= limit) expand()
-                    list.requestScrollToItem(current + 1)
-                }, Modifier.align(Alignment.CenterEnd)) {
-                    Icon(Icons.Filled.MyLocation, "定位当前播放", tint = colors.accent)
-                }
-            }
+            MusicDetailBar(title, "返回", pad, onBack, if (current < 0) null else ({
+                if (current >= limit) expand()
+                list.requestScrollToItem(current + 1)
+            }))
             LazyColumn(Modifier.fillMaxSize().musicM2Scroll(list, true), state = list,
                 contentPadding = PaddingValues(start = pad, top = 6.dp, end = pad, bottom = bottom)) {
                 item("header") { Column(Modifier.fillMaxWidth()) { header() } }
@@ -123,15 +110,8 @@ internal fun M3DetailList(
     actions?.let { TrackMenu(it, tracks) { actions = null } }
     info?.let { index ->
         val track = tracks[index]
-        val pause = index == current && player.isPlaying
-        GlassBottomSheet({ info = null }, title = "歌曲信息", doneText = "完成", scroll = true) {
-            M3PlaylistSummary(track.coverURL, track.m3Title, track.artist)
-            val time = if (track.duration.isFinite() && track.duration > 0) track.formattedDuration else ""
-            Text(listOf(track.album, track.sourceDisplayLabel, time).filter(String::isNotBlank).joinToString(" · "),
-                style = IdjType.body, color = colors.secondary)
-            val label = when { pause -> "暂停"; index == current -> "继续播放"; else -> "从这首播放" }
-            M3ListenButton(label, Modifier.fillMaxWidth().padding(top = 14.dp), pause = pause) { info = null; play(index) }
-        }
+        val position = if (style == TrackStyle.Ranking) "第 ${index + 1} 名" else "第 ${index + 1} 首"
+        M3TrackInfo(track, position, index == current, { info = null }, { actions = track }) { play(index) }
     }
 }
 
@@ -151,7 +131,7 @@ private fun DetailTrack(
             if (ranking || album) Text((index + 1).toString().padStart(2, '0'), Modifier.widthIn(min = 27.dp),
                 color = if (active || ranking && index < 3) colors.accent else colors.secondary,
                 style = IdjType.action, fontWeight = if (ranking) FontWeight.Bold else FontWeight.Medium)
-            if (!album) YMCoverImage(track.coverURL, Modifier.size(44.dp), corner = 8.dp)
+            if (!album) YMCoverImage(track.coverURL, Modifier.size(44.dp), corner = 10.dp)
             M3PlaylistLabel(track.m3Title, credit, Modifier.weight(1f), active)
             if (LocalDensity.current.fontScale < 1.25f && track.duration.isFinite() && track.duration > 0) {
                 Text(track.formattedDuration, style = IdjType.meta, color = colors.secondary)
@@ -166,16 +146,13 @@ private fun DetailTrack(
 internal fun M3DetailActions(tracks: List<MusicTrack>, play: String, saveName: String? = null, saveLabel: String = "收进歌单") {
     val colors = IdjThemeColors
     val player = IdjApp.instance.musicPlayer
-    val queue = player.queue
-    val same = player.hasActiveSession && remember(queue, tracks) {
-        queue.size == tracks.size && tracks.indices.all { tracks[it].samePlaylistRecording(queue[it]) }
-    }
+    val same = player.matchesQueue(tracks)
     val pause = same && player.isPlaying
     val label = when { pause -> "暂停播放"; same -> "继续播放"; else -> play }
     var saved by rememberSaveable(saveName) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         M3ListenButton(label, Modifier.weight(1.12f), pause = pause) {
-            if (same) player.togglePlayPause() else player.play(tracks.first(), tracks)
+            if (same) player.togglePlayPause() else player.playInOrder(tracks)
         }
         if (saveName != null || tracks.size > 1) {
             val icon = when {

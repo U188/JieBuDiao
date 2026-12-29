@@ -16,13 +16,13 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -48,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.ui.components.chromeSurface
+import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.continuitySharedBounds
@@ -64,10 +64,10 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-internal fun musicM2ExpandedHeight(fontScale: Float): Dp = maxOf(54.dp, (34 * fontScale).dp + 16.dp)
+internal fun musicM2ExpandedHeight(fontScale: Float): Dp = maxOf(100.dp, (37 * fontScale).dp + 60.dp)
 
 @Composable
-internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp) {
+internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp, reader: Boolean = false) {
     val player = IdjApp.instance.musicPlayer
     val track = player.currentTrack ?: return
     if (player.miniBarDismissed) return
@@ -75,19 +75,21 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
     val compact by remember(collapse) { derivedStateOf { collapse.value > .5f } }
     val space = width - 56.dp
     val volume = space >= 88.dp + 48.dp * 4
-    val previous = space >= 88.dp + 48.dp * 3
+    val previous = !reader && space >= 88.dp + 48.dp * 3
     val next = space - shift >= 56.dp + 48.dp * 2
-    val secondary = "${track.artist} · ${track.sourceDisplayLabel}"
+    val secondary = listOf(track.artist, track.sourceDisplayLabel).filter(String::isNotBlank).joinToString(" · ")
     var dragX by remember(track.id) { mutableFloatStateOf(0f) }
     val reduced = LocalReduceMotion.current
     val slide = animateFloatAsState(dragX, if (dragX != 0f || reduced) snap() else spring(.82f, 440f), label = "miniReturn")
     var barWidth by remember { mutableIntStateOf(0) }
+    val shape = RoundedCornerShape(24.dp)
     Box(modifier.continuitySharedBounds("music-container-${track.id}")
         .onSizeChanged { barWidth = it.width }
         .graphicsLayer { translationX = slide.value }
-        .chromeSurface(colors, mini = true)) {
+        .spreadShadow(shape, 12.dp, 30.dp, if (colors.dark) .22f else .18f)
+        .background(colors.surface, shape)) {
         Row(Modifier.fillMaxSize().padding(horizontal = 8.dp).layout { measurable, constraints ->
-            val inset = (6.dp.toPx() * (1f - collapse.value)).roundToInt()
+            val inset = (48.dp.toPx() * (1f - collapse.value)).roundToInt()
             val row = measurable.measure(constraints.copy(minHeight = 0, maxHeight = (constraints.maxHeight - inset).coerceAtLeast(0)))
             layout(constraints.maxWidth, constraints.maxHeight) { row.place(0, 0) }
         }, verticalAlignment = Alignment.CenterVertically) {
@@ -116,7 +118,7 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
                     YMCoverImage(cover, Modifier.fillMaxSize(), isCircle = true)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium,
+                    Text(track.title, style = MusicType.cover,
                         color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.continuitySharedElement("music-title-${track.id}"))
                     key(track.id) { MiniLyric(player, secondary) }
@@ -142,7 +144,8 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
             }
             if (volume) SystemMusicVolumeControl(Modifier.foldAction(collapse), compact)
         }
-        MiniProgress(player, track.id, compact, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 22.dp))
+        if (!compact) MiniProgress(player, track, Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .padding(horizontal = 16.dp).graphicsLayer { alpha = 1f - collapse.value * 2f })
     }
 }
 
@@ -163,7 +166,7 @@ private fun Modifier.foldAction(collapse: State<Float>) = layout { measurable, c
 private fun MiniLyric(player: MusicPlayerController, fallback: String) {
     val line by remember(player) {
         derivedStateOf {
-            player.lyrics.getOrNull(player.activeLyricIndex)?.takeIf { it.time <= player.currentTime + .15 }
+            player.lyrics.getOrNull(player.activeLyricIndex)?.takeIf { it.timed && it.time <= player.currentTime + .15 }
         }
     }
     val reduced = LocalReduceMotion.current
@@ -176,34 +179,39 @@ private fun MiniLyric(player: MusicPlayerController, fallback: String) {
     }, label = "miniLyric") { lyric ->
         val scroll = lyric != null && !reduced && player.isPlaying
         Text(lyric ?: fallback, modifier = if (scroll) Modifier.basicMarquee(iterations = 1, initialDelayMillis = 450) else Modifier,
-            fontSize = 11.sp, lineHeight = 15.sp, color = if (lyric == null) colors.secondary else colors.accent,
+            fontSize = 12.sp, lineHeight = 17.sp, color = if (lyric == null) colors.secondary else colors.accent,
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun MiniProgress(player: MusicPlayerController, trackId: String, compact: Boolean, modifier: Modifier) {
+private fun MiniProgress(player: MusicPlayerController, track: MusicTrack, modifier: Modifier) {
     val colors = IdjThemeColors
-    val canSeek = !compact && !player.isLoading
-    var drag by remember(trackId, canSeek) { mutableStateOf<Float?>(null) }
-    val duration = player.duration
-    if (duration <= 0 || !duration.isFinite()) return
-    fun seek(value: Float) {
-        miniSeekState(player.currentTime, duration, value).seekSeconds?.let(player::seekTo)
+    val duration = player.seekableDuration(track, player.musicM2Failed(track))
+    val request = player.playRequestId
+    val canSeek = duration > 0
+    var drag by remember(track.id, duration, request) { mutableStateOf<Float?>(null) }
+    fun seek(value: Float): Boolean {
+        if (player.currentTrack?.id != track.id || request != player.playRequestId || player.isLoading) return false
+        val seconds = miniSeekState(player.currentTime, duration, value).seekSeconds ?: return false
+        player.seekTo(seconds)
+        return true
     }
     val input = if (!canSeek) Modifier else Modifier.semantics {
         contentDescription = "播放进度"
         progressBarRangeInfo = ProgressBarRangeInfo(miniSeekState(player.currentTime, duration, drag).progress, 0f..1f)
-        setProgress { seek(it); true }
-    }.pointerInput(trackId, duration) {
+        setProgress { seek(it) }
+    }.pointerInput(track.id, duration, request) {
         awaitEachGesture {
             val down = awaitFirstDown()
-            down.consume()
-            drag = (down.position.x / size.width).coerceIn(0f, 1f)
+            val slop = viewConfiguration.touchSlop
             try {
                 while (true) {
-                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (change.isConsumed) break
+                    val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                    if (change.id != down.id || change.isConsumed) break
+                    val distance = change.position - down.position
+                    if (drag == null && kotlin.math.abs(distance.y) > slop && kotlin.math.abs(distance.y) > kotlin.math.abs(distance.x)) break
+                    if (change.pressed && drag == null && kotlin.math.abs(distance.x) < slop) continue
                     change.consume()
                     drag = (change.position.x / size.width).coerceIn(0f, 1f)
                     if (!change.pressed) {
@@ -216,9 +224,9 @@ private fun MiniProgress(player: MusicPlayerController, trackId: String, compact
             }
         }
     }
-    Canvas(modifier.height(13.dp).then(input)) {
-        val fraction = miniSeekState(player.currentTime, duration, drag).progress
-        val start = Offset(0f, size.height * .62f)
+    Canvas(modifier.height(48.dp).then(input)) {
+        val fraction = if (canSeek) miniSeekState(player.currentTime, duration, drag).progress else 0f
+        val start = Offset(0f, center.y)
         val end = Offset(size.width * fraction, start.y)
         val thickness = 2.dp.toPx()
         drawLine(colors.hairline, start, Offset(size.width, start.y), thickness, StrokeCap.Round)
@@ -245,9 +253,10 @@ private fun SystemMusicVolumeControl(modifier: Modifier, compact: Boolean) {
                 current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+            containerColor = IdjThemeColors.surface, shape = RoundedCornerShape(18.dp), shadowElevation = 16.dp) {
             Column(Modifier.width(220.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                Text("系统媒体音量  $current / $maximum", fontSize = 12.sp, color = YMColors.fg)
+                Text("系统媒体音量  $current / $maximum", style = MusicType.credit, color = YMColors.fg)
                 Slider(
                     value = current.toFloat().coerceIn(0f, maximum.toFloat()),
                     onValueChange = { value ->
@@ -262,50 +271,15 @@ private fun SystemMusicVolumeControl(modifier: Modifier, compact: Boolean) {
     }
 }
 
-// ── Slim 44dp Reader Menu Music Bar (ONLY shown when Novel/Manga menu/chrome is visible!) ───────────
-
 @Composable
 fun ReaderMusicMiniBar(modifier: Modifier = Modifier) {
     val player = IdjApp.instance.musicPlayer
-    val track = player.currentTrack ?: return
-    if (player.miniBarDismissed) return
-
-    Row(
-        modifier = modifier
-            .height(44.dp)
-            .clip(CircleShape)
-            .background(Color(0xE6121218))
-            .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-            .padding(start = 7.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            Modifier.weight(1f).clickable { player.showFullPlayer = true },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            YMCoverImage(track.coverURL, Modifier.size(30.dp), isCircle = true)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    track.title,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(track.artist, fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.68f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        IconButton(
-            onClick = { player.togglePlayPause() },
-            modifier = Modifier.size(32.dp),
-        ) {
-            Icon(if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "播放/暂停", tint = Color.White, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = { player.nextTrack() }, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Filled.SkipNext, "下一首", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+    if (player.currentTrack == null || player.miniBarDismissed) return
+    CompositionLocalProvider(LocalIdjColors provides MusicSlateColors) {
+        BoxWithConstraints(modifier) {
+            val height = musicM2ExpandedHeight(LocalDensity.current.fontScale)
+            MusicMiniPlayerBar(Modifier.fillMaxWidth().height(height), remember { mutableFloatStateOf(0f) },
+                maxWidth, 0.dp, reader = true)
         }
     }
 }

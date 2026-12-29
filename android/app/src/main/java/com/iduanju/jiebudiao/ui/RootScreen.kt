@@ -220,6 +220,7 @@ fun RootScreen(initialRoute: String? = null) {
         val audiobookPlayer = com.iduanju.jiebudiao.IdjApp.instance.audiobookPlayer
         val showChromeNav = atRoot && !((route == "home" || route == "novel") && novelImmersive)
         val navigation = remember(tabRoutes, music != null) { dockNavigation(tabRoutes, music != null) }
+        val hostDock by rememberUpdatedState(navigation)
         val selected = music?.let { musicDockDestinations.indexOf(it.destination) + 1 } ?: tabRoutes.indexOf(route)
         val goHome: () -> Unit = {
             if (nav.currentDestination?.route == "music") {
@@ -293,7 +294,8 @@ fun RootScreen(initialRoute: String? = null) {
         }
 
         val chromeColors = when (route.substringBefore('/').substringBefore('?')) {
-            "home", "detail", "search", "actor", "actorSearch", "category", "music", "library", "audiobook", "plugins" -> musicColors
+            "home", "detail", "search", "actor", "actorSearch", "category", "music", "library", "audiobook",
+            "profile", "plugins", "sources", "content-filter", "playback-settings", "webdav", "licenses" -> musicColors
             else -> IdjThemeColors
         }
         val rootBg = chromeColors.bg
@@ -494,20 +496,20 @@ fun RootScreen(initialRoute: String? = null) {
                                     }
                                 }
                             }
-                        composable("profile") { ProfileScreen(onOpenDetail = { nav.navigate(Routes.detail(it)) }) }
-                        composable("webdav") { com.iduanju.jiebudiao.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
+                        musicPage("profile") { ProfileScreen() }
+                        musicPage("webdav") { com.iduanju.jiebudiao.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
                         composable("hongguo-login") { com.iduanju.jiebudiao.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
-                        composable("sources") { com.iduanju.jiebudiao.ui.profile.SourcesScreen(onBack = { nav.popBackStack() }) }
-                        composable("plugins") { com.iduanju.jiebudiao.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
-                        composable("content-filter") { com.iduanju.jiebudiao.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
-                        composable("playback-settings") { com.iduanju.jiebudiao.ui.profile.PlaybackSettingsScreen(onBack = { nav.popBackStack() }) }
+                        musicPage("sources") { com.iduanju.jiebudiao.ui.profile.NavigationSettingsScreen(hostDock) { nav.popBackStack() } }
+                        musicPage("plugins") { com.iduanju.jiebudiao.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
+                        musicPage("content-filter") { com.iduanju.jiebudiao.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
+                        musicPage("playback-settings") { com.iduanju.jiebudiao.ui.profile.PlaybackSettingsScreen(onBack = { nav.popBackStack() }) }
                         composable("novel") { com.iduanju.jiebudiao.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, isRootTab = true, onFullScreenChange = { novelImmersive = it }) }
                         musicPage("music") { entry -> MusicHomePage(musicHomeModel(entry)) }
                         musicPage("music/search") { entry ->
                             val owner = remember(entry) {
                                 nav.currentBackStack.value.lastOrNull { it.destination.route == "music" } ?: entry
                             }
-                            MusicHomePage(musicHomeModel(owner), searchOnly = true)
+                            MusicHomePage(musicHomeModel(owner)) { nav.popBackStack() }
                         }
                         musicPage("music/recommendations?src={src}", arguments = listOf(navArgument("src") { defaultValue = "" })) { entry ->
                             val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
@@ -702,11 +704,8 @@ fun RootScreen(initialRoute: String? = null) {
                             }
                         }
                         MusicSourcePage.entries.forEach { page ->
-                            musicPage(page.route) { entry ->
-                                val fromAccounts = remember(entry) {
-                                    nav.previousBackStackEntry?.destination?.route == MusicSourcePage.Accounts.route
-                                }
-                                com.iduanju.jiebudiao.music.MusicSettingsScreen(page, fromAccounts) { nav.popBackStack() }
+                            musicPage(page.route) {
+                                com.iduanju.jiebudiao.music.MusicSettingsScreen(page) { nav.popBackStack() }
                             }
                         }
                         musicPage(
@@ -747,7 +746,7 @@ fun RootScreen(initialRoute: String? = null) {
                             val pl = com.iduanju.jiebudiao.IdjApp.instance.musicStore.findPlaylistById(plId)
                             com.iduanju.jiebudiao.music.MusicPlaylistScreen(pl) { nav.popBackStack() }
                         }
-                        composable("licenses") { com.iduanju.jiebudiao.ui.profile.LicensesScreen(onBack = { nav.popBackStack() }) }
+                        musicPage("licenses") { com.iduanju.jiebudiao.ui.profile.LicensesScreen(onBack = { nav.popBackStack() }) }
                         composable("actorRank") { com.iduanju.jiebudiao.ui.profile.ActorRankScreen(onBack = { nav.popBackStack() }) }
                         composable("actor/{id}?name={name}&avatar={avatar}&role={role}&intro={intro}&pluginId={pluginId}",
                             arguments = listOf("name", "avatar", "role", "intro", "pluginId").map { navArgument(it) { defaultValue = "" } }) { entry ->
@@ -882,7 +881,7 @@ fun RootScreen(initialRoute: String? = null) {
                         onDismissDragProgress = { musicDragDismissFraction = it },
                     )
                     com.iduanju.jiebudiao.audiobook.AudiobookPlayerOverlay(onDismissDragProgress = { audiobookDragDismissFraction = it })
-                    com.iduanju.jiebudiao.update.UpdateDialog(updater)
+                    if (updater.offer != null) MusicTheme { com.iduanju.jiebudiao.update.UpdateDialog(updater) }
                     com.iduanju.jiebudiao.ui.components.SiteVerifyHostOverlay()
                 }
             }

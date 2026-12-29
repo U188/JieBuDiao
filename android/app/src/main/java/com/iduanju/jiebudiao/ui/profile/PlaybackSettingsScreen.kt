@@ -1,27 +1,19 @@
 package com.iduanju.jiebudiao.ui.profile
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.core.hls.HLSAdFilter
 import com.iduanju.jiebudiao.ui.components.GlassSlider
+import com.iduanju.jiebudiao.ui.components.Hairline
+import com.iduanju.jiebudiao.ui.player.DanmakuPrefs
 import com.iduanju.jiebudiao.ui.player.PlaybackSettings
 import com.iduanju.jiebudiao.ui.player.PlayerPrefs
 import com.iduanju.jiebudiao.ui.player.ResumeBufferKind
@@ -30,154 +22,156 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** 整数秒不带小数（如「5 秒」），非整数带一位（如「2.5 秒」）。 */
 internal fun formatResumeBuffer(ms: Int): String =
-    if (ms % 1000 == 0) "${ms / 1000} 秒"
-    else String.format(Locale.US, "%.1f 秒", ms / 1000f)
+    if (ms % 1000 == 0) "${ms / 1000} 秒" else String.format(Locale.US, "%.1f 秒", ms / 1000f)
 
 internal fun formatMaxPrebuffer(mb: Int): String = "$mb MB"
 
-/**
- * 我的 → 播放设置：倍速 / 连播 / 去广告 / 预加载 / 播放缓存上限（原片源管理播放组），
- * 其下短剧 / 长视频 / 直播三条恢复缓冲与最大预缓冲四滑杆。滑杆拖动只更新本地吸附值，松手才落盘；
- * 存量离格初值（如预缓冲 100 / 150 MB）按精确位置显示，首次拖动才吸附到格点。
- */
 @Composable
 fun PlaybackSettingsScreen(onBack: () -> Unit) {
-    val c = IdjThemeColors
-    val ia = IdjApp.instance
-    val ctx = LocalContext.current
-    var adStrip by remember { mutableStateOf(com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled) }
-    var prefetch by remember { mutableStateOf(ia.settings.prefetchEnabled) }
-    var cacheMB by remember { mutableIntStateOf(ia.settings.playbackCacheMB) }
-    val speedOptions = remember { listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
-    var defaultSpeed by remember {
-        val saved = PlayerPrefs.getSpeed(ctx)
-        mutableFloatStateOf(speedOptions.minByOrNull { abs(it - saved) } ?: 1.0f)
-    }
-    var autoNext by remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
-    var autoContinueNextDrama by remember { mutableStateOf(PlayerPrefs.getAutoContinueNextDrama(ctx)) }
-    var backgroundPlay by remember { mutableStateOf(PlayerPrefs.getBackgroundPlay(ctx)) }
-    var maxPrebufferMb by remember { mutableIntStateOf(PlaybackSettings.maxPrebufferMb) }
-
-    SettingsPage("播放设置", onBack) {
-        Group("播放设置") {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("默认播放倍速", color = c.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text(
-                        String.format(Locale.US, if (defaultSpeed % 1f == 0f) "%.1f×" else "%.2f×", defaultSpeed),
-                        color = c.accent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                PreferencePillRow(
-                    labels = listOf("0.75×", "1.0×", "1.25×", "1.5×", "2.0×"),
-                    selectedIndex = speedOptions.indexOf(defaultSpeed).coerceAtLeast(0),
-                    onSelect = { idx ->
-                        val v = speedOptions[idx]
-                        defaultSpeed = v
-                        PlayerPrefs.setSpeed(ctx, v)
-                    },
-                )
+    val context = LocalContext.current
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var speed by remember { mutableFloatStateOf(PlayerPrefs.getSpeed(context)) }
+    ProfileSettingsPage("播放与弹幕", onBack, tab, top = {
+        if (tab != 2) PlaybackPreview(speed, bullets = tab == 1)
+        ProfileTabs(listOf("播放", "弹幕", "缓冲"), tab) { tab = it }
+    }) {
+        when (tab) {
+            0 -> PlayingPreferences(speed) {
+                speed = it
+                PlayerPrefs.setSpeed(context, it)
             }
-            RowDivider()
-            SwitchRow("自动连播下一集", ProfileIcons.play, "当前剧集播完后自动切至下一集", autoNext) {
-                autoNext = it
-                PlayerPrefs.setAutoNext(ctx, it)
-            }
-            RowDivider()
-            SwitchRow("播完连刷推荐", ProfileIcons.film, "追完最后一集后自动衔接推荐短剧", autoContinueNextDrama) {
-                autoContinueNextDrama = it
-                PlayerPrefs.setAutoContinueNextDrama(ctx, it)
-            }
-            RowDivider()
-            SwitchRow("后台播放（熄屏听剧）", ProfileIcons.play, "切到后台或锁屏时保持音频继续播放", backgroundPlay) {
-                backgroundPlay = it
-                PlayerPrefs.setBackgroundPlay(ctx, it)
-            }
-            RowDivider()
-            SwitchRow("去广告", ProfileIcons.adblock, "去掉 HLS 片源里插播的广告片段（adjump、异域名短片段、重复片段）", adStrip) {
-                adStrip = it; com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled = it
-                ia.settings.adStripEnabled = it
-            }
-            RowDivider()
-            SwitchRow("预加载下一集", ProfileIcons.download, "播放时提前缓存下一集，可减少切集等待", prefetch) {
-                prefetch = it; ia.settings.prefetchEnabled = it
-            }
-            RowDivider()
-            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("播放缓存上限", color = c.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text("${cacheMB} MB", color = c.secondary, fontSize = 14.sp)
-                }
-                GlassSlider(cacheMB.toFloat(), { cacheMB = (it / 100f).roundToInt() * 100 }, valueRange = 100f..2000f, steps = 18,
-                    onValueChangeFinished = { ia.settings.playbackCacheMB = cacheMB }, label = "播放缓存上限", valueText = { "${it.roundToInt()} MB" })
-            }
-        }
-        Group("播放缓冲") {
-            ResumeBufferSliderRow(
-                title = "短剧恢复缓冲",
-                subtitle = "短剧卡顿后重新起播所需的缓冲时长，越小恢复越快",
-                kind = ResumeBufferKind.ShortDrama,
-            )
-            RowDivider()
-            ResumeBufferSliderRow(
-                title = "长视频恢复缓冲",
-                subtitle = "长视频卡顿后重新起播所需的缓冲时长，越大越不易反复卡顿",
-                kind = ResumeBufferKind.LongVideo,
-            )
-            RowDivider()
-            ResumeBufferSliderRow(
-                title = "直播恢复缓冲",
-                subtitle = "直播卡顿后重新起播所需的缓冲时长，越小延迟越低",
-                kind = ResumeBufferKind.Live,
-            )
-            RowDivider()
-            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("最大预缓冲", color = c.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text(formatMaxPrebuffer(maxPrebufferMb), color = c.secondary, fontSize = 14.sp)
-                }
-                Text("预加载上限，越大越占内存与流量", color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
-                GlassSlider(
-                    maxPrebufferMb.toFloat(),
-                    { maxPrebufferMb = 64 + ((it - 64f) / 16f).roundToInt() * 16 },
-                    valueRange = 64f..512f,
-                    steps = 27,
-                    onValueChangeFinished = { PlaybackSettings.setMaxPrebufferMb(maxPrebufferMb) },
-                    label = "最大预缓冲",
-                    valueText = { formatMaxPrebuffer(it.roundToInt()) },
-                )
-            }
+            1 -> DanmakuPreferences()
+            2 -> BufferPreferences()
         }
     }
 }
 
-/**
- * 单条恢复缓冲滑杆（500..5000ms，步进 500）：初值读 `PlaybackSettings.resumeBufferMs(kind)`，
- * 拖动只更新本地吸附值，松手才经 `PlaybackSettings.setResumeBufferMs(kind, …)` 落盘。
- */
 @Composable
-private fun ResumeBufferSliderRow(title: String, subtitle: String, kind: ResumeBufferKind) {
-    val c = IdjThemeColors
-    var resumeBufferMs by remember(kind) { mutableIntStateOf(PlaybackSettings.resumeBufferMs(kind)) }
-    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = c.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            Text(formatResumeBuffer(resumeBufferMs), color = c.secondary, fontSize = 14.sp)
+private fun PlayingPreferences(speed: Float, onSpeed: (Float) -> Unit) {
+    val context = LocalContext.current
+    val options = remember { (listOf(.75f, 1f, 1.25f, 1.5f, 2f) + speed).distinct().sorted() }
+    var autoNext by remember { mutableStateOf(PlayerPrefs.getAutoNext(context)) }
+    var recommend by remember { mutableStateOf(PlayerPrefs.getAutoContinueNextDrama(context)) }
+    var backgroundPlay by remember { mutableStateOf(PlayerPrefs.getBackgroundPlay(context)) }
+    var filterAds by remember { mutableStateOf(HLSAdFilter.enabled) }
+    ProfileSection("默认倍速")
+    ProfileTabs(options.map { "${it}×" }, options.indexOf(speed), solid = true) { onSpeed(options[it]) }
+    ProfileSection("播放习惯")
+    ProfileCard {
+        SwitchRow("自动连播下一集", null, null, autoNext) {
+            autoNext = it
+            PlayerPrefs.setAutoNext(context, it)
         }
-        Text(subtitle, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
-        GlassSlider(
-            resumeBufferMs.toFloat(),
-            { resumeBufferMs = (it / 500f).roundToInt() * 500 },
-            valueRange = 500f..5000f,
-            steps = 8,
-            onValueChangeFinished = { PlaybackSettings.setResumeBufferMs(kind, resumeBufferMs) },
-            label = title,
-            valueText = { formatResumeBuffer(it.roundToInt()) },
-        )
+        PreferenceDivider()
+        SwitchRow("播完连刷推荐", null, "最后一集结束后衔接推荐短剧", recommend) {
+            recommend = it
+            PlayerPrefs.setAutoContinueNextDrama(context, it)
+        }
+        PreferenceDivider()
+        SwitchRow("后台播放", null, "切到后台或熄屏后继续听剧", backgroundPlay) {
+            backgroundPlay = it
+            PlayerPrefs.setBackgroundPlay(context, it)
+        }
+        PreferenceDivider()
+        SwitchRow("过滤插播广告", null, "适用于部分 HLS 视频片源", filterAds) {
+            filterAds = it
+            HLSAdFilter.enabled = it
+            IdjApp.instance.settings.adStripEnabled = it
+        }
+    }
+}
+
+@Composable
+private fun DanmakuPreferences() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(PlayerPrefs.getDanmaku(context)) }
+    ProfileCard(Modifier.padding(top = 24.dp)) {
+        SwitchRow("默认开启弹幕", null, null, enabled) {
+            enabled = it
+            PlayerPrefs.setDanmaku(context, it)
+        }
+        PreferenceDivider()
+        SwitchRow("防挡字幕", null, null, DanmakuPrefs.avoidSubtitle) { DanmakuPrefs.avoidSubtitle = it }
+    }
+    ProfileSection("弹幕样式")
+    ProfileCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PreferenceLabel("显示区域")
+            ProfileTabs(DanmakuPrefs.AREA_LABELS, DanmakuPrefs.areaLevel) { DanmakuPrefs.areaLevel = it }
+            Hairline()
+            PreferenceLabel("滚动速度", "${DanmakuPrefs.speedDurationLabel.removeSuffix("s")} 秒横穿画面")
+            ProfileTabs(DanmakuPrefs.SPEED_LABELS, DanmakuPrefs.speedLevel) { DanmakuPrefs.speedLevel = it }
+            Hairline()
+            PreferenceLabel("不透明度", "${(DanmakuPrefs.opacity * 100).roundToInt()}%")
+            GlassSlider(DanmakuPrefs.opacity, { DanmakuPrefs.opacity = it }, Modifier.heightIn(min = 48.dp), valueRange = .2f..1f, steps = 15,
+                label = "弹幕不透明度", valueText = { "${(it * 100).roundToInt()}%" })
+            Hairline()
+            PreferenceLabel("字号缩放", "${DanmakuPrefs.fontPercent}%")
+            GlassSlider(DanmakuPrefs.fontScale, { DanmakuPrefs.fontScale = it }, Modifier.heightIn(min = 48.dp),
+                valueRange = DanmakuPrefs.MIN_FONT_SCALE..DanmakuPrefs.MAX_FONT_SCALE, steps = 37,
+                label = "弹幕字号缩放", valueText = { "${(it * 100).roundToInt()}%" })
+            val presets = DanmakuPrefs.FONT_PRESETS
+            ProfileTabs(presets.map { it.first }, presets.indexOfFirst { abs(DanmakuPrefs.fontScale - it.second) < .001f }) {
+                DanmakuPrefs.fontScale = presets[it].second
+            }
+        }
+    }
+    ProfileNote("默认开关仅影响下次播放，不影响预览。")
+}
+
+@Composable
+private fun BufferPreferences() {
+    val settings = IdjApp.instance.settings
+    var prefetch by remember { mutableStateOf(settings.prefetchEnabled) }
+    ProfileSection("预加载与缓存")
+    ProfileCard {
+        SwitchRow("预加载下一集", null, null, prefetch) {
+            prefetch = it
+            settings.prefetchEnabled = it
+        }
+        PreferenceDivider()
+        BufferSlider("播放缓存上限", settings.playbackCacheMB, 100..2000 step 100, ::formatMaxPrebuffer) { settings.playbackCacheMB = it }
+        PreferenceDivider()
+        BufferSlider("最大预缓冲", PlaybackSettings.maxPrebufferMb, 64..512 step 16, ::formatMaxPrebuffer, PlaybackSettings::setMaxPrebufferMb)
+    }
+    ProfileSection("卡顿后的恢复缓冲")
+    ProfileCard {
+        ResumeBufferKind.entries.forEachIndexed { index, kind ->
+            if (index > 0) PreferenceDivider()
+            val title = when (kind) {
+                ResumeBufferKind.ShortDrama -> "短剧"
+                ResumeBufferKind.LongVideo -> "长视频"
+                ResumeBufferKind.Live -> "直播"
+            }
+            BufferSlider(title, PlaybackSettings.resumeBufferMs(kind), 500..5000 step 500, ::formatResumeBuffer) {
+                PlaybackSettings.setResumeBufferMs(kind, it)
+            }
+        }
+    }
+    ProfileNote("缓冲越短，恢复越快，但可能再次卡顿。")
+}
+
+@Composable
+private fun PreferenceDivider() = Hairline(Modifier.padding(horizontal = 14.dp))
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PreferenceLabel(title: String, value: String? = null) {
+    val colors = IdjThemeColors
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = colors.text, style = profileRowTitle)
+        if (value != null) Text(value, color = colors.accent, style = profileSubtitle, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun BufferSlider(title: String, initial: Int, range: IntProgression, format: (Int) -> String, commit: (Int) -> Unit) {
+    var value by remember(initial) { mutableIntStateOf(initial) }
+    Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp)) {
+        PreferenceLabel(title, format(value))
+        GlassSlider(value.toFloat(), { value = it.roundToInt() }, Modifier.heightIn(min = 48.dp), valueRange = range.first.toFloat()..range.last.toFloat(),
+            steps = (range.last - range.first) / range.step - 1, onValueChangeFinished = { commit(value) },
+            label = title, valueText = { format(it.roundToInt()) })
     }
 }

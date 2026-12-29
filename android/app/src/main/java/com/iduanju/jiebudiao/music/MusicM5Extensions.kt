@@ -25,16 +25,17 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
-internal fun M5Extensions(page: M5Page, list: LazyListState, padding: PaddingValues, catalogs: List<MusicCatalogSource>, current: String?) {
+internal fun M5Extensions(page: M5Page, list: LazyListState, padding: PaddingValues, catalogs: List<MusicCatalogSource>) {
     val vm: MusicSettingsViewModel = viewModel(key = "m5-${page.name}")
     if (page == M5Page.NAS) {
-        M5Nas(list, padding, current, vm)
+        M5Nas(list, padding, vm)
         return
     }
     val free = page == M5Page.MusicFree
-    if (free) MusicFreePage(list, padding, catalogs, current, vm) else LxPage(list, padding, vm)
+    if (free) MusicFreePage(list, padding, catalogs, vm) else LxPage(list, padding, vm)
     if (vm.adding.value) ImportSource(page, vm)
 }
 
@@ -42,7 +43,7 @@ private enum class PluginFilter(val label: String) { All("全部"), Catalog("可
 
 @Composable
 private fun MusicFreePage(
-    list: LazyListState, padding: PaddingValues, catalogs: List<MusicCatalogSource>, current: String?, vm: MusicSettingsViewModel,
+    list: LazyListState, padding: PaddingValues, catalogs: List<MusicCatalogSource>, vm: MusicSettingsViewModel,
 ) {
     val store = IdjApp.instance.musicFreeStore
     val plugins = store.plugins
@@ -57,11 +58,11 @@ private fun MusicFreePage(
     }
     M5List(list, padding) {
         item("summary") {
-            M5Card {
+            M5Card(featured = true) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(48.dp).rotate(-8f), tint = IdjThemeColors.accent)
                     Column(Modifier.weight(1f)) {
-                        Text("$enabled 个已启用", style = IdjType.navigationTitle, color = IdjThemeColors.text)
+                        Text("$enabled 个已启用", style = MusicType.section, color = IdjThemeColors.text)
                         M5Note("$usable 个可用于浏览")
                     }
                     M5Action(if (vm.importing) "导入中" else "导入", !vm.busy) { vm.adding.value = true }
@@ -72,7 +73,7 @@ private fun MusicFreePage(
         if (store.subscriptions.isNotEmpty()) item("subscriptions") { M5Heading("订阅") }
         items(store.subscriptions, key = { "subscription:${it.id}" }) { subscription ->
             M5Card {
-                M5Heading(subscription.name)
+                M5Heading(subscription.name, item = true)
                 M5Note("${subscription.pluginCount} 个插件 · 已添加")
                 ExtensionTools(vm, subscription.id, subscription.name, removeLabel = "移除订阅", removeNote = "已导入的插件会保留。",
                     updateLabel = "更新订阅", update = {
@@ -84,6 +85,7 @@ private fun MusicFreePage(
         if (plugins.isEmpty()) {
             item("empty") {
                 M5Heading("尚无插件")
+                M5Note("支持单个 .js 插件或 plugins.json 订阅链接。")
             }
         } else {
             item("filter") {
@@ -103,17 +105,15 @@ private fun MusicFreePage(
         items(visible, key = { it.pluginID }) { plugin ->
             val browse = plugin.pluginID in available
             M5Card {
-                M5Heading(plugin.name) {
+                M5Heading(plugin.name, item = true) {
                     GlassSwitch(plugin.enabled, { store.setEnabled(plugin.id, it) }, enabled = !vm.busy, label = "启用${plugin.name}")
                 }
                 M5Note(listOf(plugin.author, "v${plugin.version}").filter { it.isNotBlank() }.joinToString(" · "))
                 Badges(plugin.capabilityBadges)
-                if (!plugin.enabled) M5Note("已停用") else if (!browse) M5Note("不支持浏览")
+                if (!plugin.enabled) M5Note("已停用") else if (!browse) M5Note("仅提供辅助能力，不能作为浏览音源。")
                 ExtensionTools(vm, plugin.id, plugin.name, promote = if (plugin.id == plugins.first().id) null else ({ store.promote(plugin.id) }),
                     update = if ((plugin.sourceURL ?: plugin.srcUrl).isNullOrBlank()) null else ({ store.refresh(plugin).name }),
-                    remove = { store.remove(plugin.id) }) {
-                    if (browse) M5CatalogAction(plugin.pluginID, current == plugin.pluginID)
-                }
+                    removeLabel = "移除插件", removeNote = "将从本机移除，订阅仍保留。", remove = { store.remove(plugin.id) })
             }
         }
     }
@@ -140,21 +140,26 @@ private fun LxPage(list: LazyListState, padding: PaddingValues, vm: MusicSetting
     val prefer = store.preferLXSource
     M5List(list, padding) {
         if (sources.isNotEmpty()) item("flow") {
-            M5Card {
+            M5Card(featured = true) {
                 M5Heading("解析顺序") {
                     M5Action("平台 · ${labels[platform] ?: "全部"}") { choosing = true }
                 }
                 val names = queue.map { it.name }
                 val sequence = if (prefer) names + "原音源" else listOf("原音源") + names
                 Badges(sequence.mapIndexed { index, name -> "${index + 1}  $name" })
-                if (queue.isEmpty()) M5Note("暂无匹配的解析源")
-                M5Toggle("优先使用洛雪音源", prefer, change = store::setPrefer)
+                M5Note(when {
+                    queue.isEmpty() -> "没有匹配的已启用解析源"
+                    prefer -> "先尝试匹配的洛雪源，再尝试原音源。"
+                    else -> "原音源失败或只能试听时，再尝试匹配的洛雪源。"
+                })
+                M5Toggle("优先使用洛雪音源", prefer, "不改变浏览音源或当前播放。", store::setPrefer)
             }
         }
         item("import") {
             M5Heading(if (sources.isEmpty()) "添加播放解析源" else "解析源 · ${sources.count { it.enabled }} 个启用") {
                 M5Action(if (vm.importing) "导入中" else "导入音源", !vm.busy) { vm.adding.value = true }
             }
+            if (sources.isEmpty()) M5Note("支持洛雪 .js 解析源，不会替换发现或搜索的曲库。")
             vm.importResult?.let { M5Note(it) }
         }
         itemsIndexed(sources, key = { _, source -> source.id }) { index, source ->
@@ -162,13 +167,13 @@ private fun LxPage(list: LazyListState, padding: PaddingValues, vm: MusicSetting
             val remote = !source.sourceURL.isNullOrBlank()
             val status = when {
                 !source.enabled -> "已停用"
-                order < 0 -> "未声明适用的播放解析能力"
+                order < 0 -> if (platform == null) "未声明播放解析能力" else "不支持所选平台"
                 remote -> "可在线更新"
                 else -> "本地导入"
             }
             M5Card {
                 val rank = if (order < 0) "—" else (order + 1).toString().padStart(2, '0')
-                M5Heading("$rank  ${source.name}") {
+                M5Heading("$rank  ${source.name}", item = true) {
                     GlassSwitch(source.enabled, { store.setEnabled(source.id, it) }, enabled = !vm.busy, label = "启用${source.name}")
                 }
                 M5Note(listOf(source.author, "v${source.version}", status).filter { it.isNotBlank() }.joinToString(" · "))
@@ -190,7 +195,7 @@ private fun LxPage(list: LazyListState, padding: PaddingValues, vm: MusicSetting
 private fun Badges(labels: List<String>) {
     if (labels.isNotEmpty()) M5Actions {
         labels.forEach { label ->
-            Text(label, Modifier.background(IdjThemeColors.selectionFill, RoundedCornerShape(9.dp)).padding(8.dp, 5.dp),
+            Text(label, Modifier.background(IdjThemeColors.selectionFill, RoundedCornerShape(7.dp)).padding(7.dp, 4.dp),
                 color = IdjThemeColors.accent, style = IdjType.meta)
         }
     }
@@ -200,18 +205,19 @@ private fun Badges(labels: List<String>) {
 private fun ExtensionTools(
     vm: MusicSettingsViewModel, id: String, name: String, promote: (() -> Unit)? = null,
     removeLabel: String = "移除", removeNote: String = "移除后将不再使用此音源。", updateLabel: String = "更新",
-    update: (suspend () -> String)?, remove: () -> Unit, catalog: @Composable () -> Unit = {},
+    update: (suspend () -> String)?, remove: () -> Unit,
 ) {
     var confirming by rememberSaveable { mutableStateOf(false) }
-    vm.updateNotes[id]?.let { M5Note(it) }
+    val failed = id in vm.updateFailures
+    vm.updateNotes[id]?.let { M5Note(it, error = failed) }
     M5Actions {
-        catalog()
         if (promote != null) M5Action("置顶", !vm.busy, action = promote)
-        if (update != null) M5Action(if (vm.updating == id) "更新中" else updateLabel, !vm.busy) { vm.refresh(id, update) }
+        if (update != null) M5Action(if (vm.updating == id) "更新中" else if (failed) "重试更新" else updateLabel, !vm.busy) { vm.refresh(id, update) }
         M5Action(removeLabel, !vm.busy, danger = true) { confirming = true }
     }
     if (confirming) M5Confirm("确认$removeLabel？", "「$name」$removeNote", removeLabel, { confirming = false }) {
         vm.updateNotes.remove(id)
+        vm.updateFailures.remove(id)
         remove()
     }
 }
@@ -228,7 +234,7 @@ private fun ImportSource(page: M5Page, vm: MusicSettingsViewModel) {
         M5Note(if (free) "仅导入可信的 .js 插件或 plugins.json 订阅链接。" else "仅导入可信的洛雪自定义音源 .js 文件。")
         GlassTextField(address, { address = it; vm.importError = null }, label = "链接", enabled = !vm.busy, error = vm.importError)
         M5Actions {
-            M5Action("剪贴板导入", !vm.busy) {
+            M5Action("从剪贴板读取", !vm.busy) {
                 val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
                 val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
                 vm.importError = null
@@ -241,7 +247,9 @@ private fun ImportSource(page: M5Page, vm: MusicSettingsViewModel) {
             M5Action("本地 .js 文件", !vm.busy) { picker.launch(arrayOf("*/*")) }
         }
         GlassButton("链接导入", Modifier.fillMaxWidth(), enabled = address.isNotBlank(), loading = vm.importing) {
-            vm.importSource(free, url = address.trim())
+            val url = address.trim()
+            if (url.toHttpUrlOrNull() == null) vm.importError = "请输入有效的 HTTP 或 HTTPS 链接"
+            else vm.importSource(free, url = url)
         }
     }
 }

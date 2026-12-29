@@ -117,6 +117,8 @@ private fun ExoPlayer.snapshot(trackId: String, sink: AudioTrack?, previous: Mus
 @Composable
 internal fun rememberMusicM5Playback(controller: MusicPlayerController, trackId: String): MusicM5Playback {
     if (controller.isLoading) return MusicM5Playback(loading = true)
+    val track = controller.currentTrack
+    if (track?.id == trackId && controller.musicM2Failed(track)) return MusicM5Playback(failed = true)
     val sessionPlayer = controller.mediaSession?.player
     val player = ((sessionPlayer as? ForwardingPlayer)?.wrappedPlayer ?: sessionPlayer) as? ExoPlayer
         ?: return MusicM5Playback()

@@ -200,7 +200,7 @@ class AppUpdater(private val ctx: Context) {
                 throw lastError ?: IllegalStateException("下载失败")
             }
         }.getOrElse {
-            val hint = if (mirrorPrefix.isEmpty()) "（可在「我的 → 更新加速镜像」配置加速前缀）" else ""
+            val hint = if (mirrorPrefix.isEmpty()) "（可在「我的 → 关于与更新 → 更新加速镜像」配置加速前缀）" else ""
             Phase.Failed("下载失败：${it.message ?: it.javaClass.simpleName}$hint")
         }
     }

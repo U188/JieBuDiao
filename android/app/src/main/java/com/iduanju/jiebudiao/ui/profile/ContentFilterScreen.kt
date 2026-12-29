@@ -1,125 +1,121 @@
 package com.iduanju.jiebudiao.ui.profile
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.R
 import com.iduanju.jiebudiao.core.util.ContentFilter
-import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.data.ContentFilterStore
+import com.iduanju.jiebudiao.ui.components.*
+import com.iduanju.jiebudiao.ui.theme.IdjType
 
-/**
- * 我的 → 片源管理 → 内容过滤词表：把宿主过滤词表交给用户自己维护。
- *
- * 默认值是随包分发的种子（含未成年人与非自愿两组），保存后立刻推入 [ContentFilter] 与黄果的
- * `HuangguoClient.nonConsent`，对所有插件 / 采集站 / TVBox / 黄果结果生效；清空即关闭对应一组。
- */
+private enum class WordGroup(val title: String, val description: String, val words: ContentFilterStore.() -> List<String>) {
+    Cjk("未成年相关 · 中文", "中文及日文标题、标签", { cjk }),
+    Latin("未成年相关 · 拉丁字母", "英文等按整词匹配", { latin }),
+    NonConsent("非自愿题材", "仅用于黄果剧集标题与副标题", { nonConsent }),
+}
+
 @Composable
 fun ContentFilterScreen(onBack: () -> Unit) {
-    val c = IdjThemeColors
-    val store = IdjApp.instance.contentFilter
-
-    var cjk by remember { mutableStateOf(ContentFilter.encode(store.cjk)) }
-    var latin by remember { mutableStateOf(ContentFilter.encode(store.latin)) }
-    var nonConsent by remember { mutableStateOf(ContentFilter.encode(store.nonConsent)) }
-    var flash by remember { mutableStateOf<String?>(null) }
-
-    // 恢复默认 / 外部改动后同步回输入框。
-    LaunchedEffect(store.cjk, store.latin, store.nonConsent) {
-        cjk = ContentFilter.encode(store.cjk)
-        latin = ContentFilter.encode(store.latin)
-        nonConsent = ContentFilter.encode(store.nonConsent)
+    val app = IdjApp.instance
+    val store = app.contentFilter
+    var editing by rememberSaveable { mutableStateOf<WordGroup?>(null) }
+    var restore by remember { mutableStateOf(false) }
+    var confirmAdult by remember { mutableStateOf(false) }
+    val disabled = WordGroup.entries.count { it.words(store).isEmpty() }
+    val heading = when {
+        disabled > 0 -> "$disabled 组过滤已关闭"
+        store.isDefault -> "默认词表"
+        else -> "自定义词表"
     }
-
-    val pendingCjk = remember(cjk) { ContentFilter.parse(cjk) }
-    val pendingLatin = remember(latin) { ContentFilter.parse(latin) }
-    val pendingNonConsent = remember(nonConsent) { ContentFilter.parse(nonConsent) }
-    val dirty = pendingCjk != store.cjk || pendingLatin != store.latin || pendingNonConsent != store.nonConsent
-
-    SettingsPage("内容过滤词表", onBack) {
-        Group {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("词表由你维护", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.text)
-                Text(
-                    "插件、采集站、TVBox、黄果与漫画的结果都会按这三组词过滤：标题或标签命中任意一个词，该条结果直接丢弃。",
-                    fontSize = 12.sp, lineHeight = 18.sp, color = c.secondary,
-                )
-                Text(
-                    "词表只保存在本机，改完点「保存」立刻生效，不需要重启；离线安装到新设备时不会随备份迁移，首次启动会写入随包默认值。",
-                    fontSize = 12.sp, lineHeight = 18.sp, color = c.secondary,
-                )
-                Text(
-                    "清空任意一组即等于关闭该组过滤。",
-                    fontSize = 12.sp, lineHeight = 18.sp, color = c.secondary,
-                )
+    ProfileSettingsPage("内容与过滤", onBack) {
+        val cover = Brush.linearGradient(listOf(Color(0xFF2D5670), Color(0xFF5488A7)))
+        val light = Color(0xFFE0F1FB)
+        Row(Modifier.fillMaxWidth().profileLayer(hero = true).background(cover)
+            .padding(start = 17.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 13.dp)) {
+                Text("内容过滤", color = light, style = profileSubtitle, fontWeight = FontWeight.Medium)
+                Text(heading, Modifier.padding(vertical = 5.dp), color = Color.White, style = profileHeroTitle)
+                Text("本机生效 · ${WordGroup.entries.size - disabled} 组已启用", color = light, style = IdjType.meta)
+            }
+            Image(painterResource(R.drawable.profile_shield), null, Modifier.fillMaxWidth(.36f).height(116.dp))
+        }
+        ProfileSection("过滤词表", compact = true) {
+            GlassTextButton("恢复默认", enabled = !store.isDefault, fontSize = 13.sp) { restore = true }
+        }
+        ProfileCard {
+            WordGroup.entries.forEachIndexed { index, group ->
+                if (index > 0) Hairline(Modifier.padding(horizontal = 14.dp))
+                val count = group.words(store).size
+                LinkRow(group.title, null, sub = group.description, trailing = if (count > 0) "$count 词" else "已关闭") { editing = group }
             }
         }
-
-        Group("未成年相关 · 中文", footer = "命中标题 / 标签的简体、繁体、日文词。每行一个。") {
-            WordField(pendingCjk.size, cjk) { cjk = it }
+        ProfileNote("清空一组词会关闭对应过滤。")
+        ProfileSection("内容可见性")
+        ProfileCard {
+            SwitchRow("显示成人片源", Icons.Outlined.Lock, "仅限年满 18 周岁，不更改过滤词表", app.cms.adultUnlocked) {
+                if (it) confirmAdult = true else app.cms.adultUnlocked = false
+            }
         }
-
-        Group("未成年相关 · 拉丁字母", footer = "按整词匹配（前置 / 后置不接字母数字），空格与连字符自动兼容。每行一个。") {
-            WordField(pendingLatin.size, latin) { latin = it }
-        }
-
-        Group("非自愿题材", footer = "只作用于黄果的剧集标题与副标题。每行一个。") {
-            WordField(pendingNonConsent.size, nonConsent) { nonConsent = it }
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = {
-                    store.save(pendingCjk, pendingLatin, pendingNonConsent)
-                    flash = if (store.minorsFilterOff) "已保存 · 未成年词表为空，当前不过滤" else "已保存 · 立即生效"
-                },
-                enabled = dirty,
-                modifier = Modifier.weight(1f),
-            ) { Text(if (dirty) "保存并立即生效" else "已是最新", fontWeight = FontWeight.Bold) }
-            OutlinedButton(onClick = {
-                store.resetToDefaults()
-                flash = "已恢复默认词表"
-            }, enabled = !(store.isDefault && !dirty)) { Text("恢复默认") }
-        }
-
-        flash?.let {
-            Text(it, fontSize = 12.sp, color = c.accent, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+    }
+    if (confirmAdult) GlassConfirm(
+        onDismissRequest = { confirmAdult = false }, title = "显示成人片源？", confirmText = "我已年满 18 周岁",
+        message = "仅限年满 18 周岁的用户。开启后你自行安装的成人片源与漫画插件才会显示，可随时在这里关闭。",
+        onConfirm = { app.cms.adultUnlocked = true; confirmAdult = false },
+    )
+    if (restore) GlassConfirm(
+        onDismissRequest = { restore = false }, title = "恢复全部默认词表？", confirmText = "恢复默认",
+        message = "将替换你修改过的三组词表。", onConfirm = {
+            store.resetToDefaults()
+            restore = false
+            GlassToast.show("已恢复默认词表")
+        },
+    )
+    editing?.let { group ->
+        WordEditor(group, group.words(store), onDismiss = { editing = null }) { words ->
+            when (group) {
+                WordGroup.Cjk -> store.save(words, store.latin, store.nonConsent)
+                WordGroup.Latin -> store.save(store.cjk, words, store.nonConsent)
+                WordGroup.NonConsent -> store.save(store.cjk, store.latin, words)
+            }
+            editing = null
+            GlassToast.show(if (words.isEmpty()) "已关闭本组过滤" else "词表已保存并生效")
         }
     }
 }
 
 @Composable
-private fun WordField(count: Int, value: String, onChange: (String) -> Unit) {
-    val c = IdjThemeColors
-    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            if (count == 0) "0 词 · 该组当前不过滤" else "$count 词",
-            fontSize = 12.sp, color = if (count == 0) c.accent else c.secondary,
-        )
-        OutlinedTextField(
-            value = value,
-            onValueChange = onChange,
-            placeholder = { Text("每行一个词", fontSize = 13.sp) },
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp, max = 260.dp),
-        )
+private fun WordEditor(group: WordGroup, initial: List<String>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+    var draft by rememberSaveable(group) { mutableStateOf(ContentFilter.encode(initial)) }
+    val pending = remember(draft) { ContentFilter.parse(draft) }
+    var clear by remember { mutableStateOf(false) }
+    GlassBottomSheet(onDismiss, title = group.title, scroll = true) {
+        ProfileNote("${group.description}，自动去重。")
+        GlassTextField(draft, { draft = it }, placeholder = "每行一个词", singleLine = false, minLines = 5, maxLines = 10)
+        ProfileNote(if (pending.isEmpty()) "保存空词表将关闭本组过滤" else "${pending.size} 个词")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassButton("取消", Modifier.weight(1f), tone = ButtonTone.Glass, onClick = onDismiss)
+            GlassButton("保存", Modifier.weight(1f), enabled = pending != initial) {
+                if (pending.isEmpty()) clear = true else onSave(pending)
+            }
+        }
     }
+    if (clear) GlassConfirm(
+        onDismissRequest = { clear = false }, title = "关闭这组过滤？", confirmText = "确认清空", destructive = true,
+        message = "词表为空，将不再过滤这一组内容。", onConfirm = { onSave(emptyList()) },
+    )
 }

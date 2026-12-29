@@ -165,7 +165,10 @@ internal fun MusicM1Sleeves(
                 val vertical = size.height * (.035f * (1f - exposure) + .03f * distance)
                 translationX = width.toPx() * (.26f * slot + .24f * prior) - inset
                 translationY = (2.dp - 7.dp * exposure).toPx()
-                shape = SleeveWindow(inset, vertical, (12.dp + 7.dp * exposure).toPx())
+                shape = SleeveWindow(inset, vertical, (10.dp + 4.dp * exposure).toPx())
+                shadowElevation = (3.dp + 7.dp * exposure).toPx()
+                spotShadowColor = Color(0xFF1D3D54)
+                ambientShadowColor = spotShadowColor
                 clip = true
             }.semantics { contentDescription = "${action}歌单：${item.name}$sizeLabel" }
                 .selectable(active, remember { MutableInteractionSource() }, null, role = Role.Button) {

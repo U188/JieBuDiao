@@ -69,6 +69,9 @@ object MusicProviderHub {
         val qualityLabel: String,
         val entitlement: MusicEntitlement,
         val isCached: Boolean,
+        val sourceLabel: String = "",
+        val recordingId: String? = null,
+        val lxSourceId: String? = null,
     )
 
     private class DetailCache<Item> {
@@ -286,7 +289,7 @@ object MusicProviderHub {
                 },
             ) + com.iduanju.jiebudiao.IdjApp.instance.let { ia ->
                 ia.plugins.musicPlugins("accountPlaylists").filter { ia.pluginAccounts.isLoggedIn(it.id) }
-                    .mapIndexed { index, rec -> async { (index + 3) to PluginMusic(rec.id).accountPlaylists() } }
+                    .mapIndexed { index, rec -> async { (index + 3) to PluginMusic(rec.id).accountPlaylists().orEmpty() } }
             }
             jobs.map { it.await() }.sortedBy { it.first }.flatMap { it.second }
         }
@@ -878,6 +881,7 @@ object MusicProviderHub {
                 url = track.streamURL,
                 headers = hdrs,
                 actualSource = track.source,
+                recordingId = track.id,
                 qualityLabel = track.qualityLabel,
                 entitlement = if (track.source.isNAS) MusicEntitlement.FULL else track.entitlement,
                 isCached = false,
@@ -922,6 +926,8 @@ object MusicProviderHub {
                     url = match.streamURL,
                     headers = emptyMap(),
                     actualSource = match.source,
+                    recordingId = match.id,
+                    sourceLabel = match.sourceDisplayLabel,
                     qualityLabel = "NAS 原声 · ${match.qualityLabel}",
                     entitlement = MusicEntitlement.FULL,
                     isCached = false,
@@ -991,6 +997,8 @@ object MusicProviderHub {
                     url = u,
                     headers = emptyMap(),
                     actualSource = m.source,
+                    recordingId = m.id,
+                    sourceLabel = m.sourceDisplayLabel,
                     qualityLabel = "NAS 原声 · ${m.qualityLabel}",
                     entitlement = MusicEntitlement.FULL,
                     isCached = false,

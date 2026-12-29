@@ -159,7 +159,7 @@ internal fun AudioMiniPlayerBar(
     var dragX by remember(mediaKey) { mutableFloatStateOf(0f) }
     val dismiss by rememberUpdatedState(onDismiss)
     Row(modifier.testTag("${tag}Player").continuitySharedBounds("$mediaKey-container")
-        .graphicsLayer { translationX = dragX }.height(48.dp)
+        .graphicsLayer { translationX = dragX }.heightIn(min = 48.dp)
         .chromeSurface(IdjThemeColors, mini = true)
         .pointerInput(mediaKey) {
             detectHorizontalDragGestures(onDragEnd = {
@@ -167,7 +167,7 @@ internal fun AudioMiniPlayerBar(
                 dragX = 0f
             }, onDragCancel = { dragX = 0f }) { _, amount -> dragX = (dragX + amount).coerceAtMost(0f) }
         }.padding(start = 8.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box {
                 YMCoverImage(cover, Modifier.continuitySharedElement("$mediaKey-cover").size(32.dp)
@@ -176,9 +176,9 @@ internal fun AudioMiniPlayerBar(
                     .background(IdjThemeColors.accent).border(1.5.dp, IdjThemeColors.mediaBase, CircleShape))
             }
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg,
+                Text(title, style = MusicType.cover, color = YMColors.fg,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.continuitySharedElement("$mediaKey-title"))
-                Text(subtitle, fontSize = 11.sp, color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 12.sp, lineHeight = 17.sp, color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (onPrevious != null) IconButton(onClick = onPrevious, enabled = hasPrevious && !loading,

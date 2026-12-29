@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -39,6 +40,7 @@ internal fun M5Sleep(list: LazyListState, padding: PaddingValues) {
     val player = IdjApp.instance.musicPlayer
     val active = player.sleepPresetMinutes
     var minutes by rememberSaveable { mutableIntStateOf(active ?: 30) }
+    LaunchedEffect(active) { if (active != null) minutes = active }
     var custom by rememberSaveable { mutableStateOf(false) }
     var started by rememberSaveable { mutableStateOf(active != null) }
     val ended = started && active == null && player.statusMessage == "睡眠定时已结束"
@@ -48,7 +50,7 @@ internal fun M5Sleep(list: LazyListState, padding: PaddingValues) {
     }
     M5List(list, padding) {
         item("horizon") {
-            M5Card {
+            M5Card(featured = true) {
                 val left = player.sleepRemainingSec
                 val seconds = left ?: if (ended) 0 else minutes * 60
                 val progress = when {
@@ -82,12 +84,22 @@ internal fun M5Sleep(list: LazyListState, padding: PaddingValues) {
                 }
             }
         }
-        item("fade") { M5Note("最后 30 秒淡出") }
+        item("fade") {
+            M5Note("最后 30 秒淡出")
+            if (!player.hasActiveSession) M5Note("暂无播放。开启定时不会自动播放音乐。")
+        }
     }
     if (custom) {
         var draft by rememberSaveable { mutableIntStateOf(minutes) }
         GlassBottomSheet({ custom = false }, title = "自定义时长", doneText = "取消", scroll = true) {
-            M5Heading("1 至 120 分钟") { M5Note("$draft 分钟") }
+            M5Note("1 至 120 分钟")
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                M5Action("−1", draft > 1) { draft-- }
+                Text("$draft 分钟", Modifier.weight(1f), style = MusicType.section, textAlign = TextAlign.Center,
+                    color = IdjThemeColors.text)
+                M5Action("+1", draft < 120) { draft++ }
+            }
             GlassSlider(draft.toFloat(), { draft = it.roundToInt() }, valueRange = 1f..120f, label = "定时分钟数")
             GlassButton("选用时长", Modifier.fillMaxWidth()) { choose(draft); custom = false }
         }
@@ -104,7 +116,8 @@ private fun SleepHorizon(seconds: Int, progress: Float, status: String) {
         val prefix = if (day == target.get(Calendar.DAY_OF_YEAR)) "预计" else "明天"
         String.format(Locale.ROOT, "%s %tR 暂停", prefix, target)
     }
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val clockSize = with(LocalDensity.current) { minOf(44f, (maxWidth / 4).toSp().value).sp }
         Canvas(Modifier.matchParentSize()) {
             val path = Path().apply {
                 moveTo(0f, size.height * .7f)
@@ -121,10 +134,10 @@ private fun SleepHorizon(seconds: Int, progress: Float, status: String) {
         Column(Modifier.padding(top = 24.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.Outlined.Bedtime, null, Modifier.size(26.dp), tint = colors.accent)
-            Text(status, color = colors.ornamentGold, style = IdjType.action)
+            Text(status, color = colors.accent, style = MusicType.row)
             Text(String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60), color = colors.text,
-                fontSize = 44.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp, maxLines = 1)
-            if (seconds > 0) M5Note(time)
+                fontSize = clockSize, lineHeight = clockSize * 1.2f, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp, maxLines = 1)
+            M5Note(if (seconds > 0) time else "定时结束时已暂停音乐")
             Canvas(Modifier.fillMaxWidth(.85f).height(28.dp)) {
                 val step = size.width / 40
                 repeat(40) { index ->
@@ -143,10 +156,12 @@ internal fun M5Resume(list: LazyListState, padding: PaddingValues) {
     val policy = AppAudioArbiter.resumePolicy
     M5List(list, padding) {
         item("policy") {
-            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            M5Heading("恢复策略")
+            Column(Modifier.selectableGroup().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MusicResumePolicy.entries.forEach { option ->
                     M5Choice(option.label, option.detail, option == policy) { AppAudioArbiter.updatePolicy(option) }
                 }
+                if (policy != MusicResumePolicy.MANUAL) M5Note("视频、听书或朗读结束后，只恢复中断前正在播放的音乐。应用退到后台或耳机断开时保持暂停。")
             }
         }
     }
@@ -155,12 +170,12 @@ internal fun M5Resume(list: LazyListState, padding: PaddingValues) {
 @Composable
 internal fun <Choice> M5Segments(options: List<Choice>, current: Choice, label: (Choice) -> String, select: (Choice) -> Unit) {
     val colors = IdjThemeColors
-    Row(Modifier.fillMaxWidth().selectableGroup().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().selectableGroup().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { option ->
             val active = option == current
             Text(label(option), Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                 .background(if (active) colors.accent else colors.selectionFill)
-                .selectable(active, role = Role.RadioButton) { select(option) }.padding(vertical = 13.dp),
+                .selectable(active, role = Role.RadioButton) { select(option) }.heightIn(min = 48.dp).padding(vertical = 13.dp),
                 style = IdjType.category, color = if (active) colors.onAccent else colors.accent, textAlign = TextAlign.Center)
         }
     }

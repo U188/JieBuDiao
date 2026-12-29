@@ -53,22 +53,33 @@ class AudiobookPlayerController(private val context: Context, private val store:
     private var completed = false
     private var retryCount = 0
     private var lastSave = 0L
+    private var lastProgress: AudiobookProgress? = null
     private var pendingAdvance = false
     private var listeningSessionStartedAt = 0L
     private val completionTracker = ChapterCompletionTracker()
-    val chapter: AudiobookChapter? get() = directory.chapters.firstOrNull { it.id == chapterId }
-    val currentIndex: Int get() = directory.chapters.indexOfFirst { it.id == chapterId }
+    val currentIndex: Int by derivedStateOf {
+        val id = chapterId ?: return@derivedStateOf -1
+        directory.chapters.indexOfFirst { it.id == id }
+    }
+    val chapter: AudiobookChapter? get() = directory.chapters.getOrNull(currentIndex)
     val hasNext: Boolean get() = currentIndex >= 0 && (currentIndex < directory.chapters.lastIndex || directory.hasMore)
     val hasPrevious: Boolean get() = currentIndex > 0
     val visible: Boolean get() = book != null && !dismissed
+    private val ownsAudio: Boolean get() = AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.AUDIOBOOK
+    private val sourceAvailable by derivedStateOf {
+        val source = book?.pluginId
+        source == null || IdjApp.instance.plugins.audiobookPlugins().any { it.id == source }
+    }
 
     init {
-        AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.AUDIOBOOK to { pause(); showPlayer = false }
+        AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.AUDIOBOOK to {
+            if (loading || playing || exo?.playWhenReady == true) pause()
+            showPlayer = false
+        }
         // Also cancel a chapter still being resolved, before ExoPlayer has acquired audio focus.
         val noisy = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
-                    AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.AUDIOBOOK) {
+                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && ownsAudio) {
                     AppAudioArbiter.handleHeadphoneUnplugged()
                     pause()
                 }
@@ -100,9 +111,12 @@ class AudiobookPlayerController(private val context: Context, private val store:
         exo = p
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && !ownsAudio) {
+                    p.pause()
+                    return
+                }
                 playing = isPlaying
                 if (isPlaying) {
-                    AppAudioArbiter.claim(AppAudioArbiter.Owner.AUDIOBOOK)
                     try {
                         context.startService(Intent(context, AudiobookPlaybackService::class.java))
                     } catch (_: IllegalStateException) {
@@ -120,15 +134,23 @@ class AudiobookPlayerController(private val context: Context, private val store:
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                if (loadedChapterId == null || loadedChapterId != chapterId || p.currentMediaItem?.mediaId != chapterId) return
                 if (state == Player.STATE_READY) {
                     loading = false
                     durationMs = p.duration.coerceAtLeast(0)
                 }
-                if (state == Player.STATE_ENDED && loadedChapterId == chapterId) {
-                    completed = true
-                    if (completionTracker.end(p.currentMediaItem?.mediaId, p.playWhenReady)) {
-                        book?.let { b -> chapterId?.let { store.markListened(b, it) } }
+                if (state == Player.STATE_ENDED && ownsAudio && p.playWhenReady) {
+                    val naturalCompletion = completionTracker.end(p.currentMediaItem?.mediaId, p.playWhenReady)
+                    if (!naturalCompletion) {
+                        if (completionTracker.wasEndedBySeek()) {
+                            completed = false
+                            p.pause()
+                            saveProgress()
+                        }
+                        return
                     }
+                    completed = true
+                    book?.let { b -> chapterId?.let { store.markListened(b, it) } }
                     saveProgress()
                     if (stopAfterChapter) {
                         setSleep(null)
@@ -143,13 +165,16 @@ class AudiobookPlayerController(private val context: Context, private val store:
 
             override fun onPlayerError(failure: PlaybackException) {
                 if (loadedChapterId == null || loadedChapterId != chapterId || p.currentMediaItem?.mediaId != chapterId) return
+                if (!ownsAudio || !p.playWhenReady) return
                 saveProgress()
                 if (retryCount++ == 0) {
                     val current = book ?: return
                     launchLoad(current, chapterId, directory, positionMs, continueAfterCompleted = false, resetRetry = false)
                 } else {
                     loading = false
+                    playing = false
                     error = "本章播放失败，请重试：${failure.errorCodeName}"
+                    AppAudioArbiter.release(AppAudioArbiter.Owner.AUDIOBOOK)
                 }
             }
         })
@@ -226,8 +251,9 @@ class AudiobookPlayerController(private val context: Context, private val store:
         val token = ++generation
         loading = true // Keep the foreground service across chapter-resolution gaps.
         loadedChapterId = null
+        lastProgress = null
         exo?.pause()
-        exo?.stop()
+        exo?.clearMediaItems()
         book = requestedBook
         chapterId = target
         directory = initial
@@ -250,22 +276,22 @@ class AudiobookPlayerController(private val context: Context, private val store:
                 }
                 var index = if (target == null) 0 else dir.chapters.indexOfFirst { it.id == target }
                 if (index < 0) throw PluginException("E_NOT_FOUND", "上次收听的章节已移除，请从目录选择章节")
-                if (continueAfterCompleted) {
+                var advance = continueAfterCompleted
+                if (advance) {
                     if (index == dir.chapters.lastIndex && dir.hasMore) dir = dir.append(io { provider.chapters(requestedBook.id, dir) })
-                    if (index < dir.chapters.lastIndex) index++
-                    else throw PluginException("E_NOT_FOUND", "已听完当前目录，可从章节列表重新收听")
+                    if (index < dir.chapters.lastIndex) index++ else advance = false
                 }
                 val chosen = dir.chapters.getOrNull(index) ?: throw PluginException("E_NOT_FOUND", "暂无可播放章节")
                 directory = dir
                 chapterId = chosen.id
                 pendingAdvance = false
-                if (continueAfterCompleted) positionMs = 0
+                if (advance) positionMs = 0
                 val audio = io { provider.play(requestedBook.id, chosen.id) }
                 ensureActive()
-                if (token != generation) return@launch
                 val instance = io { IdjApp.instance.plugins.video(requestedBook.pluginId).inst }
                 ensureActive()
-                if (IdjApp.instance.plugins.audiobookPlugins().none { it.id == requestedBook.pluginId }) {
+                if (token != generation || !ownsAudio) return@launch
+                if (!sourceAvailable) {
                     throw PluginException("E_UNSUPPORTED", "听书源已停用或移除")
                 }
                 // Playback fully allowed per request/hop: no whitelist/endpoint
@@ -300,9 +326,9 @@ class AudiobookPlayerController(private val context: Context, private val store:
                 val p = player()
                 completionTracker.begin(chosen.id)
                 p.setMediaSource(DefaultMediaSourceFactory(OkHttpDataSource.Factory(mediaClient)
-                    .setDefaultRequestProperties(audio.headers)).createMediaSource(item), if (continueAfterCompleted) 0 else position)
+                    .setDefaultRequestProperties(audio.headers)).createMediaSource(item), if (advance) 0 else position)
                 loadedChapterId = chosen.id
-                positionMs = if (continueAfterCompleted) 0 else position
+                positionMs = if (advance) 0 else position
                 p.setPlaybackSpeed(store.speed)
                 p.prepare()
                 p.play()
@@ -312,7 +338,9 @@ class AudiobookPlayerController(private val context: Context, private val store:
             } catch (e: Exception) {
                 if (token == generation) {
                     loading = false
+                    playing = false
                     error = (e as? PluginException)?.friendly ?: e.message ?: "加载失败，请重试"
+                    AppAudioArbiter.release(AppAudioArbiter.Owner.AUDIOBOOK)
                 }
             }
         }
@@ -358,10 +386,11 @@ class AudiobookPlayerController(private val context: Context, private val store:
     /** Extend only the directory; a concurrent book/chapter switch owns its newer snapshot. */
     suspend fun loadMoreChapters() {
         val currentBook = book ?: return
+        val token = generation
         val before = directory
         if (!before.hasMore) return
         val page = io { IdjApp.instance.plugins.audiobook(currentBook.pluginId).chapters(currentBook.id, before) }
-        if (book?.key == currentBook.key && directory == before) directory = before.append(page)
+        if (token == generation && directory === before) directory = before.append(page)
     }
 
     private fun move(delta: Int) {
@@ -399,9 +428,9 @@ class AudiobookPlayerController(private val context: Context, private val store:
         if (ticker?.isActive == true) return
         ticker = scope.launch {
             while (isActive) {
-                val current = book
-                if (current != null && IdjApp.instance.plugins.audiobookPlugins().none { it.id == current.pluginId }) {
+                if (!sourceAvailable) {
                     stop()
+                    dismissed = false
                     error = "听书源已停用或移除，请重新启用后收听"
                     break
                 }
@@ -429,7 +458,10 @@ class AudiobookPlayerController(private val context: Context, private val store:
         if (loadedChapterId != ch.id || p.playbackState == Player.STATE_IDLE) return
         positionMs = p.currentPosition.coerceAtLeast(0)
         durationMs = p.duration.coerceAtLeast(0)
-        store.save(AudiobookProgress(b, ch.id, ch.title, positionMs, durationMs, System.currentTimeMillis(), completed), listeningSessionStartedAt)
         lastSave = SystemClock.elapsedRealtime()
+        val progress = AudiobookProgress(b, ch.id, ch.title, positionMs, durationMs, updatedAtMs = 0L, completed = completed)
+        if (progress == lastProgress) return
+        store.save(progress, listeningSessionStartedAt)
+        lastProgress = progress
     }
 }

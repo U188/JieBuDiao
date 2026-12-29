@@ -55,11 +55,18 @@ internal fun MusicM1Overview(
         started = true
     }
     val refresh = { session.refreshIfNeeded(force = true, retry = section) }
+    val search = onSearch?.let { open ->
+        {
+            if (source != null) app.musicStore.selectCatalog(source.id)
+            open()
+        }
+    }
     val populated = if (charts) session.charts.isNotEmpty() else !session.recommendations?.playlists.isNullOrEmpty()
     BoxWithConstraints(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         val width = maxWidth.coerceAtMost(540.dp)
         Column(Modifier.width(width).fillMaxHeight()) {
-            MusicM1OverviewBar(title, sources, source, onBack, onSearch, { picker = true }, select)
+            MusicM1OverviewBar(title, sources, source, onBack, search, { picker = true }, select,
+                refresh = refresh.takeIf { charts && source != null && !session.loading })
             key(session) {
                 when {
                     source == null -> OverviewUnavailable(section.label, true, false, sources.isNotEmpty(), { picker = true }, refresh, onOpenPlugins)

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -32,7 +33,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import com.iduanju.jiebudiao.MainActivity
-import com.iduanju.jiebudiao.ui.player.DecoderCaps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -106,6 +106,8 @@ class MusicPlayerController(
         private set
     var lyrics by mutableStateOf<List<MusicLyricLine>>(emptyList())
         private set
+    var lyricsLoading by mutableStateOf(false)
+        private set
     var activeLyricIndex by mutableIntStateOf(0)
         private set
     var signalPath by mutableStateOf<MusicSignalPath?>(null)
@@ -135,12 +137,16 @@ class MusicPlayerController(
 
     val hasActiveSession: Boolean get() = currentTrack != null && !miniBarDismissed
     val shouldShowGlobalMiniBar: Boolean get() = hasActiveSession && !showFullPlayer && immersiveHolders.isEmpty()
-    val changing: Boolean get() = isLoading || activeLoadJob?.isActive == true
+    internal val resolvingTrack: Boolean get() = isLoading && activeStream == null
 
     fun enterImmersive(holderId: String) { immersiveHolders = immersiveHolders + holderId }
     fun leaveImmersive(holderId: String) { immersiveHolders = immersiveHolders - holderId }
 
-    private var currentStreamUrl: String = ""
+    private var activeStream: MusicProviderHub.ResolvedAudio? = null
+    private val currentStreamUrl get() = activeStream?.url.orEmpty()
+    private val playbackRequested: Boolean get() = if (activeStream == null) isLoading else exo?.playWhenReady == true
+    private data class StreamSwitch(val original: MusicProviderHub.ResolvedAudio?, val success: String)
+    private var pendingSwitch: StreamSwitch? = null
     private var failureRetryCount = 0
     private var previewUpgradedTrackId: String? = null
 
@@ -149,10 +155,11 @@ class MusicPlayerController(
         private set
 
     private var activeLoadJob: Job? = null
+    private var lyricsJob: Job? = null
     private var fallbackJob: Job? = null
     private data class NextPlan(
         val index: Int, val id: String, val quality: MusicAudioQuality, val account: String,
-        val fallback: Boolean, val result: Deferred<MusicProviderHub.ResolvedAudio?>,
+        val fallback: Boolean, val nasRevision: Long, val result: Deferred<MusicProviderHub.ResolvedAudio?>,
         val startedAt: Long = System.nanoTime(),
     )
 
@@ -170,11 +177,13 @@ class MusicPlayerController(
         nextPlan = null
     }
 
-    private fun cancelPendingPlayback() {
+    private fun cancelPendingPlayback(keepPreparation: Boolean = false) {
         loadGeneration++
+        pendingSwitch = null
         activeLoadJob?.cancel()
         fallbackJob?.cancel()
         invalidateNext()
+        if (!keepPreparation) MusicPlaybackService.cancelPreparation()
         isLoading = false
     }
 
@@ -182,8 +191,7 @@ class MusicPlayerController(
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 AppAudioArbiter.handleHeadphoneUnplugged()
-                cancelPendingPlayback()
-                pauseImmediate()
+                pausePlayback()
             }
         }
     }
@@ -244,7 +252,6 @@ class MusicPlayerController(
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (playing) {
-                    runCatching { appCtx.startService(Intent(appCtx, MusicPlaybackService::class.java)) }
                     startPoller()
                 } else {
                     stopPoller()
@@ -259,6 +266,8 @@ class MusicPlayerController(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (p.currentMediaItem?.mediaId != currentTrack?.id || currentStreamUrl.isBlank()) return
                 if (playbackState == Player.STATE_READY) {
+                    pendingSwitch?.let { statusMessage = it.success }
+                    pendingSwitch = null
                     isLoading = false
                     val durMs = p.duration
                     if (durMs > 1000L) {
@@ -272,14 +281,17 @@ class MusicPlayerController(
                                 activeQualityLabel = "$activeQualityLabel · ${secInt}s试听"
                             }
                             currentTrack = cur.copy(qualityLabel = activeQualityLabel, entitlementName = MusicEntitlement.PREVIEW.name)
-                            if (store.settings.autoFallback && previewUpgradedTrackId != cur.id && currentStreamUrl.isNotBlank()) {
+                            if (AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.MUSIC &&
+                                store.settings.autoFallback && previewUpgradedTrackId != cur.id && currentStreamUrl.isNotBlank()) {
                                 previewUpgradedTrackId = cur.id
                                 val failedUrl = currentStreamUrl
                                 statusMessage = "检测到 ${secInt}s 试听片段，正在自动换源完整版…"
                                 val generation = loadGeneration
                                 fallbackJob?.cancel()
                                 fallbackJob = scope.launch {
-                                    val fb = MusicProviderHub.resolveFallbackStream(cur, failedUrl, store.cookieMap(), requireFull = true)
+                                    val fb = store.forCurrentAccount {
+                                        MusicProviderHub.resolveFallbackStream(cur, failedUrl, store.cookieMap(), requireFull = true)
+                                    }
                                     ensureActive()
                                     if (generation != loadGeneration || AppAudioArbiter.activeOwner != AppAudioArbiter.Owner.MUSIC) return@launch
                                     if (store.settings.autoFallback && fb != null && currentTrack?.id == cur.id) {
@@ -305,6 +317,14 @@ class MusicPlayerController(
                 store.cacheCapture = null
                 if (AppAudioArbiter.activeOwner != AppAudioArbiter.Owner.MUSIC) return
                 val track = currentTrack ?: return
+                val previous = pendingSwitch?.original
+                pendingSwitch = null
+                if (previous != null) {
+                    pendingSwitch = StreamSwitch(null, "切换失败，已恢复原线路")
+                    loadResolved(previous, track, seekSec = currentTime, autoPlay = p.playWhenReady)
+                    statusMessage = "切换失败，正在恢复原线路"
+                    return
+                }
                 if (track.libraryLocal) {
                     isLoading = false
                     isPlaying = false
@@ -316,12 +336,15 @@ class MusicPlayerController(
                     val generation = loadGeneration
                     fallbackJob?.cancel()
                     fallbackJob = scope.launch {
-                        val fb = MusicProviderHub.resolveFallbackStream(track, failedUrl, store.cookieMap())
+                        val fb = store.forCurrentAccount {
+                            MusicProviderHub.resolveFallbackStream(track, failedUrl, store.cookieMap())
+                        }
                         ensureActive()
                         if (generation != loadGeneration || AppAudioArbiter.activeOwner != AppAudioArbiter.Owner.MUSIC) return@launch
                         if (store.settings.autoFallback && fb != null && currentTrack?.id == track.id) {
                             loadResolved(fb, track, isRetry = true, seekSec = currentTime, autoPlay = p.playWhenReady)
                         } else if (currentTrack?.id == track.id) {
+                            MusicPlaybackService.cancelPreparation()
                             isLoading = false
                             isPlaying = false
                             statusMessage = "当前流播放异常，请点「换源」切换线路"
@@ -358,6 +381,12 @@ class MusicPlayerController(
             override fun seekToNextMediaItem() = nextTrack(userInitiated = true)
             override fun seekToPrevious() = previousTrack()
             override fun seekToPreviousMediaItem() = previousTrack()
+            override fun play() = resumePlayback()
+            override fun pause() = pausePlayback()
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) resumePlayback() else pausePlayback()
+            }
+            override fun stop() = dismissMiniBar()
         }
 
         mediaSession = MediaSession.Builder(appCtx, wrapped)
@@ -399,6 +428,17 @@ class MusicPlayerController(
         }
     }
 
+    internal fun matchesQueue(tracks: List<MusicTrack>): Boolean {
+        val current = queue
+        return hasActiveSession && current.size == tracks.size && tracks.indices.all { tracks[it].samePlaylistRecording(current[it]) }
+    }
+
+    internal fun playInOrder(tracks: List<MusicTrack>) {
+        if (tracks.isEmpty()) return
+        playMode = MusicPlayMode.LOOP_ALL
+        play(tracks.first(), tracks)
+    }
+
     fun play(track: MusicTrack, list: List<MusicTrack>? = null, openFull: Boolean = false) {
         playRequestId++
         if (!list.isNullOrEmpty() && list !== queue) queue = list.distinctBy { it.id }
@@ -411,23 +451,39 @@ class MusicPlayerController(
     }
 
     fun togglePlayPause() {
-        val track = currentTrack ?: return
         if (isLoading) return
-        val p = exo
-        if (p == null || currentStreamUrl.isBlank() || p.currentMediaItem?.mediaId != track.id || p.playerError != null) {
+        if (exo?.isPlaying == true) pausePlayback() else resumePlayback()
+    }
+
+    private fun pausePlayback() {
+        cancelPendingPlayback()
+        pauseImmediate()
+        AppAudioArbiter.clearPendingResume()
+    }
+
+    private fun resumePlayback() {
+        val track = currentTrack ?: return
+        if (isLoading && activeStream == null) return
+        miniBarDismissed = false
+        val player = exo
+        if (player == null || currentStreamUrl.isBlank() || player.currentMediaItem?.mediaId != track.id || player.playerError != null) {
             startTrack(track)
             return
         }
-        if (p.isPlaying) {
-            pauseImmediate()
-            AppAudioArbiter.clearPendingResume()
+        AppAudioArbiter.claim(AppAudioArbiter.Owner.MUSIC)
+        fadeJob?.cancel()
+        player.volume = sleepVolume
+        player.playbackParameters = PlaybackParameters(playbackRate)
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+        if (MusicPlaybackService.connected) {
+            player.play()
         } else {
-            AppAudioArbiter.claim(AppAudioArbiter.Owner.MUSIC)
-            fadeJob?.cancel()
-            p.volume = 1f
-            p.playbackParameters = PlaybackParameters(playbackRate)
-            p.play()
-            isPlaying = true
+            isLoading = true
+            activeLoadJob = scope.launch {
+                if (!preparePlayback()) return@launch
+                isLoading = false
+                player.play()
+            }
         }
     }
 
@@ -462,60 +518,36 @@ class MusicPlayerController(
         updateActiveLyric(clamped)
     }
 
+    internal fun isActiveRoute(alt: MusicAlternative): Boolean {
+        val stream = activeStream ?: return false
+        return stream.url == alt.streamURL || (stream.recordingId == alt.track.id && stream.lxSourceId == alt.lxSourceId &&
+            stream.qualityLabel == alt.qualityLabel && stream.entitlement == alt.entitlement)
+    }
+
     fun switchToAlternative(alt: MusicAlternative) {
         val track = currentTrack ?: return
+        if (isLoading) return
         AppAudioArbiter.claim(AppAudioArbiter.Owner.MUSIC)
         cancelPendingPlayback()
+        val ready = exo?.playbackState == Player.STATE_READY
+        val resume = !ready || exo?.playWhenReady == true
+        pendingSwitch = StreamSwitch(activeStream.takeIf { ready }, "已切换至 ${alt.displaySourceName} · ${alt.entitlement.badge}")
         val resolved = MusicProviderHub.ResolvedAudio(
             url = alt.streamURL,
+            sourceLabel = alt.displaySourceName,
+            recordingId = alt.track.id,
+            lxSourceId = alt.lxSourceId,
             headers = alt.headers,
             actualSource = alt.source,
             qualityLabel = alt.qualityLabel,
             entitlement = alt.entitlement,
             isCached = false,
         )
-        loadResolved(resolved, track, seekSec = currentTime)
-        statusMessage = "已切换至 ${alt.displaySourceName} · ${alt.qualityLabel}"
-    }
-
-    /** Quickly activates & promotes a chosen LX Music source and immediately re-resolves the active track. */
-    fun switchLxSourceAndResolve(cfg: LXMusicSourceConfig) {
-        val lxStore = com.iduanju.jiebudiao.IdjApp.instance.lxMusicStore
-        lxStore.setEnabled(cfg.id, true)
-        lxStore.promote(cfg.id)
-        lxStore.setPrefer(true)
-        invalidateNext()
-        val track = currentTrack ?: return
-        if (track.libraryLocal || AppAudioArbiter.activeOwner != AppAudioArbiter.Owner.MUSIC) return
-        val wasPlaying = isPlaying || isLoading
-        cancelPendingPlayback()
-        val generation = loadGeneration
         isLoading = true
-        statusMessage = "正在通过「${cfg.name}」重新解析…"
+        statusMessage = "正在切换至 ${alt.displaySourceName}"
         activeLoadJob = scope.launch {
-            val resolved = LXMusicRuntime.resolveFromSource(
-                cfg = cfg,
-                track = track,
-                preferredQuality = store.settings.preferredQuality,
-                requireEnabled = false,
-            ) ?: MusicProviderHub.resolveStream(
-                track = track,
-                cachedFilePath = null,
-                enabledSources = store.enabledOnlineSources,
-                nasTracks = store.nasTracks,
-                cookies = store.cookieMap(),
-                autoFallback = store.settings.autoFallback,
-                preferredQuality = store.settings.preferredQuality,
-            )
-            ensureActive()
-            if (generation != loadGeneration || currentTrack?.id != track.id || AppAudioArbiter.activeOwner != AppAudioArbiter.Owner.MUSIC) return@launch
-            if (resolved != null) {
-                loadResolved(resolved, track, seekSec = currentTime, autoPlay = wasPlaying)
-                statusMessage = "已切至优先音源「${cfg.name}」（${resolved.qualityLabel}）"
-            } else {
-                isLoading = false
-                statusMessage = "「${cfg.name}」暂无法解析此曲，已置顶供后续优先使用"
-            }
+            if (resume && !preparePlayback()) return@launch
+            loadResolved(resolved, track, seekSec = currentTime, autoPlay = resume)
         }
     }
 
@@ -528,31 +560,35 @@ class MusicPlayerController(
             statusMessage = "已将默认音质设为 ${quality.label}（当前音源为固定原流）"
             return
         }
-        val wasPlaying = isPlaying || isLoading
+        val awaitingStart = resolvingTrack
         val enabled = store.enabledOnlineSources
         val nas = store.nasTracks
         val cookies = store.cookieMap()
         val autoFallback = store.settings.autoFallback
-        cancelPendingPlayback()
+        cancelPendingPlayback(keepPreparation = awaitingStart)
         val generation = loadGeneration
         isLoading = true
         statusMessage = "正在切换至 ${quality.label}…"
         activeLoadJob = scope.launch {
-            val resolved = MusicProviderHub.resolveStream(
-                track = track,
-                cachedFilePath = null,
-                enabledSources = enabled,
-                nasTracks = nas,
-                cookies = cookies,
-                autoFallback = autoFallback,
-                preferredQuality = quality,
-            )
+            if (awaitingStart && !preparePlayback()) return@launch
+            val resolved = store.forCurrentAccount {
+                MusicProviderHub.resolveStream(
+                    track = track,
+                    cachedFilePath = null,
+                    enabledSources = enabled,
+                    nasTracks = nas,
+                    cookies = cookies,
+                    autoFallback = autoFallback,
+                    preferredQuality = quality,
+                )
+            }
             ensureActive()
             if (currentTrack?.id != track.id || generation != loadGeneration || AppAudioArbiter.activeOwner != AppAudioArbiter.Owner.MUSIC) return@launch
             if (resolved != null) {
-                loadResolved(resolved, track, seekSec = currentTime, autoPlay = wasPlaying)
-                statusMessage = "已切换音质：${resolved.qualityLabel}"
+                pendingSwitch = StreamSwitch(activeStream.takeIf { exo?.playbackState == Player.STATE_READY }, "已切换音质：${resolved.qualityLabel}")
+                loadResolved(resolved, track, seekSec = currentTime, autoPlay = awaitingStart || exo?.playWhenReady == true)
             } else {
+                if (awaitingStart) MusicPlaybackService.cancelPreparation()
                 isLoading = false
                 statusMessage = "切换 ${quality.label} 失败，保持原音质"
             }
@@ -584,32 +620,27 @@ class MusicPlayerController(
         if (index !in queue.indices) return
         invalidateNext()
         val removingCurrent = (index == currentIndex)
-        val wasPlaying = isPlaying || isLoading
+        val wasPlaying = AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.MUSIC && playbackRequested
         val next = queue.toMutableList()
         next.removeAt(index)
         queue = next
-        if (removingCurrent) {
-            cancelPendingPlayback()
-            store.cacheCapture = null
-            pauseImmediate()
-            exo?.clearMediaItems()
-            currentStreamUrl = ""
-            isLoading = false
-            lyrics = emptyList()
-            activeLyricIndex = 0
-            signalPath = null
-            activeQualityLabel = ""
-        }
         if (queue.isEmpty()) {
+            dismissMiniBar()
             currentTrack = null
             currentIndex = 0
             currentTime = 0.0
             duration = 0.0
-            showFullPlayer = false
-            miniBarDismissed = true
-            AppAudioArbiter.clearPendingResume()
-            runCatching { appCtx.stopService(Intent(appCtx, MusicPlaybackService::class.java)) }
             return
+        }
+        if (removingCurrent && !wasPlaying) {
+            pausePlayback()
+            store.cacheCapture = null
+            exo?.clearMediaItems()
+            activeStream = null
+            clearLyrics()
+            signalPath = null
+            activeQualityLabel = ""
+            statusMessage = null
         }
         if (index < currentIndex) {
             currentIndex = (currentIndex - 1).coerceAtLeast(0)
@@ -622,6 +653,7 @@ class MusicPlayerController(
                 startTrack(nextTrack)
             } else {
                 currentTrack = nextTrack
+                activeEntitlement = nextTrack.entitlement
                 currentTime = 0.0
                 duration = nextTrack.duration.coerceAtLeast(1.0)
             }
@@ -635,12 +667,28 @@ class MusicPlayerController(
 
     fun dismissMiniBar() {
         cancelPendingPlayback()
+        clearLyrics()
+        setSleepTimer(null)
+        stopPoller()
         store.cacheCapture = null
         pauseImmediate()
         miniBarDismissed = true
+        showFullPlayer = false
+        activeStream = null
+        signalPath = null
+        activeQualityLabel = ""
+        statusMessage = null
+        mediaSession?.release()
+        mediaSession = null
+        exo?.release()
+        exo = null
         AppAudioArbiter.clearPendingResume()
+        AppAudioArbiter.release(AppAudioArbiter.Owner.MUSIC)
         runCatching { appCtx.stopService(Intent(appCtx, MusicPlaybackService::class.java)) }
     }
+
+    private val sleepVolume: Float
+        get() = sleepRemainingSec?.let { (it / 30f).coerceIn(0.05f, 1f) } ?: 1f
 
     fun setSleepTimer(minutes: Int?) {
         sleepJob?.cancel()
@@ -652,20 +700,18 @@ class MusicPlayerController(
             return
         }
         sleepRemainingSec = minutes * 60
+        val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
         sleepJob = scope.launch {
             while (isActive) {
-                val rem = sleepRemainingSec ?: break
-                if (rem <= 0) break
                 delay(1000)
-                val next = (sleepRemainingSec ?: 1) - 1
+                val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                val next = ((remaining + 999) / 1000).toInt()
                 sleepRemainingSec = next
-                if (next in 1..30) {
-                    exo?.volume = (next / 30f).coerceIn(0.05f, 1f)
+                if (next in 1..30 && fadeJob?.isActive != true) {
+                    exo?.volume = sleepVolume
                 }
                 if (next <= 0) {
-                    cancelPendingPlayback()
-                    pauseImmediate()
-                    AppAudioArbiter.clearPendingResume()
+                    pausePlayback()
                     exo?.volume = 1f
                     sleepRemainingSec = null
                     sleepPresetMinutes = null
@@ -676,19 +722,28 @@ class MusicPlayerController(
         }
     }
 
+    private suspend fun preparePlayback(): Boolean {
+        ensurePlayer()
+        if (MusicPlaybackService.prepare(appCtx)) return true
+        isLoading = false
+        statusMessage = "无法启动音乐播放服务，请返回应用后重试"
+        return false
+    }
+
     private fun startTrack(track: MusicTrack) {
         val prepared = nextPlan?.takeIf {
-            it.id == track.id && System.nanoTime() - it.startedAt < 60_000_000_000L && it.quality == store.settings.preferredQuality &&
+            it.id == track.id && it.nasRevision == store.nasRevision &&
+                System.nanoTime() - it.startedAt < 60_000_000_000L && it.quality == store.settings.preferredQuality &&
                 it.fallback == store.settings.autoFallback && it.account == store.loginFingerprint
         }?.result
         if (prepared != null) nextPlan = null
-        cancelPendingPlayback()
+        cancelPendingPlayback(keepPreparation = true)
         val generation = loadGeneration
         store.cacheCapture = null
-        currentStreamUrl = ""
-        exo?.pause()
-        isPlaying = false
-        fadeJob?.cancel()
+        activeStream = null
+        isLoading = true
+        pauseImmediate()
+        exo?.clearMediaItems()
         previewUpgradedTrackId = null
         currentTrack = track
         signalPath = null
@@ -696,17 +751,18 @@ class MusicPlayerController(
         activeEntitlement = track.entitlement
         currentTime = 0.0
         duration = track.duration.coerceAtLeast(1.0)
-        lyrics = emptyList()
-        activeLyricIndex = 0
+        clearLyrics()
         statusMessage = null
-        isLoading = true
 
         AppAudioArbiter.claim(AppAudioArbiter.Owner.MUSIC)
         store.recordRecent(track)
 
         activeLoadJob = scope.launch {
             val resolved = try {
-                prepared?.await()?.takeUnless { it.isCached } ?: resolveTrack(track)
+                if (!preparePlayback()) return@launch
+                if (track.libraryLocal) resolveTrack(track) else store.forCurrentAccount {
+                    prepared?.await()?.takeUnless { it.isCached } ?: resolveTrack(track)
+                }
             } finally {
                 prepared?.cancel()
             }
@@ -716,22 +772,39 @@ class MusicPlayerController(
 
             if (resolved != null) {
                 loadResolved(resolved, track)
-                if (!track.libraryLocal) {
-                    val fetched = MusicProviderHub.fetchLyrics(track, store.settings.lrclibEnabled, store.cookieMap())
-                    ensureActive()
-                    if (generation == loadGeneration && currentTrack?.id == track.id) {
-                        lyrics = fetched
-                        updateActiveLyric(currentTime)
-                    }
-                }
             } else {
-                exo?.clearMediaItems()
+                MusicPlaybackService.cancelPreparation()
                 isLoading = false
                 isPlaying = false
                 if (track.libraryLocal) {
                     exo?.stop()
                     statusMessage = "本地音乐无法播放，请检查原文件和读取权限"
                 } else statusMessage = "当前源暂不可播，请点「换源」切换线路"
+            }
+        }
+    }
+
+    private fun clearLyrics() {
+        lyricsJob?.cancel()
+        lyricsJob = null
+        lyricsLoading = false
+        lyrics = emptyList()
+        activeLyricIndex = 0
+    }
+
+    private fun loadLyrics(track: MusicTrack) {
+        if (lyricsJob != null || track.libraryLocal || track.extraMeta?.get("instrumental") == "true") return
+        lyricsLoading = true
+        lyricsJob = scope.launch {
+            try {
+                val fetched = store.forCurrentAccount {
+                    MusicProviderHub.fetchLyrics(track, store.settings.lrclibEnabled, store.cookieMap())
+                } ?: return@launch
+                ensureActive()
+                lyrics = fetched
+                updateActiveLyric(currentTime)
+            } finally {
+                if (isActive) lyricsLoading = false
             }
         }
     }
@@ -744,18 +817,19 @@ class MusicPlayerController(
         autoPlay: Boolean = true,
     ) {
         if (AppAudioArbiter.activeOwner != AppAudioArbiter.Owner.MUSIC || currentTrack?.id != track.id) return
-        if (!isRetry) failureRetryCount = 0
-        currentStreamUrl = resolved.url
+        if (!isRetry) {
+            fallbackJob?.cancel()
+            failureRetryCount = 0
+        }
+        activeStream = resolved
         activeQualityLabel = resolved.qualityLabel
         activeEntitlement = resolved.entitlement
-        if (currentTrack?.id == track.id) {
-            val updated = track.copy(qualityLabel = resolved.qualityLabel, entitlementName = resolved.entitlement.name)
-            currentTrack = updated
-            if (currentIndex in queue.indices && queue[currentIndex].id == track.id && queue[currentIndex] != updated) {
-                val nextQ = queue.toMutableList()
-                nextQ[currentIndex] = updated
-                queue = nextQ
-            }
+        val updated = track.copy(qualityLabel = resolved.qualityLabel, entitlementName = resolved.entitlement.name)
+        currentTrack = updated
+        if (currentIndex in queue.indices && queue[currentIndex].id == track.id && queue[currentIndex] != updated) {
+            val nextQ = queue.toMutableList()
+            nextQ[currentIndex] = updated
+            queue = nextQ
         }
         val p = ensurePlayer()
         val meta = MediaMetadata.Builder()
@@ -776,7 +850,8 @@ class MusicPlayerController(
         val httpFactory = OkHttpDataSource.Factory(okHttp).apply {
             if (resolved.headers.isNotEmpty()) setDefaultRequestProperties(resolved.headers)
         }
-        val capture = if (!resolved.isCached && !track.libraryLocal && resolved.actualSource == track.source &&
+        val capture = if (!resolved.isCached && !track.libraryLocal && resolved.recordingId == track.id &&
+            resolved.actualSource == track.source &&
             resolved.entitlement == MusicEntitlement.FULL &&
             (resolved.url.startsWith("https://", true) || resolved.url.startsWith("http://", true))) {
             MusicCacheCapture(track, resolved.url)
@@ -788,17 +863,25 @@ class MusicPlayerController(
         val sourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(appCtx, streams))
         val media = sourceFactory.createMediaSource(mediaItem)
         if (seekSec > 1.0) p.setMediaSource(media, (seekSec * 1000.0).toLong()) else p.setMediaSource(media)
-        p.volume = 1f
+        p.volume = sleepVolume
         p.playbackParameters = PlaybackParameters(playbackRate)
         isLoading = true
         p.playWhenReady = autoPlay
         p.prepare()
+        loadLyrics(track)
 
         audioRoute.refresh()
         val route = audioRoute.info
         val fx = fxStore.settings
         signalPath = MusicSignalPath(
-            sourceStage = if (track.libraryLocal) "本地 · 系统音乐库" else "${resolved.actualSource.fullName} · 客户端直解",
+            sourceStage = resolved.sourceLabel.ifBlank {
+                when {
+                    resolved.isCached -> "本机缓存"
+                    track.libraryLocal -> "本地 · 系统音乐库"
+                    track.source == resolved.actualSource -> track.sourceDisplayLabel
+                    else -> resolved.actualSource.fullName
+                }
+            },
             streamStage = when {
                 track.libraryLocal -> "本机原文件"
                 resolved.isCached -> "本机 LRU 离线缓存"
@@ -816,7 +899,6 @@ class MusicPlayerController(
         } else if (resolved.entitlement == MusicEntitlement.PREVIEW) {
             statusMessage = "当前歌曲仅返回试听片段，可点「换源」切其他平台或登录账号"
         }
-        runCatching { appCtx.startService(Intent(appCtx, MusicPlaybackService::class.java)) }
     }
 
     private fun isLosslessOutput(route: MusicAudioRouteInfo, fx: MusicFXSettings): Boolean {
@@ -865,7 +947,7 @@ class MusicPlayerController(
         val index = nextIndex()
         val track = queue[index]
         nextPlan = NextPlan(index, track.id, store.settings.preferredQuality, store.loginFingerprint,
-            store.settings.autoFallback, scope.async { if (track.libraryLocal) null else resolveTrack(track) })
+            store.settings.autoFallback, store.nasRevision, scope.async { if (track.libraryLocal) null else resolveTrack(track) })
     }
 
     private fun handleTrackEnded() {
@@ -880,7 +962,7 @@ class MusicPlayerController(
 
     private fun updateActiveLyric(sec: Double) {
         val lines = lyrics
-        if (lines.isEmpty()) return
+        if (lines.firstOrNull()?.timed != true) return
         val time = sec + 0.15
         val current = activeLyricIndex
         if (current in lines.indices && lines[current].time <= time &&
@@ -902,11 +984,11 @@ class MusicPlayerController(
         fadeJob = scope.launch {
             val steps = 6
             for (i in 1..steps) {
-                p.volume = (1f - i / steps.toFloat()).coerceAtLeast(0f)
+                p.volume = sleepVolume * (1f - i / steps.toFloat())
                 delay(30)
             }
             p.pause()
-            p.volume = 1f
+            p.volume = sleepVolume
             isPlaying = false
         }
     }
@@ -916,13 +998,13 @@ class MusicPlayerController(
         val p = exo ?: return
         fadeJob?.cancel()
         fadeJob = scope.launch {
-            p.volume = 0.05f
+            p.volume = sleepVolume * 0.05f
             p.playbackParameters = PlaybackParameters(playbackRate)
             p.play()
             isPlaying = true
             val steps = 10
             for (i in 1..steps) {
-                p.volume = (i / steps.toFloat()).coerceIn(0f, 1f)
+                p.volume = sleepVolume * (i / steps.toFloat())
                 delay(50)
             }
         }

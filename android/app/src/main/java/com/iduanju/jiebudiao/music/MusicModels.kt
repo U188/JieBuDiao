@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.music
 
 import android.content.Context
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -270,7 +271,9 @@ data class MusicLyricLine(
     val text: String,
     val translation: String? = null,
     val romaji: String? = null,
-)
+) {
+    val timed get() = time >= 0.0
+}
 
 data class MusicSignalPath(
     val sourceStage: String,
@@ -357,7 +360,13 @@ object MusicLyricsParser {
 
     fun parse(main: String, translation: String? = null, romaji: String? = null): List<MusicLyricLine> {
         val base = parseSingle(main)
-        if (base.isEmpty()) return emptyList()
+        if (base.isEmpty()) {
+            val plain = decodeHtmlEntities(main).lineSequence().map(String::trim).filter { line ->
+                line.isNotEmpty() && !line.equals("null", ignoreCase = true) && !line.startsWith('<') &&
+                    !(line.startsWith('[') && line.endsWith(']') && ':' in line)
+            }
+            return plain.mapIndexed { index, text -> MusicLyricLine(index, -1.0, text) }.toList()
+        }
         val trans = translation?.takeIf { it.isNotBlank() }?.let { parseSingle(it) }.orEmpty()
         val roma = romaji?.takeIf { it.isNotBlank() }?.let { parseSingle(it) }.orEmpty()
 
@@ -591,11 +600,13 @@ class MusicStore(private val ctx: Context) {
     private var writing by mutableStateOf<Channel<ByteArray>?>(null)
     internal val cacheWriting get() = writing != null
     private var recentSave: Job? = null
+    private var cloudSave: Job? = null
     internal var cacheCapture: MusicCacheCapture? = null
         set(value) {
             field?.cancel()
             field = value
         }
+    internal val nasSyncs = androidx.compose.runtime.mutableStateMapOf<String, NasSync>()
     private val nasTracksByConfig = androidx.compose.runtime.mutableStateMapOf<String, List<MusicTrack>>()
 
     var favorites by mutableStateOf<List<MusicTrack>>(emptyList())
@@ -606,6 +617,8 @@ class MusicStore(private val ctx: Context) {
         private set
     private var cloudPlaylistGeneration = 0L
     var syncingCloudPlaylists by mutableStateOf(false)
+        private set
+    internal var cloudSyncFailures by mutableStateOf(emptySet<String>())
         private set
     var recents by mutableStateOf<List<MusicTrack>>(emptyList())
         private set
@@ -619,9 +632,13 @@ class MusicStore(private val ctx: Context) {
         private set
     var nasTracks by mutableStateOf<List<MusicTrack>>(emptyList())
         private set
+    internal var nasRevision by mutableStateOf(0L)
+        private set
     var cacheBytes by mutableLongStateOf(0L)
         private set
     var cachedCount by mutableStateOf(0)
+        private set
+    internal var cachedStems by mutableStateOf(emptySet<String>())
         private set
 
     init {
@@ -739,9 +756,9 @@ class MusicStore(private val ctx: Context) {
         return unique.size to (tracks.size - unique.size)
     }
 
-    fun addTrack(track: MusicTrack, playlistId: String) {
+    fun addTrack(track: MusicTrack, playlistIds: Set<String>) {
         val next = playlists.map { pl ->
-            if (pl.id != playlistId) pl
+            if (pl.isCloud || pl.id !in playlistIds) pl
             else if (pl.tracks.any { it.id == track.id }) pl
             else {
                 val updated = pl.tracks + track
@@ -843,14 +860,19 @@ class MusicStore(private val ctx: Context) {
             return ia.plugins.musicPlugins().any { ia.pluginAccounts.isLoggedIn(it.id) }
         }
 
-    val loginFingerprint: String
-        get() {
-            val ia = com.iduanju.jiebudiao.IdjApp.instance
-            return ia.plugins.musicPlugins().mapNotNull { p ->
-                val prof = ia.pluginAccounts.profile(p.id) ?: return@mapNotNull null
-                "${p.id}:${prof.id}:${prof.nickname}"
-            }.joinToString("|")
-        }
+    val loginFingerprint: String by derivedStateOf {
+        val app = com.iduanju.jiebudiao.IdjApp.instance
+        app.plugins.musicPlugins().mapNotNull { plugin ->
+            val profile = app.pluginAccounts.profile(plugin.id) ?: return@mapNotNull null
+            "${plugin.id}:${profile.id}:${profile.nickname}"
+        }.joinToString("|")
+    }
+
+    internal suspend fun <Result> forCurrentAccount(request: suspend () -> Result): Result? {
+        val account = loginFingerprint
+        val result = request()
+        return result.takeIf { account == loginFingerprint }
+    }
 
     fun findPlaylistById(id: String): MusicPlaylist? =
         playlists.firstOrNull { it.id == id }
@@ -860,18 +882,30 @@ class MusicStore(private val ctx: Context) {
     fun updateCloudPlaylistTracks(playlistId: String, tracks: List<MusicTrack>) {
         if (tracks.isEmpty()) return
         val idx = cloudPlaylists.indexOfFirst { it.id == playlistId }
-        if (idx < 0) return
+        if (idx < 0 || cloudPlaylists[idx].tracks == tracks) return
         val next = cloudPlaylists.toMutableList()
         val cur = next[idx]
         next[idx] = cur.copy(tracks = tracks, trackCountHint = maxOf(cur.trackCountHint, tracks.size))
-        cloudPlaylists = next
-        save(CLOUD_PLAYLISTS_KEY, next)
+        cacheCloudPlaylists(next)
     }
 
-    suspend fun syncCloudPlaylists(): Int {
+    private fun cacheCloudPlaylists(next: List<MusicPlaylist>) {
+        if (cloudPlaylists == next) return
+        cloudPlaylists = next
+        cloudSave?.cancel()
+        cloudSave = ioScope.launch {
+            val encoded = gson.toJson(next)
+            withContext(Dispatchers.Main) {
+                if (cloudPlaylists === next) sp.edit().putString(CLOUD_PLAYLISTS_KEY, encoded).apply()
+            }
+        }
+    }
+
+    suspend fun syncCloudPlaylists(): Int = withContext(Dispatchers.Main.immediate) {
         val ia = com.iduanju.jiebudiao.IdjApp.instance
         val loggedIn = ia.plugins.musicPlugins("accountPlaylists").filter { ia.pluginAccounts.isLoggedIn(it.id) }
         val activeIds = loggedIn.mapTo(HashSet()) { it.id }
+        cloudSyncFailures = cloudSyncFailures.intersect(activeIds)
         run {
             val retained = retainCloudPlaylistsForAccounts(cloudPlaylists, activeIds)
             if (retained.size != cloudPlaylists.size) {
@@ -879,30 +913,30 @@ class MusicStore(private val ctx: Context) {
                 save(CLOUD_PLAYLISTS_KEY, retained)
             }
         }
-        if (loggedIn.isEmpty()) {
-            return 0
-        }
-        if (syncingCloudPlaylists) return retainCloudPlaylistsForAccounts(cloudPlaylists, activeIds).size
+        if (loggedIn.isEmpty()) return@withContext 0
+        if (syncingCloudPlaylists) return@withContext cloudPlaylists.size
         syncingCloudPlaylists = true
         val generation = cloudPlaylistGeneration
         val accountFingerprint = loginFingerprint
-        return try {
+        try {
             val fetched = withContext(Dispatchers.IO) {
-                loggedIn.flatMap { rec -> PluginMusic(rec.id).accountPlaylists() }
+                loggedIn.associate { rec -> rec.id to PluginMusic(rec.id).accountPlaylists() }
             }
-            if (generation != cloudPlaylistGeneration || accountFingerprint != loginFingerprint) return cloudPlaylists.size
+            if (generation != cloudPlaylistGeneration || accountFingerprint != loginFingerprint) return@withContext cloudPlaylists.size
+            cloudSyncFailures = fetched.filterValues { it == null }.keys
             val existing = cloudPlaylists.associate { it.id to it.tracks }
-            val merged = fetched.map { pl ->
+            val merged = fetched.flatMap { (id, lists) ->
+                lists ?: cloudPlaylists.filter { it.pluginId == id }
+            }.distinctBy { it.id }.map { pl ->
                 if (pl.tracks.isEmpty()) {
                     val cached = existing[pl.id]
                     if (!cached.isNullOrEmpty()) pl.copy(tracks = cached) else pl
                 } else pl
             }
-            cloudPlaylists = merged
-            save(CLOUD_PLAYLISTS_KEY, merged)
-            cloudPlaylists.size
+            cacheCloudPlaylists(merged)
+            merged.count { it.pluginId !in cloudSyncFailures }
         } finally {
-            syncingCloudPlaylists = false
+            if (generation == cloudPlaylistGeneration) syncingCloudPlaylists = false
         }
     }
 
@@ -914,6 +948,8 @@ class MusicStore(private val ctx: Context) {
 
     internal fun invalidateCloudPlaylists(pluginIds: Set<String>) {
         cloudPlaylistGeneration++
+        syncingCloudPlaylists = false
+        cloudSyncFailures = cloudSyncFailures - pluginIds
         val next = cloudPlaylists.filter { !it.pluginId.isNullOrBlank() && it.pluginId !in pluginIds }
         if (next.size != cloudPlaylists.size) {
             cloudPlaylists = next
@@ -966,14 +1002,18 @@ class MusicStore(private val ctx: Context) {
     fun nasTrackCount(configId: String): Int = nasTracksByConfig[configId].orEmpty().size
 
     fun updateNASTracks(tracks: List<MusicTrack>, configId: String) {
+        if (nasTracksByConfig[configId] == tracks) return
         nasTracksByConfig[configId] = tracks
         rebuildNASTracks()
     }
 
     private fun rebuildNASTracks(persist: Boolean = true) {
         val validIds = nasConfigs.mapTo(HashSet()) { it.id }
+        nasSyncs.keys.retainAll(validIds)
         nasTracksByConfig.keys.retainAll(validIds)
+        val previous = nasTracks
         nasTracks = nasConfigs.asSequence().flatMap { nasTracksByConfig[it.id].orEmpty() }.distinctBy { it.id }.toList()
+        if (previous !== nasTracks) nasRevision++
         if (persist) persistNASTracksAsync(nasTracksByConfig.toMap())
     }
 
@@ -1054,7 +1094,7 @@ class MusicStore(private val ctx: Context) {
         ioScope.launch(cacheDisk) {
             var partial: File? = null
             try {
-                fun eligible() = !capture.cancelled && (!settings.wifiOnlyCache || ctx.musicNetwork(wifi = true))
+                fun eligible() = capture.isCurrent(chunks) && (!settings.wifiOnlyCache || ctx.musicNetwork(wifi = true))
                 if (!eligible()) return@launch
                 writing = chunks
                 val stem = musicCacheStem(capture.track)
@@ -1077,7 +1117,7 @@ class MusicStore(private val ctx: Context) {
                     }
                 }
                 if (!capture.ready.await() || !eligible()) return@launch
-                if (!file.renameTo(File(cacheDir, "$stem.$format"))) return@launch
+                if (!capture.publish(chunks, file, File(cacheDir, "$stem.$format"))) return@launch
                 for (other in musicCacheFormats) if (other != format) File(cacheDir, "$stem.$other").delete()
                 updateCacheStats(trim = true)
             } catch (_: java.io.IOException) {
@@ -1111,7 +1151,12 @@ class MusicStore(private val ctx: Context) {
     private fun updateCacheStats(trim: Boolean = false): Int {
         val files = cacheDir.listFiles()?.filter { it.extension in musicCacheFormats && it.isFile } ?: return -1
         var count = files.size
-        var bytes = files.sumOf { it.length() }
+        val stems = HashSet<String>(count)
+        var bytes = files.sumOf { file ->
+            val size = file.length()
+            if (size >= MUSIC_CACHE_MIN_BYTES) stems.add(file.nameWithoutExtension)
+            size
+        }
         val limit = settings.maxCacheMB.coerceAtLeast(128).toLong() * 1024 * 1024
         if (trim && bytes > limit) {
             val oldest = files.map { it to it.lastModified() }.sortedBy { it.second }
@@ -1119,6 +1164,7 @@ class MusicStore(private val ctx: Context) {
                 if (bytes <= limit) break
                 val length = file.length()
                 if (file.delete()) {
+                    stems.remove(file.nameWithoutExtension)
                     count--
                     bytes -= length
                 }
@@ -1127,6 +1173,7 @@ class MusicStore(private val ctx: Context) {
         ioScope.launch(Dispatchers.Main) {
             cachedCount = count
             cacheBytes = bytes
+            cachedStems = stems
         }
         return count
     }

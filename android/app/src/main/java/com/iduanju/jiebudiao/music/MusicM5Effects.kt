@@ -2,7 +2,6 @@ package com.iduanju.jiebudiao.music
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -23,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -86,22 +86,23 @@ internal fun M5Effects(list: LazyListState, padding: PaddingValues) {
     }
     M5List(list, padding) {
         item("curve") {
-            M5Card {
+            M5Card(featured = true) {
                 M5Heading(settings.preset) {
                     M5Note(if (settings.on) "已开启" else "已关闭")
                     GlassSwitch(settings.on, { store.update(settings.copy(on = it)) }, label = "音效开关")
                 }
                 EqualizerCurve(store, selected, reference.bands.takeIf { changed && settings.on }) { selected = it }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                M5Actions {
                     M5Action(frequency(selected)) { sheet = EffectsSheet.Bands }
-                    Spacer(Modifier.weight(1f))
-                    val level = settings.bands[selected]
-                    IconButton({ tune(store, selected, level - .5) }, enabled = level > -12) {
-                        Icon(Icons.Outlined.Remove, "降低 0.5 dB", tint = if (level <= -12) colors.disabled else colors.accent)
-                    }
-                    Text(db(level), color = colors.text, style = IdjType.action)
-                    IconButton({ tune(store, selected, level + .5) }, enabled = level < 12) {
-                        Icon(Icons.Outlined.Add, "提高 0.5 dB", tint = if (level >= 12) colors.disabled else colors.accent)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val level = settings.bands[selected]
+                        IconButton({ tune(store, selected, level - .5) }, enabled = level > -12) {
+                            Icon(Icons.Outlined.Remove, "降低 0.5 dB", tint = if (level <= -12) colors.disabled else colors.accent)
+                        }
+                        Text(db(level), Modifier.weight(1f, fill = false), color = colors.text, style = MusicType.row)
+                        IconButton({ tune(store, selected, level + .5) }, enabled = level < 12) {
+                            Icon(Icons.Outlined.Add, "提高 0.5 dB", tint = if (level >= 12) colors.disabled else colors.accent)
+                        }
                     }
                 }
                 if (changed) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -116,7 +117,7 @@ internal fun M5Effects(list: LazyListState, padding: PaddingValues) {
         }
         item("presets") {
             M5Heading("均衡器预设") { M5Action("全部 ${presets.size} 种") { sheet = EffectsSheet.Presets } }
-            LazyRow(state = rail, modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(state = rail, modifier = Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 items(presets, key = { it.name }) { preset ->
                     val active = preset.name == settings.preset
                     val ink = if (active) colors.onAccent else colors.accent
@@ -127,7 +128,7 @@ internal fun M5Effects(list: LazyListState, padding: PaddingValues) {
                         Canvas(Modifier.fillMaxWidth().height(32.dp)) {
                             drawPath(curve(preset.bands, size.width, size.height), ink, style = Stroke(2.dp.toPx()))
                         }
-                        Text(preset.name, color = ink, style = IdjType.meta)
+                        Text(preset.name, Modifier.padding(top = 6.dp), color = ink, style = MusicType.credit)
                     }
                 }
             }
@@ -162,6 +163,7 @@ internal fun M5Effects(list: LazyListState, padding: PaddingValues) {
         item("device") {
             val report = player.currentTrack?.takeIf { player.hasActiveSession }?.let { rememberMusicM5Playback(player, it.id) }
             M5Heading("输出设备")
+            Spacer(Modifier.height(12.dp))
             M5Note(when {
                 report == null -> "暂无播放"
                 report.loading -> "正在读取设备信息"
@@ -196,7 +198,7 @@ internal fun M5Effects(list: LazyListState, padding: PaddingValues) {
 @Composable
 private fun Gain(title: String, value: Double, range: ClosedFloatingPointRange<Float>, set: (Double) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = IdjType.action, color = IdjThemeColors.text)
+        Text(title, Modifier.weight(1f), style = MusicType.row, color = IdjThemeColors.text)
         Text(db(value), style = IdjType.action, color = IdjThemeColors.accent)
     }
     GlassSlider(value.toFloat(), { set((it * 2).roundToInt() / 2.0) }, valueRange = range, label = title, valueText = { db(it.toDouble()) })
@@ -226,7 +228,7 @@ private fun EqualizerCurve(store: MusicFXStore, selected: Int, reference: List<D
     val ink = if (settings.on) colors.accent else colors.tertiary
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.height(162.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            listOf("+12", "0", "−12", "Hz").forEach { Text(it, fontSize = 10.sp, color = colors.secondary) }
+            listOf("+12", "0", "−12", "Hz").forEach { Text(it, style = IdjType.dockLabel, color = colors.secondary) }
         }
         Column(Modifier.weight(1f)) {
             Canvas(Modifier.fillMaxWidth().height(146.dp).padding(vertical = 10.dp).pointerInput(store) {
@@ -250,7 +252,7 @@ private fun EqualizerCurve(store: MusicFXStore, selected: Int, reference: List<D
                     val height = size.height * row / 4
                     drawLine(colors.hairline, Offset(0f, height), Offset(size.width, height), if (row == 2) 2.dp.toPx() else 1.dp.toPx())
                 }
-                if (reference != null) drawPath(curve(reference, size.width, size.height), colors.ornamentGold,
+                if (reference != null) drawPath(curve(reference, size.width, size.height), colors.secondary,
                     style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f))))
                 drawPath(curve(settings.bands, size.width, size.height), ink, style = Stroke(2.dp.toPx()))
                 settings.bands.forEachIndexed { index, value ->
@@ -260,11 +262,22 @@ private fun EqualizerCurve(store: MusicFXStore, selected: Int, reference: List<D
                     if (index != selected) drawCircle(colors.surface, 3.5.dp.toPx(), center)
                 }
             }
-            Row {
-                MusicFXSettings.freqLabels.forEachIndexed { index, label ->
-                    Box(Modifier.weight(1f).clickable { select(index) }, contentAlignment = Alignment.Center) {
-                        Text(label, color = if (index == selected) ink else colors.secondary, fontSize = 10.sp,
-                            fontWeight = if (index == selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val labels = MusicFXSettings.freqLabels
+                val labelWidth = 28.dp * LocalDensity.current.fontScale
+                val stride = when {
+                    maxWidth < labelWidth * (labels.size / 2) -> 3
+                    maxWidth < labelWidth * labels.size -> 2
+                    else -> 1
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    labels.chunked(stride).forEachIndexed { group, entries ->
+                        val first = group * stride
+                        val active = selected in first until first + entries.size
+                        Text(if (active) labels[selected] else entries.first(), Modifier.weight(1f),
+                            color = if (active) ink else colors.secondary, style = IdjType.dockLabel,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
                     }
                 }
             }

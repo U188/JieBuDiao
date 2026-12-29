@@ -19,14 +19,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
@@ -34,8 +30,6 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-
-internal fun MusicTrack.samePlaylistRecording(other: MusicTrack?) = id == other?.id && catalogId == other.catalogId
 
 internal fun MusicPlaylist.partialResult(tracks: List<MusicTrack>) = isCloud && tracks.isNotEmpty() && tracks.size < trackCountHint
 
@@ -49,10 +43,10 @@ internal fun MusicM3PlaylistScreen(playlist: MusicPlaylist?, origin: String = "�
     val store = IdjApp.instance.musicStore
     val accountList = playlist?.id?.startsWith("cloud:") == true
     val missing = accountList && (store.cloudPlaylists.none { it.id == playlist.id } || (owner != null && source?.account == null))
-    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize()) {
             if (playlist == null || missing || source != initialSource || (owner != null && source == null)) {
-                PlaylistBar(origin, pad, onBack)
+                MusicDetailBar("歌单", origin, pad, onBack)
                 EmptyState("歌单已失效", actionText = "返回", onAction = onBack)
                 return@Column
             }
@@ -126,12 +120,11 @@ private fun PlaylistContent(
         showOrder = false
         choices.cancel()
         focus.clearFocus()
-        player.playMode = MusicPlayMode.LOOP_ALL
-        player.play(queue.first(), queue)
+        player.playInOrder(queue)
         GlassToast.show("按选曲顺序播放 ${queue.size} 首")
     }
     BackHandler((choices.picking || find.open) && !player.showFullPlayer && !IdjApp.instance.audiobookPlayer.showPlayer, ::back)
-    PlaylistBar(when { find.open -> "完成"; choices.picking -> "退出"; else -> origin }, pad, ::back,
+    MusicDetailBar("歌单", when { find.open -> "完成"; choices.picking -> "退出"; else -> origin }, pad, ::back,
         locate = if (playingIndex < 0) null else ({
             focus.clearFocus()
             find.locate(playingIndex)
@@ -202,19 +195,19 @@ private fun PlaylistLoading() {
 }
 
 @Composable
-private fun PlaylistBar(label: String, pad: Dp, back: () -> Unit, locate: (() -> Unit)? = null) {
+internal fun MusicDetailBar(title: String, label: String, pad: Dp, back: () -> Unit, locate: (() -> Unit)? = null) {
     val colors = IdjThemeColors
-    Box(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = pad - 6.dp), contentAlignment = Alignment.Center) {
-        Row(Modifier.align(Alignment.CenterStart).fillMaxWidth(.38f).heightIn(min = 48.dp).pressClick(onClick = back),
+    NavigationRow(title, Modifier.heightIn(min = 58.dp).padding(horizontal = pad - 6.dp), 1f, leading = {
+        Row(Modifier.widthIn(max = 128.dp).sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(onClick = back),
             verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.ChevronLeft, null, tint = colors.accent)
             Text(label, color = colors.accent, style = IdjType.category, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text("歌单", Modifier.semantics { heading() }, color = colors.text, style = IdjType.navigationTitle)
-        if (locate != null) IconButton(locate, Modifier.align(Alignment.CenterEnd)) {
+    }, trailing = {
+        if (locate != null) IconButton(locate) {
             Icon(Icons.Filled.MyLocation, "定位当前播放", tint = colors.accent)
         }
-    }
+    })
 }
 
 @Composable
@@ -231,11 +224,11 @@ private fun PlaylistHeading(
         Column(Modifier.weight(1f).pressClick(.99f, onClick = about)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(playlist.name, Modifier.weight(1f, fill = false), color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = if (LocalDensity.current.fontScale > 1.2f) IdjType.masthead else IdjType.masthead.copy(fontSize = 29.sp, lineHeight = 36.sp))
+                    style = IdjType.masthead)
                 Icon(Icons.Filled.Info, "歌单信息", Modifier.size(16.dp), tint = colors.secondary)
             }
             Text(listOfNotNull(source, length).joinToString(" · "), Modifier.padding(top = 5.dp), color = colors.secondary,
-                style = IdjType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (choices.picking) {
             if (choices.order.isNotEmpty()) Row(Modifier.heightIn(min = 48.dp).pressClick(onClick = choices::undo),
@@ -249,13 +242,11 @@ private fun PlaylistHeading(
                 Icon(if (saved) Icons.Filled.Check else Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = colors.accent)
                 Text(if (saved) "已保存" else "存歌单", color = colors.accent, style = IdjType.meta)
             }
-            val same = player.hasActiveSession && remember(player.queue, tracks) {
-                player.queue.size == tracks.size && tracks.indices.all { tracks[it].samePlaylistRecording(player.queue[it]) }
-            }
+            val same = player.matchesQueue(tracks)
             val playing = same && player.isPlaying
             val label = when { playing -> "暂停播放"; same -> "继续播放"; partial -> "播放这 ${tracks.size} 首"; else -> "全部播放" }
-            Box(Modifier.size(50.dp).background(colors.accent, CircleShape).pressClick(label = label) {
-                if (same) player.togglePlayPause() else player.play(tracks.first(), tracks)
+            Box(Modifier.size(50.dp).spreadShadow(CircleShape, 8.dp, 22.dp, .16f).background(colors.accent, CircleShape).pressClick(label = label) {
+                if (same) player.togglePlayPause() else player.playInOrder(tracks)
             }, contentAlignment = Alignment.Center) {
                 Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(26.dp), tint = colors.onAccent)
             }

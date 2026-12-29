@@ -590,7 +590,8 @@ fun MangaReaderScreen(id: String, startIndex: Int, startPage: Int, onBack: () ->
                     ) { vertical = !vertical; sp.edit().putBoolean("stv.manga.vertical", vertical).apply() }
                 }
                 Column(
-                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 10.dp).widthIn(max = 480.dp).fillMaxWidth(),
+                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                        .padding(bottom = rootBottomInset()).padding(horizontal = 24.dp).widthIn(max = 480.dp).fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

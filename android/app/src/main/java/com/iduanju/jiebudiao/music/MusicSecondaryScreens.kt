@@ -32,14 +32,13 @@ internal enum class MusicSourcePage(val route: String, val title: String) {
 }
 
 @Composable
-internal fun MusicSettingsScreen(page: MusicSourcePage, fromAccounts: Boolean = false, onBack: () -> Unit) {
+internal fun MusicSettingsScreen(page: MusicSourcePage, onBack: () -> Unit) {
     val go = LocalNavigate.current
     val list = rememberLazyListState()
     val pad = LocalLayoutMetrics.current.editorialPadding
     Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding().musicM2Scroll(list, true),
         contentAlignment = Alignment.TopCenter) {
         MusicM5Detail(M5Page.valueOf(page.name), list, pad, rootBottomInset(),
-            open = { go(MusicSourcePage.valueOf(it.name).route) }, back = onBack,
-            manageAccounts = { if (fromAccounts) onBack() else go(MusicSourcePage.Accounts.route) })
+            open = { go(MusicSourcePage.valueOf(it.name).route) }, back = onBack)
     }
 }

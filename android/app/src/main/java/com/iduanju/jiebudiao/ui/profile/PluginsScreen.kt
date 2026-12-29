@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.ui.profile
 
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -24,50 +25,43 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.PluginException
 import com.iduanju.jiebudiao.core.plugin.PluginManifest
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
-import com.iduanju.jiebudiao.music.MusicTheme
+import com.iduanju.jiebudiao.data.AppBackup
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.tvbox.ImportResult
 import com.iduanju.jiebudiao.ui.LocalBottomInset
 import com.iduanju.jiebudiao.ui.components.*
-import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class BucketStyle(val key: String, val label: String, val icon: ImageVector, val tint: Color)
+internal data class BucketStyle(val label: String, val icon: ImageVector)
 
 internal val BUCKET_ORDER = listOf("shortdrama", "novel", "comic", "audiobook", "music", "video", "live", "sports", "study", "other")
 
 internal fun bucketKeyFor(type: String): String = if (type in BUCKET_ORDER) type else "other"
 
-internal fun bucketStyle(c: IdjColors, key: String): BucketStyle = when (key) {
-    "shortdrama" -> BucketStyle(key, "短剧", Icons.Outlined.Bolt, c.accent)
-    "novel" -> BucketStyle(key, "小说", Icons.AutoMirrored.Outlined.MenuBook, c.accent)
-    "comic" -> BucketStyle(key, "漫画", Icons.Outlined.CollectionsBookmark, c.accent)
-    "audiobook" -> BucketStyle(key, "听书", Icons.Outlined.Headphones, c.accent)
-    "music" -> BucketStyle(key, "音乐", Icons.Outlined.MusicNote, c.favorite)
-    "video" -> BucketStyle(key, "长视频", Icons.Outlined.Movie, c.accent)
-    "live" -> BucketStyle(key, "直播", Icons.Outlined.LiveTv, c.accent)
-    "sports" -> BucketStyle(key, "赛事", Icons.Outlined.SportsSoccer, c.accent)
-    "study" -> BucketStyle(key, "学习强国", Icons.Outlined.School, c.accent)
-    else -> BucketStyle(key, "其他", Icons.Outlined.Extension, c.accent)
+internal fun bucketStyle(key: String): BucketStyle = when (key) {
+    "shortdrama" -> BucketStyle("短剧", Icons.Outlined.Bolt)
+    "novel" -> BucketStyle("小说", Icons.AutoMirrored.Outlined.MenuBook)
+    "comic" -> BucketStyle("漫画", Icons.Outlined.CollectionsBookmark)
+    "audiobook" -> BucketStyle("听书", Icons.Outlined.Headphones)
+    "music" -> BucketStyle("音乐", Icons.Outlined.MusicNote)
+    "video" -> BucketStyle("长视频", Icons.Outlined.Movie)
+    "live" -> BucketStyle("直播", Icons.Outlined.LiveTv)
+    "sports" -> BucketStyle("赛事", Icons.Outlined.SportsSoccer)
+    "study" -> BucketStyle("学习强国", Icons.Outlined.School)
+    else -> BucketStyle("其他", Icons.Outlined.Extension)
 }
 
 @Composable
 fun PluginsScreen(onBack: () -> Unit) {
-    MusicTheme { PluginsContent(onBack) }
-}
-
-@Composable
-private fun PluginsContent(onBack: () -> Unit) {
     val colors = IdjThemeColors
     val ia = IdjApp.instance
     val store = ia.plugins
     val cms = ia.cms
     val adult = cms.adultUnlocked
-    val accounts = ia.pluginAccounts
     val appCtx = ia.applicationContext
     val vm: PluginsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "plugins")
     val browser = vm.browser
@@ -77,8 +71,6 @@ private fun PluginsContent(onBack: () -> Unit) {
     LaunchedEffect(store) { withContext(Dispatchers.IO) { store.refreshSubscriptions(automatic = true) } }
 
     var selectedSubUrl by remember { mutableStateOf<String?>(null) }
-    var message by vm::message
-    var error by vm::error
     var busy by vm::busy
     var dialog by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -93,14 +85,12 @@ private fun PluginsContent(onBack: () -> Unit) {
     var subDetailState by remember { mutableStateOf("all") }
 
     fun report(ok: String?, err: String?) {
-        message = ok ?: err
-        error = ok == null
-        message?.let { GlassToast.show(it, long = true) }
+        (ok ?: err)?.let { GlassToast.show(it, long = true) }
     }
 
     fun run(work: suspend () -> String) {
         if (busy) return
-        busy = true; message = null
+        busy = true
         vm.scope.launch {
             try { report(withContext(Dispatchers.IO) { work() }, null) }
             catch (e: PluginException) { report(null, e.friendly) }
@@ -113,7 +103,7 @@ private fun PluginsContent(onBack: () -> Unit) {
         is PluginStore.Pasted.Plugin -> "已安装「${r.rec.name}」${r.rec.version}"
         is PluginStore.Pasted.Subscription -> {
             withContext(Dispatchers.Main) { browser.switchTo(PluginTab.Subscriptions) }
-            "已添加订阅（${r.sub.plugins.size} 个插件 / ${r.sub.cms.size} 个采集站），点击订阅按分类挑装"
+            "已添加订阅"
         }
         is PluginStore.Pasted.TVBox -> when (val t = withContext(Dispatchers.Main) { IdjApp.instance.tvbox.importText(r.source) }) {
             is ImportResult.Imported -> "已导入 TVBox 配置「${t.repo.name}」（${t.repo.sites.size} 个站点 / ${t.repo.lives.size} 个直播），在 TVBox 页使用"
@@ -122,39 +112,34 @@ private fun PluginsContent(onBack: () -> Unit) {
         }
     }
 
+    suspend fun importFile(uri: Uri): String {
+        val resolver = appCtx.contentResolver
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: error("读取文件失败")
+        if (AppBackup.isBackupData(bytes)) error("请在「我的 → 备份与同步」恢复备份文件")
+        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+        return describe(store.interpret(bytes.toString(Charsets.UTF_8), "file", name?.substringBeforeLast('.')))
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) run {
-            if (uris.size == 1) {
-                val uri = uris.first()
-                val rawBytes = appCtx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("读取文件失败")
-                if (com.iduanju.jiebudiao.data.AppBackup.isBackupData(rawBytes)) {
-                    return@run com.iduanju.jiebudiao.data.AppBackup.restore(appCtx, rawBytes).toastText
-                }
-                val text = rawBytes.toString(Charsets.UTF_8)
-                val name = appCtx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur -> if (cur.moveToFirst()) cur.getString(0) else null }
-                describe(store.interpret(text, "file", name?.substringBeforeLast('.')))
-            } else {
-                var ok = 0; var failed = 0
-                for (uri in uris) {
-                    runCatching {
-                        val rawBytes = appCtx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("读取文件失败")
-                        if (com.iduanju.jiebudiao.data.AppBackup.isBackupData(rawBytes)) {
-                            com.iduanju.jiebudiao.data.AppBackup.restore(appCtx, rawBytes)
-                        } else {
-                            val text = rawBytes.toString(Charsets.UTF_8)
-                            val name = appCtx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur -> if (cur.moveToFirst()) cur.getString(0) else null }
-                            describe(store.interpret(text, "file", name?.substringBeforeLast('.')))
-                        }
-                    }.onSuccess { ok++ }.onFailure { failed++ }
-                }
-                "批量导入完成：成功 $ok 个" + if (failed > 0) "，失败 $failed 个" else ""
-            }
+            if (uris.size == 1) return@run importFile(uris.first())
+            val successes = uris.count { uri -> runCatching { importFile(uri) }.isSuccess }
+            val failed = uris.size - successes
+            "批量导入完成：成功 $successes 个" + if (failed > 0) "，失败 $failed 个" else ""
         }
     }
 
-    val installed = store.plugins.filter { !it.adult || adult }
-    val installedById = installed.associateBy { it.id }
-    val visibleCms = cms.sites.filter { !it.adult || adult }
+    val plugins = store.plugins.toList()
+    val savedSubscriptions = store.subscriptions.toList()
+    val subscriptions = remember(savedSubscriptions) {
+        savedSubscriptions.map { subscription -> subscription.copy(plugins = subscription.plugins.distinct()) }
+    }
+    val sites = cms.sites.toList()
+    val installed = remember(plugins, adult) { if (adult) plugins else plugins.filterNot { it.adult } }
+    val installedById = remember(installed) { installed.associateBy { it.id } }
+    val visibleCms = remember(sites, adult) { if (adult) sites else sites.filterNot { it.adult } }
     val groups = remember(installed) {
         val counts = installed.groupingBy { bucketKeyFor(it.type) }.eachCount()
         BUCKET_ORDER.filter { it in counts }.associateWith { counts.getValue(it) }
@@ -174,9 +159,9 @@ private fun PluginsContent(onBack: () -> Unit) {
         }
     }
 
-    val updatesMap = remember(store.plugins.toList(), store.subscriptions.toList(), adult) {
+    val updatesMap = remember(installedById, subscriptions, adult) {
         val map = LinkedHashMap<String, Pair<String, PluginSubscription.Entry>>()
-        for (sub in store.subscriptions) {
+        for (sub in subscriptions) {
             for (e in sub.plugins) {
                 if (e.adult == true && !adult) continue
                 val inst = installedById[e.id] ?: continue
@@ -192,17 +177,18 @@ private fun PluginsContent(onBack: () -> Unit) {
         map
     }
 
-    val subPresenceCount = remember(store.subscriptions.toList(), adult) {
+    val subPresenceCount = remember(subscriptions, adult) {
         val counts = HashMap<String, Int>()
-        for (sub in store.subscriptions) {
-            for (id in sub.plugins.filter { it.adult != true || adult }.map { it.id }.toSet()) {
-                counts[id] = (counts[id] ?: 0) + 1
+        for (sub in subscriptions) {
+            val seen = HashSet<String>()
+            for (entry in sub.plugins) {
+                if ((adult || entry.adult != true) && seen.add(entry.id)) counts[entry.id] = (counts[entry.id] ?: 0) + 1
             }
         }
         counts
     }
 
-    val activeSub = selectedSubUrl?.let { url -> store.subscriptions.firstOrNull { it.url == url } }
+    val activeSub = selectedSubUrl?.let { url -> subscriptions.firstOrNull { it.url == url } }
     LaunchedEffect(activeSub) { if (activeSub == null) selectedSubUrl = null }
     fun back() {
         focus.clearFocus()
@@ -213,7 +199,8 @@ private fun PluginsContent(onBack: () -> Unit) {
         run {
             if (activeSub == null) {
                 store.refreshSubscriptions()
-                "已检查 ${store.subscriptions.size} 个订阅更新"
+                val failures = store.subscriptions.count { !it.error.isNullOrBlank() }
+                if (failures > 0) "$failures 个订阅刷新失败" else "已检查 ${store.subscriptions.size} 个订阅更新"
             } else {
                 val updated = store.refreshSubscription(activeSub.url)
                 updated?.error?.let { throw PluginException("E_INSTALL", it) }
@@ -222,6 +209,12 @@ private fun PluginsContent(onBack: () -> Unit) {
         }
     }
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val canRefresh = store.subscriptions.isNotEmpty() && tab != PluginTab.Sites
+    val addDialog = when (tab) {
+        PluginTab.Installed -> "add"
+        PluginTab.Subscriptions -> "sub"
+        PluginTab.Sites -> "cms"
+    }
     val hasItems = when (tab) {
         PluginTab.Installed -> installed.isNotEmpty()
         PluginTab.Subscriptions -> store.subscriptions.isNotEmpty()
@@ -229,7 +222,7 @@ private fun PluginsContent(onBack: () -> Unit) {
     }
     Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().padding(bottom = LocalBottomInset.current), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = 16.dp)) {
-            if (!keyboard || activeSub != null) PluginsHeader(activeSub?.name?.ifEmpty { "订阅详情" } ?: "插件", ::back) {
+            if (!keyboard || activeSub != null) ProfileHeader(activeSub?.name?.ifEmpty { "订阅详情" } ?: "插件", ::back) {
                 when {
                     activeSub != null -> {
                         PlainIconButton(Icons.Outlined.Refresh, "刷新此订阅", enabled = !busy, onClick = ::refresh)
@@ -246,13 +239,13 @@ private fun PluginsContent(onBack: () -> Unit) {
                             if (directory) catalog.open("all")
                             browser.manage(true)
                         }
-                        if (!directory && hasItems && tab != PluginTab.Sites) {
+                        if (!directory && hasItems && canRefresh) {
                             PlainIconButton(Icons.Outlined.Refresh, if (tab == PluginTab.Installed) "检查插件更新" else "刷新订阅",
                                 Modifier.background(colors.surface, CircleShape), tint = colors.accent, enabled = !busy, onClick = ::refresh)
                             Spacer(Modifier.width(8.dp))
                         }
-                        PlainIconButton(Icons.Outlined.Add, "添加插件或订阅", Modifier.background(colors.accent, CircleShape),
-                            tint = colors.onAccent, enabled = !busy) { dialog = "add" }
+                        if (hasItems) PlainIconButton(Icons.Outlined.Add, if (tab == PluginTab.Installed) "添加插件" else "添加${tab.title}",
+                            Modifier.background(colors.accent, CircleShape), tint = colors.onAccent, enabled = !busy) { dialog = addDialog }
                     }
                 }
             }
@@ -261,7 +254,7 @@ private fun PluginsContent(onBack: () -> Unit) {
                 key(activeSub.url) {
                     SubscriptionDetailContent(
                         sub = activeSub,
-                        adult = adult, enableCMS = ia.settings.enableCMS, busy = busy, message = message, error = error,
+                        adult = adult, enableCMS = ia.settings.enableCMS, busy = busy,
                         installedById = installedById, subPresenceCount = subPresenceCount, store = store, cms = cms,
                         search = subDetailSearch, onSearchChange = { subDetailSearch = it },
                         selectedType = subDetailType, onTypeChange = { subDetailType = it },
@@ -271,26 +264,24 @@ private fun PluginsContent(onBack: () -> Unit) {
                 }
             } else {
                 if (!keyboard) {
-                    PluginTabs(browser)
-                    if (tab == PluginTab.Sites) {
-                        Group { SwitchRow("苹果 CMS 采集站", null, "开启后在视频首页与搜索中显示", ia.settings.enableCMS, ia.settings::updateEnableCMS) }
-                    }
+                    ProfileTabs(PluginTab.entries.map { it.title }, browser.tab.ordinal) { browser.switchTo(PluginTab.entries[it]) }
                 }
                 if (hasItems) {
                     Spacer(Modifier.height(10.dp))
                     GlassSearchField(catalog.query, {
                         browser.selected = emptySet()
                         catalog.search(it)
-                    }, placeholder = tab.hint, minHeight = 46.dp, onSearch = { focus.clearFocus() })
+                    }, placeholder = tab.hint, onSearch = { focus.clearFocus() })
                 }
                 when {
-                    directory -> PluginDirectory(catalog, groups, updatesMap.size, installed.count { !it.enabled }, ::refresh)
+                    directory -> PluginDirectory(catalog, groups, updatesMap.size, installed.count { !it.enabled }, busy,
+                        if (canRefresh) ::refresh else null)
                     tab == PluginTab.Installed -> InstalledPluginList(
                         browser, installed, if (grouped) groups else emptyMap(), updatesMap.keys, loginIds, busy,
                         onDetails = { detailsId = it }, onUpdate = { updateId = it }, onAdd = { dialog = "add" },
                         runTask = ::run,
                     )
-                    tab == PluginTab.Subscriptions -> SubscriptionList(catalog, store.subscriptions.toList(), installedById, adult, busy,
+                    tab == PluginTab.Subscriptions -> SubscriptionList(catalog, subscriptions, installedById, adult, busy,
                         onAdd = { dialog = "sub" }, onRemoveFailed = { dialog = "failed" },
                         onOpen = { sub, hasUpdates ->
                             focus.clearFocus()
@@ -300,7 +291,7 @@ private fun PluginsContent(onBack: () -> Unit) {
                             selectedSubUrl = sub.url
                         },
                     )
-                    else -> CmsList(catalog, visibleCms, ia.settings.enableCMS, onAdd = { dialog = "cms" },
+                    else -> CmsList(catalog, visibleCms, ia.settings.enableCMS, ia.settings::updateEnableCMS, onAdd = { dialog = "cms" },
                         onRemove = { removing = "cms:" + it.key to it.name })
                 }
             }
@@ -364,22 +355,19 @@ private fun PluginsContent(onBack: () -> Unit) {
             val id = key.substringAfter(':')
             removing = null
             if (key.startsWith("plugin:")) {
-                run { store.remove(id); "已删除「$name」" }
+                run { store.remove(id); "已卸载「$name」" }
             } else {
                 if (key.startsWith("cms:")) cms.remove(id) else {
                     store.removeSubscription(id)
                     if (selectedSubUrl == id) selectedSubUrl = null
                 }
-                report("已删除「$name」", null)
+                report("已移除「$name」", null)
             }
         },
     )
 }
 
-/** Result/busy state for [PluginsScreen]; import/restore/account work runs in viewModelScope with the app context only. */
 internal class PluginsViewModel : androidx.lifecycle.ViewModel() {
-    var message by androidx.compose.runtime.mutableStateOf<String?>(null)
-    var error by androidx.compose.runtime.mutableStateOf(false)
     var busy by androidx.compose.runtime.mutableStateOf(false)
     val browser = PluginBrowser()
     val scope: kotlinx.coroutines.CoroutineScope get() = viewModelScope

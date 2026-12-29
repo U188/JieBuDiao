@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.music
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -86,7 +87,7 @@ internal class MusicM3SearchState {
 internal fun MusicM3SearchTab(
     listState: LazyListState, pad: Dp, bottom: Dp, session: MusicCatalogSession,
     sources: List<MusicCatalogSource>, history: SearchHistoryStore, state: MusicM3SearchState,
-    onSource: (String) -> Unit, onPlaylist: (MusicPlaylist) -> Unit,
+    onSource: (String) -> Unit, onPlaylist: (MusicPlaylist) -> Unit, onBack: (() -> Unit)?,
 ) {
     val colors = IdjThemeColors
     val go = LocalNavigate.current
@@ -100,6 +101,11 @@ internal fun MusicM3SearchTab(
         !withLists -> Songs
         !withSongs -> Playlists
         else -> state.preferred
+    }
+    val comparing = state.comparing && group == Songs && withSongs
+    val app = IdjApp.instance
+    BackHandler(comparing && !app.musicPlayer.showFullPlayer && !app.audiobookPlayer.showPlayer) {
+        state.compare(false)
     }
     fun manageSources() {
         focus.clearFocus()
@@ -129,9 +135,17 @@ internal fun MusicM3SearchTab(
     Column(Modifier.fillMaxSize().padding(horizontal = pad)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("搜索", Modifier.weight(1f).semantics { heading() }, color = colors.text,
-                style = IdjType.masthead.copy(fontSize = 28.sp, lineHeight = 36.sp))
-            DiscoverSourcePicker(sources, session, { focus.clearFocus(); onSource(it) }, ::manageSources)
+            if (onBack != null) IconButton({
+                focus.clearFocus()
+                if (comparing) state.compare(false) else onBack()
+            }) {
+                Icon(Icons.Filled.ChevronLeft, if (comparing) "结束对照" else "返回推荐歌单", tint = colors.text)
+            }
+            Text("搜索", Modifier.semantics { heading() }, color = colors.text,
+                style = MusicType.page)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                DiscoverSourcePicker(sources, session, { focus.clearFocus(); onSource(it) }, ::manageSources)
+            }
         }
         if (source == null) {
             EmptyState("暂无音乐音源", actionText = "添加音乐音源", onAction = ::manageSources)
@@ -151,25 +165,23 @@ internal fun MusicM3SearchTab(
         if (term.isEmpty()) {
             LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(top = 14.dp, bottom = bottom)) {
                 item {
-                    if (history.entries.isEmpty()) EmptyState("搜索音乐", note = hint)
-                    else SearchHistorySection(history.entries, "music", { change(it, true) }, history::remove,
-                        history::clear, chipColor = colors.surface)
+                    SearchHistorySection(history.entries, "music", { change(it, true) }, history::remove,
+                        history::clear, chipColor = colors.surface, headingStyle = MusicType.section, chipHeight = 48.dp)
                 }
             }
             return@Column
         }
         if (term != search.term) return@Column
-        val comparing = state.comparing && group == Songs
         val reference = state.reference?.takeIf { it.source in sources }
         M3Tabs(group, search, withSongs, withLists, comparing,
             onSelect = { state.preferred = it }, onCompare = { state.compare(!comparing) })
         if (comparing) {
             Row(Modifier.fillMaxWidth().padding(top = 7.dp).background(colors.selectionFill, RoundedCornerShape(12.dp))
-                .heightIn(min = 46.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                .heightIn(min = 48.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (reference == null) Text("选择参照歌曲", style = IdjType.action, color = colors.accent)
                 else {
                     Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
-                        Text(reference.label, color = colors.accent, style = IdjType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(reference.label, color = colors.accent, style = MusicType.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("参照 · ${reference.source.name}", color = colors.secondary,
                             style = IdjType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -202,7 +214,7 @@ internal fun MusicM3SearchTab(
 @Composable
 private fun M3Field(query: String, hint: String, change: (String) -> Unit, submit: () -> Unit) {
     val colors = IdjThemeColors
-    val shape = RoundedCornerShape(16.dp)
+    val shape = CircleShape
     val requester = remember { FocusRequester() }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).background(colors.surface, shape)
         .border(1.dp, colors.hairline, shape).padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -226,13 +238,14 @@ private fun M3Field(query: String, hint: String, change: (String) -> Unit, submi
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun M3Tabs(
     active: MusicSearchGroup, search: MusicSearchController, withSongs: Boolean, withLists: Boolean,
     comparing: Boolean, onSelect: (MusicSearchGroup) -> Unit, onCompare: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(Modifier.fillMaxWidth()) {
         for (group in MusicSearchGroup.entries) {
             if (group == Songs && !withSongs || group == Playlists && !withLists) continue
             val current = active == group
@@ -241,10 +254,10 @@ private fun M3Tabs(
                 MusicSearchStatus.Ready -> (if (group == Songs) search.results.size else search.playlists.size).toString()
                 else -> "…"
             }
-            Box(Modifier.padding(end = 14.dp).heightIn(min = 50.dp).semantics { selected = current }
+            Box(Modifier.padding(end = 14.dp).sizeIn(minWidth = 48.dp, minHeight = 50.dp).semantics { selected = current }
                 .pressClick { onSelect(group) }, contentAlignment = Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(group.label, style = IdjType.category, color = if (current) colors.text else colors.secondary,
+                    Text(group.label, style = MusicType.row, color = if (current) colors.text else colors.secondary,
                         fontWeight = if (current) FontWeight.Bold else FontWeight.Medium)
                     Text(count, style = IdjType.meta, color = if (count == "!") colors.danger else colors.secondary)
                 }
@@ -253,7 +266,7 @@ private fun M3Tabs(
         }
         Spacer(Modifier.weight(1f))
         if (active == Songs && (search.results.isNotEmpty() || comparing)) {
-            Row(Modifier.heightIn(min = 48.dp).pressClick(onClick = onCompare), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.heightIn(min = 50.dp).pressClick(onClick = onCompare), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(Icons.Filled.Compare, null, Modifier.size(18.dp), tint = colors.accent)
                 Text(if (comparing) "结束对照" else "版本对照", style = IdjType.action, color = colors.accent)

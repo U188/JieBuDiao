@@ -35,7 +35,6 @@ internal class MusicM4LibraryState(initialTab: LibraryTabKind = LibraryTabKind.R
         private set
     private val pages = LibraryTabKind.entries.associateWith { LibraryPage() }
     val page get() = pages.getValue(tab)
-    var failedNas by mutableStateOf(emptySet<String>())
 
     fun select(next: LibraryTabKind, list: LazyListState) {
         page.index = if (next == tab) 0 else list.firstVisibleItemIndex
@@ -48,14 +47,6 @@ internal class MusicM4LibraryState(initialTab: LibraryTabKind = LibraryTabKind.R
         page.query = query
         page.filter = filter
         page.day = day
-        if (tab == LibraryTabKind.Local || tab == LibraryTabKind.Nas) {
-            val other = pages.getValue(if (tab == LibraryTabKind.Local) LibraryTabKind.Nas else LibraryTabKind.Local)
-            if (other.query != query) {
-                other.query = query
-                other.index = 0
-                other.offset = 0
-            }
-        }
         list.requestScrollToItem(0)
     }
 }

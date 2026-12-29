@@ -83,8 +83,8 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
     val editing = selection != null
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
-    val names = app.plugins.plugins.associate { it.id to it.name }
-    val enabled = app.plugins.audiobookPlugins().map { it.id }.toSet()
+    val names = rememberAudiobookSourceNames()
+    val enabled = rememberAudiobookSourceIds()
     val entries = remember(history, names, zone) {
         history.map { ListeningEntry(it, names[it.book.pluginId] ?: it.book.pluginId, zone) }
     }
@@ -94,7 +94,7 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
         entries.filter { (source.isEmpty() || it.book.pluginId == source) && it.matches(term) }
     }
     val days = remember(visible) { visible.groupBy { it.day } }
-    val selected = selection.orEmpty().toSet()
+    val selected = remember(selection) { selection.orEmpty().toSet() }
 
     fun search(text: String?) {
         query = text
@@ -109,10 +109,10 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
     }
     BackHandler(editing || query != null) { back() }
     LaunchedEffect(entries, source) {
-        if (source !in sources) source = ""
+        if (sources.size < 2 || source !in sources) source = ""
+        if (sources.size < 2) showSources = false
         if (entries.isEmpty()) {
             query = null
-            showSources = false
         }
         if (editing) {
             val remaining = visible.map { it.key }.filter { it in selected }
@@ -128,29 +128,31 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
         BoxWithConstraints(Modifier.widthIn(max = 520.dp).fillMaxSize()) {
             val width = maxWidth
             val emptyHeight = maxHeight * .58f
-            val edge = (width * .045f).coerceIn(14.dp, 22.dp)
+            val edge = (width * .045f).coerceIn(16.dp, 20.dp)
             val compact = width <= 328.dp * LocalDensity.current.fontScale
             Column(Modifier.fillMaxSize().testTag("audiobookHistory")) {
-                HistoryTopBar(edge, compact, entries.isNotEmpty(), editing, query, ::search, ::back) {
+                HistoryTopBar(edge, entries.isNotEmpty(), editing, query, ::search, ::back) {
                     selection = if (editing) null else emptyList()
                 }
                 val picker: @Composable () -> Unit = {
                     val tint = if (source.isEmpty()) colors.secondary else colors.accent
-                    Row(Modifier.widthIn(max = width * .4f).heightIn(min = 48.dp)
+                    Row(Modifier.widthIn(max = (width - edge * 2) * .45f)
                         .clickable(role = Role.Button, onClickLabel = "按来源筛选") {
                             focus.clearFocus()
                             showSources = true
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                        Text(sources[source] ?: "全部来源", Modifier.weight(1f, fill = false), style = IdjType.action,
+                        }.sizeIn(minWidth = 48.dp, minHeight = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(sources[source] ?: "全部来源", Modifier.weight(1f, fill = false), style = audiobookByline,
+                            fontWeight = if (source.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
                             color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(Icons.Rounded.ExpandMore, null, Modifier.size(17.dp), tint = tint)
                     }
                 }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list,
-                    contentPadding = PaddingValues(start = edge, end = edge, bottom = 12.dp)) {
+                    contentPadding = PaddingValues(start = edge, end = edge, bottom = 20.dp)) {
                     if (visible.isEmpty()) {
                         val empty = entries.isEmpty()
-                        if (!empty) item("source") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { picker() } }
+                        if (!empty && sources.size > 1) item("source") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { picker() } }
                         item("empty") {
                             Column(Modifier.fillMaxWidth().heightIn(min = emptyHeight), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
@@ -165,18 +167,17 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
                     days.forEach { (day, group) ->
                         val first = group.first() == visible.first()
                         item("day:$day", contentType = "day") {
-                            Row(Modifier.fillMaxWidth().padding(top = if (first) 0.dp else 10.dp).heightIn(min = 49.dp),
+                            Row(Modifier.fillMaxWidth().padding(top = if (first) 0.dp else 16.dp, bottom = 4.dp).heightIn(min = 48.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)) {
                                 Text(dayLabel(day, today), Modifier.semantics { heading() }, color = colors.text,
-                                    style = IdjType.navigationTitle, fontSize = if (compact) 16.sp else 18.sp)
-                                Text("${group.size} 本", color = colors.tertiary, style = IdjType.meta, fontSize = 13.sp)
+                                    style = audiobookHeading)
                                 Hairline(Modifier.weight(1f))
-                                if (first && !editing) picker()
+                                if (first && !editing && sources.size > 1) picker()
                             }
                         }
                         itemsIndexed(group, key = { _, entry -> entry.key }, contentType = { _, _ -> "record" }) { index, entry ->
                             AudiobookHistoryRow(entry, width, compact, first = index == 0, last = index == group.lastIndex,
-                                latest = first && index == 0, available = entry.book.pluginId in enabled,
+                                firstDay = first, available = entry.book.pluginId in enabled,
                                 checked = if (editing) entry.key in selected else null,
                                 onSelect = { selection = (if (it) selected + entry.key else selected - entry.key).toList() })
                         }
@@ -227,10 +228,10 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
 
 @Composable
 private fun HistoryTopBar(
-    edge: Dp, compact: Boolean, hasRecords: Boolean, editing: Boolean, query: String?,
+    edge: Dp, hasRecords: Boolean, editing: Boolean, query: String?,
     search: (String) -> Unit, back: () -> Unit, toggleEditing: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 57.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
         .padding(start = if (query == null) edge - 12.dp else edge, end = edge - 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (query != null) {
@@ -243,7 +244,7 @@ private fun HistoryTopBar(
         } else {
             PlainIconButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", Modifier.size(48.dp), onClick = back)
             Text("收听历史", Modifier.weight(1f).semantics { heading() }, color = IdjThemeColors.text,
-                style = if (compact) IdjType.navigationTitle else IdjType.heroTitle)
+                style = IdjType.navigationTitle)
             if (hasRecords) {
                 if (!editing) PlainIconButton(Icons.Rounded.Search, "搜索收听历史", Modifier.size(48.dp)) { search("") }
                 GlassTextButton(if (editing) "完成" else "管理", fontWeight = FontWeight.SemiBold, onClick = toggleEditing)

@@ -29,7 +29,7 @@ internal fun PluginAddSheet(onDismiss: () -> Unit, onDialog: (String) -> Unit, o
         LinkRow("本地导入", Icons.Outlined.FolderOpen, sub = ".idjplugin 文件 · 支持多选") { onPick() }
         LinkRow("粘贴内容", Icons.Outlined.ContentPaste, sub = "插件文本、链接、M3U 或 TVBox 配置") { onDialog("paste") }
         LinkRow("添加订阅", Icons.Outlined.RssFeed) { onDialog("sub") }
-        LinkRow("添加采集站", Icons.Outlined.Dns, sub = "添加成功后开启苹果 CMS 采集站") { onDialog("cms") }
+        LinkRow("添加采集站", Icons.Outlined.Dns) { onDialog("cms") }
     }
 }
 
@@ -71,12 +71,12 @@ internal fun PluginDetailsSheet(
         }
         if (!manifest?.settings.isNullOrEmpty()) LinkRow("插件设置", Icons.Outlined.Tune) { onDismiss(); onSettings() }
         LinkRow("运行日志", Icons.AutoMirrored.Outlined.ListAlt) { onDismiss(); onLog() }
-        LinkRow("清除 Cookie 与存储", Icons.Outlined.Storage) { confirmClear = true }
+        LinkRow("清除插件数据", Icons.Outlined.Storage) { confirmClear = true }
         GlassTextButton("卸载插件", Modifier.fillMaxWidth(), color = colors.danger, enabled = !busy) { onDismiss(); onRemove() }
     }
     if (confirmClear) GlassConfirm({ confirmClear = false }, "清除插件数据？", "清除", {
         confirmClear = false
         onDismiss()
         runTask { app.plugins.clearData(id); "已清除「${plugin.name}」的数据" }
-    }, message = "清除后可能需要重新登录此插件。", destructive = true, confirmEnabled = !busy)
+    }, message = "将清除插件设置、登录信息和本地存储，保留插件本身。", destructive = true, confirmEnabled = !busy)
 }

@@ -35,22 +35,23 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun MusicM4Pressing(track: MusicTrack, side: Dp, rear: MusicTrack? = null) {
-    val shape = RoundedCornerShape(4)
+    val shape = RoundedCornerShape((side * .06f).coerceIn(8.dp, 14.dp))
     val colors = IdjThemeColors
     Box(Modifier.size(side * 1.38f, side)) {
         if (rear != null) YMCoverImage(rear.coverURL, Modifier.size(side * .98f).offset(x = -side * .04f)
-            .rotate(-7f).shadow(5.dp, shape), corner = side * .04f)
+            .rotate(-7f).spreadShadow(shape), corner = side * .04f)
         Box(Modifier.align(Alignment.CenterEnd)) {
             YMVinylTurntable(track.coverURL, false, side)
         }
-        Box(Modifier.size(side).shadow(if (side < 100.dp) 4.dp else 10.dp, shape).clip(shape).background(colors.surface)) {
+        val jacket = if (side < 100.dp) Modifier.spreadShadow(shape) else Modifier.spreadShadow(shape, 12.dp, 28.dp, .19f)
+        Box(Modifier.size(side).then(jacket).clip(shape).background(colors.surface)) {
             YMCoverImage(track.coverURL, Modifier.fillMaxSize(), corner = 0.dp)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent,
                 .5f to Color.Transparent, 1f to Color.Black.copy(.74f))))
             Box(Modifier.fillMaxHeight().width(side * .04f).background(Brush.horizontalGradient(listOf(
                 Color.Black.copy(.22f), Color.White.copy(.25f), Color.Black.copy(.14f), Color.Transparent))))
-            Column(Modifier.align(Alignment.BottomStart).padding(side * .08f)) {
-                val title = (side.value * .104f).sp
+            if (side >= 100.dp) Column(Modifier.align(Alignment.BottomStart).padding(side * .08f)) {
+                val title = (side.value * .104f).coerceIn(14f, 19f).sp
                 Text(track.album.ifBlank { track.title }, fontSize = title, lineHeight = title * 1.3f,
                     letterSpacing = title * .12f, color = Color.White, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)

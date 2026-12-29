@@ -53,11 +53,10 @@ internal fun ArchiveTab(
     val results = rememberLibraryResults(state, store, snapshot, files, network, musicCatalogs(app))
     val scope = rememberCoroutineScope()
     val go = LocalNavigate.current
-    var syncing by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(IdjThemeColors.bg)
         .then(if (onBack != null) Modifier.statusBarsPadding() else Modifier), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = LocalLayoutMetrics.current.editorialPadding)
-            .padding(bottom = rootBottomInset()).imePadding()) {
+            .padding(bottom = rootBottomInset())) {
             if (results == null || files?.loading == true) {
                 LoadingState(text = "正在整理唱片架")
             } else {
@@ -66,12 +65,14 @@ internal fun ArchiveTab(
                     when {
                         song.track.libraryLocal && files?.error != null -> files.retry()
                         song.track.source.isNAS && store.nasConfigs.none { it.id == device && it.enabled } -> go(MusicSourcePage.NAS.route)
-                        song.track.source.isNAS && network.connected && !syncing -> scope.launch {
-                            syncing = true
-                            try {
-                                state.syncLibraryNas(store, device)
-                                GlassToast.show(if (device in state.failedNas) "暂时无法连接，已保留目录" else "已更新设备目录")
-                            } finally { syncing = false }
+                        song.track.source.isNAS && store.nasSyncs[device] == NasSync.Reading -> GlassToast.show("正在同步歌曲…")
+                        song.track.source.isNAS && network.connected -> scope.launch {
+                            store.syncLibraryNas(device)
+                            when (store.nasSyncs[device]) {
+                                NasSync.Unavailable -> GlassToast.show("暂时无法连接，已保留目录")
+                                NasSync.Updated -> GlassToast.show("已更新设备目录")
+                                else -> Unit
+                            }
                         }
                         song.blocked == "音源不可用" -> go(MusicSourcePage.Accounts.route)
                         else -> GlassToast.show(song.blocked ?: "暂时无法播放")
@@ -147,7 +148,7 @@ private fun ColumnScope.ArchiveBrowser(
             query = ""
             searchState.requestScrollToItem(0)
         }) { Icon(Icons.Filled.Search, "查找典藏", tint = colors.text) }
-        Row(Modifier.sizeIn(minWidth = 44.dp, minHeight = 46.dp).clickable(role = Role.Button) {
+        Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(role = Role.Button) {
             if (!list && songs.isNotEmpty() && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
                 listState.requestScrollToItem((index - 2).coerceAtLeast(0))
             }
@@ -169,7 +170,7 @@ private fun ColumnScope.ArchiveBrowser(
     } else if (onBack != null) {
         Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.Filled.ChevronLeft, "返回曲库", tint = colors.text) }
-            Text("典藏唱片架", Modifier.weight(1f), style = IdjType.heroTitle, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("典藏唱片架", Modifier.weight(1f), style = IdjType.navigationTitle, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             toolbar()
         }
     }
@@ -177,7 +178,7 @@ private fun ColumnScope.ArchiveBrowser(
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RackTab.entries.forEach { entry ->
                 val active = entry == tab
-                Box(Modifier.sizeIn(minWidth = 44.dp, minHeight = 46.dp).selectable(active, role = Role.Tab) {
+                Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).selectable(active, role = Role.Tab) {
                     if (searching) searchTab = entry else savedTab = entry
                     (if (searching) searchState else listState).requestScrollToItem(0)
                 }, contentAlignment = Alignment.Center) {
@@ -187,7 +188,7 @@ private fun ColumnScope.ArchiveBrowser(
                 }
             }
         }
-        Row(Modifier.widthIn(min = 44.dp, max = 110.dp).heightIn(min = 46.dp).clickable { focus.clearFocus(); filters = true },
+        Row(Modifier.widthIn(min = 48.dp, max = 110.dp).heightIn(min = 48.dp).clickable { focus.clearFocus(); filters = true },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             Icon(Icons.Filled.Tune, "筛选来源", Modifier.size(19.dp), tint = colors.accent)
             if (onBack != null || searching || source.isNotEmpty()) Text(results.filters[source] ?: "来源", Modifier.padding(start = 4.dp),
@@ -211,11 +212,11 @@ private fun ColumnScope.ArchiveBrowser(
                     Row(Modifier.weight(1f).heightIn(min = 68.dp).clickable { pick(position); cancelSearch(); list = false },
                         horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
                         val ring = if (active) Modifier.border(2.dp, colors.accent, RoundedCornerShape(11.dp)).padding(3.dp) else Modifier.padding(3.dp)
-                        YMCoverImage(track.coverURL, Modifier.size(50.dp).then(ring), corner = 8.dp)
+                        YMCoverImage(track.coverURL, Modifier.size(50.dp).then(ring), corner = 10.dp)
                         Column(Modifier.weight(1f)) {
-                            Text(track.title, style = IdjType.workTitle, color = if (active) colors.accent else colors.text,
+                            Text(track.title, style = MusicType.row, color = if (active) colors.accent else colors.text,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(song.rackLabel(), style = IdjType.meta, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(song.rackLabel(), Modifier.padding(top = 5.dp), style = MusicType.credit, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     M4Heart(track, track.id in likes)

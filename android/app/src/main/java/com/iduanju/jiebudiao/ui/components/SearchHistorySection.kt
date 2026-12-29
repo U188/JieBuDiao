@@ -19,6 +19,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -35,16 +37,18 @@ internal fun SearchHistorySection(
     textColor: Color = IdjThemeColors.text,
     secondaryColor: Color = IdjThemeColors.secondary,
     chipColor: Color = IdjThemeColors.glass,
+    headingStyle: TextStyle = TextStyle(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
+    chipHeight: Dp = 48.dp,
 ) {
     if (entries.isEmpty()) return
     var editing by rememberSaveable(tag) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().testTag("${tag}History")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("搜索历史", color = textColor, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (editing) TextButton(onClick = { onClear(); editing = false }, modifier = Modifier.testTag("${tag}HistoryClear")) {
+            Text("搜索历史", color = textColor, style = headingStyle, modifier = Modifier.weight(1f))
+            if (editing) TextButton(onClick = { onClear(); editing = false }, modifier = Modifier.heightIn(min = 48.dp).testTag("${tag}HistoryClear")) {
                 Text("清空", color = secondaryColor)
             }
-            TextButton(onClick = { editing = !editing }, modifier = Modifier.testTag("${tag}HistoryEdit")) {
+            TextButton(onClick = { editing = !editing }, modifier = Modifier.heightIn(min = 48.dp).testTag("${tag}HistoryEdit")) {
                 Text(if (editing) "完成" else "编辑", color = secondaryColor)
             }
         }
@@ -52,12 +56,13 @@ internal fun SearchHistorySection(
             entries.forEach { term ->
                 key(term) {
                     Row(
-                        Modifier.widthIn(max = 260.dp).clip(CircleShape).background(chipColor)
+                        Modifier.widthIn(min = 48.dp, max = 260.dp).clip(CircleShape).background(chipColor)
                             .clickable(role = Role.Button, onClickLabel = if (editing) "删除 $term" else "搜索 $term") {
                                 if (editing) onRemove(term) else onPick(term)
                             }
-                            .heightIn(min = 40.dp).testTag("${tag}History:$term").padding(horizontal = 14.dp, vertical = 6.dp),
+                            .heightIn(min = chipHeight).testTag("${tag}History:$term").padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
                     ) {
                         Text(term, color = textColor, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false))

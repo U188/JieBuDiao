@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -46,13 +47,18 @@ internal fun MusicM2QueueRow(
     val failed = current && player.musicM2Failed(track)
     val loading = current && player.isLoading
     val factor = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val window = current && !picked
+    val narrow = LocalConfiguration.current.screenWidthDp < 356 || factor > 1.3f
+    val stripWidth = if (!window) 50.dp else if (narrow) 76.dp else 92.dp
+    val stackActions = picked && order.movable(slot) && narrow
     val height = when {
+        stackActions -> maxOf(96.dp, 58.dp * factor)
         current -> maxOf(86.dp, 70.dp * factor)
         before -> 52.dp * factor
         else -> maxOf(64.dp, 58.dp * factor)
     }
     var offset by remember(order) { mutableFloatStateOf(0f) }
-    val startOnStrip = rememberUpdatedState(if (current && !picked) 110.dp else 68.dp)
+    val startOnStrip = rememberUpdatedState(stripWidth + 18.dp)
     val gesture = Modifier.pointerInput(order, slot) {
         val threshold = 72.dp.toPx()
         val limit = 105.dp.toPx()
@@ -108,20 +114,19 @@ internal fun MusicM2QueueRow(
         }
         Row(Modifier.fillMaxSize().graphicsLayer { translationX = offset }.background(colors.surface).then(fill)
             .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            val window = current && !picked
-            Box(Modifier.width(if (window) 92.dp else 50.dp).fillMaxHeight().clickable(onClickLabel = "整理${track.title}", onClick = edit)
+            Box(Modifier.width(stripWidth).fillMaxHeight().clickable(onClickLabel = "整理${track.title}", onClick = edit)
                 .padding(vertical = if (window) 6.dp else 1.dp)) {
                 if (window) MusicM2WindowArt(track, Modifier.fillMaxSize().clip(MusicM2Window))
-                else YMCoverImage(track.coverURL, Modifier.fillMaxSize(), corner = 3.dp)
+                else YMCoverImage(track.coverURL, Modifier.fillMaxSize(), corner = 10.dp)
             }
             Row(Modifier.weight(1f).fillMaxHeight().semantics {
                 if (current) stateDescription = "当前曲目" else if (before) stateDescription = "上一首"
             }.clickable(enabled = !loading, onClick = play).padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 5.dp)) {
+                Column(Modifier.weight(1f).padding(end = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val ink = if (current || picked) colors.accent else if (before) colors.secondary else colors.text
-                    Text(track.title, color = ink, fontSize = if (window) 20.sp else 16.sp, lineHeight = if (window) 28.sp else 23.sp,
-                        fontWeight = if (current || picked) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (failed) "播放失败" else if (loading) "加载中" else track.artist, fontSize = 13.sp, lineHeight = 19.sp,
+                    Text(track.title, color = ink, fontSize = if (window) 20.sp else 16.sp, lineHeight = if (window) 28.sp else 22.sp,
+                        fontWeight = if (current || picked) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (failed) "播放失败" else if (loading) "加载中" else track.artist, fontSize = 13.sp, lineHeight = 18.sp,
                         color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (window) {
@@ -137,9 +142,14 @@ internal fun MusicM2QueueRow(
                         }
                     }
                 } else if (!picked && order.next(slot)) Text("下一首", fontSize = 13.sp, color = colors.accent)
-                else if (!picked && track.duration > 0) Text(fmtSec(track.duration), fontSize = 13.sp, color = colors.secondary)
+                else if (!picked && track.duration > 0) Text(fmtSec(track.duration), fontSize = 12.sp, color = colors.secondary)
             }
-            if (picked) {
+            if (stackActions) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    QueueAction("下一首播", colors.accent, move)
+                    QueueAction("移除", colors.danger, remove)
+                }
+            } else if (picked) {
                 if (order.movable(slot)) QueueAction("下一首播", colors.accent, move)
                 QueueAction("移除", colors.danger, remove)
             }
@@ -149,7 +159,7 @@ internal fun MusicM2QueueRow(
 
 @Composable
 private fun QueueAction(label: String, color: Color, action: () -> Unit) {
-    Box(Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp).clickable(onClick = action).padding(horizontal = 5.dp),
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(onClick = action).padding(horizontal = 5.dp),
         contentAlignment = Alignment.Center) {
         Text(label, fontSize = 14.sp, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }

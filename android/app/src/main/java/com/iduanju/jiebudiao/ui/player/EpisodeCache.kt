@@ -15,11 +15,13 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.io.File
@@ -279,7 +281,14 @@ object EpisodeCache {
     private const val WARM_BYTES = 1_500_000L
     private const val CENC_WARM_BYTES = 2_000_000L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val work = SupervisorJob()
+    private val scope = CoroutineScope(work + Dispatchers.IO)
+
+    private suspend fun <Result> cacheTask(block: suspend CoroutineScope.() -> Result): Result {
+        currentCoroutineContext().ensureActive()
+        val task = scope.async(block = block)
+        return try { task.await() } finally { task.cancel() }
+    }
     private class Stamped<T>(val value: T, val at: Long = System.currentTimeMillis()) {
         fun fresh(ttl: Long) = System.currentTimeMillis() - at < ttl
     }
@@ -318,7 +327,7 @@ object EpisodeCache {
     // ── lookup ──────────────────────────────────────────────────────────────────────────────────────────
 
     /** Off the main thread, once: what earlier sessions left on disk. */
-    fun index() {
+    @Synchronized fun index() {
         if (indexed) return
         indexed = true
         val now = System.currentTimeMillis()
@@ -331,13 +340,36 @@ object EpisodeCache {
         }
     }
 
+    suspend fun clear(): Boolean {
+        if (PlayerSession.hasActiveSession) return false
+        val pending = work.children.toList()
+        pending.forEach { it.cancel() }
+        pending.joinAll()
+        return clearFiles()
+    }
+
+    @Synchronized private fun clearFiles(): Boolean {
+        if (PlayerSession.hasActiveSession || work.children.any() || !CencStore.clearIfIdle()) return false
+        ready.clear()
+        resolved.clear()
+        disk.clear()
+        warmTracker.clear()
+        SharedRangeBlockCache.clearCompleted()
+        val mediaCleared = MediaHeadCache.clear()
+        val files = dir().listFiles() ?: return false
+        var cleared = mediaCleared
+        for (file in files) if (!file.deleteRecursively()) cleared = false
+        synchronized(firstFrames) { firstFrames.evictAll() }
+        return cleared
+    }
+
     /** Zero-latency lookup: a complete local file, or something opened a moment ago. */
     fun peek(vid: String): Playable? {
         ready[vid]?.let { hit ->
             val p = hit.value
-            if (p.uri.startsWith("/") && !p.hls) {
-                if (File(p.uri).length() > 0) return p
-                ready.remove(vid)
+            if (p.uri.startsWith("/")) {
+                if ((!p.hls || hit.fresh(RESOLVE_TTL_MS)) && File(p.uri).length() > 0) return p
+                ready.remove(vid, hit)
             } else if (p.uri.startsWith("$CENC_SCHEME://")) {
                 val id = p.uri.removePrefix("$CENC_SCHEME://")
                 val cf = CencStore.get(id)
@@ -377,7 +409,9 @@ object EpisodeCache {
             r.setDataSource(localPath)
             val bmp = if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280)
                 else r.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            if (bmp != null) synchronized(firstFrames) { firstFrames.put(vid, bmp) }
+            if (bmp != null) synchronized(firstFrames) {
+                if (File(localPath).isFile) firstFrames.put(vid, bmp)
+            }
         } catch (_: Throwable) {
         } finally {
             runCatching { r.release() }
@@ -396,6 +430,7 @@ object EpisodeCache {
         }
         resolving[k]?.task?.takeIf { it.isActive } ?: scope.async(start = CoroutineStart.LAZY) {
             val r = if (TVBoxId.isTVBox(ep.vid)) runInterruptible { com.iduanju.jiebudiao.data.Catalog.resolve(ep, force) } else com.iduanju.jiebudiao.data.Catalog.resolve(ep, force)
+            ensureActive()
             r.also { if (it.streams.isNotEmpty()) resolved[k] = Stamped(it) }
         }.also { task ->
             val entry = Resolving(ep.vid, task)
@@ -409,7 +444,7 @@ object EpisodeCache {
     fun abandon(keep: String?) { resolving.values.filter { it.vid != keep && TVBoxId.isTVBox(it.vid) }.forEach { it.task.cancel() } }
 
     /** [live] streams are always played from their own address: a rewritten playlist would be a snapshot. */
-    suspend fun open(vid: String, s: HGStream, live: Boolean = false, forceSniff: Boolean = false, durationSec: Int = 0, onStatus: (String) -> Unit = {}): Playable = withContext(Dispatchers.IO) {
+    suspend fun open(vid: String, s: HGStream, live: Boolean = false, forceSniff: Boolean = false, durationSec: Int = 0, onStatus: (String) -> Unit = {}): Playable = cacheTask {
         // D2 pass-through: the stream's bitrate rides on every Playable this open returns.
         val bitrateBps = StartupBitratePolicy.estimateBitrateBps(s.sizeBytes, durationSec, s.bitrate)
         // Keep the Python proxy scope independent of ordinary plugin attribution.
@@ -425,7 +460,7 @@ object EpisodeCache {
         // playerContent currently returns clear media/HLS; fail closed here.
         if (pythonProxyOrigin != null && s.kind == HGStreamKind.mp4Cenc) throw java.io.IOException("Python 代理流不支持 CENC 下载")
         // CENC plays from a local/decrypting file: bitrate passes through, no parallel-Range startup limit applies.
-        if (s.key.isNotEmpty() && s.kind == HGStreamKind.mp4Cenc) return@withContext openCenc(vid, s, endpointPluginId, effLan).copy(sniffMs = 0L, bitrateBps = bitrateBps, lan = effLan, endpointPluginId = endpointPluginId).also { StartupLog.recordSniff(vid, 0L, false, MediaKind.Progressive.name) }
+        if (s.key.isNotEmpty() && s.kind == HGStreamKind.mp4Cenc) return@cacheTask openCenc(vid, s, endpointPluginId, effLan).copy(sniffMs = 0L, bitrateBps = bitrateBps, lan = effLan, endpointPluginId = endpointPluginId).also { StartupLog.recordSniff(vid, 0L, false, MediaKind.Progressive.name) }
         val sniffStart = StartupLog.now()
         var kind = if (forceSniff) null else MediaKinds.guess(s.url, s.format, s.kind)
         val sniffed = kind == null
@@ -460,7 +495,7 @@ object EpisodeCache {
             val local = localPlaylist(vid, s, endpointPluginId)
             // Recorded even when localPlaylist returns null at once (near 0): the attempt really cost that.
             plMs = StartupLog.now() - plStart
-            local?.let { return@withContext it.copy(sniffed = sniffed, sniffMs = sniffMs, plMs = plMs, bitrateBps = bitrateBps, startupConnections = startupConnections, parallelCeiling = parallelCeiling, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes) }
+            local?.let { return@cacheTask it.copy(sniffed = sniffed, sniffMs = sniffMs, plMs = plMs, bitrateBps = bitrateBps, startupConnections = startupConnections, parallelCeiling = parallelCeiling, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes) }
         }
         // Episode key only for progressive streams: a remote HLS/DASH manifest must keep
         // its default (signed-URL) key, never the stable episode key (see episodeKeyForKind).
@@ -589,6 +624,7 @@ object EpisodeCache {
             val r = resolve(ep).await()
             val s = DecoderCaps.pick(r.streams, prefer) ?: throw Exception(r.err ?: "无可用流")
             open(ep.vid, s, durationSec = ep.duration.takeIf { it > 0 } ?: r.duration.toInt()).also { p ->
+                ensureActive()
                 remember(ep.vid, p)
                 if (p.uri.startsWith("$CENC_SCHEME://")) CencStore.get(p.uri.removePrefix("$CENC_SCHEME://"))?.prefetch(CENC_WARM_BYTES)
                 else if (p.uri.startsWith("/") && !p.hls) scope.launch { cacheFirstFrame(ep.vid, p.uri) }
@@ -606,13 +642,19 @@ object EpisodeCache {
      * episode [WarmState.Failed] and merely opened. Cancelling the caller stops the byte
      * prefetch but never the shared resolve/open task, which runs on [scope] for other callers.
      */
-    suspend fun warm(ep: HGEpisode, prefer: String? = null): Boolean {
+    suspend fun warm(ep: HGEpisode, prefer: String? = null): Boolean = cacheTask {
         warmTracker.begin(ep.vid)
-        val p = try { get(ep, prefer).await() } catch (e: CancellationException) { warmTracker.complete(ep.vid, false); throw e }
-            catch (e: Exception) { warmTracker.complete(ep.vid, false); return false }
-        val ok = try { warmBytes(p) } catch (e: CancellationException) { warmTracker.complete(ep.vid, false); throw e }
-        warmTracker.complete(ep.vid, ok)
-        return ok
+        var success = false
+        try {
+            success = warmBytes(get(ep, prefer).await())
+            success
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        } finally {
+            warmTracker.complete(ep.vid, success)
+        }
     }
 
     /** The cancellable byte-prefetch half of [warm]: true when the head bytes are local. */

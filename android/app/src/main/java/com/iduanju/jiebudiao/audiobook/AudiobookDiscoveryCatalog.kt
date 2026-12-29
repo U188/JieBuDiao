@@ -89,7 +89,7 @@ private fun CatalogHeading(onClose: () -> Unit) {
                 lineTo(center.x, size.height * .79f); lineTo(0f, size.height); close()
             }, colors.accent)
         }
-        Text("分类目录", Modifier.weight(1f).semantics { heading() }, color = colors.text, style = IdjType.sectionTitle)
+        Text("分类目录", Modifier.weight(1f).semantics { heading() }, color = colors.text, style = audiobookHeading)
         Row(Modifier.clickable(role = Role.Button, onClick = onClose).sizeIn(minWidth = 48.dp, minHeight = 48.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, null, Modifier.size(14.dp), tint = colors.accent)
@@ -111,8 +111,8 @@ private fun CatalogEntry(index: Int, title: String, books: List<Audiobook>, curr
                 val dot = 1.dp.toPx()
                 repeat((size.width / (4 * dot)).toInt()) { drawCircle(colors.hairline, dot, Offset((4 * it + 1) * dot, center.y)) }
             }
-            Text(title, Modifier.background(colors.surface).padding(end = 8.dp), style = IdjType.body, fontSize = 16.sp,
-                color = if (current) colors.accent else colors.text, fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+            Text(title, Modifier.background(colors.surface).padding(end = 8.dp), style = audiobookListTitle,
+                color = if (current) colors.accent else colors.text,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (books.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy((-16).dp)) {

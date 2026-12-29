@@ -1,19 +1,11 @@
 package com.iduanju.jiebudiao.ui.profile
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
@@ -27,33 +19,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.BackButton
-import com.iduanju.jiebudiao.ui.components.DS
 import com.iduanju.jiebudiao.ui.components.DSNavBar
 import com.iduanju.jiebudiao.ui.components.pressWash
 import com.iduanju.jiebudiao.ui.components.rowClick
 import com.iduanju.jiebudiao.ui.components.GlassSwitch
 import com.iduanju.jiebudiao.ui.components.GlassTextButton
 import com.iduanju.jiebudiao.ui.components.Hairline
-import com.iduanju.jiebudiao.ui.components.dsCard
 import com.iduanju.jiebudiao.ui.components.dsPinned
 import com.iduanju.jiebudiao.ui.components.rememberHaptics
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
@@ -89,58 +78,37 @@ private fun SubPageHeader(title: String, onBack: () -> Unit, pinned: Boolean, ha
         DSNavBar(title, leading = { BackButton(onClick = onBack) }, trailing = trailing)
     }
 
-/** Sub-page scaffold: back button + centred title on the pinned glass header, scrolling column below. */
-@Composable
-internal fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val scroll = rememberScrollState()
-    SubPage(title, onBack, { scroll.value > 4 }) { top ->
-        Column(
-            Modifier.fillMaxSize().imePadding().verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = top + 12.dp, bottom = 40.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            content = content,
-        )
-    }
-}
-
-/** [SettingsPage] for pages with many groups: each group is one lazy item. */
 @Composable
 internal fun SettingsListPage(title: String, onBack: () -> Unit, spacing: Dp = 18.dp, content: LazyListScope.() -> Unit) {
-    val list = rememberLazyListState()
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    SubPage(title, onBack, { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 4 }) { top ->
+    ProfilePage(title, onBack) {
         LazyColumn(
-            Modifier.fillMaxSize().imePadding(), list, PaddingValues(start = 16.dp, end = 16.dp, top = top + 12.dp, bottom = bottom + 40.dp),
+            Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(spacing), content = content,
         )
     }
 }
 
-/** iOS SourcesView.group: small grey caption, then a rounded card of rows with inset hairlines. */
 @Composable
-internal fun Group(title: String? = null, footer: String? = null, rows: @Composable ColumnScope.() -> Unit) {
-    val c = IdjThemeColors
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        title?.let { Text(it, color = c.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp).semantics { heading() }) }
-        Column(Modifier.fillMaxWidth().dsCard(18.dp), content = rows)
-        footer?.let { Text(it, color = c.secondary, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
-    }
+internal fun Group(title: String, footer: String? = null, rows: @Composable ColumnScope.() -> Unit) {
+    ProfileSection(title)
+    ProfileCard(content = rows)
+    footer?.let { ProfileNote(it) }
 }
 
 @Composable
-internal fun RowDivider() = Hairline(Modifier.padding(start = 50.dp))
+internal fun RowDivider() = Hairline(Modifier.padding(start = 44.dp))
 
 /** iOS ProfileView.link: icon · title · trailing secondary text · chevron. */
 @Composable
-internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null, sub: String? = null, tint: Color? = null, onClick: () -> Unit) {
+internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null, sub: String? = null,
+    tint: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val c = IdjThemeColors
-    Row(Modifier.fillMaxWidth().rowClick(onClick = onClick).heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { Icon(icon, null, tint = tint ?: c.text, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(14.dp)) }
-        Column(Modifier.weight(1f)) {
-            Text(title, color = tint ?: c.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            sub?.let { Text(it, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp)) }
-        }
-        trailing?.let { Text(it, color = c.secondary, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(start = 8.dp)) }
+    Row(Modifier.fillMaxWidth().rowClick(enabled, onClick).alpha(if (enabled) 1f else .55f)
+        .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val stack = trailing != null && (LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.15f)
+        SettingsLabel(title, icon, sub, tint, if (stack) trailing else null)
+        if (!stack && trailing != null) Text(trailing, color = c.tertiary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp).widthIn(max = 112.dp))
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.secondary, modifier = Modifier.size(20.dp))
     }
 }
@@ -148,7 +116,6 @@ internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null
 /** iOS Toggle row with icon, title and caption; the whole row toggles. */
 @Composable
 internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) {
-    val c = IdjThemeColors
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     Row(
@@ -156,29 +123,31 @@ internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Bool
             .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) { Icon(icon, null, tint = c.text, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(14.dp)) }
-        Column(Modifier.weight(1f)) {
-            Text(title, color = c.text, fontSize = 16.sp)
-            sub?.let { Text(it, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp)) }
-        }
+        SettingsLabel(title, icon, sub, null)
         Spacer(Modifier.width(10.dp))
         GlassSwitch(on, null)
     }
 }
 
-/** Small grey capsule tag ("内置", "漫画", "18+"). */
 @Composable
-internal fun Tag(text: String) {
-    val c = IdjThemeColors
-    Text(text, color = c.secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-        modifier = Modifier.clip(CircleShape).background(c.glass).padding(horizontal = 8.dp, vertical = 3.dp))
+private fun RowScope.SettingsLabel(title: String, icon: ImageVector?, sub: String?, tint: Color?, detail: String? = null) {
+    val colors = IdjThemeColors
+    if (icon != null) {
+        Icon(icon, null, tint = tint ?: colors.accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(8.dp))
+    }
+    Column(Modifier.weight(1f)) {
+        Text(title, color = tint ?: colors.text, style = profileRowTitle)
+        if (sub != null) Text(sub, Modifier.padding(top = 4.dp), color = colors.secondary, style = profileSubtitle)
+        if (detail != null) Text(detail, Modifier.padding(top = 4.dp), color = colors.tertiary, style = IdjType.meta)
+    }
 }
 
 @Composable
 internal fun Note(text: String?, error: Boolean = false) {
     text ?: return
     val c = IdjThemeColors
-    Text(text, color = if (error) c.accentWarm else c.accent, fontSize = 13.sp, lineHeight = 18.sp,
+    Text(text, color = if (error) c.danger else c.accent, style = profileSubtitle,
         modifier = Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
 }
 

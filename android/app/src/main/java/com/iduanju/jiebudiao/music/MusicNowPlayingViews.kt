@@ -122,7 +122,6 @@ fun MusicNowPlayingOverlay(
         if (track == null) return@AnimatedVisibility
         var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
         val close = { sheet = null }
-        val altsVm: MusicAltsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "music-alts")
         MusicTheme {
             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                 Box(
@@ -143,18 +142,21 @@ fun MusicNowPlayingOverlay(
                         .background(IdjThemeColors.bg)
                         .nowPlayingDragDismiss(track.id, reduceMotion, dragOffsetY, scope, dismissThresholdPx) { player.showFullPlayer = false },
                 ) {
-                    NowPlayingContent(player, store, track) { target ->
-                        if (target == PlayerSheet.Sources) {
-                            altsVm.load { MusicProviderHub.findAlternatives(track, store.nasTracks, store.cookieMap()) }
-                        }
-                        sheet = target
-                    }
+                    NowPlayingContent(player, store, track) { sheet = it }
                 }
             }
             when (sheet) {
                 PlayerSheet.Signal -> PlayerSettings(M5Page.Output, close)
                 PlayerSheet.Effects -> PlayerSettings(M5Page.Effects, close)
-                PlayerSheet.Sources -> NowPlayingAltsDialog(player, store, track, altsVm.alts, altsVm.loadingAlts, close)
+                PlayerSheet.Sources -> {
+                    val altsVm: MusicAltsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "music-alts")
+                    val findRoutes = { altsVm.load { MusicProviderHub.findAlternatives(track, store.nasTracks, store.cookieMap()) } }
+                    DisposableEffect(store.loginFingerprint, store.nasRevision) {
+                        findRoutes()
+                        onDispose { altsVm.clear() }
+                    }
+                    NowPlayingAltsDialog(player, track, altsVm.alts, altsVm.loadingAlts, findRoutes, close)
+                }
                 PlayerSheet.Queue -> MusicM2Queue(player, close)
                 PlayerSheet.Sleep -> PlayerSettings(M5Page.Sleep, close)
                 null -> Unit

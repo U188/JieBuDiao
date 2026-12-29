@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.music
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +16,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.PathEffect
@@ -45,6 +48,7 @@ internal fun M4TrackPanel(
     var picking by rememberSaveable(track.id, direct) { mutableStateOf(direct) }
     val back: (() -> Unit)? = if (picking && !direct) ({ picking = false }) else null
     PlayerBottomSheet(if (picking) "加入歌单" else "歌曲操作", close, scroll = !picking, onBack = back) {
+        if (back != null) BackHandler(onBack = back)
         if (picking) MusicM4PlaylistPicker(track, close)
         else TrackActions(track, queue, blocked, retry, close) { picking = true }
     }
@@ -67,10 +71,10 @@ internal fun M4TrackStub(track: MusicTrack, showHeart: Boolean) {
         RoundedCornerShape(18.dp)).padding(start = 14.dp, end = 6.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.rotate(-7f)) { MusicM4Pressing(track, 64.dp) }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(track.title, style = IdjType.navigationTitle, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (track.artist.isNotBlank()) Text(track.artist, style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.sourceDisplayLabel, style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (track.artist.isNotBlank()) Text(track.artist, style = MusicType.credit, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.sourceDisplayLabel, style = IdjType.meta, color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (showHeart) {
             Canvas(Modifier.size(1.dp, 58.dp)) {
@@ -93,23 +97,27 @@ private fun TrackActions(
     val current = player.hasActiveSession && player.currentTrack?.id == track.id
     M4TrackStub(track, true)
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-        TrackAction("全屏播放", Icons.Filled.Fullscreen) {
+        if (blocked == null || current) TrackAction("全屏播放", Icons.Filled.Fullscreen) {
             close()
-            when {
-                current -> player.showFullPlayer = true
-                blocked != null -> retry()
-                else -> player.play(track, queue, openFull = true)
-            }
+            if (current) player.showFullPlayer = true else player.play(track, queue, openFull = true)
         }
         TrackAction("加入歌单", Icons.AutoMirrored.Filled.PlaylistAdd, primary = true, onClick = choosePlaylist)
-        TrackAction("下一首播放", Icons.Filled.SkipNext) {
+        if (blocked == null && !current && player.hasActiveSession) TrackAction("下一首播放", Icons.Filled.SkipNext) {
             close()
-            if (blocked == null) player.addToQueueNext(track) else retry()
+            player.addToQueueNext(track)
+            GlassToast.show("已加入下一首")
         }
     }
     if (blocked != null || !track.libraryLocal) HorizontalDivider(color = IdjThemeColors.hairline)
     Column {
-        if (blocked != null) SettingsLink(Icons.Filled.Info, blocked, "查看来源") { close(); retry() }
+        if (blocked != null) {
+            if (blocked == "需联网" || blocked == "原文件不可用") {
+                Text(blocked, Modifier.padding(vertical = 10.dp), style = MusicType.credit, color = IdjThemeColors.danger)
+            } else {
+                val action = if (track.libraryLocal) "授权或重试" else "查看来源"
+                SettingsLink(Icons.Filled.Info, blocked, action) { close(); retry() }
+            }
+        }
         if (source != null) {
             if (track.artist.isNotBlank() && (source.supportsSearch || app.plugins.hasCapability(source.id, "artist"))) {
                 SettingsLink(Icons.Filled.Person, "歌手", track.primaryArtistName) { close(); go(track.artistRoute()) }
@@ -142,12 +150,25 @@ private fun RowScope.TrackAction(title: String, icon: ImageVector, primary: Bool
 @Composable
 internal fun NewPlaylistDialog(onClose: () -> Unit) {
     PlayerBottomSheet("新建本机歌单", onClose) {
-        var name by rememberSaveable { mutableStateOf("") }
-        GlassTextField(name, { name = it }, label = "歌单名称", placeholder = "给歌单取个名字")
-        GlassButton("创建", Modifier.fillMaxWidth(), enabled = name.isNotBlank()) {
-            val sheet = IdjApp.instance.musicStore.createPlaylist(name.trim())
+        NewPlaylistForm { sheet ->
             onClose()
             GlassToast.show("已创建「${sheet.name}」")
         }
     }
+}
+
+@Composable
+internal fun NewPlaylistForm(created: (MusicPlaylist) -> Unit) {
+    val store = IdjApp.instance.musicStore
+    var name by rememberSaveable { mutableStateOf("") }
+    val requester = remember { FocusRequester() }
+    val clean = name.trim()
+    val duplicate = store.playlists.any { !it.isCloud && it.name == clean }
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GlassTextField(name, { name = it }, Modifier.weight(1f), placeholder = "给歌单取个名字",
+            fieldModifier = Modifier.focusRequester(requester), error = if (duplicate) "歌单已存在" else null)
+        LibraryAction("创建", enabled = clean.isNotBlank() && !duplicate) { created(store.createPlaylist(clean)) }
+    }
+    LaunchedEffect(Unit) { requester.requestFocus() }
 }

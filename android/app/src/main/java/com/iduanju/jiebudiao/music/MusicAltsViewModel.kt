@@ -13,6 +13,14 @@ internal class MusicAltsViewModel : androidx.lifecycle.ViewModel() {
     private var job: kotlinx.coroutines.Job? = null
     private var gen = 0
 
+    fun clear() {
+        gen++
+        job?.cancel()
+        job = null
+        alts = emptyList()
+        loadingAlts = false
+    }
+
     fun load(fetch: suspend () -> List<MusicAlternative>) {
         job?.cancel()
         val g = ++gen

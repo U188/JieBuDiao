@@ -93,7 +93,7 @@ internal class CencFile(
     private var wanted = 0L
     private var prefetchLimit = 0L
     private var worker: Job? = null
-    private var closed = false
+    @Volatile private var closed = false
 
     private val io = Any()
     private var raf: RandomAccessFile? = null
@@ -108,7 +108,7 @@ internal class CencFile(
         private set
 
     val isFailed: Boolean get() = lock.withLock { fatal != null && !complete }
-    val isClosed: Boolean get() = lock.withLock { closed }
+    val isClosed: Boolean get() = closed
 
     /** Download the first [bytes] even while nobody reads (next-episode warm-up; Long.MAX_VALUE = all of it). */
     fun prefetch(bytes: Long) = lock.withLock {
@@ -309,6 +309,7 @@ internal class CencFile(
             l?.apply(0L, buf, 0, filled)
             if (moovAt >= filled) l?.apply(moovAt, moov, 0, moov.size)
             synchronized(io) {
+                if (closed) throw IOException("缓存已关闭")
                 if (raf == null) { part.parentFile?.mkdirs(); raf = RandomAccessFile(part, "rw").apply { setLength(size) } }
                 raf!!.run { seek(0); write(buf, 0, filled); if (moovAt >= filled) { seek(moovAt); write(moov, 0, moov.size) } }
             }
@@ -391,8 +392,11 @@ internal class CencFile(
     }
 
     private fun finish() {
-        synchronized(io) { runCatching { raf?.fd?.sync() } }
-        if (part.renameTo(target)) onComplete(target)
+        synchronized(io) {
+            if (closed) return
+            runCatching { raf?.fd?.sync() }
+            if (part.renameTo(target)) onComplete(target)
+        }
         lock.withLock { complete = true; changed.signalAll() }
     }
 
@@ -402,6 +406,7 @@ internal class CencFile(
         if (enc.isEmpty()) throw IOException("媒体空包")
         val dec = try { CENCDecryptor.decryptCopy(enc, keyHex) } catch (e: CENCDecryptor.Failure) { throw IOException(e.message, e) }
         synchronized(io) {
+            if (closed) throw IOException("缓存已关闭")
             val f = raf ?: RandomAccessFile(part, "rw").also { raf = it }
             f.setLength(dec.size.toLong()); f.seek(0); f.write(dec)
         }
@@ -430,6 +435,13 @@ internal object CencStore {
 
     @Synchronized fun remove(id: String) {
         files.remove(id)?.shutdown()
+    }
+
+    @Synchronized fun clearIfIdle(): Boolean {
+        if (files.values.any { !it.idle }) return false
+        files.values.forEach { it.shutdown() }
+        files.clear()
+        return true
     }
 
     @Synchronized fun open(id: String, urls: List<String>, endpointPluginId: String? = null, lan: Boolean = true, create: () -> CencFile): CencFile {

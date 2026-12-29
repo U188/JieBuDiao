@@ -20,6 +20,7 @@ import kotlin.math.roundToInt
 
 private fun limitName(megabytes: Int) = if (megabytes % 1024 == 0) "${megabytes / 1024} GB" else "$megabytes MB"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun M5Cache(list: LazyListState, padding: PaddingValues) {
     val store = IdjApp.instance.musicStore
@@ -32,7 +33,7 @@ internal fun M5Cache(list: LazyListState, padding: PaddingValues) {
     LaunchedEffect(store) { store.refreshCacheStats() }
     M5List(list, padding) {
         item("meter") {
-            M5Card {
+            M5Card(featured = true) {
                 M5Heading("音频缓存") { M5Note("${store.cachedCount} 个文件") }
                 Text(store.formattedCacheSize, style = IdjType.heroTitle.copy(fontSize = 34.sp, lineHeight = 42.sp), color = colors.text)
                 Canvas(Modifier.fillMaxWidth().height(38.dp)) {
@@ -45,29 +46,33 @@ internal fun M5Cache(list: LazyListState, padding: PaddingValues) {
                         drawRect(colors.accent, start, Size(block.width * fill, size.height))
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    M5Note(if (fraction > 1f) "已超出设定上限" else "已用 ${(fraction * 100).roundToInt()}%")
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    M5Note(if (fraction > 1f) "已超出设定上限" else "已用 ${(fraction * 100).roundToInt()}%", error = fraction > 1f)
                     M5Note("上限 ${limitName(limit)}")
                 }
             }
         }
         item("preferences") {
-            M5Card {
-                M5Heading("缓存上限") { M5Action(limitName(limit)) { limits = true } }
-                M5Toggle("仅在 Wi-Fi 下缓存", store.settings.wifiOnlyCache) { wifi ->
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                M5Heading("缓存上限", item = true) { M5Action(limitName(limit)) { limits = true } }
+                Hairline()
+                M5Toggle("仅在 Wi-Fi 下缓存", store.settings.wifiOnlyCache, "不限制在线播放。") { wifi ->
                     store.updateSettings { it.copy(wifiOnlyCache = wifi) }
                 }
             }
         }
         item("clear") {
-            M5Card {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                M5Heading("清理范围", item = true)
+                M5Note("只清理临时音频，不删除本地原曲、歌单、收藏或 NAS 文件。")
                 val remaining = vm.clearResult
                 if (remaining != null) M5Note(when {
                     remaining < 0 -> "无法读取缓存目录"
                     remaining > 0 -> "仍有 $remaining 个文件未清理"
                     store.cachedCount == 0 -> "已清空音频缓存"
                     else -> "清理完成"
-                })
+                }, error = remaining != 0)
                 val retry = remaining != null && remaining != 0
                 val canClear = retry || store.cachedCount > 0 || store.cacheWriting
                 val label = when {
@@ -82,7 +87,7 @@ internal fun M5Cache(list: LazyListState, padding: PaddingValues) {
         }
     }
     if (limits) GlassBottomSheet({ limits = false }, title = "缓存上限", scroll = true) {
-        M5Note("下次写入缓存时生效，优先清理旧文件。")
+        M5Note("上限不是设备剩余空间。下次写入缓存时生效，优先清理旧文件。")
         listOf(256, 512, 1024, 2048, 4096).forEach { value ->
             M5Choice(limitName(value), null, value == limit) {
                 store.updateSettings { it.copy(maxCacheMB = value) }

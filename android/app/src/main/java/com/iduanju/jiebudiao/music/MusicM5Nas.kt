@@ -15,13 +15,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.music.MusicSettingsViewModel.NasSync
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
 @Composable
-internal fun M5Nas(list: LazyListState, padding: PaddingValues, current: String?, vm: MusicSettingsViewModel) {
+internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSettingsViewModel) {
     val store = IdjApp.instance.musicStore
     val colors = IdjThemeColors
     val configs = store.nasConfigs
@@ -31,7 +30,7 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, current: String?
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     M5List(list, padding) {
         item("summary") {
-            M5Card {
+            M5Card(featured = true) {
                 if (configs.isEmpty()) {
                     M5Heading("连接个人曲库")
                     M5Note("支持 Navidrome、Emby 和飞牛音乐。")
@@ -40,18 +39,18 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, current: String?
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             M5Note("${configs.size} 台服务器")
-                            Text("$total 首已索引", color = colors.text, style = IdjType.heroTitle)
+                            Text("$total 首已索引", color = colors.text, style = IdjType.masthead)
                         }
                         Icon(Icons.Outlined.Storage, null, Modifier.size(62.dp), tint = colors.accent)
                     }
-                    M5CatalogAction(MusicCatalogSource.NAS_ID, current == MusicCatalogSource.NAS_ID)
+                    M5Note("仅同步目录，不下载音频。")
                 }
             }
         }
         if (configs.isNotEmpty()) item("servers") { M5Heading("音乐服务器") { M5Action("添加 NAS") { adding = true } } }
         items(configs, key = { "server:${it.id}" }) { config ->
             val count = store.nasTrackCount(config.id)
-            val state = vm.nasSyncs[config.id]
+            val state = store.nasSyncs[config.id]
             val status = when (state) {
                 NasSync.Reading -> if (count > 0) "正在同步，保留上次索引。" else "正在读取歌曲信息。"
                 NasSync.Updated -> "本次同步已完成。"
@@ -59,12 +58,12 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, current: String?
                 null -> if (count > 0) "已保留歌曲索引。" else "尚未同步。"
             }
             M5Card {
-                M5Heading(config.name) { M5Note("$count 首") }
+                M5Heading(config.name, item = true) { Text("$count 首", style = IdjType.meta, color = colors.secondary) }
                 M5Note(config.kind.label + if (configs.count { it.name == config.name } > 1) " · ${config.id.takeLast(6)}" else "")
                 Box(Modifier.fillMaxWidth().height(6.dp).background(colors.selectionFill, CircleShape)) {
                     if (total > 0) Spacer(Modifier.fillMaxWidth(count.toFloat() / total).fillMaxHeight().background(colors.accent, CircleShape))
                 }
-                M5Note(status)
+                M5Note(status, error = state == NasSync.Unavailable)
                 M5Actions {
                     val label = when (state) {
                         NasSync.Reading -> "同步中"
@@ -85,7 +84,6 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, current: String?
                 "${config.name} · ${config.kind.label}。移除配置和 $count 首歌曲的本机索引，不会删除服务器文件。",
                 "移除服务器", { removing = null }) {
                 store.deleteNAS(config.id)
-                vm.nasSyncs.remove(config.id)
             }
         }
     }
