@@ -125,7 +125,7 @@ private fun AccountCard(
             if (current) Text("当前音源", style = IdjType.meta, color = IdjThemeColors.accent)
             if (manifest?.login == true) {
                 M5Actions {
-                    if (profile != null && app.plugins.hasCapability(id, "accountPlaylists")) {
+                    if (profile != null && app.plugins.knownCapability(id, "accountPlaylists")) {
                         M5Action(if (syncing) "同步中" else if (failed) "重试同步" else "同步歌单", !syncing) {
                             vm.launch { accounts.syncAccount(id, force = true) }
                         }

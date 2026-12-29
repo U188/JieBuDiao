@@ -1,10 +1,9 @@
 package com.iduanju.jiebudiao.core.novel
 
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
@@ -56,7 +55,7 @@ class LocalNovelLibrary(private val root: File) {
         nowMs: Long = System.currentTimeMillis(),
     ): Entry? {
         if (!legacyFile.isFile) return null
-        val raw = runCatching { legacyFile.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
+        val raw = legacyFile.readText(Charsets.UTF_8)
         if (raw.isBlank()) {
             legacyFile.delete()
             return null
@@ -90,6 +89,44 @@ class LocalNovelLibrary(private val root: File) {
                 parseEntry(dir.name, metaFile, textFile)
             }
             .sortedByDescending { it.addedAt }
+    }
+
+    @Synchronized
+    fun backupBooks(): JSONArray {
+        val books = JSONArray()
+        if (!root.exists()) return books
+        val directories = root.listFiles() ?: error("无法读取本地书库")
+        var bytes = 0L
+        for (directory in directories.sortedBy { it.name }) {
+            if (!directory.isDirectory || !isSafeId(directory.name)) continue
+            val body = File(directory, "book.txt")
+            val metadata = File(directory, "meta.json")
+            bytes += body.length() + metadata.length()
+            require(bytes <= (24L shl 20)) { "本地书库超过 24 MB，无法完整备份，请先另存原始 TXT 文件" }
+            val book = JSONObject(metadata.readText())
+            val text = body.readText()
+            check(text.isNotBlank() && book.getString("id") == directory.name &&
+                bookId(book.getString("title"), text) == directory.name) { "本地书籍不完整，无法备份" }
+            books.put(book.put("text", text))
+        }
+        return books
+    }
+
+    @Synchronized
+    fun restoreBooks(books: JSONArray) {
+        val validated = List(books.length()) { index ->
+            val book = books.getJSONObject(index)
+            val title = book.getString("title")
+            val text = book.getString("text")
+            val id = book.getString("id")
+            require(title.isNotBlank() && text.isNotBlank() && id == bookId(title, text)) { "本地书籍与备份标识不符" }
+            val chapters = parseChapters(book).ifEmpty { NovelImport.splitChapters(text) }
+            require(chapters.all { it.end <= text.length }) { "本地书籍章节范围无效" }
+            Loaded(Entry(id, title, book.optString("author"), chapters, book.getLong("addedAt")), text)
+        }
+        for ((entry, text) in validated) {
+            saveNormalized(entry.title, entry.author, text, entry.chapters, entry.addedAt)
+        }
     }
 
     @Synchronized
@@ -134,9 +171,7 @@ class LocalNovelLibrary(private val root: File) {
             null
         }
         val addedAt = existingAddedAt ?: nowMs
-        if (!textFile.isFile) {
-            atomicWrite(textFile, normalizedText)
-        }
+        textFile.replaceAtomically { it.writeText(normalizedText) }
         val meta = JSONObject()
             .put("id", id)
             .put("title", title)
@@ -150,7 +185,7 @@ class LocalNovelLibrary(private val root: File) {
                     }
                 },
             )
-        atomicWrite(metaFile, meta.toString())
+        metaFile.replaceAtomically { it.writeText(meta.toString()) }
         return Loaded(Entry(id, title, author, chapters, addedAt), normalizedText)
     }
 
@@ -159,8 +194,13 @@ class LocalNovelLibrary(private val root: File) {
         val title = obj.optString("title").ifBlank { "本地小说" }
         val author = obj.optString("author")
         val addedAt = obj.optLong("addedAt", textFile.lastModified())
+        val chapters = parseChapters(obj).ifEmpty { NovelImport.splitChapters(textFile.readText()) }
+        Entry(id, title, author, chapters, addedAt)
+    }.getOrNull()
+
+    private fun parseChapters(obj: JSONObject): List<NovelParsed.Chapter> {
         val chArr = obj.optJSONArray("chapters")
-        val chapters = if (chArr != null && chArr.length() > 0) {
+        return if (chArr != null && chArr.length() > 0) {
             buildList(chArr.length()) {
                 for (i in 0 until chArr.length()) {
                     val c = chArr.optJSONObject(i) ?: continue
@@ -173,21 +213,6 @@ class LocalNovelLibrary(private val root: File) {
             }
         } else {
             emptyList()
-        }
-        val resolvedChapters = chapters.ifEmpty {
-            NovelImport.splitChapters(textFile.readText(Charsets.UTF_8))
-        }
-        Entry(id, title, author, resolvedChapters, addedAt)
-    }.getOrNull()
-
-    private fun atomicWrite(file: File, text: String) {
-        file.parentFile!!.mkdirs()
-        val tmp = File.createTempFile("local-", ".part", file.parentFile)
-        try {
-            tmp.writeText(text, Charsets.UTF_8)
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            tmp.delete()
         }
     }
 

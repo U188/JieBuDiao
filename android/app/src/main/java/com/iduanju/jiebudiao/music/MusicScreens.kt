@@ -45,6 +45,7 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
     val searchOnly = onSearchBack != null
     val destination = if (searchOnly) MusicDestination.Search else vm.destination
     val store = IdjApp.instance.musicStore
+    LaunchedEffect(store) { store.prepareLibrary() }
     val player = IdjApp.instance.musicPlayer
     val go = LocalNavigate.current
     val sources by remember { derivedStateOf { musicCatalogs(IdjApp.instance) } }

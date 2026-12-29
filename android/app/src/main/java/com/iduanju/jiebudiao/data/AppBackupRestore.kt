@@ -3,6 +3,7 @@ package com.iduanju.jiebudiao.data
 import android.content.Context
 import android.util.Base64
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.audiobook.AudiobookLibraryState
 import com.iduanju.jiebudiao.core.cms.CMSCategory
 import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.core.hls.HLSAdFilter
@@ -10,6 +11,7 @@ import com.iduanju.jiebudiao.core.manga.MangaItem
 import com.iduanju.jiebudiao.core.novel.LegadoCookies
 import com.iduanju.jiebudiao.core.novel.LegadoLogin
 import com.iduanju.jiebudiao.core.novel.LegadoReplaceStore
+import com.iduanju.jiebudiao.core.novel.LocalNovelLibrary
 import com.iduanju.jiebudiao.core.novel.NovelCache
 import com.iduanju.jiebudiao.core.novel.NovelChapter
 import com.iduanju.jiebudiao.core.novel.NovelHit
@@ -63,8 +65,12 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
     val app = IdjApp.instance
     // 恢复前的首页结构：收尾时比对，只有真的变了才重建首页缓存。主线程只读状态，文件摘要走 IO。
     homeRefreshGate.begin(homeFingerprint(app))
-    withContext(Dispatchers.Main.immediate) { app.library.flush() }
-    app.tvbox.flushForBackup()
+    withContext(Dispatchers.Main.immediate) {
+        NovelProgressStore.flushForBackup()
+        app.musicStore.flushForBackup()
+        app.library.flush()
+        app.tvbox.flushForBackup()
+    }
 
     val pulled = ArrayList<WatchProgress>()
     val root = withContext(Dispatchers.IO) {
@@ -73,10 +79,8 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
         // 1. Restore Android native SharedPreferences (smart-merged!)
         val androidPrefsB64 = obj.optString("androidPrefsBase64", "")
         if (androidPrefsB64.isNotEmpty()) {
-            runCatching {
-                val prefsJson = JSONObject(String(unb64(androidPrefsB64), Charsets.UTF_8))
-                mergeAndroidPrefs(ctx, prefsJson)
-            }
+            val prefsJson = JSONObject(String(unb64(androidPrefsB64), Charsets.UTF_8))
+            mergeAndroidPrefs(ctx, prefsJson)
         }
 
         // 2. Restore plugin directories (native Android bundle.idjplugin OR reconstructed from iOS manifest.json + entry.js)
@@ -110,8 +114,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
                     val entry = mObj?.optString("entry").orEmpty()
                     val js = jsFiles[entry] ?: jsFiles.values.firstOrNull()
                     if (js != null) {
-                        runCatching {
-                            val bundled = PluginSubscription.bundleFromManifest(manifestText, js)
+                        runCatching { PluginSubscription.bundleFromManifest(manifestText, js) }.getOrNull()?.let { bundled ->
                             writeAtomic(File(targetDir, "bundle.idjplugin"), bundled.toByteArray(Charsets.UTF_8))
                             reconstructedBundles += Triple(mObj?.optString("id").orEmpty().ifEmpty { dirName }, bundled, "")
                         }
@@ -136,8 +139,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
             }
             val stateB64 = tvboxFiles.optString("tvbox_store_v2.json", "")
             if (stateB64.isNotEmpty()) {
-                runCatching {
-                    val incBytes = unb64(stateB64)
+                unb64(stateB64).let { incBytes ->
                     val stateFile = File(ctx.filesDir, "tvbox_store_v2.json")
                     val incObj = LenientJson.objectOrNull(String(incBytes, Charsets.UTF_8))
                     val curObj = stateFile.takeIf { it.isFile }?.let { f -> LenientJson.objectOrNull(f.readText()) }
@@ -191,7 +193,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
         if (localB64.isNotEmpty()) {
             val dest = File(ctx.filesDir, "novel-local.txt")
             if (!dest.exists()) {
-                runCatching { writeAtomic(dest, unb64(localB64)) }
+                writeAtomic(dest, unb64(localB64))
             }
         }
         if (novelFiles != null) {
@@ -202,7 +204,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
                 if (rel.startsWith("android-books/") && rel.endsWith("/book.json") && isSafeRelativePath(rel)) {
                     val b64Data = novelFiles.optString(rel, "")
                     if (b64Data.isNotEmpty()) {
-                        runCatching { novelCache.mergeBookJson(String(unb64(b64Data), Charsets.UTF_8)) }
+                        novelCache.mergeBookJson(String(unb64(b64Data), Charsets.UTF_8))
                     }
                 }
             }
@@ -220,9 +222,9 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
                 val enabled = bObj.optBoolean("enabled", true)
                 val origin = bObj.optString("origin", "同步")
                 val storageJson = bObj.optString("storageJson", "")
-                runCatching {
-                    val parsed = PluginBundle.parse(bundleText)
+                runCatching { PluginBundle.parse(bundleText) }.getOrNull()?.let { parsed ->
                     val pid = id.ifEmpty { parsed.manifest.id }
+                    if (!isSafeSingleName(pid) || pid != parsed.manifest.id) throw BackupException("插件标识不匹配")
                     val dir = File(pluginsRoot, pid).apply { mkdirs() }
                     writeAtomic(File(dir, "bundle.idjplugin"), bundleText.toByteArray(Charsets.UTF_8))
                     if (storageJson.isNotEmpty()) {
@@ -247,6 +249,15 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
             }
         }
 
+        val music = portable?.optJSONObject("music")
+        if (music?.has("lxSources") == true || music?.has("preferLXSource") == true) app.lxMusicStore
+        if (music?.has("musicFreePlugins") == true || music?.has("musicFreeSubscriptions") == true) app.musicFreeStore
+        val books = portable?.optJSONArray("novelBooks")
+        val progress = portable?.optJSONArray("novelProgress")
+        val metadata = portable?.optJSONObject("novelMeta")
+        if (books != null || progress != null || metadata != null) {
+            mergePortableNovels(ctx, books, progress, metadata)
+        }
         obj
     }
 
@@ -259,10 +270,9 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
         app.manga.reloadFromPrefs()
         app.settings.reloadFromPrefs()
         app.musicStore.reloadFromPrefs()
-        app.lxMusicStore.reloadFromDisk()
-        app.musicFreeStore.reloadFromDisk()
         app.contentFilter.reloadFromPrefs()
         root.optJSONObject("portable")?.let { pulled.addAll(mergePortable(ctx, app, it)) }
+        app.musicStore.flushForBackup()
         NovelSyncBus.notifySynced()
     }
     // 首页结构没变就什么都不清：否则榜单被清空、而首页的加载副作用不会重跑，会一直卡在加载态。
@@ -270,13 +280,12 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
     app.tvbox.reloadFromDisk()
     runCatching { SportsReminderScheduler(ctx).rescheduleStored() }
 
-    val bookSourcesCount = runCatching {
-        JSONArray(ctx.getSharedPreferences("novel", Context.MODE_PRIVATE).getString("sources", "[]")).length()
-    }.getOrDefault(0)
-    val booksCount = runCatching {
-        NovelCache(File(ctx.filesDir, "novel-cache-v2")).books().size +
-            if (File(ctx.filesDir, "novel-local.txt").exists()) 1 else 0
-    }.getOrDefault(0)
+    val (bookSourcesCount, booksCount) = withContext(Dispatchers.IO) {
+        val sources = runCatching {
+            JSONArray(ctx.getSharedPreferences("novel", Context.MODE_PRIVATE).getString("sources", "[]")).length()
+        }.getOrDefault(0)
+        sources to countShelfBooks(ctx)
+    }
 
     return withContext(Dispatchers.Main.immediate) {
         RestoreSummary(
@@ -308,6 +317,10 @@ private fun AppBackup.resetHomeCaches() {
     clearSearchHotCache()
     invalidateActorRanking()
 }
+
+internal fun AppBackup.countShelfBooks(ctx: Context): Int =
+    NovelCache(File(ctx.filesDir, "novel-cache-v2")).listBookJsonFiles().size + localBooks(ctx).list().size +
+        if (File(ctx.filesDir, "novel-local.txt").isFile) 1 else 0
 
 private fun AppBackup.mergePluginCookiesFile(file: File, incArr: JSONArray) {
     val byKey = LinkedHashMap<String, JSONObject>()
@@ -365,7 +378,7 @@ private fun AppBackup.upsertPluginIndex(
 }
 
 /** 合并便携数据；返回这次从云端真正拉下来的进度（合并后仍在资料库里的远端更新记录）。 */
-private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObject): List<WatchProgress> {
+private suspend fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObject): List<WatchProgress> {
     // Watch progress + LWW deletion tombstones
     val progList = ArrayList<WatchProgress>()
     portable.optJSONArray("progress")?.let { arr ->
@@ -483,14 +496,6 @@ private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObj
         app.manga.mergePortableProgress(incMangaProg, incMangaProgMeta)
     }
 
-    // Novels: cross-platform shelf books + per-book reading progress + readTime + deletion tombstones
-    val incNovelBooks = portable.optJSONArray("novelBooks")
-    val incNovelProg = portable.optJSONArray("novelProgress")
-    val incNovelMeta = portable.optJSONObject("novelMeta")
-    if (incNovelBooks != null || incNovelProg != null || incNovelMeta != null) {
-        mergePortableNovels(ctx, incNovelBooks, incNovelProg, incNovelMeta)
-    }
-
     // Legado replace rules
     portable.optString("legadoReplaceRulesJson", "").takeIf { it.isNotBlank() }?.let { raw ->
         runCatching { LegadoReplaceStore.importJson(raw) }
@@ -528,80 +533,8 @@ private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObj
 
     // Music (favorites, recents, playlists, NAS, account logins/cookies, LX custom sources)
     portable.optJSONObject("music")?.let { mObj ->
-        val incFavs = ArrayList<MusicTrack>()
-        mObj.optJSONArray("favorites")?.let { arr -> for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { incFavs += fromPortableTrackJson(it) } }
-        val incRecs = ArrayList<MusicTrack>()
-        mObj.optJSONArray("recents")?.let { arr -> for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { incRecs += fromPortableTrackJson(it) } }
-        val incPls = ArrayList<MusicPlaylist>()
-        mObj.optJSONArray("playlists")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val tracks = ArrayList<MusicTrack>()
-                o.optJSONArray("tracks")?.let { ta -> for (j in 0 until ta.length()) ta.optJSONObject(j)?.let { tracks += fromPortableTrackJson(it) } }
-                incPls += MusicPlaylist(
-                    id = o.optString("id"),
-                    name = o.optString("name"),
-                    subtitle = o.optString("subtitle"),
-                    coverURL = o.optString("coverURL"),
-                    tracks = tracks,
-                    createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
-                )
-            }
-        }
-        val incNas = ArrayList<MusicNASConfig>()
-        mObj.optJSONArray("nasConfigs")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                incNas += MusicNASConfig(
-                    id = o.optString("id"),
-                    kindId = o.optString("kind", MusicSourceKind.NAVIDROME.id).lowercase(),
-                    name = o.optString("name"),
-                    serverURL = o.optString("serverURL"),
-                    username = o.optString("username"),
-                    passwordOrToken = o.optString("password"),
-                    enabled = o.optBoolean("enabled", true),
-                )
-            }
-        }
-        val incMetaBase = mObj.optJSONObject("syncMeta")?.let { runCatching { gson.fromJson(it.toString(), MusicSyncMeta::class.java) }.getOrNull() } ?: MusicSyncMeta()
-        val incSrcUpd = LinkedHashMap(incMetaBase.sourceUpdatedAt)
-        val incSrcOut = LinkedHashMap(incMetaBase.sourceLoggedOutAt)
-        val incSources = ArrayList<MusicSourcePref>()
-        mObj.optJSONArray("sources")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val kId = o.optString("kind", MusicSourceKind.NETEASE.id).lowercase()
-                val cookie = o.optString("customCookie").takeIf { it.isNotBlank() && it != "null" }
-                val nick = o.optString("accountNickname").takeIf { it.isNotBlank() && it != "null" }
-                val avatar = o.optString("accountAvatarURL").takeIf { it.isNotBlank() && it != "null" }
-                o.optLong("updatedAtMs", 0L).takeIf { it > 0L }?.let { if (it > (incSrcUpd[kId] ?: 0L)) incSrcUpd[kId] = it }
-                o.optLong("loggedOutAtMs", 0L).takeIf { it > 0L }?.let { if (it > (incSrcOut[kId] ?: 0L)) incSrcOut[kId] = it }
-                incSources += MusicSourcePref(
-                    id = o.optString("id", kId).ifBlank { kId },
-                    kindId = kId,
-                    enabled = o.optBoolean("enabled", true),
-                    customCookie = cookie,
-                    accountNickname = nick,
-                    accountAvatarURL = avatar,
-                )
-            }
-        }
-        val ms = app.musicStore
-        val merged = MusicStore.mergeState(
-            localFavs = ms.favorites,
-            localRecents = ms.recents,
-            localPlaylists = ms.playlists,
-            localNas = ms.nasConfigs,
-            localSources = ms.sourcePrefs,
-            localMeta = ms.syncMeta,
-            incomingFavs = incFavs,
-            incomingRecents = incRecs,
-            incomingPlaylists = incPls,
-            incomingNas = incNas,
-            incomingSources = incSources,
-            incomingMeta = incMetaBase.copy(sourceUpdatedAt = incSrcUpd, sourceLoggedOutAt = incSrcOut),
-        )
-        ms.applyMergedState(merged)
+        val incoming = withContext(Dispatchers.Default) { parsePortableMusic(mObj) }
+        app.musicStore.mergeFromBackup(incoming)
 
         val lxList = ArrayList<LXMusicSourceConfig>()
         mObj.optJSONArray("lxSources")?.let { arr ->
@@ -787,7 +720,7 @@ private fun AppBackup.mergePortableNovels(
     incBooks: JSONArray?,
     incProg: JSONArray?,
     incMeta: JSONObject?,
-) {
+) = synchronized(NovelProgressStore) {
     val novelSp = ctx.getSharedPreferences("novel", Context.MODE_PRIVATE)
     val cache = NovelCache(File(ctx.filesDir, "novel-cache-v2"))
     val deletedBooks = NovelProgressStore.readDeletedBooks(novelSp)
@@ -798,11 +731,10 @@ private fun AppBackup.mergePortableNovels(
         }
     }
 
-    val progMap = NovelProgressStore.readAll(novelSp)
+    val progMap = NovelProgressStore.readStored(novelSp)
     val ed = novelSp.edit()
 
     // 1. Merge incoming progress (keyed by canonical key -> Android progress key `source|bookUrl`)
-    val incProgByCanonical = LinkedHashMap<String, Triple<Int, Int, Long>>()
     if (incProg != null) {
         for (i in 0 until incProg.length()) {
             val o = incProg.optJSONObject(i) ?: continue
@@ -816,7 +748,6 @@ private fun AppBackup.mergePortableNovels(
             val delTs = deletedBooks[cKey] ?: 0L
             if (delTs > 0L && ts <= delTs) continue
             if (delTs > 0L && ts > delTs) deletedBooks.remove(cKey)
-            incProgByCanonical[cKey] = Triple(ch, off, ts)
 
             val pKey = if (cKey.startsWith("web|")) cKey.removePrefix("web|") else {
                 val parts = cKey.split("|")
@@ -836,7 +767,7 @@ private fun AppBackup.mergePortableNovels(
     }
 
     // 2. Merge incoming web books into NovelCache (respecting deletion tombstones)
-    val existingByKey = cache.books().associateBy { "web|${it.source}|${it.book.url}" }
+    val existingByKey = cache.books().associateByTo(LinkedHashMap()) { "web|${it.source}|${it.book.url}" }
     if (incBooks != null) {
         for (i in 0 until incBooks.length()) {
             val o = incBooks.optJSONObject(i) ?: continue
@@ -846,7 +777,7 @@ private fun AppBackup.mergePortableNovels(
             if (src.isEmpty() || bookUrl.isEmpty() || title.isEmpty()) continue
             val cKey = "web|$src|$bookUrl"
             val addedMs = o.optLong("addedAtMs", 0L)
-            val progTs = incProgByCanonical[cKey]?.third ?: (progMap["$src|$bookUrl"]?.updatedAt ?: 0L)
+            val progTs = progMap["$src|$bookUrl"]?.updatedAt ?: 0L
             val latestMs = maxOf(addedMs, progTs)
             val delTs = deletedBooks[cKey] ?: 0L
             if (delTs > 0L && latestMs <= delTs) continue
@@ -868,27 +799,33 @@ private fun AppBackup.mergePortableNovels(
                     url = bookUrl,
                     cover = o.optString("coverURL").takeUnless { it == "null" }.orEmpty(),
                 )
-                cache.saveBook(src, hit, chapters.ifEmpty { existing?.chapters.orEmpty() }, existing?.details, addedAtMs = addedMs)
+                val addedAt = maxOf(addedMs, existing?.addedAt ?: 0L).takeIf { it > 0 } ?: System.currentTimeMillis()
+                cache.saveBook(src, hit, chapters, existing?.details, addedAtMs = addedAt)
+                existingByKey[cKey] = NovelCache.Saved(src, hit, chapters, existing?.details, addedAt)
             }
         }
     }
 
     // 3. Enforce deletion tombstones on existing cached books
-    for (saved in cache.books()) {
-        val cKey = "web|${saved.source}|${saved.book.url}"
+    val entries = existingByKey.iterator()
+    while (entries.hasNext()) {
+        val (cKey, saved) = entries.next()
         val pKey = "${saved.source}|${saved.book.url}"
         val delTs = deletedBooks[cKey] ?: 0L
         if (delTs > 0L) {
             val latestMs = maxOf(saved.addedAt, progMap[pKey]?.updatedAt ?: 0L)
             if (latestMs <= delTs) {
                 cache.removeBook(saved.source, saved.book.url)
+                entries.remove()
                 progMap.remove(pKey)
             }
         }
     }
 
     // 4. Keep `"last"` synchronized with the newest read book across all books
-    val newestEntry = progMap.entries.maxByOrNull { it.value.updatedAt }
+    val newestEntry = progMap.entries.asSequence().filter { (key, _) ->
+        if (key.startsWith("local|")) LocalNovelLibrary.isSafeId(key.removePrefix("local|")) else "web|$key" in existingByKey
+    }.maxByOrNull { it.value.updatedAt }
     if (newestEntry != null) {
         val k = newestEntry.key
         val rec = newestEntry.value
@@ -896,23 +833,22 @@ private fun AppBackup.mergePortableNovels(
         if (sep > 0) {
             val src = k.substring(0, sep)
             val url = k.substring(sep + 1)
-            val matched = cache.books().firstOrNull { it.source == src && it.book.url == url }
+            val matched = existingByKey["web|$k"]
+            val local = if (src == "local") localBooks(ctx).list().find { it.id == url } else null
             val lastJson = JSONObject()
                 .put("source", src)
-                .put("name", matched?.book?.name ?: "")
-                .put("author", matched?.book?.author ?: "")
+                .put("name", matched?.book?.name ?: local?.title.orEmpty())
+                .put("author", matched?.book?.author ?: local?.author.orEmpty())
                 .put("url", url)
                 .put("chapter", rec.chapter)
-            ed.putString("last", lastJson.toString())
+            if (matched != null || local != null) ed.putString("last", lastJson.toString())
         }
     }
-    ed.commit()
-    NovelProgressStore.writeAll(novelSp, progMap)
-    NovelProgressStore.writeDeletedBooks(novelSp, deletedBooks)
+    NovelProgressStore.writeMerged(ed, progMap, deletedBooks)
 }
 
 
-private fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
+private suspend fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
     for (name in BACKUP_PREFS) {
         val incoming = allPrefs.optJSONObject(name) ?: continue
         val sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
@@ -921,6 +857,7 @@ private fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
         while (keys.hasNext()) {
             val k = keys.next()
             if (!shouldBackupPrefKey(name, k)) continue
+            if (name == AudiobookLibraryState.PREFS && k in AudiobookLibraryState.KEYS) continue
             val entry = incoming.optJSONObject(k) ?: continue
             val type = entry.optString("t")
             when {
@@ -941,6 +878,7 @@ private fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
                     val inc = entry.optLong("v", 0L)
                     if (inc > cur) ed.putLong(k, inc)
                 }
+                name == "novel" && k.startsWith("reader.offset.") && sp.contains(k) -> Unit
                 name == "idj" && k == PluginStore.KEY && type == "s" -> {
                     val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "id")
                     ed.putString(k, merged)
@@ -1096,9 +1034,9 @@ private fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
                 }
             }
         }
-        if (name == "novel") {
+        if (name == "novel") synchronized(NovelProgressStore) {
             if (incoming.has(NovelProgressStore.KEY_BOOK_PROGRESS) || incoming.has(NovelProgressStore.KEY_SHELF_META) || incoming.has("last")) {
-                val localProg = NovelProgressStore.readAll(sp)
+                val localProg = NovelProgressStore.readStored(sp)
                 val localDel = NovelProgressStore.readDeletedBooks(sp)
                 runCatching {
                     val incDelObj = JSONObject(incoming.optJSONObject(NovelProgressStore.KEY_SHELF_META)?.optString("v", "{}") ?: "{}").optJSONObject("deletedBooks")
@@ -1132,8 +1070,15 @@ private fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
                     incoming.optJSONObject("last")?.optString("v")?.takeIf { it.isNotBlank() }?.let { ed.putString("last", it) }
                 }
             }
+            ed.apply()
+        } else if (!ed.commit()) throw BackupException("无法写入本地设置：$name")
+        if (name == AudiobookLibraryState.PREFS) {
+            val values = AudiobookLibraryState.KEYS.associateWith { key -> incoming.optJSONObject(key)?.optString("v") }
+            withContext(Dispatchers.Main.immediate) {
+                IdjApp.instance.audiobookStore.mergeBackup(values)
+                IdjApp.instance.audiobookStore.reload()
+            }
         }
-        ed.commit()
     }
 }
 
@@ -1207,54 +1152,6 @@ private fun AppBackup.parseStringArrayJson(raw: String): List<String> {
     return out
 }
 
-private fun AppBackup.mergeHistoryJson(curRaw: String, incRaw: String): String {
-    val bySid = LinkedHashMap<String, JSONObject>()
-    fun read(raw: String) {
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val sid = o.optString("sid")
-                if (sid.isEmpty()) continue
-                val prev = bySid[sid]
-                if (prev == null || o.optLong("at") >= prev.optLong("at")) bySid[sid] = o
-            }
-        }
-    }
-    read(curRaw); read(incRaw)
-    val sorted = bySid.values.sortedByDescending { it.optLong("at") }.take(200)
-    return JSONArray(sorted).toString()
-}
-
-private fun AppBackup.mergeFavJson(curRaw: String, incRaw: String): String {
-    val out = runCatching { JSONObject(curRaw) }.getOrDefault(JSONObject())
-    runCatching {
-        val inc = JSONObject(incRaw)
-        val keys = inc.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            val v = inc.optJSONObject(k) ?: continue
-            val prev = out.optJSONObject(k)
-            if (prev == null || v.optLong("at") >= prev.optLong("at")) out.put(k, v)
-        }
-    }
-    return out.toString()
-}
-
-private fun AppBackup.mergeStringArrayJson(primary: String, secondary: String, limit: Int): String {
-    val seen = LinkedHashSet<String>()
-    for (raw in listOf(primary, secondary)) {
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val s = arr.optString(i)
-                if (s.isNotBlank() && seen.size < limit) seen += s
-            }
-        }
-    }
-    return JSONArray(seen.toList()).toString()
-}
-
 private fun AppBackup.mergeJsonArrayByKey(primary: String, secondary: String, idKey: String): String {
     val seen = HashSet<String>()
     val out = JSONArray()
@@ -1308,4 +1205,67 @@ private fun AppBackup.mergeLegadoSources(ctx: Context, incRaw: String) {
     addAll(incRaw)
     addAll(curRaw)
     if (out.length() > 0) sp.edit().putString("sources", out.toString()).commit()
+}
+
+private fun AppBackup.parsePortableMusic(mObj: JSONObject): MusicStore.Companion.MergedMusicState {
+    val incFavs = ArrayList<MusicTrack>()
+    mObj.optJSONArray("favorites")?.let { arr -> for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { incFavs += fromPortableTrackJson(it) } }
+    val incRecs = ArrayList<MusicTrack>()
+    mObj.optJSONArray("recents")?.let { arr -> for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { incRecs += fromPortableTrackJson(it) } }
+    val incPls = ArrayList<MusicPlaylist>()
+    mObj.optJSONArray("playlists")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val tracks = ArrayList<MusicTrack>()
+            o.optJSONArray("tracks")?.let { ta -> for (j in 0 until ta.length()) ta.optJSONObject(j)?.let { tracks += fromPortableTrackJson(it) } }
+            incPls += MusicPlaylist(
+                id = o.optString("id"),
+                name = o.optString("name"),
+                subtitle = o.optString("subtitle"),
+                coverURL = o.optString("coverURL"),
+                tracks = tracks,
+                createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+            )
+        }
+    }
+    val incNas = ArrayList<MusicNASConfig>()
+    mObj.optJSONArray("nasConfigs")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            incNas += MusicNASConfig(
+                id = o.optString("id"),
+                kindId = o.optString("kind", MusicSourceKind.NAVIDROME.id).lowercase(),
+                name = o.optString("name"),
+                serverURL = o.optString("serverURL"),
+                username = o.optString("username"),
+                passwordOrToken = o.optString("password"),
+                enabled = o.optBoolean("enabled", true),
+            )
+        }
+    }
+    val incMetaBase = mObj.optJSONObject("syncMeta")?.let { runCatching { gson.fromJson(it.toString(), MusicSyncMeta::class.java) }.getOrNull() } ?: MusicSyncMeta()
+    val incSrcUpd = LinkedHashMap(incMetaBase.sourceUpdatedAt)
+    val incSrcOut = LinkedHashMap(incMetaBase.sourceLoggedOutAt)
+    val incSources = ArrayList<MusicSourcePref>()
+    mObj.optJSONArray("sources")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val kId = o.optString("kind", MusicSourceKind.NETEASE.id).lowercase()
+            val cookie = o.optString("customCookie").takeIf { it.isNotBlank() && it != "null" }
+            val nick = o.optString("accountNickname").takeIf { it.isNotBlank() && it != "null" }
+            val avatar = o.optString("accountAvatarURL").takeIf { it.isNotBlank() && it != "null" }
+            o.optLong("updatedAtMs", 0L).takeIf { it > 0L }?.let { if (it > (incSrcUpd[kId] ?: 0L)) incSrcUpd[kId] = it }
+            o.optLong("loggedOutAtMs", 0L).takeIf { it > 0L }?.let { if (it > (incSrcOut[kId] ?: 0L)) incSrcOut[kId] = it }
+            incSources += MusicSourcePref(
+                id = o.optString("id", kId).ifBlank { kId },
+                kindId = kId,
+                enabled = o.optBoolean("enabled", true),
+                customCookie = cookie,
+                accountNickname = nick,
+                accountAvatarURL = avatar,
+            )
+        }
+    }
+    return MusicStore.Companion.MergedMusicState(incFavs, incRecs, incPls, incNas, incSources,
+        incMetaBase.copy(sourceUpdatedAt = incSrcUpd, sourceLoggedOutAt = incSrcOut))
 }

@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.data
 
 import com.iduanju.jiebudiao.core.sync.SyncBaseline
 import com.iduanju.jiebudiao.core.sync.SyncDocument
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import java.io.File
 
 /** 云端同步文件及其强 ETag（弱 ETag 不能用于 If-Match，记为 null）。 */
@@ -24,9 +25,7 @@ internal class SyncBaseStore(private val file: File) {
         runCatching { file.takeIf { it.isFile }?.readText()?.let { SyncBaseline.decode(it, target, requireV2) } }.getOrNull()
 
     fun save(doc: SyncDocument, target: String) {
-        val tmp = File(file.path + ".tmp")
-        tmp.writeText(SyncBaseline.encode(SyncBaseline.hash(doc), target))
-        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        file.replaceAtomically { it.writeText(SyncBaseline.encode(SyncBaseline.hash(doc), target)) }
     }
 
     fun clear() {

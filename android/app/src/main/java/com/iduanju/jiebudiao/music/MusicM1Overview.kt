@@ -38,7 +38,7 @@ internal fun MusicM1Overview(
         when {
             source.isNas -> false
             source.isMusicFree -> app.musicFreeStore.plugin(source.id)?.supports(if (charts) "topLists" else "recommendSheets") == true
-            else -> app.plugins.hasCapability(source.id, if (charts) "charts" else "playlists")
+            else -> app.plugins.knownCapability(source.id, if (charts) "charts" else "playlists")
         }
     }
     val source = sources.firstOrNull { it.id == selectedId }

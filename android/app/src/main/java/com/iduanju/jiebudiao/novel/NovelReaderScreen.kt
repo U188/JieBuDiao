@@ -124,6 +124,16 @@ internal fun NovelReaderScreen(
     var fontBusy by remember{mutableStateOf<String?>(null)};var fontError by remember{mutableStateOf<String?>(null)};var fontRevision by remember{mutableIntStateOf(0)}
     var lastOffset by remember(bookKey){mutableIntStateOf(initialOffset)}
     var lastChapter by remember(bookKey){mutableIntStateOf(chapterIndex.coerceAtLeast(0))}
+    var reported by remember(bookKey) { mutableStateOf(false) }
+    fun reportPosition(index: Int, offset: Int) {
+        if (reported && lastChapter == index && lastOffset == offset) return
+        reported = true
+        lastChapter = index
+        lastOffset = offset
+        onPosition(index, offset)
+    }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { NovelProgressStore.flush() }
+    DisposableEffect(bookKey) { onDispose { NovelProgressStore.flush() } }
     val resume=remember(settings.turn){lastChapter to lastOffset}
     var scrollTarget by remember(bookKey,settings.turn){mutableStateOf(if(settings.turn=="scroll")resume else null)}
     val restoreScroll=scrollTarget!=null
@@ -153,8 +163,7 @@ internal fun NovelReaderScreen(
                 scrollTarget=index to offset
             } else {
                 scrollTarget=null
-                lastChapter=index;lastOffset=0
-                onPosition(index,0);onPrefetch(index)
+                reportPosition(index, 0);onPrefetch(index)
             }
             scope.launch{scrollState.scrollToItem(index,0)}
         }
@@ -200,12 +209,12 @@ internal fun NovelReaderScreen(
         if(scrollTarget==target) scrollTarget=null
     }
     LaunchedEffect(settings.turn){if(settings.turn=="scroll")scrollState.scrollToItem(resume.first) else if(resume.first!=chapterIndex)onChapter(resume.first)}
-    LaunchedEffect(settings.turn,hasImages,scrollState){var prefetched=-1;if(settings.turn=="scroll"||hasImages)snapshotFlow{Triple(scrollState.firstVisibleItemIndex,scrollState.firstVisibleItemScrollOffset,scrollTarget!=null)}.distinctUntilChanged().collect{(i,y,restoring)->
+    LaunchedEffect(bookKey,settings.turn,hasImages,scrollState){var prefetched=-1;if(settings.turn=="scroll"||hasImages)snapshotFlow{Triple(scrollState.firstVisibleItemIndex,scrollState.firstVisibleItemScrollOffset,scrollTarget!=null)}.distinctUntilChanged().collect{(i,y,restoring)->
         if(!restoring){
             val t=scrollViews[i];val l=t?.layout
             val prefix=chapters.getOrNull(i)?.title?.takeIf{it.isNotBlank()}?.let{it.length+2}?:0
             val offset=if(l==null)0 else (l.getLineStart(l.getLineForVertical(y))-prefix).coerceAtLeast(0)
-            lastChapter=i;lastOffset=offset;onPosition(i,offset);if(prefetched!=i){prefetched=i;onPrefetch(i)}
+            reportPosition(i, offset);if(prefetched!=i){prefetched=i;onPrefetch(i)}
         }
     }}
     LaunchedEffect(autoTurn,settings.turn){if(autoTurn&&settings.turn!="scroll")while(isActive){delay(8000);pageView?.next()}}
@@ -229,7 +238,7 @@ internal fun NovelReaderScreen(
         if(settings.turn!="scroll" && !hasImages)AndroidView(factory={NovelPageView(it).also{v->pageView=v}},modifier=readerModifier.padding(contentPadding).testTag("novel.page").semantics{contentDescription=chapters.getOrNull(chapterIndex)?.title.orEmpty()+"\n"+body},update={v->
             v.onMenu={toggleMenu()};v.enabledTurns=!busy
             v.onEdge={d->val next=chapterIndex+d;if(next in chapters.indices){endChapter=if(d<0)next else -1;onChapter(next)}}
-            v.onPosition={offset,p,n->lastChapter=chapterIndex.coerceAtLeast(0);lastOffset=offset;page=p;pages=n;onPosition(chapterIndex.coerceAtLeast(0),offset)}
+            v.onPosition={offset,p,n->page=p;pages=n;reportPosition(chapterIndex.coerceAtLeast(0), offset)}
             v.update(bookKey+"|"+chapterIndex+"|"+fontRevision,body,chapters.getOrNull(chapterIndex)?.title.orEmpty(),settings,if(jumpTarget?.first==chapterIndex)jumpTarget!!.second else if(endChapter==chapterIndex)Int.MAX_VALUE else if(lastChapter==chapterIndex)lastOffset else initialOffset)
         }) else {
             Box(readerModifier.padding(contentPadding)) {

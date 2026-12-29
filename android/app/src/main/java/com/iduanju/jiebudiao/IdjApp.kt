@@ -78,14 +78,13 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         }
         hongguo = HongguoClient(filesDir)
         hgWebAccount = com.iduanju.jiebudiao.data.HongguoWebAccount(this)
-        com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled = getSharedPreferences("idj", MODE_PRIVATE).getBoolean("stv.hls.adstrip", true)
+        com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled = settings.adStripEnabled
         library = LibraryStore(this)
         cms = com.iduanju.jiebudiao.data.CMSStore(this)
         tvbox = com.iduanju.jiebudiao.tvbox.TVBoxStore(this)
         plugins = com.iduanju.jiebudiao.plugin.PluginStore(this)
         pluginAccounts = com.iduanju.jiebudiao.plugin.PluginAccountManager(this)
         huangguo = com.iduanju.jiebudiao.core.huangguo.HuangguoClient(filesDir, com.iduanju.jiebudiao.huangguo.PrefsMap(this), com.iduanju.jiebudiao.huangguo.WebViewCookieJar)
-        com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled = settings.adStripEnabled
         updater = com.iduanju.jiebudiao.update.AppUpdater(this)
         webdav = com.iduanju.jiebudiao.data.WebDAVSync(this)
         com.iduanju.jiebudiao.music.AppAudioArbiter.init(this)

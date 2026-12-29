@@ -102,7 +102,7 @@ private fun AlbumCover(
 ) {
     val colors = IdjThemeColors
     val go = LocalNavigate.current
-    val canOpen = source.supportsSearch || IdjApp.instance.plugins.hasCapability(source.id, "artist")
+    val canOpen = source.supportsSearch || IdjApp.instance.plugins.knownCapability(source.id, "artist")
     val large = LocalDensity.current.fontScale > 1.2f
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         val side = maxWidth * if (large) .39f else .46f

@@ -1,11 +1,10 @@
 package com.iduanju.jiebudiao.core.novel
 
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /** Source + book + chapter URL keys survive TOC reordering without mixing books or sources. */
 class NovelCache(private val root: File) {
@@ -46,9 +45,7 @@ class NovelCache(private val root: File) {
         return toc.count{hash(it.url)+".txt" in files}
     }
     private fun atomic(file: File, text: String) {
-        file.parentFile!!.mkdirs()
-        val tmp = File.createTempFile("chapter-", ".part", file.parentFile)
-        try { tmp.writeText(text); Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING) } finally { tmp.delete() }
+        file.replaceAtomically { it.writeText(text) }
     }
     @Synchronized fun save(source: String, book: String, url: String, text: String) {
         require(text.isNotBlank()) { "正文为空，未写入缓存" }

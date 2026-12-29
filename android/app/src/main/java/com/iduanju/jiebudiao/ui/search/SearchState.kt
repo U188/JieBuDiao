@@ -78,6 +78,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import com.iduanju.jiebudiao.core.hongguo.HGPage
+import com.iduanju.jiebudiao.core.util.VerificationRequiredException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -130,15 +136,127 @@ class SearchState : ViewModel() {
     val items = mutableStateListOf<HGSeries>()
     val itemSources = mutableStateMapOf<String, String>()
     val groupSameTitle = mutableStateOf(true)
-    var nextCursors: Map<String, String?> = emptyMap()
+    private data class Request(val source: String, val page: Int = 1, val cursor: String? = null) {
+        fun next(result: HGPage): Request? {
+            if (!result.hasMore) return null
+            val nextCursor = result.nextCursor?.takeIf { it.isNotBlank() }
+            if (nextCursor != null || cursor != null) {
+                if (nextCursor == null || nextCursor == cursor) return null
+            } else if (result.items.isEmpty() || source == "hongguo") return null
+            return copy(page = page + 1, cursor = nextCursor)
+        }
+    }
+
+    private val permits = Semaphore(8)
+    private var job: Job? = null
+    private val pending = mutableListOf<Request>()
+    private val failed = linkedMapOf<Request, Throwable>()
+    var manualMore by mutableStateOf(false)
+        private set
     val hasMore = mutableStateOf(false)
     val loading = mutableStateOf(false)
     val err = mutableStateOf<String?>(null)
     val verify = mutableStateOf<com.iduanju.jiebudiao.core.util.VerificationRequiredException?>(null)
-    val gen = mutableIntStateOf(0)
-    val pageNo = mutableIntStateOf(1)
+    private var generation = 0
     val grid = LazyGridState()
     var started = false
+
+    fun clearResults() {
+        generation++
+        job?.cancel()
+        items.clear()
+        itemSources.clear()
+        failed.clear()
+        pending.clear()
+        manualMore = false
+        hasMore.value = false
+        loading.value = false
+        err.value = null
+        verify.value = null
+    }
+
+    fun load(targets: List<String>, reset: Boolean, retry: Boolean) {
+        val keyword = submitted.value
+        if (keyword.isEmpty() || (!reset && loading.value)) return
+        if (reset) {
+            clearResults()
+            targets.distinct().mapTo(pending) { Request(it) }
+        }
+        val requests = (if (retry) failed.keys else pending).filter { it.source in targets }
+        if (requests.isEmpty()) {
+            if (!retry) hasMore.value = false else { failed.clear(); err.value = null; verify.value = null }
+            return
+        }
+        val mine = generation
+        val aggregate = source.value == "__all__" || source.value.startsWith("folder:")
+        val seen = items.mapTo(HashSet()) { it.seriesId }
+        loading.value = true
+        job = viewModelScope.launch {
+            try {
+                val pages = requests.map { request ->
+                    async(Dispatchers.IO) {
+                        permits.withPermit {
+                            try {
+                                Result.success(search(request, keyword))
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                Result.failure(error)
+                            }
+                        }
+                    }
+                }.awaitAll()
+                if (mine != generation) return@launch
+                if (retry) failed.clear() else pending.clear()
+                val fresh = ArrayList<HGSeries>()
+                for ((request, result) in requests.zip(pages)) {
+                    val error = result.exceptionOrNull()
+                    if (error != null) {
+                        failed[request] = error
+                        continue
+                    }
+                    val page = result.getOrThrow()
+                    request.next(page)?.let(pending::add)
+                    for (item in page.items) if (seen.add(item.seriesId)) {
+                        itemSources[item.seriesId] = request.source
+                        fresh.add(item)
+                    }
+                }
+                val ranked = if (aggregate || reset) withContext(Dispatchers.Default) {
+                    SearchResultGrouper.rankByQuery(fresh, keyword)
+                } else fresh
+                if (mine != generation) return@launch
+                items.addAll(ranked)
+                hasMore.value = pending.isNotEmpty()
+                manualMore = fresh.isEmpty() && hasMore.value
+                verify.value = failed.values.filterIsInstance<VerificationRequiredException>().firstOrNull()
+                err.value = when {
+                    failed.isEmpty() -> null
+                    aggregate -> "${failed.size} 个片源请求失败"
+                    else -> failed.values.first().message ?: "搜索失败"
+                }
+            } finally {
+                if (mine == generation) loading.value = false
+            }
+        }
+    }
+
+    private suspend fun search(request: Request, keyword: String): HGPage {
+        val app = IdjApp.instance
+        val (target, page, cursor) = request
+        return when {
+            target == "hongguo" -> app.hongguo.search(keyword, cursor = cursor)
+            target == "huangguo" -> HGPage(app.huangguo.search(keyword), false)
+            target.startsWith("cms:") -> app.cms.site(target.removePrefix("cms:"))?.let {
+                com.iduanju.jiebudiao.core.cms.MacCMS.search(it, keyword, page)
+            } ?: HGPage(emptyList(), false)
+            else -> try {
+                app.plugins.video(target.removePrefix("plugin:")).search(keyword, page, cursor)
+            } catch (error: com.iduanju.jiebudiao.core.plugin.PluginException) {
+                throw Exception(error.friendly)
+            }
+        }
+    }
 }
 
 /**

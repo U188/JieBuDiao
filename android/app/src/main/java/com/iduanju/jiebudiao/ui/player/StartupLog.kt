@@ -395,20 +395,7 @@ internal object StartupLog {
         bufSec: Double? = null,
         resumeSetSec: Double? = null,
         endReason: String = "normal",
-    ) {
-        while (true) {
-            val trace = current?.takeIf { it.generation == gen } ?: return
-            // Pull outside [lock]: see begin() for the lock-ordering reason.
-            val pullAttempted = trace.rebufferStart >= 0L
-            val pulledKbps = if (pullAttempted) pullRebufferKbps(trace) else null
-            synchronized(lock) {
-                if (current !== trace) return
-                if (trace.rebufferStart >= 0L && !pullAttempted) return@synchronized
-                finishRebufferLocked(trace, pulledKbps, bufSec, resumeSetSec, hasReading = true, endReason = endReason)
-                return
-            }
-        }
-    }
+    ) = endRebuffer(gen, bufSec, resumeSetSec, endReason, hasReading = true)
 
     /**
      * Explicit flush of attempt [gen]'s open rebuffer spell with the caller's
@@ -431,7 +418,9 @@ internal object StartupLog {
         bufSec: Double? = null,
         resumeSetSec: Double? = null,
         endReason: String = "normal",
-    ) {
+    ) = endRebuffer(gen, bufSec, resumeSetSec, endReason, hasReading = false)
+
+    private fun endRebuffer(gen: Long, bufSec: Double?, resumeSetSec: Double?, endReason: String, hasReading: Boolean) {
         while (true) {
             val trace = current?.takeIf { it.generation == gen } ?: return
             // Pull outside [lock]: see begin() for the lock-ordering reason.
@@ -440,7 +429,7 @@ internal object StartupLog {
             synchronized(lock) {
                 if (current !== trace) return
                 if (trace.rebufferStart >= 0L && !pullAttempted) return@synchronized
-                finishRebufferLocked(trace, pulledKbps, bufSec, resumeSetSec, endReason = endReason)
+                finishRebufferLocked(trace, pulledKbps, bufSec, resumeSetSec, hasReading, endReason)
                 return
             }
         }

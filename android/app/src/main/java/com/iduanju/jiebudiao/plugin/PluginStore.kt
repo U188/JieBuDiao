@@ -103,19 +103,22 @@ class PluginStore(private val ctx: Context,
     fun installedEntryHash(id: String): String? = plugins.firstOrNull { it.id == id }?.entryHash
 
     private fun backfillEntryHashes() {
-        val missing = plugins.filter { it.entryHash == null }
+        val missing = plugins.filter { it.entryHash == null || (it.type == "music" && it.id !in capsCache) }
         if (missing.isEmpty()) return
         hashScope.launch {
             val hashes = missing.mapNotNull { record ->
                 val bundle = runCatching { PluginBundle.parse(File(root, "${record.id}/bundle.idjplugin").readText()) }.getOrNull()
                     ?: return@mapNotNull null
-                record to PluginManifest.fileHash(bundle.source.toByteArray(Charsets.UTF_8))
+                val hash = record.entryHash ?: PluginManifest.fileHash(bundle.source.toByteArray(Charsets.UTF_8))
+                Triple(record, hash, if (record.type == "music") buildStaticCaps(bundle) else null)
             }
             onMainSync {
                 var changed = false
-                for ((record, hash) in hashes) {
+                for ((record, hash, caps) in hashes) {
                     val index = plugins.indexOfFirst { it === record }
                     if (index < 0) continue
+                    if (caps != null) capsCache[record.id] = caps
+                    if (record.entryHash == hash) continue
                     plugins[index] = record.copy(entryHash = hash)
                     changed = true
                 }
@@ -158,6 +161,9 @@ class PluginStore(private val ctx: Context,
 
     internal fun knownCapability(plugin: Installed, cap: String): Boolean =
         capsCache[plugin.id]?.contains(cap) ?: (cap in plugin.capabilities.orEmpty())
+
+    internal fun knownCapability(id: String, cap: String): Boolean =
+        capsCache[id]?.contains(cap) ?: (cap in plugins.firstOrNull { it.id == id }?.capabilities.orEmpty())
 
     fun videoPlugins(adultUnlocked: Boolean, capability: String? = null): List<Installed> =
         visible(adultUnlocked).filter {
@@ -741,16 +747,7 @@ class PluginStore(private val ctx: Context,
         return install(M3UImport.bundle(channels, title, M3UImport.importId(url ?: text), author = "M3U 导入"), origin)
     }
 
-    /** No plugin bundles are shipped in the host; plugins must be explicitly imported by the user. */
-    fun bundled(): List<String> = emptyList()
-    fun bundledText(name: String): String = ctx.assets.open("plugins/$name").use { it.readBytes().toString(Charsets.UTF_8) }
-    /** (file, manifest) for 推荐插件; unparsable files and native built-in duplicates are skipped. */
-    fun bundledManifests(): List<Pair<String, PluginManifest>> = bundled().mapNotNull { f ->
-        runCatching { f to PluginBundle.parse(bundledText(f)).manifest }.getOrNull()
-    }.filterNot { (_, m) -> m.id in NATIVE_BUNDLED_SKIP_IDS }
-
     companion object {
-        private val NATIVE_BUNDLED_SKIP_IDS = setOf("com.iduanju.hongguo", "com.iduanju.huangguo")
         const val KEY = "stv.plugins.index"
         const val SUBS = "stv.plugins.subscriptions"
         private const val AUTO_SUB_REFRESH_AT = "stv.plugins.subscriptions.autoRefreshAt"

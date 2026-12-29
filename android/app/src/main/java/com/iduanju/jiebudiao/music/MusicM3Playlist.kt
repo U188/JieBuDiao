@@ -54,7 +54,7 @@ internal fun MusicM3PlaylistScreen(playlist: MusicPlaylist?, origin: String = "�
                 val label = if (!playlist.isCloud) "本机歌单" else source?.name
                     ?: playlist.tracks.firstOrNull()?.sourceDisplayLabel ?: playlist.source?.label.orEmpty()
                 val canLoad = playlist.isCloud && source != null && (source.isMusicFree ||
-                    IdjApp.instance.plugins.hasCapability(source.id, "playlistDetail"))
+                    IdjApp.instance.plugins.knownCapability(source.id, "playlistDetail"))
                 var tracks by remember(playlist.tracks) { mutableStateOf(playlist.tracks) }
                 var loading by remember { mutableStateOf(canLoad && tracks.isEmpty()) }
                 var failed by remember { mutableStateOf(false) }

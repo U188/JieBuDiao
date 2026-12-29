@@ -1,9 +1,6 @@
 package com.iduanju.jiebudiao.music
 
 import android.os.SystemClock
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,9 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -28,88 +22,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.ui.components.CoverMotion
+import com.iduanju.jiebudiao.ui.components.CoverWindow
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
-private val sleeveEase = CubicBezierEasing(.22f, .76f, .23f, 1f)
 private val spineShade = Brush.linearGradient(listOf(Color(0x660F2032), Color(0x99081629)))
-
-private class SleeveMotion(initial: Int) {
-    var weights by mutableStateOf(adjacent(initial.toFloat()))
-        private set
-    private var settling: Job? = null
-    private var start = weights
-    private var left = initial
-    private var right = initial
-    private val span get() = if (left == right) 0 else 1
-    private var origin = 0f
-    private var position = 0f
-
-    fun beginDrag() {
-        settling?.cancel()
-        start = weights
-        val main = start.indices.maxBy { start[it] }
-        val other = if (start[main] == 1f) main else start.indices.maxBy { if (it == main) -1f else start[it] }
-        left = minOf(main, other)
-        right = maxOf(main, other)
-        origin = if (left == right) 0f else start[right] / (start[left] + start[right])
-        position = origin
-    }
-
-    fun dragBy(delta: Float) {
-        val next = (position - delta).coerceIn(-left.toFloat(), (weights.lastIndex - right + span).toFloat())
-        if (next == position) return
-        position = next
-        weights = when {
-            next <= 0f -> adjacent(left + next)
-            next >= span -> adjacent(right + (next - span))
-            next < origin -> blend(start, left, (origin - next) / origin)
-            else -> blend(start, right, (next - origin) / (1f - origin))
-        }
-    }
-
-    fun destination(velocity: Float): Int {
-        val offset = (position - (velocity * .06f).coerceIn(-.45f, .45f)).roundToInt()
-        return (if (offset <= 0) left + offset else right + offset - span).coerceIn(weights.indices)
-    }
-
-    fun settle(target: Int, reduced: Boolean, scope: CoroutineScope) {
-        settling?.cancel()
-        val from = weights
-        if (from[target] == 1f) return
-        if (reduced) {
-            weights = adjacent(target.toFloat())
-            return
-        }
-        settling = scope.launch {
-            animate(0f, 1f, animationSpec = tween(280, easing = sleeveEase)) { progress, _ ->
-                weights = blend(from, target, progress)
-            }
-        }
-    }
-
-    private fun adjacent(center: Float) = FloatArray(3) { (1f - abs(center - it)).coerceAtLeast(0f) }
-
-    private fun blend(from: FloatArray, target: Int, fraction: Float) = FloatArray(3) {
-        from[it] * (1f - fraction) + if (it == target) fraction else 0f
-    }
-}
-
-private class SleeveWindow(private val inset: Float, private val vertical: Float, private val radius: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) = Outline.Rounded(
-        RoundRect(inset, vertical, size.width - inset, size.height - vertical, CornerRadius(radius)),
-    )
-}
 
 @Composable
 internal fun MusicM1Sleeves(
@@ -119,7 +41,7 @@ internal fun MusicM1Sleeves(
     val step = with(LocalDensity.current) { maxOf(66.dp, width * .28f).toPx() }
     val reduced = LocalReduceMotion.current
     val scope = rememberCoroutineScope()
-    val motion = remember(group.map { it.id }) { SleeveMotion(selected) }
+    val motion = remember(group.map { it.id }) { CoverMotion(selected, group.size) }
     val expand by rememberUpdatedState(onExpand)
     fun select(slot: Int) {
         motion.settle(slot, reduced, scope)
@@ -165,7 +87,7 @@ internal fun MusicM1Sleeves(
                 val vertical = size.height * (.035f * (1f - exposure) + .03f * distance)
                 translationX = width.toPx() * (.26f * slot + .24f * prior) - inset
                 translationY = (2.dp - 7.dp * exposure).toPx()
-                shape = SleeveWindow(inset, vertical, (10.dp + 4.dp * exposure).toPx())
+                shape = CoverWindow(inset, vertical, (10.dp + 4.dp * exposure).toPx())
                 shadowElevation = (3.dp + 7.dp * exposure).toPx()
                 spotShadowColor = Color(0xFF1D3D54)
                 ambientShadowColor = spotShadowColor

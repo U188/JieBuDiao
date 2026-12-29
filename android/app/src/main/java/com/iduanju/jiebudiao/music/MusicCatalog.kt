@@ -21,10 +21,10 @@ internal data class MusicCatalogSource(
     val supportsSearch: Boolean get() = when {
         isNas -> IdjApp.instance.musicStore.nasTracks.isNotEmpty()
         isMusicFree -> musicFree?.supports("search") == true
-        else -> IdjApp.instance.plugins.hasCapability(id, "search")
+        else -> IdjApp.instance.plugins.knownCapability(id, "search")
     }
 
-    val supportsPlaylistSearch: Boolean get() = native != null && IdjApp.instance.plugins.hasCapability(id, "searchPlaylists")
+    val supportsPlaylistSearch: Boolean get() = native != null && IdjApp.instance.plugins.knownCapability(id, "searchPlaylists")
     val searchable: Boolean get() = supportsSearch || supportsPlaylistSearch
 
     private fun openable(items: List<MusicPlaylist>): List<MusicPlaylist> {

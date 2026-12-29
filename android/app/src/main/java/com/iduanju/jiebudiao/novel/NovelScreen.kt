@@ -194,8 +194,7 @@ fun NovelScreen(
         if (idKey !in progMap) {
             val legacyRec = progMap["local|${migrated.title}"] ?: if (migrated.title == "本地小说") progMap["local|local"] else null
             if (legacyRec != null) {
-                progMap[idKey] = legacyRec
-                NovelProgressStore.writeAll(prefs, progMap)
+                NovelProgressStore.mergeRecords(prefs, mapOf(idKey to legacyRec))
                 if (legacyRec.offset > 0) {
                     prefs.edit().putInt("reader.offset.$idKey.${legacyRec.chapter}", legacyRec.offset).apply()
                 }
@@ -204,6 +203,13 @@ fun NovelScreen(
     }
     fun localSavedPos(progMap: Map<String, NovelProgressStore.Record>, key: String): LocalNovelLibrary.SavedPos? =
         progMap[key]?.let { LocalNovelLibrary.SavedPos(it.chapter, it.offset, it.updatedAt) }
+    fun localProgress(): Map<String, NovelProgressStore.Record> {
+        val records = NovelProgressStore.readAll(prefs)
+        val identified = records.filterKeys { it.startsWith("local|") && LocalNovelLibrary.isSafeId(it.removePrefix("local|")) }.values.toHashSet()
+        return records.filterNot { (key, value) ->
+            key.startsWith("local|") && !LocalNovelLibrary.isSafeId(key.removePrefix("local|")) && value in identified
+        }
+    }
     fun loadShelf(): List<ShelfEntry> {
         migrateLegacyLocal()
         val last = runCatching { JSONObject(prefs.getString("last", "{}")!!) }.getOrDefault(JSONObject())
@@ -211,7 +217,7 @@ fun NovelScreen(
         val lastUrl = last.optString("url")
         val lastName = last.optString("name")
         val lastCh = last.optInt("chapter", -1)
-        val progMap = NovelProgressStore.readAll(prefs)
+        val progMap = localProgress()
         val out = mutableListOf<Pair<Long, ShelfEntry>>()
         localLib.list().forEach { entry ->
             val byId = localSavedPos(progMap, "local|${entry.id}")
@@ -338,7 +344,7 @@ fun NovelScreen(
     }
     fun applyLoadedLocal(loaded: LocalNovelLibrary.Loaded, message: String? = null) {
         val entry = loaded.entry
-        val progMap = NovelProgressStore.readAll(prefs)
+        val progMap = localProgress()
         val last = runCatching { JSONObject(prefs.getString("last", "{}")!!) }.getOrDefault(JSONObject())
         val isLast = last.optString("source") == "local" && (last.optString("url") == entry.id || (last.optString("url") == "local" && (last.optString("name") == entry.title || last.optString("name").isEmpty())))
         val resolved = LocalNovelLibrary.resolveProgress(
@@ -378,6 +384,7 @@ fun NovelScreen(
         applyLoadedLocal(loaded, "已导入《${loaded.entry.title}》· ${loaded.entry.chapters.size} 章")
     }
     suspend fun read(index: Int, selectedSource: NovelSource? = source, bookToSave: NovelHit? = currentBook) {
+        NovelProgressStore.flush()
         if (localBook) {
             val range = localRanges.getOrNull(index) ?: return
             chapterIndex = index
@@ -413,12 +420,12 @@ fun NovelScreen(
         if (token != readGeneration) return
         text = body.ifBlank { "${chapter.title}\n（本章暂无内容）" }; chapterIndex = index; localBook = false; readerOpen = true
         bookToSave?.let { book ->
-            prefs.edit().putString("last", JSONObject().put("source", s.id).put("name", book.name).put("author", book.author).put("url", book.url).put("chapter", index).toString()).apply()
-            val savedOffset = prefs.getInt("reader.offset.${s.id}|${book.url}.$index", 0)
+            val last = JSONObject().put("source", s.id).put("name", book.name).put("author", book.author).put("url", book.url).put("chapter", index)
+            val savedOffset = NovelProgressStore.offset(prefs, "${s.id}|${book.url}", index)
             s.pluginId?.let { pid ->
                 com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.notePluginChapter(pid, book.url, index, chapter.url)
             }
-            NovelProgressStore.record(prefs, "${s.id}|${book.url}", "web|${s.id}|${book.url}", index, savedOffset, chapter.title)
+            NovelProgressStore.record(prefs, "${s.id}|${book.url}", "web|${s.id}|${book.url}", index, savedOffset, chapter.title, last)
         }
         // Chapter replacement and scroll reset must share the NEXT layout pass.
         // scrollToItem forces an immediate remeasure of a changing reader tree.
@@ -642,6 +649,7 @@ fun NovelScreen(
         prefetchJob?.cancel()
         when {
             readerOpen || text.isNotEmpty() -> {
+                NovelProgressStore.flush()
                 if (!localBook) {
                     val sc = source
                     val bk = currentBook
@@ -679,32 +687,27 @@ fun NovelScreen(
         val id=if(localBook)"local|$localBookId" else source?.id.orEmpty()+"|"+(book?.url?:"local")
         NovelReaderScreen(id,if(localBook)localTitle else book?.name?:"本地小说",if(localBook)localAuthor else book?.author.orEmpty(),book?.cover.orEmpty(),if (localBook) "本地文件" else source?.name.orEmpty(),chapters,chapterIndex,text,busy,error,cachedCount,
             addedAt=remember(id,shelfEntries){shelfEntries.firstOrNull{if(localBook) it.isLocal&&it.book.url==localBookId else !it.isLocal&&it.sourceId==source?.id&&it.book.url==book?.url}?.addedAt?:0},
-            initialOffset=prefs.getInt("reader.offset.$id.${chapterIndex.coerceAtLeast(0)}", 0).let { off ->
-                if (off > 0) off else {
-                    val progMap = NovelProgressStore.readAll(prefs)
-                    val rec = if (localBook) progMap["local|$localBookId"] ?: progMap["local|$localTitle"] else progMap["${source?.id.orEmpty()}|${book?.url.orEmpty()}"]
-                    if (rec != null && rec.chapter == chapterIndex.coerceAtLeast(0)) rec.offset else 0
-                }
+            initialOffset=remember(id, chapterIndex) {
+                NovelProgressStore.offset(prefs, id, chapterIndex.coerceAtLeast(0))
             },
             source=if(localBook) null else source,
             bookUrl=book?.url.orEmpty(),
             onBack={back()},onChapter={i->launchRead{read(i)}},
             onDownload={i->work{if(i!=chapterIndex)read(i);showDownload=true}},onSwitch={i->work{if(i!=chapterIndex)read(i);findSources()}},
-            onPosition={i,offset->prefs.edit().putInt("reader.offset.$id.$i",offset).apply()
+            onPosition={i,offset->
                 val chTitle = chapters.getOrNull(i)?.title.orEmpty()
                 if(localBook){
-                    prefs.edit().putString("last",JSONObject().put("source","local").put("name",localTitle).put("url",localBookId).put("chapter",i).toString()).apply()
-                    NovelProgressStore.record(prefs, "local|$localBookId", "local|$localTitle|$localAuthor", i, offset, chTitle)
-                    NovelProgressStore.record(prefs, "local|$localTitle", "local|$localTitle|$localAuthor", i, offset, chTitle)
+                    val last = JSONObject().put("source", "local").put("name", localTitle).put("url", localBookId).put("chapter", i)
+                    NovelProgressStore.record(prefs, id, "local|$localTitle|$localAuthor", i, offset, chTitle, last, "local|$localTitle")
                 }
                 else if(book!=null&&source!=null){
-                    prefs.edit().putString("last",JSONObject().put("source",source.id).put("name",book.name).put("author",book.author).put("url",book.url).put("chapter",i).toString()).apply()
+                    val last = JSONObject().put("source", source.id).put("name", book.name).put("author", book.author).put("url", book.url).put("chapter", i)
                     source.pluginId?.let { pid ->
                         chapters.getOrNull(i)?.url?.let { cid ->
                             com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.notePluginChapter(pid, book.url, i, cid)
                         }
                     }
-                    NovelProgressStore.record(prefs, "${source.id}|${book.url}", "web|${source.id}|${book.url}", i, offset, chTitle)
+                    NovelProgressStore.record(prefs, id, "web|$id", i, offset, chTitle, last)
                 }},
             onSearch={q->if(localBook){val query=q.trim();val ranges=localRanges;val whole=localText;if(query.isEmpty())emptyList() else withContext(Dispatchers.Default){ranges.mapIndexedNotNull{index,range->val content=whole.substring(range.start,range.end);val at=content.indexOf(query,ignoreCase=true);if(at<0)null else NovelCache.SearchHit(index,at,content.substring((at-16).coerceAtLeast(0)).take(60).replace('\n',' '))}}}else{val sc=source?:error("书源不存在");val b=book?:error("书籍不存在");val toc=chapters.toList();withContext(Dispatchers.IO){cache.search(sc.id,b.url,toc,q)}}},
             onLoadChapter={i->
@@ -916,6 +919,7 @@ fun NovelScreen(
                     val gone = targets.mapTo(HashSet()) { it.key }
                     shelfEntries = shelfEntries.filterNot { it.key in gone }
                     vm.launchTask {
+                        NovelProgressStore.flushForBackup()
                         // A cached book is one file per chapter.
                         withContext(NonCancellable + Dispatchers.IO) {
                             val last = runCatching { JSONObject(prefs.getString("last", "{}")!!) }.getOrDefault(JSONObject())
@@ -932,12 +936,9 @@ fun NovelScreen(
                                         if (prefs.getString("localName", null) == entry.book.name) {
                                             prefs.edit().remove("localName").remove("localAuthor").apply()
                                         }
-                                        NovelProgressStore.markDeleted(prefs, "local|${entry.book.name}", "local|${entry.book.name}|${entry.book.author}", entry.addedAt)
                                     }
-                                    val progMap = NovelProgressStore.readAll(prefs)
-                                    if (progMap.remove("local|${entry.book.url}") != null) {
-                                        NovelProgressStore.writeAll(prefs, progMap)
-                                    }
+                                    NovelProgressStore.markDeleted(prefs, "local|${entry.book.name}", "local|${entry.book.name}|${entry.book.author}",
+                                        entry.addedAt, "local|${entry.book.url}", sameTitleLeft)
                                     if (lastSrc == "local" && (lastUrl == entry.book.url || lastUrl == "local")) clearLast = true
                                 } else {
                                     cache.removeBook(entry.sourceId, entry.book.url)

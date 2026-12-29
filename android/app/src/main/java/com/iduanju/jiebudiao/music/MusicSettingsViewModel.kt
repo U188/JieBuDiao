@@ -78,7 +78,7 @@ class MusicSettingsViewModel : ViewModel() {
         launch {
             try {
                 val text = if (file == null) script else withContext(Dispatchers.IO) {
-                    app.contentResolver.openInputStream(file)?.bufferedReader()?.use { it.readText() } ?: error("无法读取文件")
+                    app.contentResolver.openInputStream(file)?.use { it.readMusicImport(if (free) 2 else 4) } ?: error("无法读取文件")
                 }
                 val message = if (free) {
                     val store = app.musicFreeStore

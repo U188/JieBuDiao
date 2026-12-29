@@ -65,7 +65,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGRankGenre
@@ -84,8 +83,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,7 +102,6 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
 
     val vm: SearchState = viewModel()
-    val scope = vm.viewModelScope
     var query by vm.query
     var submitted by vm.submitted
     var hot by remember { mutableStateOf(HotCache.hot) }
@@ -115,11 +111,10 @@ fun SearchScreen(
     var editing by remember { mutableStateOf(false) }
 
     val items = vm.items
-    var hasMore by vm.hasMore
-    var loading by vm.loading
-    var err by vm.err
-    var verify by vm.verify
-    var searchGen by vm.gen
+    val hasMore by vm.hasMore
+    val loading by vm.loading
+    val err by vm.err
+    val verify by vm.verify
 
     var source by vm.source
     val sources by remember { derivedStateOf {
@@ -148,7 +143,6 @@ fun SearchScreen(
             source = "__all__"
         }
     }
-    var pageNo by vm.pageNo
     val currentSourceLabel = when {
         source == "__all__" -> "全站并发"
         source.startsWith("folder:") -> {
@@ -267,116 +261,25 @@ fun SearchScreen(
     }
     val uiScope = rememberCoroutineScope()
 
-    fun loadMore(reset: Boolean) {
-        if (!reset && (loading || !hasMore)) return
-        val q = submitted
-        if (q.isEmpty()) return
-        if (reset) {
-            searchGen++
-            pageNo = 1
-            vm.nextCursors = emptyMap()
-            vm.itemSources.clear()
-            hasMore = false
-        }
-        val myGen = searchGen
-        val cursors = vm.nextCursors
-        loading = true
-        err = null
-        verify = null
-        scope.launch {
-            try {
-                val reqPage = pageNo
-                val resolvedSrc = when {
-                    source == "__all__" || source.startsWith("folder:") -> source
-                    sources.any { it.first == source } -> source
-                    initialSource.isNotEmpty() && sources.any { it.first == initialSource } -> initialSource
-                    sources.size > 1 -> "__all__"
-                    else -> sources.firstOrNull()?.first.orEmpty()
-                }
-                if (resolvedSrc.isEmpty()) {
-                    if (myGen == searchGen) { loading = false; hasMore = false }
-                    return@launch
-                }
-                if (source != resolvedSrc) source = resolvedSrc
-                val src = resolvedSrc
-                val (results, srcPairs, nextCursors) = withContext(Dispatchers.IO) {
-                    suspend fun searchSingle(targetId: String): com.iduanju.jiebudiao.core.hongguo.HGPage = when {
-                        targetId == "hongguo" -> ia.hongguo.search(q, cursor = cursors[targetId])
-                        targetId == "huangguo" -> com.iduanju.jiebudiao.core.hongguo.HGPage(ia.huangguo.search(q), false)
-                        targetId.startsWith("cms:") -> ia.cms.site(targetId.removePrefix("cms:"))?.let {
-                            com.iduanju.jiebudiao.core.cms.MacCMS.search(it, q, reqPage)
-                        } ?: com.iduanju.jiebudiao.core.hongguo.HGPage(emptyList(), false)
-                        else -> try {
-                            ia.plugins.video(targetId.removePrefix("plugin:")).search(q, reqPage, cursors[targetId])
-                        } catch (e: com.iduanju.jiebudiao.core.plugin.PluginException) {
-                            throw Exception(e.friendly)
-                        }
-                    }
-
-                    if (src == "__all__" || src.startsWith("folder:")) {
-                        val targets: List<String> = if (src.startsWith("folder:")) {
-                            val fid = src.removePrefix("folder:")
-                            if (fid.startsWith("type:")) {
-                                val t = fid.removePrefix("type:")
-                                ia.plugins.visible(ia.cms.adultUnlocked).filter { it.type == t }.map { "plugin:" + it.id }
-                            } else {
-                                val folder = ia.settings.homeFolders.firstOrNull { it.id == fid }
-                                if (folder?.locked == true && fid !in ia.settings.unlockedFolderIds) emptyList()
-                                else {
-                                    val fKeys = folder?.sourceKeys?.toSet().orEmpty()
-                                    sources.map { it.first }.filter { it in fKeys }
-                                }
-                            }
-                        } else {
-                            val pinned = ia.settings.pinnedSearchSources.toSet()
-                            sources.map { it.first }.sortedByDescending { it in pinned }.take(8)
-                        }
-                        val pages = kotlinx.coroutines.coroutineScope {
-                            targets.filter { reset || it in cursors }.map { target ->
-                                async { target to runCatching { searchSingle(target) } }
-                            }.awaitAll()
-                        }
-                        if (pages.isNotEmpty() && pages.all { it.second.isFailure }) pages.first().second.getOrThrow()
-                        val merged = ArrayList<HGSeries>()
-                        val seenIds = HashSet<String>()
-                        val srcPairs = ArrayList<Pair<String, String>>()
-                        val next = mutableMapOf<String, String?>()
-                        for ((tid, result) in pages) {
-                            val pg = result.getOrNull() ?: continue
-                            if (pg.hasMore && pg.items.isNotEmpty()) next[tid] = pg.nextCursor
-                            for (it in pg.items) if (seenIds.add(it.seriesId)) {
-                                merged += it
-                                srcPairs += it.seriesId to tid
-                            }
-                        }
-                        val ranked = SearchResultGrouper.rankByQuery(merged, q)
-                        Triple(ranked, srcPairs, next)
-                    } else {
-                        val single = searchSingle(src)
-                        val rankedItems = if (reset) SearchResultGrouper.rankByQuery(single.items, q) else single.items
-                        val next = if (single.hasMore) mapOf(src to single.nextCursor) else emptyMap()
-                        Triple(rankedItems, rankedItems.map { it.seriesId to src }, next)
-                    }
-                }
-                if (myGen != searchGen) return@launch
-                pageNo = reqPage + 1
-                if (reset) items.clear()
-                for ((sid, tid) in srcPairs) vm.itemSources[sid] = tid
-                val seen = items.mapTo(HashSet()) { it.seriesId }
-                val fresh = results.filter { seen.add(it.seriesId) }
-                items.addAll(fresh)
-                vm.nextCursors = nextCursors
-                hasMore = nextCursors.isNotEmpty() && fresh.isNotEmpty()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: com.iduanju.jiebudiao.core.util.VerificationRequiredException) {
-                if (myGen == searchGen) { verify = e; err = "需要验证" }
-            } catch (e: Exception) {
-                if (myGen == searchGen) err = e.message ?: "搜索失败"
-            } finally {
-                if (myGen == searchGen) loading = false
+    fun loadMore(reset: Boolean, retry: Boolean = false) {
+        val ids = sources.map { it.first }
+        val targets = when {
+            source == "__all__" -> {
+                val pinned = ia.settings.pinnedSearchSources.toSet()
+                ids.sortedByDescending { it in pinned }
             }
+            source.startsWith("folder:type:") -> {
+                val type = source.removePrefix("folder:type:")
+                ia.plugins.visible(ia.cms.adultUnlocked).filter { it.type == type }.map { "plugin:${it.id}" }
+            }
+            source.startsWith("folder:") -> {
+                val folder = ia.settings.homeFolders.firstOrNull { "folder:${it.id}" == source }
+                if (folder == null || (folder.locked && folder.id !in ia.settings.unlockedFolderIds)) emptyList()
+                else ids.filter { it in folder.sourceKeys }
+            }
+            else -> ids.filter { it == source }
         }
+        vm.load(targets, reset, retry)
     }
 
     LaunchedEffect(sources, initialSource) {
@@ -427,16 +330,9 @@ fun SearchScreen(
     }
 
     fun clearQuery() {
-        searchGen++
-        loading = false
+        vm.clearResults()
         query = ""
         submitted = ""
-        vm.nextCursors = emptyMap()
-        vm.itemSources.clear()
-        hasMore = false
-        err = null
-        verify = null
-        items.clear()
     }
 
     LaunchedEffect(initialQuery, initialSource, sources) {
@@ -522,7 +418,7 @@ fun SearchScreen(
                         loading = loading,
                         err = err,
                         verify = verify,
-                        onLoadMore = { loadMore(it) },
+                        onLoadMore = { retry -> loadMore(false, retry) },
                         onToggleGroupSameTitle = { groupSameTitle = !groupSameTitle },
                         onPickGroup = { g ->
                             if (g.sourceCount > 1) {

@@ -47,8 +47,7 @@ internal class SyncMergeSession(
 
     override suspend fun saveBase(doc: SyncDocument, tombstones: Map<String, Map<String, Long>>) {
         withContext(Dispatchers.IO) {
-            runCatching { baseStore.save(doc.copy(tombstones = tombstones), target) }
-                .onFailure { baseStore.clear() }
+            baseStore.save(doc.copy(tombstones = tombstones), target)
         }
     }
 

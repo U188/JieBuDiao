@@ -142,13 +142,23 @@ internal suspend fun AppBackup.createBackupJsonImpl(
     forDocOnly: Boolean = false,
 ): JSONObject {
     val app = IdjApp.instance
-    withContext(Dispatchers.Main.immediate) { app.library.flush() }
-    app.tvbox.flushForBackup()
+    if (!forDocOnly) withContext(Dispatchers.IO) {
+        app.lxMusicStore
+        app.musicFreeStore
+    }
+    withContext(Dispatchers.Main.immediate) {
+        if (!forDocOnly) {
+            app.musicStore.prepareLibrary()
+            app.musicStore.flushForBackup()
+        }
+        NovelProgressStore.flushForBackup()
+        app.library.flush()
+        app.tvbox.flushForBackup()
+    }
 
-    val portable = withContext(Dispatchers.Main.immediate) { buildPortable(ctx, app) }
-    val ver = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "1.6"
-
+    val portable = withContext(Dispatchers.Main.immediate) { buildPortable(ctx, app, forDocOnly) }
     return withContext(Dispatchers.IO) {
+        val ver = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "1.6"
         val root = JSONObject()
         root.put("magic", MAGIC_STRING)
         root.put("version", 1)
@@ -160,7 +170,7 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         preserving?.pluginsIndexBase64?.takeIf { it.isNotEmpty() }?.let { root.put("pluginsIndexBase64", it) }
 
         // 1. Android SharedPreferences lossless snapshot (strictly excluding WebDAV & Hongguo web credentials).
-        val prefsObj = exportAndroidPrefs(ctx)
+        val prefsObj = exportAndroidPrefs(ctx, forDocOnly)
         root.put("androidPrefsBase64", b64(prefsObj.toString().toByteArray(Charsets.UTF_8)))
 
         // 2. Installed plugin files (bundle.idjplugin, storage.json, plus peer unpacked files for cross-platform stability)
@@ -281,12 +291,11 @@ internal suspend fun AppBackup.createBackupJsonImpl(
             var novelBytes = 0
             if (!excludeSyncV2LargeFiles) {
                 val localTxt = File(ctx.filesDir, "novel-local.txt")
-                if (localTxt.isFile && localTxt.length() <= (12 shl 20)) {
-                    runCatching {
-                        val bytes = localTxt.readBytes()
-                        novelFiles.put("novel-local.txt", b64(bytes))
-                        novelBytes += bytes.size
-                    }
+                if (localTxt.isFile) {
+                    if (localTxt.length() > (12 shl 20)) throw BackupException("旧版本地小说超过 12 MB，请先打开小说书架完成迁移")
+                    val bytes = localTxt.readBytes()
+                    novelFiles.put("novel-local.txt", b64(bytes))
+                    novelBytes += bytes.size
                 }
             }
             val novelCache = NovelCache(File(ctx.filesDir, "novel-cache-v2"))
@@ -362,60 +371,108 @@ internal fun AppBackup.fromPortableTrackJson(o: JSONObject): MusicTrack {
     )
 }
 
-private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
+private suspend fun AppBackup.buildPortable(ctx: Context, app: IdjApp, forDocOnly: Boolean): JSONObject {
     val out = JSONObject()
-
-    // Progress + LWW deletion tombstones
-    val progArr = JSONArray()
-    app.library.history.forEach { p ->
-        progArr.put(JSONObject()
-            .put("sid", LibraryStore.normalizePortableSid(p.seriesId))
-            .put("title", p.title)
-            .put("cover", p.cover)
-            .put("epIndex", p.episodeIndex)
-            .put("ep", p.episodeNumber)
-            .put("sec", p.seconds)
-            .put("dur", p.duration)
-            .put("updatedAtMs", p.updatedAt)
-            .put("epTitle", p.episodeTitle)
-            .put("epGroup", p.episodeGroup))
-    }
-    out.put("progress", progArr)
-    out.put("progressMeta", app.library.watchHistoryMeta().toJSON())
-
-    // Favorites + LWW deletion tombstones
-    val favArr = JSONArray()
-    app.library.favorites.forEach { (sid, v) ->
-        favArr.put(JSONObject()
-            .put("sid", LibraryStore.normalizePortableSid(sid))
-            .put("title", v.first)
-            .put("cover", v.second)
-            .put("updatedAtMs", v.third))
-    }
-    out.put("favorites", favArr)
-    out.put("favoritesMeta", app.library.favoritesMeta().toJSON())
-
-    // Search history + LWW deletion tombstones
-    out.put("searchHistory", JSONArray(app.library.searchHistory.toList()))
-    out.put("searchHistoryMeta", app.library.searchHistoryMeta().toJSON())
-
+    val plugins = app.plugins.plugins.toList()
     // MacCMS sites
     out.put("cmsSites", JSONArray(app.cms.sites.map { it.toJSON() }))
 
     // Plugin subscriptions
     out.put("pluginSubscriptions", JSONArray(app.plugins.subscriptions.map { it.toJSON() }))
 
+    // Archive legacy channel records verbatim; Android no longer loads or displays channels.
+    val legacyPrefs = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
+    val legacyChannels = legacyPrefs.getString(LegacyChannelPrefs.KEY, null)
+        ?.let { raw -> runCatching { JSONArray(raw) }.getOrNull() }
+    // Omit missing/corrupt legacy data; neither case is an instruction to clear peer data.
+    legacyChannels?.let { out.put("tgChannels", it) }
+
+    // Home ordering, folded sources & feature tab switches
+    val st = app.settings
+    // 排序、隐藏、别名、置顶为空时也导出空值：三方合并要靠它区分「全部取消」和「对端没导出」
+    out.put("homePrefs", JSONObject().apply {
+        put("homeOrder", JSONArray(st.homeOrder))
+        put("homeHidden", JSONArray(st.homeHidden.sorted()))
+        put("dismissedHomeGroups", JSONArray(st.dismissedHomeGroups))
+        if (st.homeFolders.isNotEmpty()) {
+            val fArr = JSONArray()
+            for (f in st.homeFolders) {
+                fArr.put(JSONObject()
+                    .put("id", f.id)
+                    .put("name", f.name)
+                    .put("icon", f.icon)
+                    .put("sourceKeys", JSONArray(f.sourceKeys))
+                    .put("lastActiveKey", f.lastActiveKey ?: "")
+                    .put("locked", f.locked)
+                    .put("groupKey", f.groupKey ?: ""))
+            }
+            put("homeFolders", fArr)
+        }
+        val aObj = JSONObject()
+        st.homeAliases.forEach { (k, v) -> aObj.put(k, v) }
+        put("homeAliases", aObj)
+        put("pinnedSearchSources", JSONArray(st.pinnedSearchSources))
+        if (legacyPrefs.contains("stv.home.showChannels")) {
+            put("showChannelsTab", legacyPrefs.getBoolean("stv.home.showChannels", true))
+        }
+        put("showMangaTab", st.showMangaTab)
+        put("showNovelTab", st.showNovelTab)
+        put("showMusicTab", st.showMusicTab)
+        put("showTVBoxTab", st.showTVBoxTab)
+        put("showSportsTab", st.showSportsTab)
+        put("enableCMS", st.enableCMS)
+    })
+
+    out.put("adultUnlocked", app.cms.adultUnlocked)
+    out.put("adStripEnabled", app.settings.adStripEnabled)
+    if (forDocOnly) {
+        out.put("music", JSONObject().put("preferLXSource", ctx.getSharedPreferences("idj_music_lx", Context.MODE_PRIVATE).getBoolean("prefer_lx", false)))
+    } else {
+        // Hongguo Web Account login state + cookies
+        app.hgWebAccount.exportPortableAuthJson()?.let { out.put("hongguoAccount", it) }
+
+        // Content filter word lists
+        if (app.contentFilter.updatedAtMs > 0L) {
+            out.put(
+                "contentFilter",
+                JSONObject()
+                    .put("cjk", JSONArray(app.contentFilter.cjk))
+                    .put("latin", JSONArray(app.contentFilter.latin))
+                    .put("nonConsent", JSONArray(app.contentFilter.nonConsent))
+                    .put("updatedAtMs", app.contentFilter.updatedAtMs),
+            )
+        }
+
+        // Generic plugin login account profiles
+        if (app.pluginAccounts.profiles.isNotEmpty()) {
+            val accts = JSONObject()
+            app.pluginAccounts.profiles.forEach { (pid, prof) ->
+                accts.put(pid, JSONObject()
+                    .put("id", prof.id)
+                    .put("nickname", prof.nickname)
+                    .put("avatarURL", prof.avatarUrl)
+                    .put("subtitle", prof.subtitle))
+            }
+            out.put("pluginAccounts", accts)
+        }
+        addPortableLibrary(ctx, app, out)
+    }
+    withContext(Dispatchers.IO) { addPortablePlugins(ctx, out, plugins, forDocOnly) }
+    return out
+}
+
+private fun AppBackup.addPortablePlugins(ctx: Context, out: JSONObject, plugins: List<PluginStore.Installed>, forDocOnly: Boolean) {
     // Portable plugin bundles (so iOS & Android can both install plugins seamlessly!)
     val pluginsRoot = File(ctx.filesDir, "plugins")
     val bundles = JSONArray()
-    app.plugins.plugins.forEach { p ->
+    plugins.forEach { p ->
         val bundleFile = File(pluginsRoot, "${p.id}/bundle.idjplugin")
         val text = bundleFile.takeIf { it.isFile && it.length() <= (2 shl 20) }?.let { runCatching { it.readText() }.getOrNull() }
         if (!text.isNullOrBlank()) {
             val storageFile = File(pluginsRoot, "${p.id}/storage.json")
             val storage = storageFile.takeIf { it.isFile && it.length() <= (512 shl 10) }?.let { runCatching { it.readText() }.getOrNull() }
             val cookiesFile = File(pluginsRoot, "${p.id}/cookies.json")
-            val cookiesArr = cookiesFile.takeIf { it.isFile && it.length() <= (512 shl 10) }?.let { f ->
+            val cookiesArr = if (forDocOnly) null else cookiesFile.takeIf { it.isFile && it.length() <= (512 shl 10) }?.let { f ->
                 runCatching { JSONArray(f.readText()) }.getOrNull()
             }
             bundles.put(JSONObject()
@@ -431,28 +488,9 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         }
     }
     out.put("pluginBundles", bundles)
+}
 
-    // Archive legacy channel records verbatim; Android no longer loads or displays channels.
-    val legacyPrefs = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
-    val legacyChannels = legacyPrefs.getString(LegacyChannelPrefs.KEY, null)
-        ?.let { raw -> runCatching { JSONArray(raw) }.getOrNull() }
-    // Omit missing/corrupt legacy data; neither case is an instruction to clear peer data.
-    legacyChannels?.let { out.put("tgChannels", it) }
-
-    // Manga favorites (with tombstones) & progress (with tombstones)
-    out.put("mangaFavorites", JSONArray(app.manga.favorites.map { it.json() }))
-    out.put("mangaFavMeta", app.manga.favMeta().toJSON())
-    out.put("mangaProgress", JSONArray(app.manga.recent.take(100).map { p ->
-        JSONObject()
-            .put("item", p.item.json())
-            .put("chapterId", p.chapterId)
-            .put("chapterTitle", p.chapterTitle)
-            .put("page", p.page)
-            .put("pages", p.pages)
-            .put("updatedAtMs", p.at)
-    }))
-    out.put("mangaProgressMeta", app.manga.progressMeta().toJSON())
-
+private fun AppBackup.addPortableNovels(ctx: Context, out: JSONObject) {
     // Novels: shelf books + per-book reading progress + readTime + deletion tombstones
     val novelSp = ctx.getSharedPreferences("novel", Context.MODE_PRIVATE)
     val novelCache = NovelCache(File(ctx.filesDir, "novel-cache-v2"))
@@ -555,165 +593,167 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         }
         out.put("legadoAuth", authObj)
     }
+}
 
-    // Music (favorites, recents, playlists, NAS, account logins/cookies, LX custom sources)
-    val ms = app.musicStore
-    val lx = app.lxMusicStore
-    val musicObj = JSONObject()
-    musicObj.put("favorites", JSONArray(ms.favorites.map(this::toPortableTrackJson)))
-    musicObj.put("recents", JSONArray(ms.recents.map(this::toPortableTrackJson)))
-    musicObj.put("playlists", JSONArray(ms.playlists.map { pl ->
-        JSONObject()
-            .put("id", pl.id)
-            .put("name", pl.name)
-            .put("subtitle", pl.subtitle)
-            .put("createdAtMs", pl.createdAtMs)
-            .put("coverURL", pl.coverURL)
-            .put("tracks", JSONArray(pl.tracks.map(this::toPortableTrackJson)))
-    }))
-    musicObj.put("nasConfigs", JSONArray(ms.nasConfigs.map { n ->
-        JSONObject()
-            .put("id", n.id)
-            .put("kind", n.kind.id)
-            .put("name", n.name)
-            .put("serverURL", n.serverURL)
-            .put("username", n.username)
-            .put("password", n.passwordOrToken)
-            .put("enabled", n.enabled)
-    }))
-    musicObj.put("sources", JSONArray(ms.sourcePrefs.map { s ->
-        JSONObject()
-            .put("id", s.id)
-            .put("kind", s.kind.id)
-            .put("enabled", s.enabled)
-            .apply {
-                s.customCookie?.takeIf { it.isNotBlank() }?.let { put("customCookie", it) }
-                s.accountNickname?.takeIf { it.isNotBlank() }?.let { put("accountNickname", it) }
-                s.accountAvatarURL?.takeIf { it.isNotBlank() }?.let { put("accountAvatarURL", it) }
-                ms.syncMeta.sourceUpdatedAt[s.kind.id]?.takeIf { it > 0L }?.let { put("updatedAtMs", it) }
-                ms.syncMeta.sourceLoggedOutAt[s.kind.id]?.takeIf { it > 0L }?.let { put("loggedOutAtMs", it) }
-            }
-    }))
-    musicObj.put("syncMeta", runCatching { JSONObject(gson.toJson(ms.syncMeta)) }.getOrDefault(JSONObject()))
-    musicObj.put("lxSources", JSONArray(lx.sources.map { item ->
-        JSONObject()
-            .put("id", item.id)
-            .put("name", item.name)
-            .put("description", item.description)
-            .put("version", item.version)
-            .put("author", item.author)
-            .put("homepage", item.homepage)
-            .apply { item.sourceURL?.let { put("sourceURL", it) } }
-            .put("script", item.script)
-            .put("enabled", item.enabled)
-            .put("sources", JSONObject().apply {
-                item.sources.forEach { (pk, pl) ->
-                    put(pk, JSONObject().put("name", pl.name).put("type", pl.type).put("actions", JSONArray(pl.actions)).put("qualitys", JSONArray(pl.qualitys)))
+private suspend fun AppBackup.addPortableLibrary(ctx: Context, app: IdjApp, out: JSONObject) {
+    val history = app.library.history.toList()
+    val historyMeta = app.library.watchHistoryMeta()
+    val favorites = app.library.favorites.toMap()
+    val favMeta = app.library.favoritesMeta()
+    val searches = app.library.searchHistory.toList()
+    val searchMeta = app.library.searchHistoryMeta()
+    val mangaFavorites = app.manga.favorites.toList()
+    val mangaFavMeta = app.manga.favMeta()
+    val mangaProgress = app.manga.progress.toMap().values
+    val mangaMeta = app.manga.progressMeta()
+    val songs = app.musicStore.favorites
+    val recents = app.musicStore.recents
+    val playlists = app.musicStore.playlists
+    val nas = app.musicStore.nasConfigs
+    val sources = app.musicStore.sourcePrefs
+    val syncMeta = app.musicStore.syncMeta
+    val lxSources = app.lxMusicStore.sources
+    val preferLX = app.lxMusicStore.preferLXSource
+    val freePlugins = app.musicFreeStore.plugins
+    val freeSubscriptions = app.musicFreeStore.subscriptions
+    withContext(Dispatchers.IO) {
+        // Progress + LWW deletion tombstones
+        val progArr = JSONArray()
+        history.forEach { p ->
+            progArr.put(JSONObject()
+                .put("sid", LibraryStore.normalizePortableSid(p.seriesId))
+                .put("title", p.title)
+                .put("cover", p.cover)
+                .put("epIndex", p.episodeIndex)
+                .put("ep", p.episodeNumber)
+                .put("sec", p.seconds)
+                .put("dur", p.duration)
+                .put("updatedAtMs", p.updatedAt)
+                .put("epTitle", p.episodeTitle)
+                .put("epGroup", p.episodeGroup))
+        }
+        out.put("progress", progArr)
+        out.put("progressMeta", historyMeta.toJSON())
+
+        // Favorites + LWW deletion tombstones
+        val favArr = JSONArray()
+        favorites.forEach { (sid, v) ->
+            favArr.put(JSONObject()
+                .put("sid", LibraryStore.normalizePortableSid(sid))
+                .put("title", v.first)
+                .put("cover", v.second)
+                .put("updatedAtMs", v.third))
+        }
+        out.put("favorites", favArr)
+        out.put("favoritesMeta", favMeta.toJSON())
+
+        // Search history + LWW deletion tombstones
+        out.put("searchHistory", JSONArray(searches))
+        out.put("searchHistoryMeta", searchMeta.toJSON())
+
+        // Manga favorites (with tombstones) & progress (with tombstones)
+        out.put("mangaFavorites", JSONArray(mangaFavorites.map { it.json() }))
+        out.put("mangaFavMeta", mangaFavMeta.toJSON())
+        out.put("mangaProgress", JSONArray(mangaProgress.sortedByDescending { it.at }.take(100).map { p ->
+            JSONObject()
+                .put("item", p.item.json())
+                .put("chapterId", p.chapterId)
+                .put("chapterTitle", p.chapterTitle)
+                .put("page", p.page)
+                .put("pages", p.pages)
+                .put("updatedAtMs", p.at)
+        }))
+        out.put("mangaProgressMeta", mangaMeta.toJSON())
+
+        addPortableNovels(ctx, out)
+
+        // Music (favorites, recents, playlists, NAS, account logins/cookies, LX custom sources)
+        val musicObj = JSONObject()
+        musicObj.put("favorites", JSONArray(songs.map(this@addPortableLibrary::toPortableTrackJson)))
+        musicObj.put("recents", JSONArray(recents.map(this@addPortableLibrary::toPortableTrackJson)))
+        musicObj.put("playlists", JSONArray(playlists.map { pl ->
+            JSONObject()
+                .put("id", pl.id)
+                .put("name", pl.name)
+                .put("subtitle", pl.subtitle)
+                .put("createdAtMs", pl.createdAtMs)
+                .put("coverURL", pl.coverURL)
+                .put("tracks", JSONArray(pl.tracks.map(this@addPortableLibrary::toPortableTrackJson)))
+        }))
+        musicObj.put("nasConfigs", JSONArray(nas.map { n ->
+            JSONObject()
+                .put("id", n.id)
+                .put("kind", n.kind.id)
+                .put("name", n.name)
+                .put("serverURL", n.serverURL)
+                .put("username", n.username)
+                .put("password", n.passwordOrToken)
+                .put("enabled", n.enabled)
+        }))
+        musicObj.put("sources", JSONArray(sources.map { s ->
+            JSONObject()
+                .put("id", s.id)
+                .put("kind", s.kind.id)
+                .put("enabled", s.enabled)
+                .apply {
+                    s.customCookie?.takeIf { it.isNotBlank() }?.let { put("customCookie", it) }
+                    s.accountNickname?.takeIf { it.isNotBlank() }?.let { put("accountNickname", it) }
+                    s.accountAvatarURL?.takeIf { it.isNotBlank() }?.let { put("accountAvatarURL", it) }
+                    syncMeta.sourceUpdatedAt[s.kind.id]?.takeIf { it > 0L }?.let { put("updatedAtMs", it) }
+                    syncMeta.sourceLoggedOutAt[s.kind.id]?.takeIf { it > 0L }?.let { put("loggedOutAtMs", it) }
                 }
-            })
-            .put("addedAtMs", item.addedAt)
-    }))
-    musicObj.put("preferLXSource", lx.preferLXSource)
-    val mf = app.musicFreeStore
-    if (mf.plugins.isNotEmpty()) {
-        musicObj.put("musicFreePlugins", JSONArray(mf.plugins.map { item ->
+        }))
+        musicObj.put("syncMeta", runCatching { JSONObject(gson.toJson(syncMeta)) }.getOrDefault(JSONObject()))
+        musicObj.put("lxSources", JSONArray(lxSources.map { item ->
             JSONObject()
                 .put("id", item.id)
                 .put("name", item.name)
+                .put("description", item.description)
                 .put("version", item.version)
                 .put("author", item.author)
-                .apply {
-                    item.srcUrl?.let { put("srcUrl", it) }
-                    item.sourceURL?.let { put("sourceURL", it) }
-                }
+                .put("homepage", item.homepage)
+                .apply { item.sourceURL?.let { put("sourceURL", it) } }
                 .put("script", item.script)
                 .put("enabled", item.enabled)
-                .put("capabilities", JSONArray(item.capabilities))
-                .put("supportedSearchType", JSONArray(item.supportedSearchType))
+                .put("sources", JSONObject().apply {
+                    item.sources.forEach { (pk, pl) ->
+                        put(pk, JSONObject().put("name", pl.name).put("type", pl.type).put("actions", JSONArray(pl.actions)).put("qualitys", JSONArray(pl.qualitys)))
+                    }
+                })
                 .put("addedAtMs", item.addedAt)
         }))
-    }
-    if (mf.subscriptions.isNotEmpty()) {
-        musicObj.put("musicFreeSubscriptions", JSONArray(mf.subscriptions.map { sub ->
-            JSONObject()
-                .put("id", sub.id)
-                .put("url", sub.url)
-                .put("name", sub.name)
-                .put("updatedAtMs", sub.updatedAt)
-                .put("pluginCount", sub.pluginCount)
-        }))
-    }
-    out.put("music", musicObj)
-
-    // Hongguo Web Account login state + cookies
-    app.hgWebAccount.exportPortableAuthJson()?.let { out.put("hongguoAccount", it) }
-
-    // Content filter word lists
-    if (app.contentFilter.updatedAtMs > 0L) {
-        out.put(
-            "contentFilter",
-            JSONObject()
-                .put("cjk", JSONArray(app.contentFilter.cjk))
-                .put("latin", JSONArray(app.contentFilter.latin))
-                .put("nonConsent", JSONArray(app.contentFilter.nonConsent))
-                .put("updatedAtMs", app.contentFilter.updatedAtMs),
-        )
-    }
-
-    // Generic plugin login account profiles
-    if (app.pluginAccounts.profiles.isNotEmpty()) {
-        val accts = JSONObject()
-        app.pluginAccounts.profiles.forEach { (pid, prof) ->
-            accts.put(pid, JSONObject()
-                .put("id", prof.id)
-                .put("nickname", prof.nickname)
-                .put("avatarURL", prof.avatarUrl)
-                .put("subtitle", prof.subtitle))
+        musicObj.put("preferLXSource", preferLX)
+        if (freePlugins.isNotEmpty()) {
+            musicObj.put("musicFreePlugins", JSONArray(freePlugins.map { item ->
+                JSONObject()
+                    .put("id", item.id)
+                    .put("name", item.name)
+                    .put("version", item.version)
+                    .put("author", item.author)
+                    .apply {
+                        item.srcUrl?.let { put("srcUrl", it) }
+                        item.sourceURL?.let { put("sourceURL", it) }
+                    }
+                    .put("script", item.script)
+                    .put("enabled", item.enabled)
+                    .put("capabilities", JSONArray(item.capabilities))
+                    .put("supportedSearchType", JSONArray(item.supportedSearchType))
+                    .put("addedAtMs", item.addedAt)
+            }))
         }
-        out.put("pluginAccounts", accts)
+        if (freeSubscriptions.isNotEmpty()) {
+            musicObj.put("musicFreeSubscriptions", JSONArray(freeSubscriptions.map { sub ->
+                JSONObject()
+                    .put("id", sub.id)
+                    .put("url", sub.url)
+                    .put("name", sub.name)
+                    .put("updatedAtMs", sub.updatedAt)
+                    .put("pluginCount", sub.pluginCount)
+            }))
+        }
+        out.put("music", musicObj)
     }
-
-    // Home ordering, folded sources & feature tab switches
-    val st = app.settings
-    // 排序、隐藏、别名、置顶为空时也导出空值：三方合并要靠它区分「全部取消」和「对端没导出」
-    out.put("homePrefs", JSONObject().apply {
-        put("homeOrder", JSONArray(st.homeOrder))
-        put("homeHidden", JSONArray(st.homeHidden.sorted()))
-        put("dismissedHomeGroups", JSONArray(st.dismissedHomeGroups))
-        if (st.homeFolders.isNotEmpty()) {
-            val fArr = JSONArray()
-            for (f in st.homeFolders) {
-                fArr.put(JSONObject()
-                    .put("id", f.id)
-                    .put("name", f.name)
-                    .put("icon", f.icon)
-                    .put("sourceKeys", JSONArray(f.sourceKeys))
-                    .put("lastActiveKey", f.lastActiveKey ?: "")
-                    .put("locked", f.locked)
-                    .put("groupKey", f.groupKey ?: ""))
-            }
-            put("homeFolders", fArr)
-        }
-        val aObj = JSONObject()
-        st.homeAliases.forEach { (k, v) -> aObj.put(k, v) }
-        put("homeAliases", aObj)
-        put("pinnedSearchSources", JSONArray(st.pinnedSearchSources))
-        if (legacyPrefs.contains("stv.home.showChannels")) {
-            put("showChannelsTab", legacyPrefs.getBoolean("stv.home.showChannels", true))
-        }
-        put("showMangaTab", st.showMangaTab)
-        put("showNovelTab", st.showNovelTab)
-        put("showMusicTab", st.showMusicTab)
-        put("showTVBoxTab", st.showTVBoxTab)
-        put("showSportsTab", st.showSportsTab)
-        put("enableCMS", st.enableCMS)
-    })
-
-    out.put("adultUnlocked", app.cms.adultUnlocked)
-    out.put("adStripEnabled", app.settings.adStripEnabled)
-    return out
 }
-
 
 internal fun AppBackup.shouldBackupPrefKey(prefName: String, key: String): Boolean {
     // WebDAV credentials never leave device; Hongguo auth syncs cleanly via `portable.hongguoAccount`.
@@ -725,13 +765,14 @@ internal fun AppBackup.shouldBackupPrefKey(prefName: String, key: String): Boole
     return true
 }
 
-internal fun AppBackup.exportAndroidPrefs(ctx: Context): JSONObject {
+internal fun AppBackup.exportAndroidPrefs(ctx: Context, forDocOnly: Boolean = false): JSONObject {
     val out = JSONObject()
     for (name in BACKUP_PREFS) {
         val sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
         val entries = JSONObject()
         val all = sp.all
         for (k in all.keys.sorted()) {
+            if (forDocOnly && !SyncPrefKeys.isThreeWayScalar(name, k) && !(name == "idj" && k == LegacyChannelPrefs.RULES)) continue
             val v = all[k]
             if (!shouldBackupPrefKey(name, k) || v == null) continue
             val entry = JSONObject()

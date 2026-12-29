@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.core.sync
 
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import java.io.File
 
 /**
@@ -29,13 +30,7 @@ class SyncV2BlobCache(private val root: File) {
         if (target.isFile && target.length() == content.size.toLong() && runCatching { SyncV2Hash.of(target.readBytes()) }.getOrNull() == sha256) {
             return sha256
         }
-        root.mkdirs()
-        val tmp = File(root, "$sha256.tmp")
-        tmp.writeBytes(content)
-        if (!tmp.renameTo(target)) {
-            target.delete()
-            tmp.renameTo(target)
-        }
+        target.replaceAtomically { it.writeBytes(content) }
         return sha256
     }
 

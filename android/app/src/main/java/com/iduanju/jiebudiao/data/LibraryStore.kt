@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -115,7 +116,8 @@ data class FavoritesMeta(
 class LibraryStore(ctx: Context) {
     private val sp = ctx.getSharedPreferences("library", Context.MODE_PRIVATE)
     // Progress is recorded every few seconds while playing: serialising up to 200 entries must not cost a frame.
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val disk = Dispatchers.IO.limitedParallelism(1)
+    private val io = CoroutineScope(SupervisorJob() + disk)
     private var pendingSave: Job? = null
 
     val history = mutableStateListOf<WatchProgress>()
@@ -467,14 +469,14 @@ class LibraryStore(ctx: Context) {
         }
     }
 
-    /** Flush pending debounced writes synchronously before creating a backup or WebDAV sync. */
-    fun flush() {
+    suspend fun flush() {
         pendingSave?.cancel()
-        writeSnapshotSync(history.toList(), favorites.toMap(), watchHistoryMeta(), favoritesMeta())
-        sp.edit()
-            .putString("search", JSONArray(searchHistory.toList()).toString())
-            .putString("searchMeta", searchHistoryMeta().toJSON().toString())
-            .commit()
+        pendingSave = null
+        val items = history.toList()
+        val saved = favorites.toMap()
+        val historyMeta = watchHistoryMeta()
+        val favoriteMeta = favoritesMeta()
+        withContext(disk) { writeSnapshotSync(items, saved, historyMeta, favoriteMeta) }
     }
 
     /** Reload all library state from SharedPreferences on Main thread after backup restore. */
@@ -484,7 +486,7 @@ class LibraryStore(ctx: Context) {
     }
 
     /** Smart-merge incoming progress, favorites, and search history (all tombstone-aware) on Main thread. */
-    fun mergePortable(
+    suspend fun mergePortable(
         incomingProgress: List<WatchProgress>,
         incomingFavorites: List<Triple<String, Pair<String, String>, Long>>,
         incomingSearch: List<String>,

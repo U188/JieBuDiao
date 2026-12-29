@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import com.whl.quickjs.android.QuickJSLoader
 import com.whl.quickjs.wrapper.JSCallFunction
 import com.whl.quickjs.wrapper.JSObject
@@ -107,7 +108,7 @@ class MusicFreePluginStore(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun mergeFromSync(incomingPlugins: List<MusicFreePluginConfig>, incomingSubs: List<MusicFreeSubscription>) {
+    suspend fun mergeFromSync(incomingPlugins: List<MusicFreePluginConfig>, incomingSubs: List<MusicFreeSubscription>) {
         var changed = false
         val nextPlugins = plugins.toMutableList()
         for (inc in incomingPlugins) {
@@ -145,13 +146,19 @@ class MusicFreePluginStore(private val context: Context) {
         if (changed) {
             plugins = nextPlugins
             subscriptions = nextSubs
-            persist()
+            val items = plugins
+            val subs = subscriptions
+            withContext(Dispatchers.IO) { persist(items, subs, required = true) }
         }
     }
 
-    private fun persist() {
-        runCatching { pluginsFile.writeText(gson.toJson(plugins)) }
-        runCatching { subsFile.writeText(gson.toJson(subscriptions)) }
+    @Synchronized
+    private fun persist(items: List<MusicFreePluginConfig> = plugins, subs: List<MusicFreeSubscription> = subscriptions, required: Boolean = false) {
+        if (items !== plugins || subs !== subscriptions) return
+        runCatching {
+            pluginsFile.replaceAtomically { it.writeText(gson.toJson(items)) }
+            subsFile.replaceAtomically { it.writeText(gson.toJson(subs)) }
+        }.onFailure { if (required) throw it }
     }
 
     fun enabledPlugins(capability: String? = null): List<MusicFreePluginConfig> =
@@ -175,13 +182,11 @@ class MusicFreePluginStore(private val context: Context) {
             .url(trimmed)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
             .build()
-        val bytes = MusicFreeRuntime.httpClient.newCall(req).execute().use { resp ->
+        val content = MusicFreeRuntime.httpClient.newCall(req).execute().use { resp ->
             require(resp.isSuccessful) { "下载失败（HTTP ${resp.code}）" }
-            val b = resp.body?.bytes() ?: ByteArray(0)
-            require(b.size <= 4 * 1024 * 1024) { "文件过大（上限 4 MB）" }
-            b
+            resp.body?.byteStream()?.readMusicImport(4).orEmpty()
         }
-        val text = String(bytes, Charsets.UTF_8).trim()
+        val text = content.trim()
 
         // Smart auto-detect MusicFree `plugins.json` subscription
         if (text.startsWith("{") || text.startsWith("[")) {
@@ -226,9 +231,7 @@ class MusicFreePluginStore(private val context: Context) {
                     .build()
                 val script = MusicFreeRuntime.httpClient.newCall(req).execute().use { resp ->
                     require(resp.isSuccessful)
-                    val b = resp.body?.bytes() ?: ByteArray(0)
-                    require(b.size <= 2 * 1024 * 1024)
-                    String(b, Charsets.UTF_8)
+                    resp.body?.byteStream()?.readMusicImport(2).orEmpty()
                 }
                 importScript(script, sourceURL = rawUrl, fallbackName = fallbackName)
             }.onSuccess { imported += it }.onFailure { failed++ }
@@ -655,20 +658,6 @@ object MusicFreeRuntime {
         } catch (e: Throwable) {
             "__ERR__${e.message ?: e.toString()}"
         }
-    }
-
-    private fun decodeText(text: String, enc: String): ByteArray = when (enc.lowercase(Locale.ROOT)) {
-        "hex" -> text.chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
-        "base64" -> Base64.decode(text, Base64.DEFAULT)
-        "latin1", "binary" -> text.toByteArray(Charsets.ISO_8859_1)
-        else -> text.toByteArray(Charsets.UTF_8)
-    }
-
-    private fun encodeBytes(bytes: ByteArray, enc: String): String = when (enc.lowercase(Locale.ROOT)) {
-        "hex" -> bytes.joinToString("") { "%02x".format(it) }
-        "base64" -> Base64.encodeToString(bytes, Base64.NO_WRAP)
-        "latin1", "binary" -> String(bytes, Charsets.ISO_8859_1)
-        else -> String(bytes, Charsets.UTF_8)
     }
 
     private fun performHttp(a: JSONObject): JSONObject {

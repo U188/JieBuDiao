@@ -189,14 +189,6 @@ private fun railBackground(isFocused: Boolean, isCurrent: Boolean): Color = when
     else -> Color.Transparent
 }
 
-@Composable
-private fun railTint(bright: Boolean, isCurrent: Boolean, transitioning: Boolean): Color = when {
-    bright -> Color.Black
-    transitioning -> Color.White
-    isCurrent -> IdjThemeColors.accent
-    else -> IdjThemeColors.text.copy(alpha = 0.62f)
-}
-
 /** 侧栏项的焦点 key：rail:<route 去 tv- 前缀>，与原型一致。 */
 fun railKey(route: String): String = "rail:" + route.removePrefix("tv-")
 

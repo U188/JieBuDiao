@@ -110,7 +110,7 @@ internal fun MusicM1DailyScreen(
         when {
             source.isNas -> false
             source.isMusicFree -> app.musicFreeStore.plugin(source.id)?.supports("topLists") == true
-            else -> app.plugins.hasCapability(source.id, "daily") || app.plugins.hasCapability(source.id, "charts")
+            else -> app.plugins.knownCapability(source.id, "daily") || app.plugins.knownCapability(source.id, "charts")
         }
     }
     val source = sources.firstOrNull { it.id == selectedId }

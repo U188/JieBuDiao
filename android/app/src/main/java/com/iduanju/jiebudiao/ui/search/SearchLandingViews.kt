@@ -496,8 +496,9 @@ internal fun SearchResultsContent(
         } else emptyList()
     }
     val renderedCount = if (isMultiSource && groupSameTitle) groups.size else items.size
-    LaunchedEffect(grid, renderedCount, items.size, hasMore, loading, err, verify) {
-        if (renderedCount == 0 || !hasMore || loading || err != null || verify != null) return@LaunchedEffect
+    val manualMore = vm.manualMore
+    LaunchedEffect(grid, renderedCount, items.size, hasMore, loading, err, verify, manualMore) {
+        if (renderedCount == 0 || !hasMore || loading || manualMore || err != null || verify != null) return@LaunchedEffect
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last ->
             if (last >= renderedCount - 4) onLoadMore(false)
         }
@@ -554,7 +555,7 @@ internal fun SearchResultsContent(
             }
         }
         val v = verify
-        if (items.isEmpty()) when {
+        if (items.isEmpty() && !hasMore) when {
             loading -> {
                 if (showTickets) item("ticketSkeleton", full) { SkeletonBlock(Modifier.fillMaxWidth().height(132.dp), 16.dp) }
                 items(cols * 2, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton() }
@@ -566,12 +567,15 @@ internal fun SearchResultsContent(
                     actionText = "切换搜索范围", onAction = onSwitchScope)
             }
         } else item("footer", full, "footer") {
-            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+            Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 when {
                     loading -> GlassSpinner(size = 24.dp)
-                    v != null -> com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { onLoadMore(false) }
-                    err != null -> GlassTextButton("$err · 点击重试", fontSize = 13.sp) { onLoadMore(false) }
+                    v != null -> com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { onLoadMore(true) }
+                    err != null -> GlassTextButton("$err · 点击重试", fontSize = 13.sp) { onLoadMore(true) }
                     !hasMore -> Text("没有更多了", color = c.tertiary, fontSize = 12.sp)
+                }
+                if (hasMore && !loading && (manualMore || err != null)) {
+                    GlassTextButton("继续加载", fontSize = 13.sp) { onLoadMore(false) }
                 }
             }
         }

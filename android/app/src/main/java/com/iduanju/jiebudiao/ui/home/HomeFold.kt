@@ -1,8 +1,5 @@
 package com.iduanju.jiebudiao.ui.home
 
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -19,10 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -36,27 +30,23 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.data.Catalog
+import com.iduanju.jiebudiao.ui.components.CoverMotion
+import com.iduanju.jiebudiao.ui.components.CoverWindow
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.SkeletonBlock
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val HERO_PICKS = 5
-private val FoldEase = CubicBezierEasing(.22f, .76f, .23f, 1f)
 private val FoldFilters = Array(28) { level ->
     ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(.72f + level * .01f) })
 }
@@ -93,7 +83,7 @@ internal fun PosterHero(
     modifier: Modifier = Modifier, rankTitle: String? = null, source: String = "",
 ) {
     val index = picks.indexOfFirst { it.seriesId == focus.value }.coerceAtLeast(0)
-    val motion = remember(picks.map { it.seriesId }) { FoldMotion(index, picks.size) }
+    val motion = remember(picks.map { it.seriesId }) { CoverMotion(index, picks.size) }
     val film = picks[index]
     val open = onOpen?.let { action -> { film.openPreview(action) } }
     val number = if (rankTitle != null) "$rankTitle ${film.rankLabel(index + 1)}"
@@ -129,83 +119,16 @@ internal fun PosterHero(
     }
 }
 
-private class FoldMotion(initial: Int, private val count: Int) {
-    var weights by mutableStateOf(FloatArray(count) { if (it == initial) 1f else 0f })
-        private set
-    private var settling: Job? = null
-    private var start = weights
-    private var left = initial
-    private var right = initial
-    private val span get() = if (left == right) 0 else 1
-    private var origin = 0f
-    private var position = 0f
-
-    fun beginDrag() {
-        settling?.cancel()
-        start = weights
-        val main = start.indices.maxBy { start[it] }
-        val other = if (start[main] == 1f) main else start.indices.maxBy { if (it == main) -1f else start[it] }
-        left = minOf(main, other)
-        right = maxOf(main, other)
-        origin = if (left == right) 0f else start[right] / (start[left] + start[right])
-        position = origin
-    }
-
-    fun dragBy(delta: Float) {
-        val next = (position - delta).coerceIn(-left.toFloat(), (count - 1 - right + span).toFloat())
-        if (next == position) return
-        position = next
-        weights = when {
-            position <= 0f -> adjacent(left + position)
-            position >= span -> adjacent(right + (position - span))
-            position < origin -> blend(start, left, (origin - position) / origin)
-            else -> blend(start, right, (position - origin) / (1f - origin))
-        }
-    }
-
-    private fun adjacent(index: Float) = FloatArray(count) { (1f - abs(index - it)).coerceAtLeast(0f) }
-
-    private fun blend(from: FloatArray, target: Int, progress: Float) = FloatArray(count) {
-        from[it] * (1f - progress) + if (it == target) progress else 0f
-    }
-
-    fun destination(velocity: Float): Int {
-        val offset = (position - (velocity * .06f).coerceIn(-.45f, .45f)).roundToInt()
-        return (if (offset <= 0) left + offset else right + offset - span).coerceIn(weights.indices)
-    }
-
-    fun settle(target: Int, reduced: Boolean, scope: CoroutineScope) {
-        settling?.cancel()
-        val from = weights
-        if (from[target] == 1f) return
-        if (reduced) {
-            weights = FloatArray(count) { if (it == target) 1f else 0f }
-            return
-        }
-        settling = scope.launch {
-            animate(0f, 1f, animationSpec = tween(280, easing = FoldEase)) { progress, _ ->
-                if (progress > 0f) weights = blend(from, target, progress)
-            }
-        }
-    }
-
-    fun heightFraction(slot: Int): Float {
-        val current = weights
-        var distance = 0f
-        for (other in current.indices) distance += abs(slot - other) * current[other]
-        return .93f - .06f * distance + .07f * current[slot]
-    }
-}
-
-private class FoldWindow(private val inset: Float, private val vertical: Float, private val radius: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) = Outline.Rounded(
-        RoundRect(inset, vertical, size.width - inset, size.height - vertical, CornerRadius(radius)),
-    )
+private fun CoverMotion.heightFraction(slot: Int): Float {
+    val current = weights
+    var distance = 0f
+    for (other in current.indices) distance += abs(slot - other) * current[other]
+    return .93f - .06f * distance + .07f * current[slot]
 }
 
 @Composable
 private fun FoldFrames(
-    picks: List<HGSeries>, index: Int, focus: MutableState<String?>, motion: FoldMotion,
+    picks: List<HGSeries>, index: Int, focus: MutableState<String?>, motion: CoverMotion,
     open: (() -> Unit)?, width: Dp, height: Dp,
 ) {
     val gap = (width * .015f).coerceIn(4.dp, 9.dp)
@@ -264,7 +187,7 @@ private fun FoldFrames(
                 val vertical = size.height * (1f - motion.heightFraction(slot)) * .5f
                 translationX = left - inset
                 translationY = (2.dp - 7.dp * exposure).toPx()
-                shape = FoldWindow(inset.coerceAtLeast(0f), vertical, (12.dp + 7.dp * exposure).toPx())
+                shape = CoverWindow(inset.coerceAtLeast(0f), vertical, (12.dp + 7.dp * exposure).toPx())
                 clip = true
                 shadowElevation = (5.dp + 14.dp * exposure).toPx()
                 ambientShadowColor = shadow.copy(alpha = .42f)
@@ -281,7 +204,7 @@ private fun FoldFrames(
 }
 
 @Composable
-private fun FoldCover(film: HGSeries, slot: Int, motion: FoldMotion, height: Dp) {
+private fun FoldCover(film: HGSeries, slot: Int, motion: CoverMotion, height: Dp) {
     val colors = IdjThemeColors
     var loaded by remember(film.cover) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(colors.selectionFill), contentAlignment = Alignment.Center) {
@@ -313,7 +236,7 @@ private fun FoldCover(film: HGSeries, slot: Int, motion: FoldMotion, height: Dp)
 }
 @Composable
 private fun FoldCaption(
-    film: HGSeries, index: Int, number: String, meta: String, open: (() -> Unit)?, motion: FoldMotion, stacked: Boolean, wide: Boolean,
+    film: HGSeries, index: Int, number: String, meta: String, open: (() -> Unit)?, motion: CoverMotion, stacked: Boolean, wide: Boolean,
 ) {
     val colors = IdjThemeColors
     val metrics = LocalLayoutMetrics.current

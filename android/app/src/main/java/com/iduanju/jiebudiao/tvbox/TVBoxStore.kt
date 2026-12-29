@@ -43,6 +43,7 @@ import com.iduanju.jiebudiao.core.tvbox.TVBoxUrl
 import com.iduanju.jiebudiao.core.tvbox.Trust
 import com.iduanju.jiebudiao.core.tvbox.LegacyWatch
 import com.iduanju.jiebudiao.core.util.ProviderException
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import com.iduanju.jiebudiao.tvbox.runtime.JarRuntime
 import com.iduanju.jiebudiao.tvbox.runtime.PyRuntime
 import com.iduanju.jiebudiao.tvbox.runtime.QuickJsTvEngine
@@ -227,10 +228,7 @@ class TVBoxStore(private val ctx: Context) {
     // ------------------------------------------------------------------------------------------------------ persistence
 
     private fun writeText(f: File, text: String) {
-        f.parentFile?.mkdirs()
-        val tmp = File(f.path + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        f.replaceAtomically { it.writeText(text) }
     }
 
     private var pending: Job? = null
@@ -249,15 +247,11 @@ class TVBoxStore(private val ctx: Context) {
 
     /** Persist a security-sensitive state change without swallowing write errors or deleting the last good file. */
     private fun writeStateRequired(s: TVBoxState) {
-        stateFile.parentFile?.mkdirs()
-        val tmp = File(stateFile.path + ".tmp")
-        FileOutputStream(tmp).use { out ->
-            out.write(s.toJSON().toString().toByteArray(Charsets.UTF_8))
-            out.fd.sync()
-        }
-        if (!tmp.renameTo(stateFile)) {
-            tmp.delete()
-            throw IllegalStateException("Could not persist TVBox state")
+        stateFile.replaceAtomically { temporary ->
+            FileOutputStream(temporary).use { out ->
+                out.write(s.toJSON().toString().toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
         }
     }
 
@@ -273,7 +267,8 @@ class TVBoxStore(private val ctx: Context) {
     suspend fun flushForBackup() {
         ready.await()
         pending?.cancel()
-        flush()
+        val snapshot = state
+        withContext(disk) { writeText(stateFile, snapshot.toJSON().toString()) }
     }
 
     suspend fun reloadFromDisk() {

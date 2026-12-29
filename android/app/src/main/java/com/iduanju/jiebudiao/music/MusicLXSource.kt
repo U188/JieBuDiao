@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import com.whl.quickjs.android.QuickJSLoader
 import com.whl.quickjs.wrapper.JSCallFunction
 import com.whl.quickjs.wrapper.JSObject
@@ -131,9 +132,10 @@ class LXMusicSourceStore(context: Context) {
         gson.fromJson<List<LXMusicSourceConfig>>(file.readText(), type) ?: emptyList()
     }.getOrDefault(emptyList())
 
-    private fun persist(list: List<LXMusicSourceConfig>) {
-        val json = gson.toJson(list)
-        runCatching { file.writeText(json) }
+    @Synchronized
+    private fun persist(list: List<LXMusicSourceConfig>, required: Boolean = false) {
+        if (list !== sources) return
+        runCatching { file.replaceAtomically { it.writeText(gson.toJson(list)) } }.onFailure { if (required) throw it }
     }
 
     fun setPrefer(on: Boolean) {
@@ -146,7 +148,7 @@ class LXMusicSourceStore(context: Context) {
         sources = loadFromDisk()
     }
 
-    fun mergeFromSync(incoming: List<LXMusicSourceConfig>, prefer: Boolean?) {
+    suspend fun mergeFromSync(incoming: List<LXMusicSourceConfig>, prefer: Boolean?) {
         if (prefer != null) setPrefer(prefer)
         if (incoming.isEmpty()) return
         val next = sources.toMutableList()
@@ -170,7 +172,8 @@ class LXMusicSourceStore(context: Context) {
         }
         if (changed) {
             sources = next
-            persist(next)
+            val snapshot = sources
+            withContext(Dispatchers.IO) { persist(snapshot, required = true) }
         }
     }
 
@@ -225,7 +228,7 @@ class LXMusicSourceStore(context: Context) {
                 .build()
             LXMusicRuntime.httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("下载失败（HTTP ${resp.code}）")
-                resp.body?.string().orEmpty()
+                resp.body?.byteStream()?.readMusicImport(4).orEmpty()
             }
         }
         val fallback = clean.substringAfterLast('/').substringBefore('?').substringBeforeLast('.').ifBlank { "洛雪自定义音源" }
@@ -941,20 +944,6 @@ object LXMusicRuntime {
         } catch (e: Throwable) {
             "__ERR__${e.message ?: e.toString()}"
         }
-    }
-
-    private fun decodeText(text: String, enc: String): ByteArray = when (enc.lowercase(Locale.ROOT)) {
-        "hex" -> text.chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
-        "base64" -> Base64.decode(text, Base64.DEFAULT)
-        "latin1", "binary" -> text.toByteArray(Charsets.ISO_8859_1)
-        else -> text.toByteArray(Charsets.UTF_8)
-    }
-
-    private fun encodeBytes(bytes: ByteArray, enc: String): String = when (enc.lowercase(Locale.ROOT)) {
-        "hex" -> bytes.joinToString("") { "%02x".format(it) }
-        "base64" -> Base64.encodeToString(bytes, Base64.NO_WRAP)
-        "latin1", "binary" -> String(bytes, Charsets.ISO_8859_1)
-        else -> String(bytes, Charsets.UTF_8)
     }
 
     private fun performHttp(a: JSONObject): JSONObject {

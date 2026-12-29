@@ -518,7 +518,8 @@ class PluginAccountManager(ctx: Context) {
         val source = com.iduanju.jiebudiao.core.plugin.PluginNovelSource.key(pluginId)
         val cache = com.iduanju.jiebudiao.core.novel.NovelCache(java.io.File(filesDir, "novel-cache-v2"))
         val shelf = runCatching { cache.books() }.getOrDefault(emptyList()).filter { it.source == source }
-        val progress = NovelProgressStore.readAll(novelPrefs).toMutableMap()
+        val progress = NovelProgressStore.readAll(novelPrefs)
+        val changes = mutableMapOf<String, NovelProgressStore.Record>()
         val deleted = NovelProgressStore.readDeletedBooks(novelPrefs)
         val cloudOnly = ArrayList<PluginNovelShelfItem>()
         var applied = 0
@@ -537,16 +538,18 @@ class PluginAccountManager(ctx: Context) {
             val cloudMs = if (row.readAtMs > 0L) row.readAtMs else row.updatedAtMs
             val key = "$source|${row.id}"
             if (cloudMs > (progress[key]?.updatedAt ?: 0L)) {
-                progress[key] = NovelProgressStore.Record(
+                val record = NovelProgressStore.Record(
                     chapter = index,
                     offset = 0,
                     updatedAt = cloudMs,
                     chapterTitle = saved.chapters[index].title,
                 )
+                progress[key] = record
+                changes[key] = record
                 applied++
             }
         }
-        if (applied > 0) NovelProgressStore.writeAll(novelPrefs, progress)
+        if (applied > 0) NovelProgressStore.mergeRecords(novelPrefs, changes)
         val arr = org.json.JSONArray()
         cloudOnly.forEach { arr.put(it.toJSON()) }
         novelPrefs.edit().putString("cloudShelf.$pluginId", arr.toString()).apply()

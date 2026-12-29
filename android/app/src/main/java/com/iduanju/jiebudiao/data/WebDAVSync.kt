@@ -15,6 +15,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.sync.SyncV2BlobCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -164,9 +165,9 @@ class WebDAVSync(private val ctx: Context) {
     }
 
     /** 双向同步：v2 清单 + 内容寻址 blob 增量传输，配置仍按基线三方合并（见 [SyncV2Flow]）。 */
-    suspend fun syncNow(): String {
-        if (busy != null) return "同步进行中"
-        return syncTarget(saveAndMakeTarget())
+    suspend fun syncNow(): String = AppBackup.operations.withLock {
+        if (busy != null) return@withLock "同步进行中"
+        syncTarget(saveAndMakeTarget())
     }
 
     private suspend fun syncTarget(target: Target): String {
@@ -180,10 +181,7 @@ class WebDAVSync(private val ctx: Context) {
             if (mergedRemote) lastPulled = outcome.pulled
 
             val ia = IdjApp.instance
-            val booksNow = if (booksCount > 0) booksCount else runCatching {
-                com.iduanju.jiebudiao.core.novel.NovelCache(java.io.File(ctx.filesDir, "novel-cache-v2")).books().size +
-                    if (java.io.File(ctx.filesDir, "novel-local.txt").exists()) 1 else 0
-            }.getOrDefault(0)
+            val booksNow = if (mergedRemote) booksCount else withContext(Dispatchers.IO) { AppBackup.countShelfBooks(ctx) }
             val mfCount = ia.musicFreeStore.plugins.size
             val bookPart = if (booksNow > 0) " · 小说 $booksNow" else ""
             val mfPart = if (mfCount > 0) " · 音源 $mfCount" else ""
@@ -201,11 +199,11 @@ class WebDAVSync(private val ctx: Context) {
         }
     }
 
-    suspend fun pushOnly(): String {
-        if (busy != null) return "同步进行中"
+    suspend fun pushOnly(): String = AppBackup.operations.withLock {
+        if (busy != null) return@withLock "同步进行中"
         val target = saveAndMakeTarget()
         busy = "上传中…"
-        return try {
+        try {
             withContext(Dispatchers.IO) { probeAndEnsureFolder(target) }
             val size = withContext(Dispatchers.IO) { v2Flow(target).pushOnly() }
             val kb = maxOf(1, size / 1024)
@@ -222,11 +220,11 @@ class WebDAVSync(private val ctx: Context) {
         }
     }
 
-    suspend fun pullOnly(): String {
-        if (busy != null) return "同步进行中"
+    suspend fun pullOnly(): String = AppBackup.operations.withLock {
+        if (busy != null) return@withLock "同步进行中"
         val target = saveAndMakeTarget()
         busy = "拉取中…"
-        return try {
+        try {
             val summary = withContext(Dispatchers.IO) { v2Flow(target).pullOnly() }
             lastPulled = summary.pulled
             val msg = "云端拉取成功 · ${summary.toastText}"
@@ -247,19 +245,22 @@ class WebDAVSync(private val ctx: Context) {
         if (!config.auto || !config.complete || busy != null) return
         val now = System.currentTimeMillis()
         if (now - lastAutoAt < minIntervalMs) return
-        lastAutoAt = now
         val target = try {
             config.target()
         } catch (e: SyncException) {
             recordFailure(e)
             return
         }
+        if (!AppBackup.operations.tryLock()) return
         try {
+            lastAutoAt = now
             syncTarget(target)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // syncTarget already recorded the error; lifecycle sync is best-effort.
+        } finally {
+            AppBackup.operations.unlock()
         }
     }
 

@@ -119,10 +119,10 @@ private fun TrackActions(
             }
         }
         if (source != null) {
-            if (track.artist.isNotBlank() && (source.supportsSearch || app.plugins.hasCapability(source.id, "artist"))) {
+            if (track.artist.isNotBlank() && (source.supportsSearch || app.plugins.knownCapability(source.id, "artist"))) {
                 SettingsLink(Icons.Filled.Person, "歌手", track.primaryArtistName) { close(); go(track.artistRoute()) }
             }
-            if (track.album.isNotBlank() && (source.supportsSearch || app.plugins.hasCapability(source.id, "album"))) {
+            if (track.album.isNotBlank() && (source.supportsSearch || app.plugins.knownCapability(source.id, "album"))) {
                 SettingsLink(Icons.Filled.Album, "专辑", track.album) { close(); go(track.albumRoute()) }
             }
         } else if (!track.libraryLocal && blocked == null) {

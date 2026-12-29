@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withPermit
 
 internal data class AudiobookSearchSource(val id: String, val name: String, val version: String, val searchable: Boolean, val notice: String = "")
 internal class AudiobookSearchResult(val source: AudiobookSearchSource) {
+    val seen = hashSetOf<String>()
     var items by mutableStateOf<List<Audiobook>>(emptyList())
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
@@ -52,9 +53,9 @@ internal class AudiobookSearchController(
                 val response = permits.withPermit { withTimeout(30_000) { search(result.source.id, keyword, page) } }
                 ensureActive()
                 if (generation != token) return@launch
-                val fresh = response.items.filter { item -> result.items.none { it.key == item.key } }
+                val fresh = response.items.filter { result.seen.add(it.key) }
                 if (page > 1 && fresh.isEmpty() && response.hasMore) error("此源返回了重复页面，请更新插件后重试")
-                result.items = (result.items + response.items).distinctBy { it.key }
+                result.items = result.items + fresh
                 result.hasMore = response.hasMore
                 result.nextPage = page + 1
                 result.loaded = true

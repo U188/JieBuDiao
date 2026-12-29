@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.core.plugin.PluginHost
 import com.iduanju.jiebudiao.core.plugin.PluginException
 import com.iduanju.jiebudiao.core.plugin.PluginManifest
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
@@ -114,11 +115,17 @@ fun PluginsScreen(onBack: () -> Unit) {
 
     suspend fun importFile(uri: Uri): String {
         val resolver = appCtx.contentResolver
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: error("读取文件失败")
-        if (AppBackup.isBackupData(bytes)) error("请在「我的 → 备份与同步」恢复备份文件")
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
+        val limit = if (name?.endsWith(".idjplugin", ignoreCase = true) == true) 2 else 8
+        val bytes = resolver.openInputStream(uri)?.buffered()?.use { input ->
+            input.mark(320)
+            if (AppBackup.isBackupData(PluginHost.readCapped(input, 320))) error("请在「我的 → 备份与同步」恢复备份文件")
+            input.reset()
+            PluginHost.readCapped(input, (limit shl 20) + 1)
+        } ?: error("读取文件失败")
+        require(bytes.size <= (limit shl 20)) { "文件过大（上限 $limit MB）" }
         return describe(store.interpret(bytes.toString(Charsets.UTF_8), "file", name?.substringBeforeLast('.')))
     }
 

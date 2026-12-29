@@ -103,7 +103,7 @@ private fun ArtistReleases(albums: List<MusicAlbumSummary>, source: MusicCatalog
     }
     val pager = rememberPagerState(initialPage = first) { albums.size }
     val current = pager.currentPage.coerceIn(albums.indices)
-    val canOpen = source.supportsSearch || IdjApp.instance.plugins.hasCapability(source.id, "album")
+    val canOpen = source.supportsSearch || IdjApp.instance.plugins.knownCapability(source.id, "album")
     var catalog by remember { mutableStateOf(false) }
     fun pick(index: Int) {
         scope.launch {

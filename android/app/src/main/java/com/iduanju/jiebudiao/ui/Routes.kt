@@ -9,6 +9,13 @@ import org.json.JSONObject
  * which would otherwise split the path. Navigation decodes the argument again.
  */
 object Routes {
+    internal const val PLAYER = "player/{sid}/{ep}?sportsLine={sportsLine}"
+    internal const val FROM_START = "playerFromStart/{sid}/{ep}"
+
+    internal fun isPlayer(route: String?): Boolean = route?.startsWith("player/") == true || route?.startsWith("playerFromStart/") == true
+
+    internal fun isImmersive(route: String?): Boolean = isPlayer(route) || route?.startsWith("mangaRead/") == true
+
     fun category(source: String): String = "category?source=${Uri.encode(source)}"
 
     fun detail(sid: String): String = "detail/${Uri.encode(sid)}"

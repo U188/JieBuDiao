@@ -9,12 +9,14 @@ import com.iduanju.jiebudiao.core.novel.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 
 /**
@@ -84,6 +86,22 @@ object NovelProgressStore {
     const val KEY_BOOK_PROGRESS = "bookProgress"
     const val KEY_SHELF_META = "shelfMeta"
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val writer = Dispatchers.IO.limitedParallelism(1)
+    private val recent = ConcurrentHashMap<String, Position>()
+    private var writing: Job? = null
+    private var timer: Job? = null
+    private var pending: Position? = null
+
+    private data class Position(
+        val prefs: android.content.SharedPreferences,
+        val key: String,
+        val canonicalKey: String,
+        val record: Record,
+        val last: JSONObject?,
+        val titleKey: String?,
+    )
+
     data class Record(
         val chapter: Int,
         val offset: Int,
@@ -92,6 +110,20 @@ object NovelProgressStore {
     )
 
     fun readAll(prefs: android.content.SharedPreferences): MutableMap<String, Record> {
+        val positions = recent.values.toList()
+        val records = readStored(prefs)
+        for (position in positions) {
+            if (position.prefs === prefs && position.record.updatedAt >= (records[position.key]?.updatedAt ?: 0L)) {
+                records[position.key] = position.record
+            }
+        }
+        return records
+    }
+
+    fun offset(prefs: android.content.SharedPreferences, key: String, chapter: Int): Int =
+        readAll(prefs)[key]?.takeIf { it.chapter == chapter }?.offset ?: prefs.getInt("reader.offset.$key.$chapter", 0)
+
+    internal fun readStored(prefs: android.content.SharedPreferences): MutableMap<String, Record> {
         val out = LinkedHashMap<String, Record>()
         runCatching {
             val obj = JSONObject(prefs.getString(KEY_BOOK_PROGRESS, "{}") ?: "{}")
@@ -108,7 +140,7 @@ object NovelProgressStore {
         return out
     }
 
-    fun writeAll(prefs: android.content.SharedPreferences, map: Map<String, Record>) {
+    private fun encode(map: Map<String, Record>): String {
         val obj = JSONObject()
         map.forEach { (k, r) ->
             obj.put(
@@ -120,7 +152,17 @@ object NovelProgressStore {
                     .put("chapterTitle", r.chapterTitle),
             )
         }
-        prefs.edit().putString(KEY_BOOK_PROGRESS, obj.toString()).commit()
+        return obj.toString()
+    }
+
+    @Synchronized
+    fun mergeRecords(prefs: android.content.SharedPreferences, changes: Map<String, Record>) {
+        val all = readStored(prefs)
+        val deleted = readDeletedBooks(prefs)
+        changes.forEach { (key, record) ->
+            if (record.updatedAt > (all[key]?.updatedAt ?: -1L) && record.updatedAt > (deleted["web|$key"] ?: -1L)) all[key] = record
+        }
+        prefs.edit().putString(KEY_BOOK_PROGRESS, encode(all)).apply()
     }
 
     fun readDeletedBooks(prefs: android.content.SharedPreferences): MutableMap<String, Long> {
@@ -133,13 +175,18 @@ object NovelProgressStore {
         return out
     }
 
-    fun writeDeletedBooks(prefs: android.content.SharedPreferences, map: Map<String, Long>) {
+    private fun encodeDeleted(map: Map<String, Long>): String {
         val trimmed = if (map.size > 400) map.entries.sortedByDescending { it.value }.take(400) else map.entries.toList()
         val del = JSONObject()
         trimmed.forEach { (k, v) -> del.put(k, v) }
-        prefs.edit().putString(KEY_SHELF_META, JSONObject().put("deletedBooks", del).toString()).commit()
+        return JSONObject().put("deletedBooks", del).toString()
     }
 
+    fun writeDeletedBooks(prefs: android.content.SharedPreferences, map: Map<String, Long>) {
+        prefs.edit().putString(KEY_SHELF_META, encodeDeleted(map)).commit()
+    }
+
+    @Synchronized
     fun clearDeletedBook(prefs: android.content.SharedPreferences, canonicalKey: String) {
         val del = readDeletedBooks(prefs)
         if (del.remove(canonicalKey) != null) writeDeletedBooks(prefs, del)
@@ -151,38 +198,95 @@ object NovelProgressStore {
         canonicalKey: String,
         chapter: Int,
         offset: Int,
-        chapterTitle: String = "",
+        chapterTitle: String,
+        last: JSONObject? = null,
+        titleKey: String? = null,
     ) {
+        val record = Record(chapter.coerceAtLeast(0), offset.coerceAtLeast(0), System.currentTimeMillis(), chapterTitle)
+        val position = Position(prefs, progressKey, canonicalKey, record, last, titleKey)
+        if (last == null) return persist(position)
+        val previous = pending
+        if (previous != null && (previous.key != progressKey || previous.record.chapter != chapter)) flush()
+        pending = position
+        recent[progressKey] = position
+        if (timer == null) timer = scope.launch {
+            delay(600)
+            timer = null
+            flush()
+        }
+    }
+
+    fun flush() {
+        val position = pending ?: return
+        pending = null
+        timer?.cancel()
+        timer = null
+        writing = scope.launch(writer) {
+            try {
+                persist(position)
+            } finally {
+                recent.remove(position.key, position)
+            }
+        }
+    }
+
+    suspend fun flushForBackup() {
+        flush()
+        writing?.join()
+    }
+
+    @Synchronized
+    private fun persist(position: Position) {
+        val (prefs, progressKey, canonicalKey, record, last, titleKey) = position
         val del = readDeletedBooks(prefs)
         val prevDel = del.remove(canonicalKey) ?: 0L
-        val now = maxOf(System.currentTimeMillis(), prevDel + 1L)
-        val all = readAll(prefs)
-        all[progressKey] = Record(chapter = chapter.coerceAtLeast(0), offset = offset.coerceAtLeast(0), updatedAt = now, chapterTitle = chapterTitle)
-        writeAll(prefs, all)
-        if (prevDel > 0L) writeDeletedBooks(prefs, del)
+        val all = readStored(prefs)
+        if (record.updatedAt < (all[progressKey]?.updatedAt ?: 0L) || record.updatedAt <= prevDel) return
+        val next = record
+        all[progressKey] = next
+        if (titleKey != null && next.updatedAt >= (all[titleKey]?.updatedAt ?: 0L)) all[titleKey] = next
+        val editor = prefs.edit().putString(KEY_BOOK_PROGRESS, encode(all))
+        if (last != null) {
+            editor.putInt("reader.offset.$progressKey.${next.chapter}", next.offset)
+            if (all.values.none { it.updatedAt > next.updatedAt }) editor.putString("last", last.toString())
+        }
+        if (prevDel > 0L) editor.putString(KEY_SHELF_META, encodeDeleted(del))
+        editor.apply()
         // Plugin-served books also push the chapter position to the site's official bookshelf (throttled).
         val split = progressKey.indexOf('|')
         if (split > 0) {
             runCatching {
                 com.iduanju.jiebudiao.core.novel.NovelSources.onProgress?.invoke(
-                    progressKey.substring(0, split), progressKey.substring(split + 1), chapter, chapterTitle,
+                    progressKey.substring(0, split), progressKey.substring(split + 1), next.chapter, next.chapterTitle,
                 )
             }
         }
     }
 
+    internal fun writeMerged(editor: android.content.SharedPreferences.Editor, records: Map<String, Record>, deleted: Map<String, Long>) {
+        editor.putString(KEY_BOOK_PROGRESS, encode(records)).putString(KEY_SHELF_META, encodeDeleted(deleted)).apply()
+    }
+
+    @Synchronized
     fun markDeleted(
         prefs: android.content.SharedPreferences,
         progressKey: String,
         canonicalKey: String,
         addedAtMs: Long = 0L,
+        bookKey: String? = null,
+        sameTitleLeft: Boolean = false,
     ) {
-        val all = readAll(prefs)
+        val all = readStored(prefs)
+        val bookRecord = bookKey?.let { all.remove(it) }
+        if (sameTitleLeft) {
+            if (all[progressKey] == bookRecord) all.remove(progressKey)
+            prefs.edit().putString(KEY_BOOK_PROGRESS, encode(all)).apply()
+            return
+        }
         val removed = all.remove(progressKey)
         val del = readDeletedBooks(prefs)
         val ts = maxOf(System.currentTimeMillis(), addedAtMs + 1L, (removed?.updatedAt ?: 0L) + 1L, (del[canonicalKey] ?: 0L) + 1L)
         del[canonicalKey] = ts
-        writeAll(prefs, all)
-        writeDeletedBooks(prefs, del)
+        writeMerged(prefs.edit(), all, del)
     }
 }

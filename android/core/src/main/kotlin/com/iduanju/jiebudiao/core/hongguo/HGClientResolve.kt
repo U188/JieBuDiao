@@ -439,24 +439,6 @@ private fun HongguoClient.resolveWebFallback(vid: String): HGResolvedVideo? {
     } catch (_: Exception) { null }
 }
 
-/** Pure video_model level 3 then 4; an empty body means the device is rejected, so stop there. (result, softRejected) */
-private fun HongguoClient.resolvePureLevels(vid: String, hasOverride: Boolean): Pair<HGResolvedVideo?, Boolean> {
-    for (level in listOf(3, 4)) {
-        try {
-            val r = resolvePure(vid, level)
-            if (r.err == BYTEVC2 && level == 3) continue
-            lastPureRoute = if (hasOverride) "override" else if (device != null) "registered" else "mint"
-            return r to false
-        } catch (_: PlayerEmptyBody) {
-            System.err.println("[HG] resolvePure empty level=$level"); return null to true
-        } catch (e: Exception) {
-            System.err.println("[HG] resolvePure error level=$level: $e")
-        }
-    }
-    return null to false
-}
-
-
 internal fun HongguoClient.signingMillisImpl(): Long {
     val sent = nowMs()
     if (sent >= playerClockAfter) {
@@ -553,25 +535,6 @@ private fun HongguoClient.pureRequest(body: ByteArray, pairs: List<Pair<String, 
     return rb.build()
 }
 
-private fun HongguoClient.resolveCurrentBatch(vid: String, level: Int, identity: HGOneShotDevice.Identity, path: String): HGResolvedVideo {
-    val body = J.encodeSorted(mapOf("biz_param" to mapOf("detail_page_version" to 0, "device_level" to level, "disable_digg_stat" to false,
-        "disable_video_relate_book" to false, "need_all_video_definition" to true, "need_mp4_align" to false, "use_os_player" to false,
-        "use_server_dns" to true, "use_server_dns_scene" to "cold_start_stage", "video_platform" to 1024),
-        "dr_scene" to "player", "mixed_video_id_map" to mapOf("1004" to listOf(vid))))
-    val pairs = purePlayerPairs(identity.did, identity.iid, identity.cdid, identity.openudid)
-    playerHttp.newCall(pureRequest(body, pairs, path)).execute().use { response ->
-        if (response.code != 200) throw ProviderException.upstream("multi_video_model HTTP ${response.code}")
-        val bytes = response.body?.bytes() ?: ByteArray(0)
-        if (bytes.isEmpty()) throw PlayerEmptyBody()
-        val j = J.parse(bytes)
-        for (code in listOf(j.opt("code"), J.dict(j.opt("BaseResp")).opt("StatusCode")))
-            if (code != null && J.str(code) != "0") throw ProviderException.upstream("multi_video_model code=${J.str(code)}")
-        val entry = J.dict(J.dict(j.opt("data")).opt(vid))
-        val model = videoModelJSON(entry.opt("video_model")) ?: throw ProviderException.upstream("multi_video_model 缺少请求的分集")
-        return materialize(model, vid)
-    }
-}
-
 /**
  * Diagnostics only (soft-reject research): one pure video_model request for an explicit identity.
  * Returns "P" (video_model present), "F" (HTTP 200 + 0 bytes soft reject), "C<code>", "H<status>" or "E".
@@ -662,42 +625,6 @@ private fun HongguoClient.postPlayerBatch(base: String, query: String, body: Byt
         } catch (e: Exception) { last = e }
     }
     throw last
-}
-
-private fun HongguoClient.resolveBatch(vid: String, level: Int): HGResolvedVideo? {
-    val body = mapOf(
-        "biz_param" to mapOf(
-            "detail_page_version" to 0, "device_level" to level, "disable_digg_stat" to false,
-            "disable_video_relate_book" to false, "need_all_video_definition" to true, "need_mp4_align" to false,
-            "use_os_player" to false, "use_server_dns" to true, "use_server_dns_scene" to "cold_start_stage",
-            "video_platform" to 1024,
-        ),
-        "dr_scene" to "player", "mixed_video_id_map" to mapOf("1004" to listOf(vid)),
-    )
-    val bodyData = J.encodeSorted(body)
-    val attempts = HGPlayerDevice.devicesForChunk()
-    var lastEmpty: Exception? = null
-    for (attempt in 0 until attempts) {
-        for (base in playerBatchBases()) {
-            try {
-                val j = postPlayerBatch(base, playerQuery(nowMs()), bodyData)
-                HongguoClient.preferredBatchABOff = (base == URL_BATCH_ABOFF)
-                val ent = J.dict(J.dict(j.opt("data")).opt(vid))
-                val raw = videoModelJSON(ent.opt("video_model")) ?: run {
-                    System.err.println("[HG] player batch code=${J.str(j.opt("code"))} no video_model"); return null
-                }
-                val r = materialize(raw, vid)
-                System.err.println("[HG] player batch ok form=${if (base == URL_BATCH_ABOFF) "ab_off" else "ab_on"} level=$level streams=${r.streams.size}")
-                return r
-            } catch (_: PlayerEmptyBody) { lastEmpty = PlayerEmptyBody(); continue }
-            catch (e: Exception) { throw e }
-        }
-        if (attempt + 1 >= attempts) break
-        val d = HGPlayerDevice.remint()
-        System.err.println("[HG] player device remint after both forms empty -> ${d.deviceId}")
-    }
-    if (lastEmpty != null) throw PlayerEmptyBody()
-    return null
 }
 
 private fun HongguoClient.resolveSingle(vid: String, level: Int): HGResolvedVideo {

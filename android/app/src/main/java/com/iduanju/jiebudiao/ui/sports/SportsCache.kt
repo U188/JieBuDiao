@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.iduanju.jiebudiao.core.plugin.SportsBlock
 import com.iduanju.jiebudiao.core.plugin.SportsColumn
-import com.iduanju.jiebudiao.core.plugin.SportsLabelValue
 import com.iduanju.jiebudiao.core.plugin.SportsLeague
 import com.iduanju.jiebudiao.core.plugin.SportsLine
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
@@ -86,8 +85,10 @@ class SportsCache private constructor(
     private data class Entry(val value: Any, val storedAtMs: Long, val ttlMs: Long)
 
     private val entries = Collections.synchronizedMap(object : LinkedHashMap<String, Entry>(128, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SportsCache.Entry>) = size > 128
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SportsCache.Entry>) = size > CAPACITY
     })
+    private val diskTimes = mutableMapOf<String, Long>()
+    private var indexed = false
 
     constructor(nowMs: () -> Long = System::currentTimeMillis) : this(null, nowMs)
 
@@ -100,6 +101,10 @@ class SportsCache private constructor(
         if (key.kind == SportsCacheKind.PLAY) return null
         val entry = entries[key.canonical] ?: loadPersisted(key) ?: return null
         val age = (now - entry.storedAtMs).coerceAtLeast(0L)
+        if (age > MAX_AGE_MS) {
+            invalidate(key)
+            return null
+        }
         @Suppress("UNCHECKED_CAST")
         return SportsCacheRead(entry.value as T, entry.storedAtMs, age, age > entry.ttlMs)
     }
@@ -116,23 +121,29 @@ class SportsCache private constructor(
         return true
     }
 
+    @Synchronized
     fun invalidate(key: SportsCacheKey) {
         entries.remove(key.canonical)
+        diskTimes.remove(preferenceKey(key))
         preferences?.edit()?.remove(preferenceKey(key))?.apply()
     }
 
+    @Synchronized
     fun invalidatePlugin(pluginId: String) {
         val marker = "pluginId=${escapeCachePart(pluginId)}"
         fun matches(key: String) = key.substringAfter('|').substringBefore('|') == marker
         synchronized(entries) { entries.keys.removeAll(::matches) }
+        diskTimes.keys.removeAll(::matches)
         val prefs = preferences ?: return
         val editor = prefs.edit()
         prefs.all.keys.filter { it.startsWith(PREFERENCE_PREFIX) && matches(it) }.forEach(editor::remove)
         editor.apply()
     }
 
+    @Synchronized
     fun clear() {
         entries.clear()
+        diskTimes.clear()
         val prefs = preferences ?: return
         val editor = prefs.edit()
         prefs.all.keys.filter { it.startsWith(PREFERENCE_PREFIX) }.forEach(editor::remove)
@@ -158,6 +169,7 @@ class SportsCache private constructor(
         return entry
     }
 
+    @Synchronized
     private fun persist(key: SportsCacheKey, entry: Entry) {
         val prefs = preferences ?: return
         val model = runCatching { SportsModelCodec.encode(key.kind, entry.value) }.getOrNull() ?: run {
@@ -170,13 +182,38 @@ class SportsCache private constructor(
             .put("storedAtMs", entry.storedAtMs)
             .put("ttlMs", entry.ttlMs)
             .put("model", model)
-        prefs.edit().putString(preferenceKey(key), root.toString()).apply()
+        if (!indexed) {
+            for ((name, raw) in prefs.all) {
+                if (!name.startsWith(PREFERENCE_PREFIX)) continue
+                diskTimes[name] = runCatching { JSONObject(raw as String).getLong("storedAtMs") }.getOrDefault(0L)
+            }
+            indexed = true
+        }
+        val name = preferenceKey(key)
+        diskTimes[name] = entry.storedAtMs
+        val editor = prefs.edit().putString(name, root.toString())
+        val cutoff = nowMs() - MAX_AGE_MS
+        val expired = diskTimes.filterValues { it < cutoff }.keys
+        for (old in expired) {
+            diskTimes.remove(old)
+            editor.remove(old)
+        }
+        if (diskTimes.size > CAPACITY) {
+            val oldest = diskTimes.entries.sortedBy { it.value }.take(diskTimes.size - CAPACITY)
+            for (old in oldest) {
+                editor.remove(old.key)
+                diskTimes.remove(old.key)
+            }
+        }
+        editor.apply()
     }
 
     companion object {
         private const val PREFERENCES_NAME = "idj_sports_cache_v1"
         private const val PREFERENCE_PREFIX = "entry:"
         private const val SCHEMA_VERSION = 1
+        private const val CAPACITY = 128
+        private const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
         const val LEAGUES_TTL_MS = 6 * 60 * 60 * 1000L
         const val MATCHES_TTL_MS = 5 * 60 * 1000L
@@ -295,9 +332,6 @@ private object SportsModelCodec {
     private fun stat(value: SportsStat) = JSONObject()
         .put("label", value.label).put("value", value.value).putNullable("sub", value.sub)
 
-    private fun labelValue(value: SportsLabelValue) = JSONObject()
-        .put("label", value.label).put("value", value.value)
-
     private fun block(value: SportsBlock) = JSONObject()
         .put("type", value.type).put("version", value.version).putNullable("title", value.title)
         .putNullable("id", value.id).put("raw", JSONObject(value.raw.toString()))
@@ -378,14 +412,6 @@ private object SportsModelCodec {
     private fun decodePlayer(value: JSONObject): SportsPlayer? = SportsPlayer(
         value.nullableString("id").orEmpty(), value.requiredString("name") ?: return null,
         value.nullableString("avatar"), value.nullableString("position"), value.nullableString("number"),
-    )
-
-    private fun decodeStat(value: JSONObject): SportsStat? = SportsStat(
-        value.requiredString("label") ?: return null, value.requiredString("value") ?: return null, value.nullableString("sub"),
-    )
-
-    private fun decodeLabelValue(value: JSONObject): SportsLabelValue? = SportsLabelValue(
-        value.requiredString("label") ?: return null, value.requiredString("value") ?: return null,
     )
 
     private fun decodeBlock(value: JSONObject): SportsBlock? = SportsBlock(

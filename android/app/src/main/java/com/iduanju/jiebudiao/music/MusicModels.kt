@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -599,8 +600,9 @@ class MusicStore(private val ctx: Context) {
     private val nasDisk = Dispatchers.IO.limitedParallelism(1)
     private var writing by mutableStateOf<Channel<ByteArray>?>(null)
     internal val cacheWriting get() = writing != null
-    private var recentSave: Job? = null
-    private var cloudSave: Job? = null
+    private val pendingSaves = mutableMapOf<String, Job>()
+    private var editRevision = 0L
+    private val libraryDisk = Dispatchers.IO.limitedParallelism(1)
     internal var cacheCapture: MusicCacheCapture? = null
         set(value) {
             field?.cancel()
@@ -609,18 +611,22 @@ class MusicStore(private val ctx: Context) {
     internal val nasSyncs = androidx.compose.runtime.mutableStateMapOf<String, NasSync>()
     private val nasTracksByConfig = androidx.compose.runtime.mutableStateMapOf<String, List<MusicTrack>>()
 
-    var favorites by mutableStateOf<List<MusicTrack>>(emptyList())
-        private set
-    var playlists by mutableStateOf<List<MusicPlaylist>>(emptyList())
-        private set
-    var cloudPlaylists by mutableStateOf<List<MusicPlaylist>>(emptyList())
-        private set
+    private inner class Lists {
+        var favorites by mutableStateOf(loadList(FAVORITES_KEY, object : TypeToken<List<MusicTrack>>() {}).orEmpty())
+        var playlists by mutableStateOf(loadList(PLAYLISTS_KEY, object : TypeToken<List<MusicPlaylist>>() {}).orEmpty())
+        var cloudPlaylists by mutableStateOf(loadList(CLOUD_PLAYLISTS_KEY, object : TypeToken<List<MusicPlaylist>>() {}).orEmpty())
+        var recents by mutableStateOf(loadList(RECENTS_KEY, object : TypeToken<List<MusicTrack>>() {}).orEmpty())
+    }
+
+    private var lists by mutableStateOf(lazy { Lists() })
+    val favorites get() = lists.value.favorites
+    val playlists get() = lists.value.playlists
+    val cloudPlaylists get() = lists.value.cloudPlaylists
+    val recents get() = lists.value.recents
     private var cloudPlaylistGeneration = 0L
     var syncingCloudPlaylists by mutableStateOf(false)
         private set
     internal var cloudSyncFailures by mutableStateOf(emptySet<String>())
-        private set
-    var recents by mutableStateOf<List<MusicTrack>>(emptyList())
         private set
     var sourcePrefs by mutableStateOf<List<MusicSourcePref>>(emptyList())
         private set
@@ -642,7 +648,7 @@ class MusicStore(private val ctx: Context) {
         private set
 
     init {
-        reloadFromPrefs()
+        loadPreferences()
         loadCachedNASTracksAsync()
         ioScope.launch(cacheDisk) {
             cacheDir.listFiles()?.filter { it.extension == "part" || it.extension.equals("audio", true) }?.forEach { it.delete() }
@@ -650,11 +656,27 @@ class MusicStore(private val ctx: Context) {
         }
     }
 
-    fun reloadFromPrefs() {
-        favorites = loadList(FAVORITES_KEY, object : TypeToken<List<MusicTrack>>() {}) ?: emptyList()
-        playlists = loadList(PLAYLISTS_KEY, object : TypeToken<List<MusicPlaylist>>() {}) ?: emptyList()
-        cloudPlaylists = loadList(CLOUD_PLAYLISTS_KEY, object : TypeToken<List<MusicPlaylist>>() {}) ?: emptyList()
-        recents = loadList(RECENTS_KEY, object : TypeToken<List<MusicTrack>>() {}) ?: emptyList()
+    suspend fun prepareLibrary() {
+        val snapshot = lists
+        if (!snapshot.isInitialized()) withContext(Dispatchers.IO) { snapshot.value }
+    }
+
+    suspend fun flushForBackup() {
+        while (pendingSaves.values.any { it.isActive }) pendingSaves.values.toList().forEach { it.join() }
+    }
+
+    suspend fun reloadFromPrefs() {
+        do {
+            flushForBackup()
+            val revision = editRevision
+            val loaded = withContext(Dispatchers.IO) { Lists() }
+            if (revision == editRevision) lists = lazyOf(loaded)
+        } while (revision != editRevision)
+        loadPreferences()
+        AppAudioArbiter.reloadFromPrefs()
+    }
+
+    private fun loadPreferences() {
         nasConfigs = loadList(NAS_KEY, object : TypeToken<List<MusicNASConfig>>() {}) ?: emptyList()
         if (nasTracksByConfig.isNotEmpty()) rebuildNASTracks()
         syncMeta = runCatching {
@@ -667,7 +689,6 @@ class MusicStore(private val ctx: Context) {
         // Zero built-in online music platforms: only external `type: "music"` plugins + personal NAS + LX scripts.
         val loadedSources = loadList(SOURCES_KEY, object : TypeToken<List<MusicSourcePref>>() {})
         sourcePrefs = loadedSources.orEmpty().filter { it.kind == MusicSourceKind.PLUGIN }
-        AppAudioArbiter.reloadFromPrefs()
     }
 
     val enabledOnlineSources: List<MusicSourceKind>
@@ -701,12 +722,9 @@ class MusicStore(private val ctx: Context) {
     }
 
     internal fun saveLibraryFavorites(next: List<MusicTrack>, meta: MusicSyncMeta) {
-        favorites = next
+        lists.value.favorites = next
         syncMeta = meta
-        sp.edit()
-            .putString(FAVORITES_KEY, gson.toJson(next))
-            .putString(SYNC_META_KEY, gson.toJson(meta))
-            .apply()
+        save(FAVORITES_KEY, next, meta)
     }
 
     fun recordRecent(track: MusicTrack) {
@@ -718,21 +736,9 @@ class MusicStore(private val ctx: Context) {
         playedAt[track.id] = maxOf(now, (playedAt[track.id] ?: 0L) + 1L)
         val activeIds = next.mapTo(HashSet()) { it.id }
         playedAt.keys.retainAll(activeIds)
-        recents = next
+        lists.value.recents = next
         syncMeta = syncMeta.copy(recentsPlayedAt = playedAt)
-        val snapshot = recents
-        val meta = syncMeta
-        recentSave?.cancel()
-        recentSave = ioScope.launch {
-            val songs = gson.toJson(snapshot)
-            val timestamps = gson.toJson(meta)
-            withContext(Dispatchers.Main) {
-                if (snapshot !== recents) return@withContext
-                val editor = sp.edit().putString(RECENTS_KEY, songs)
-                if (meta === syncMeta) editor.putString(SYNC_META_KEY, timestamps)
-                editor.apply()
-            }
-        }
+        save(RECENTS_KEY, next, syncMeta)
     }
 
     fun createPlaylist(name: String, tracks: List<MusicTrack> = emptyList()): MusicPlaylist {
@@ -745,8 +751,8 @@ class MusicStore(private val ctx: Context) {
             tracks = tracks,
         )
         val next = listOf(pl) + playlists
-        playlists = next
-        save(PLAYLISTS_KEY, next)
+        lists.value.playlists = next
+        save(PLAYLISTS_KEY, next, syncMeta)
         return pl
     }
 
@@ -769,8 +775,8 @@ class MusicStore(private val ctx: Context) {
                 )
             }
         }
-        playlists = next
-        save(PLAYLISTS_KEY, next)
+        lists.value.playlists = next
+        save(PLAYLISTS_KEY, next, syncMeta)
     }
 
     fun deletePlaylist(id: String) {
@@ -778,10 +784,9 @@ class MusicStore(private val ctx: Context) {
         val next = playlists.filterNot { it.id == id }
         val delPls = LinkedHashMap(syncMeta.deletedPlaylists)
         delPls[id] = maxOf(now, (delPls[id] ?: 0L) + 1L)
-        playlists = next
+        lists.value.playlists = next
         syncMeta = syncMeta.copy(deletedPlaylists = delPls)
-        save(PLAYLISTS_KEY, next)
-        save(SYNC_META_KEY, syncMeta)
+        save(PLAYLISTS_KEY, next, syncMeta)
     }
 
     fun setSourceEnabled(id: String, enabled: Boolean) {
@@ -828,7 +833,7 @@ class MusicStore(private val ctx: Context) {
         if (clean == null && kind != null) {
             val filtered = cloudPlaylists.filterNot { it.source == kind }
             if (filtered.size != cloudPlaylists.size) {
-                cloudPlaylists = filtered
+                lists.value.cloudPlaylists = filtered
                 save(CLOUD_PLAYLISTS_KEY, filtered)
             }
         }
@@ -891,14 +896,8 @@ class MusicStore(private val ctx: Context) {
 
     private fun cacheCloudPlaylists(next: List<MusicPlaylist>) {
         if (cloudPlaylists == next) return
-        cloudPlaylists = next
-        cloudSave?.cancel()
-        cloudSave = ioScope.launch {
-            val encoded = gson.toJson(next)
-            withContext(Dispatchers.Main) {
-                if (cloudPlaylists === next) sp.edit().putString(CLOUD_PLAYLISTS_KEY, encoded).apply()
-            }
-        }
+        lists.value.cloudPlaylists = next
+        save(CLOUD_PLAYLISTS_KEY, next)
     }
 
     suspend fun syncCloudPlaylists(): Int = withContext(Dispatchers.Main.immediate) {
@@ -909,7 +908,7 @@ class MusicStore(private val ctx: Context) {
         run {
             val retained = retainCloudPlaylistsForAccounts(cloudPlaylists, activeIds)
             if (retained.size != cloudPlaylists.size) {
-                cloudPlaylists = retained
+                lists.value.cloudPlaylists = retained
                 save(CLOUD_PLAYLISTS_KEY, retained)
             }
         }
@@ -941,7 +940,7 @@ class MusicStore(private val ctx: Context) {
     }
 
     internal fun setCloudPlaylistSnapshotForTest(items: List<MusicPlaylist>) {
-        cloudPlaylists = items
+        lists.value.cloudPlaylists = items
     }
 
     fun invalidateCloudPlaylists(pluginId: String) = invalidateCloudPlaylists(setOf(pluginId))
@@ -952,7 +951,7 @@ class MusicStore(private val ctx: Context) {
         cloudSyncFailures = cloudSyncFailures - pluginIds
         val next = cloudPlaylists.filter { !it.pluginId.isNullOrBlank() && it.pluginId !in pluginIds }
         if (next.size != cloudPlaylists.size) {
-            cloudPlaylists = next
+            lists.value.cloudPlaylists = next
             save(CLOUD_PLAYLISTS_KEY, next)
         }
     }
@@ -981,22 +980,33 @@ class MusicStore(private val ctx: Context) {
         save(SYNC_META_KEY, syncMeta)
     }
 
-    fun applyMergedState(merged: MergedMusicState) {
-        favorites = merged.favorites
-        recents = merged.recents
-        playlists = merged.playlists
-        nasConfigs = merged.nas
-        if (nasTracksByConfig.isNotEmpty()) rebuildNASTracks()
-        sourcePrefs = merged.sources
-        syncMeta = merged.meta
-        sp.edit()
-            .putString(FAVORITES_KEY, gson.toJson(favorites))
-            .putString(RECENTS_KEY, gson.toJson(recents))
-            .putString(PLAYLISTS_KEY, gson.toJson(playlists))
-            .putString(NAS_KEY, gson.toJson(nasConfigs))
-            .putString(SOURCES_KEY, gson.toJson(sourcePrefs))
-            .putString(SYNC_META_KEY, gson.toJson(syncMeta))
-            .commit()
+    suspend fun mergeFromBackup(incoming: MergedMusicState) {
+        while (true) {
+            flushForBackup()
+            val revision = editRevision
+            val local = MergedMusicState(favorites, recents, playlists, nasConfigs, sourcePrefs, syncMeta)
+            val (merged, editor) = withContext(Dispatchers.Default) {
+                val result = mergeState(local.favorites, local.recents, local.playlists, local.nas, local.sources, local.meta,
+                    incoming.favorites, incoming.recents, incoming.playlists, incoming.nas, incoming.sources, incoming.meta)
+                result to sp.edit()
+                    .putString(FAVORITES_KEY, gson.toJson(result.favorites))
+                    .putString(RECENTS_KEY, gson.toJson(result.recents))
+                    .putString(PLAYLISTS_KEY, gson.toJson(result.playlists))
+                    .putString(NAS_KEY, gson.toJson(result.nas))
+                    .putString(SOURCES_KEY, gson.toJson(result.sources))
+                    .putString(SYNC_META_KEY, gson.toJson(result.meta))
+            }
+            if (revision != editRevision) continue
+            lists.value.favorites = merged.favorites
+            lists.value.recents = merged.recents
+            lists.value.playlists = merged.playlists
+            nasConfigs = merged.nas
+            if (nasTracksByConfig.isNotEmpty()) rebuildNASTracks()
+            sourcePrefs = merged.sources
+            syncMeta = merged.meta
+            editor.apply()
+            return
+        }
     }
 
     fun nasTrackCount(configId: String): Int = nasTracksByConfig[configId].orEmpty().size
@@ -1044,12 +1054,7 @@ class MusicStore(private val ctx: Context) {
                 if (snapshot.isEmpty()) {
                     if (nasTracksCacheFile.exists()) nasTracksCacheFile.delete()
                 } else {
-                    val tmp = File(nasTracksCacheFile.parentFile, "${nasTracksCacheFile.name}.tmp")
-                    tmp.writeText(gson.toJson(snapshot))
-                    if (!tmp.renameTo(nasTracksCacheFile)) {
-                        nasTracksCacheFile.writeText(tmp.readText())
-                        tmp.delete()
-                    }
+                    nasTracksCacheFile.replaceAtomically { it.writeText(gson.toJson(snapshot)) }
                 }
             }
         }
@@ -1189,7 +1194,22 @@ class MusicStore(private val ctx: Context) {
         sp.getString(key, null)?.let { gson.fromJson<T>(it, type.type) }
     }.getOrNull()
 
-    private fun save(key: String, value: Any) {
-        sp.edit().putString(key, gson.toJson(value)).apply()
+    private fun save(key: String, value: Any, meta: MusicSyncMeta? = null) {
+        editRevision++
+        if (key == SETTINGS_KEY) {
+            sp.edit().putString(key, gson.toJson(value)).apply()
+            return
+        }
+        pendingSaves[key]?.cancel()
+        pendingSaves[key] = ioScope.launch(libraryDisk) {
+            val encoded = gson.toJson(value)
+            val timestamps = meta?.let { gson.toJson(it) }
+            withContext(Dispatchers.Main) {
+                if (key == SYNC_META_KEY && value !== syncMeta) return@withContext
+                val editor = sp.edit().putString(key, encoded)
+                if (meta === syncMeta) editor.putString(SYNC_META_KEY, timestamps)
+                editor.apply()
+            }
+        }
     }
 }

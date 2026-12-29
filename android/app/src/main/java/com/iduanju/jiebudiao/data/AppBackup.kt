@@ -10,9 +10,11 @@ import com.iduanju.jiebudiao.core.manga.MangaItem
 import com.iduanju.jiebudiao.core.novel.LegadoCookies
 import com.iduanju.jiebudiao.core.novel.LegadoLogin
 import com.iduanju.jiebudiao.core.novel.LegadoReplaceStore
+import com.iduanju.jiebudiao.core.novel.LocalNovelLibrary
 import com.iduanju.jiebudiao.core.novel.NovelCache
 import com.iduanju.jiebudiao.core.novel.NovelChapter
 import com.iduanju.jiebudiao.core.novel.NovelHit
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import com.iduanju.jiebudiao.core.plugin.DomainRule
 import com.iduanju.jiebudiao.core.plugin.PluginBundle
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
@@ -45,13 +47,21 @@ import com.iduanju.jiebudiao.ui.home.toFingerprint
 import com.iduanju.jiebudiao.ui.profile.invalidateActorRanking
 import com.iduanju.jiebudiao.ui.search.clearSearchHotCache
 import com.google.gson.Gson
+import com.google.gson.stream.JsonWriter
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
+import java.util.zip.ZipException
 import java.util.zip.Deflater
 import java.util.zip.Inflater
 
@@ -65,6 +75,8 @@ import java.util.zip.Inflater
  * Legacy channel records are retained only as inert archive data for peer platforms.
  */
 object AppBackup {
+    internal val operations = Mutex()
+    private const val LOCAL_BOOKS = "androidLocalNovels"
     private const val MAX_JSON_BYTES = 96 shl 20
     const val FILE_EXTENSION = "idjbackup"
     const val MAGIC_STRING = "idjbackup-v1"
@@ -102,7 +114,7 @@ object AppBackup {
     )
 
     fun extractCarryover(rawData: ByteArray): RemoteCarryover? = runCatching {
-        val obj = JSONObject(String(decodeArchive(rawData), Charsets.UTF_8))
+        val obj = parseArchive(rawData)
         val plist = obj.optString("defaultsPlistBase64", "").takeIf { it.isNotEmpty() }
         val pluginsIndex = obj.optString("pluginsIndexBase64", "").takeIf { it.isNotEmpty() }
         val extraNovels = LinkedHashMap<String, String>()
@@ -152,30 +164,19 @@ object AppBackup {
 
     internal val BACKUP_PREFS = listOf("idj", "library", "novel", "danmaku", "player", "stv_music_fx_v1", "idj_player_prefs", "idj_audiobook", "idj_sports")
 
-    suspend fun createBackupData(ctx: Context, preserving: RemoteCarryover? = null): ByteArray {
+    internal fun localBooks(ctx: Context) = LocalNovelLibrary(File(ctx.filesDir, "local-novels"))
+
+    suspend fun createBackupData(ctx: Context, preserving: RemoteCarryover? = null): ByteArray = operations.withLock {
         val root = createBackupJson(ctx, preserving)
-        return withContext(Dispatchers.IO) {
-            val bytes = root.toString().toByteArray(Charsets.UTF_8)
-            if (bytes.size > MAX_JSON_BYTES) throw BackupException("备份内容超过 96 MB，无法生成可恢复的备份")
-            encodeArchive(bytes)
+        withContext(Dispatchers.IO) {
+            val books = localBooks(ctx).backupBooks()
+            if (books.length() > 0) root.put(LOCAL_BOOKS, books)
+            encodeArchive(root)
         }
     }
 
-    suspend fun restoreFile(ctx: Context, uri: android.net.Uri): RestoreSummary {
-        val bytes = withContext(Dispatchers.IO) {
-            ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val count = stream.read(buffer)
-                    if (count < 0) break
-                    if (output.size() + count > (128 shl 20)) throw BackupException("备份文件过大（超过 128 MB）")
-                    output.write(buffer, 0, count)
-                }
-                output.toByteArray()
-            } ?: throw BackupException("无法读取备份文件")
-        }
-        return restore(ctx, bytes)
+    suspend fun restoreFile(ctx: Context, uri: android.net.Uri): RestoreSummary = restoreLocal(ctx) {
+        readArchive { ctx.contentResolver.openInputStream(uri) ?: throw BackupException("无法读取备份文件") }
     }
 
     internal suspend fun createBackupJson(
@@ -185,87 +186,114 @@ object AppBackup {
         forDocOnly: Boolean = false,
     ): JSONObject = createBackupJsonImpl(ctx, preserving, excludeSyncV2LargeFiles, forDocOnly)
 
-    suspend fun restore(ctx: Context, rawData: ByteArray): RestoreSummary {
-        val parsed = withContext(Dispatchers.IO) { parseArchive(rawData) }
-        return restore(ctx, parsed)
-    }
+    suspend fun restore(ctx: Context, rawData: ByteArray): RestoreSummary = restoreLocal(ctx) { parseArchive(rawData) }
 
-    internal fun parseArchive(rawData: ByteArray): JSONObject {
-        if (!isBackupData(rawData)) throw BackupException("不是有效的 i短剧 备份文件（.idjbackup）")
-        val obj = runCatching { JSONObject(String(decodeArchive(rawData), Charsets.UTF_8)) }.getOrNull()
-            ?: throw BackupException("备份文件已损坏或版本不受支持")
-        if (obj.optString("magic") != MAGIC_STRING) throw BackupException("不是有效的 i短剧 备份文件（.idjbackup）")
-        return obj
-    }
-
-    internal suspend fun restore(ctx: Context, parsed: JSONObject): RestoreSummary =
-        restoreImpl(ctx, parsed)
-
-    // ── Compression & Wire Framing (100% compatible with Apple NSData .zlib = raw deflate) ─────────────
-
-    internal fun encodeArchive(jsonBytes: ByteArray): ByteArray {
-        val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true) // nowrap = true -> RFC 1951 raw deflate (matches iOS)
-        return try {
-            deflater.setInput(jsonBytes)
-            deflater.finish()
-            val out = ByteArrayOutputStream(jsonBytes.size / 2 + 16)
-            out.write(BINARY_HEADER)
-            val buf = ByteArray(8192)
-            while (!deflater.finished()) {
-                val n = deflater.deflate(buf)
-                if (n <= 0) break
-                out.write(buf, 0, n)
-            }
-            out.toByteArray()
-        } catch (_: Exception) {
-            jsonBytes
-        } finally {
-            deflater.end()
-        }
-    }
-
-    internal fun decodeArchive(raw: ByteArray): ByteArray {
-        if (raw.size >= BINARY_HEADER.size && BINARY_HEADER.indices.all { raw[it] == BINARY_HEADER[it] }) {
-            val payload = raw.copyOfRange(BINARY_HEADER.size, raw.size)
-            // First try raw deflate (nowrap = true, iOS NSData .zlib), then fallback to standard zlib header.
-            return inflate(payload, nowrap = true) ?: inflate(payload, nowrap = false)
-                ?: throw BackupException("备份文件已损坏或版本不受支持")
-        }
-        return raw
-    }
-
-    private fun inflate(payload: ByteArray, nowrap: Boolean): ByteArray? {
-        val inflater = Inflater(nowrap)
-        return try {
-            inflater.setInput(payload)
-            val out = ByteArrayOutputStream(payload.size * 2)
-            val buf = ByteArray(8192)
-            while (!inflater.finished()) {
-                val n = inflater.inflate(buf)
-                if (n <= 0) {
-                    if (inflater.needsInput() || inflater.needsDictionary()) break
-                } else {
-                    out.write(buf, 0, n)
+    private suspend fun restoreLocal(ctx: Context, parse: () -> JSONObject): RestoreSummary = operations.withLock {
+        val parsed = withContext(Dispatchers.IO) {
+            parse().also { root ->
+                if (root.has(LOCAL_BOOKS)) {
+                    localBooks(ctx).restoreBooks(root.getJSONArray(LOCAL_BOOKS))
+                    root.remove(LOCAL_BOOKS)
                 }
-                if (out.size() > MAX_JSON_BYTES) return null
             }
-            val bytes = out.toByteArray()
-            bytes.takeIf { it.isNotEmpty() && it[0] == '{'.code.toByte() }
-        } catch (_: Exception) {
-            null
-        } finally {
-            inflater.end()
         }
+        restore(ctx, parsed)
+    }
+
+    internal fun parseArchive(rawData: ByteArray): JSONObject = readArchive { rawData.inputStream() }
+
+    internal suspend fun restore(ctx: Context, parsed: JSONObject): RestoreSummary = restoreImpl(ctx, parsed)
+
+    internal fun encodeArchive(root: JSONObject): ByteArray {
+        val output = ByteArrayOutputStream()
+        output.write(BINARY_HEADER)
+        val compressor = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+        try {
+            val stream = object : DeflaterOutputStream(output, compressor, 8192) {
+                private var remaining = MAX_JSON_BYTES
+                override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                    if (length > remaining) throw BackupException("备份内容超过 96 MB，无法生成可恢复的备份")
+                    remaining -= length
+                    super.write(bytes, offset, length)
+                }
+            }
+            JsonWriter(stream.bufferedWriter()).use { writeJson(it, root) }
+            return output.toByteArray()
+        } finally {
+            compressor.end()
+        }
+    }
+
+    private fun writeJson(writer: JsonWriter, value: Any?) {
+        when (value) {
+            null, JSONObject.NULL -> writer.nullValue()
+            is JSONObject -> {
+                writer.beginObject()
+                value.keys().forEach { key -> writeJson(writer.name(key), value.get(key)) }
+                writer.endObject()
+            }
+            is JSONArray -> {
+                writer.beginArray()
+                for (index in 0 until value.length()) writeJson(writer, value.get(index))
+                writer.endArray()
+            }
+            is Boolean -> writer.value(value)
+            is Number -> writer.value(value)
+            else -> writer.value(value.toString())
+        }
+    }
+
+    private fun readArchive(open: () -> InputStream): JSONObject {
+        fun decode(rawDeflate: Boolean): String = open().buffered().use { source ->
+            source.mark(BINARY_HEADER.size)
+            val binary = BINARY_HEADER.all { source.read() == it.toInt() }
+            if (!binary) source.reset()
+            val inflater = if (binary) Inflater(rawDeflate) else null
+            try {
+                val input = if (inflater == null) source else InflaterInputStream(object : FilterInputStream(source) {
+                    private var remaining = (128 shl 20) - BINARY_HEADER.size
+                    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                        val count = super.read(bytes, offset, minOf(remaining + 1, length))
+                        if (count > remaining) throw BackupException("备份文件过大（超过 128 MB）")
+                        if (count > 0) remaining -= count
+                        return count
+                    }
+                }, inflater, 8192)
+                val output = ByteArrayOutputStream(64 * 1024)
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (output.size() + count > MAX_JSON_BYTES) throw BackupException("备份内容超过 96 MB")
+                    if (output.size() == 0 && buffer[0] != '{'.code.toByte()) {
+                        if (binary) throw ZipException("无效的备份内容")
+                        throw BackupException("不是有效的 i短剧 备份文件（.idjbackup）")
+                    }
+                    output.write(buffer, 0, count)
+                }
+                if (inflater != null && !inflater.finished()) throw ZipException("备份内容不完整")
+                output.toString("UTF-8")
+            } finally {
+                inflater?.end()
+            }
+        }
+        val root = try {
+            val json = try { decode(true) } catch (_: ZipException) { decode(false) }
+            JSONObject(json)
+        } catch (error: BackupException) {
+            throw error
+        } catch (_: Exception) {
+            throw BackupException("备份文件已损坏或版本不受支持")
+        }
+        if (root.optString("magic") != MAGIC_STRING) throw BackupException("不是有效的 i短剧 备份文件（.idjbackup）")
+        return root
     }
 
     internal fun b64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
     internal fun unb64(s: String): ByteArray = Base64.decode(s, Base64.DEFAULT)
 
     internal fun writeAtomic(dest: File, bytes: ByteArray) {
-        dest.parentFile?.mkdirs()
-        val tmp = File(dest.path + ".tmp")
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(dest)) { dest.delete(); tmp.renameTo(dest) }
+        dest.replaceAtomically { it.writeBytes(bytes) }
     }
 
     internal fun isSafeSingleName(name: String): Boolean =

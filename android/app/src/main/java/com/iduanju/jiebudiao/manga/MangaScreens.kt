@@ -477,8 +477,8 @@ fun MangaReaderScreen(id: String, startIndex: Int, startPage: Int, onBack: () ->
     var chrome by remember { mutableStateOf(true) }
     var current by remember(index) { mutableIntStateOf(0) }
     val ratios = remember(index) { HashMap<String, Float>() }
-    val chapterPagesCache = remember(id) { HashMap<String, List<String>>() }
-    val prefetchingChapters = remember(id) { HashSet<String>() }
+    val chapterPagesCache = remember(id) { mutableStateMapOf<String, List<String>>() }
+    val warmedPages = remember(id) { HashSet<String>() }
     val chapter = d.chapters[index]
     LaunchedEffect(index, attempt) {
         val cached = chapterPagesCache[chapter.chapterId]
@@ -494,49 +494,30 @@ fun MangaReaderScreen(id: String, startIndex: Int, startPage: Int, onBack: () ->
         }
     }
     LaunchedEffect(current, pages.size, index) {
+        if (pages.isNotEmpty()) store.record(d.item, chapter, current, pages.size)
+    }
+    val nextChapter = d.chapters.getOrNull(index + 1)?.takeIf { pages.isNotEmpty() && pages.size - current <= 6 }
+    LaunchedEffect(nextChapter?.chapterId) {
+        val next = nextChapter ?: return@LaunchedEffect
+        if (!chapterPagesCache[next.chapterId].isNullOrEmpty()) return@LaunchedEffect
+        val urls = withContext(Dispatchers.IO) { runCatching { p.pages(d.item, next) }.getOrNull() }
+        if (!urls.isNullOrEmpty()) chapterPagesCache[next.chapterId] = urls
+    }
+    val nextPages = nextChapter?.let { chapterPagesCache[it.chapterId] }
+    LaunchedEffect(current, pages, nextPages) {
         if (pages.isEmpty()) return@LaunchedEffect
-        store.record(d.item, chapter, current, pages.size)
-        // Warm Coil memory/disk cache for next 6 pages (width-bounded to display width to avoid 4K bitmap bloat)
+        val window = buildSet {
+            for (page in current + 1 until minOf(pages.size, current + 7)) add(pages[page])
+            addAll(nextPages.orEmpty().take(4))
+        }
+        warmedPages.retainAll(window)
         val pageSize = mangaPageTargetSize(ctx)
-        val end = minOf(pages.size, current + 7)
-        for (i in (current + 1) until end) {
+        for (url in window) if (warmedPages.add(url)) {
             ctx.imageLoader.enqueue(
-                ImageRequest.Builder(ctx).data(pages[i]).size(pageSize).apply {
-                    p.imageHeaders.forEach { (k, v) -> addHeader(k, v) }
+                ImageRequest.Builder(ctx).data(url).size(pageSize).apply {
+                    p.imageHeaders.forEach { (name, value) -> addHeader(name, value) }
                 }.build()
             )
-        }
-        // Silently preload next chapter when nearing the end of current chapter
-        if (index + 1 < d.chapters.size && (pages.size - (current + 1) <= 5 || pages.size <= 6)) {
-            val nextChapter = d.chapters[index + 1]
-            val cachedNext = chapterPagesCache[nextChapter.chapterId]
-            if (!cachedNext.isNullOrEmpty()) {
-                cachedNext.take(4).forEach { u ->
-                    ctx.imageLoader.enqueue(
-                        ImageRequest.Builder(ctx).data(u).size(pageSize).apply {
-                            p.imageHeaders.forEach { (k, v) -> addHeader(k, v) }
-                        }.build()
-                    )
-                }
-            } else if (prefetchingChapters.add(nextChapter.chapterId)) {
-                launch {
-                    try {
-                        val nextPages = runCatching { withContext(Dispatchers.IO) { p.pages(d.item, nextChapter) } }.getOrNull()
-                        if (!nextPages.isNullOrEmpty()) {
-                            chapterPagesCache[nextChapter.chapterId] = nextPages
-                            nextPages.take(4).forEach { u ->
-                                ctx.imageLoader.enqueue(
-                                    ImageRequest.Builder(ctx).data(u).size(pageSize).apply {
-                                        p.imageHeaders.forEach { (k, v) -> addHeader(k, v) }
-                                    }.build()
-                                )
-                            }
-                        }
-                    } finally {
-                        prefetchingChapters.remove(nextChapter.chapterId)
-                    }
-                }
-            }
         }
     }
     val backdrop = rememberGlassBackdrop(Color.Black)

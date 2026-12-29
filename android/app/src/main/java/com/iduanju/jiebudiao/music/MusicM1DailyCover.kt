@@ -134,7 +134,7 @@ internal fun MusicM1DailySources(
                 val note = when {
                     names[entry.name] != 1 -> entry.id
                     active && origin != null -> origin
-                    entry.isMusicFree || !IdjApp.instance.plugins.hasCapability(entry.id, "daily") -> "榜单精选"
+                    entry.isMusicFree || !IdjApp.instance.plugins.knownCapability(entry.id, "daily") -> "榜单精选"
                     else -> "每日推荐"
                 }
                 Column(Modifier.selectable(active, role = Role.RadioButton) { onSelect(entry.id) },

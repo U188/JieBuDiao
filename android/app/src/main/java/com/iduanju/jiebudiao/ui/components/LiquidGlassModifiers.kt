@@ -662,8 +662,7 @@ fun Modifier.liquidGlass(
                 }
             }
         }
-        val posHolder = remember { floatArrayOf(0f, 0f) }
-        var posTick by remember { mutableIntStateOf(0) }
+        val position = remember { GlassPosition() }
         val clipPath = remember { android.graphics.Path() }
         val clipRect = remember { RectF() }
 
@@ -682,19 +681,10 @@ fun Modifier.liquidGlass(
         )
 
         this
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) {
-                    val p = coords.positionInWindow()
-                    if (posHolder[0] != p.x || posHolder[1] != p.y) {
-                        posHolder[0] = p.x
-                        posHolder[1] = p.y
-                        posTick = (posTick + 1) and 0x3FFFFFFF
-                    }
-                }
-            }
+            .then(position.tracker)
             .drawWithContent {
                 @Suppress("UNUSED_VARIABLE")
-                val tick = backdrop.drawTick + posTick
+                val tick = backdrop.drawTick + position.tick
                 val holder = backdrop.sourceHolder as? BackdropSourceHolder
                 val nativeCanvas = drawContext.canvas.nativeCanvas
                 val cornerPx = shape.topStart.toPx(size, this)
@@ -707,13 +697,9 @@ fun Modifier.liquidGlass(
                     nativeCanvas.isHardwareAccelerated &&
                     size.width >= 1f && size.height >= 1f
                 ) {
-                    val relLeft = posHolder[0] - backdrop.sourceOriginInWindow.x
-                    val relTop = posHolder[1] - backdrop.sourceOriginInWindow.y
-                    val pageBgArgb = if (AndroidColor.alpha(backdrop.lastBackgroundArgb) == 255) {
-                        backdrop.lastBackgroundArgb
-                    } else {
-                        c.bg.toArgb() or (0xFF shl 24)
-                    }
+                    val relLeft = position.left - backdrop.sourceOriginInWindow.x
+                    val relTop = position.top - backdrop.sourceOriginInWindow.y
+                    val pageBgArgb = backdrop.opaqueBackground(c.bg)
                     renderer.draw(
                         canvas = nativeCanvas,
                         sourceNode = holder.node,
@@ -779,8 +765,7 @@ fun Modifier.liquidGlass(
                 }
             }
         }
-        val frostPos = remember { floatArrayOf(0f, 0f) }
-        var frostPosTick by remember { mutableIntStateOf(0) }
+        val position = remember { GlassPosition() }
         val shadowColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.10f)
         val frostBlurTint = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.68f)
         val frostOpaqueFallback = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
@@ -791,22 +776,7 @@ fun Modifier.liquidGlass(
         val liquidAlpha = (sheer * fallbackAlpha / 0.90f).coerceIn(maxOf(0.28f, veil.coerceAtMost(0.90f)), 0.90f)
 
         this
-            .then(
-                if (useHardwareFrost) {
-                    Modifier.onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
-                            val p = coords.positionInWindow()
-                            if (frostPos[0] != p.x || frostPos[1] != p.y) {
-                                frostPos[0] = p.x
-                                frostPos[1] = p.y
-                                frostPosTick = (frostPosTick + 1) and 0x3FFFFFFF
-                            }
-                        }
-                    }
-                } else {
-                    Modifier
-                }
-            )
+            .then(if (useHardwareFrost) position.tracker else Modifier)
             .then(
                 if (shadow && shadowRadius > 0.dp) {
                     Modifier.shadow(
@@ -824,7 +794,7 @@ fun Modifier.liquidGlass(
                 if (useHardwareFrost && backdrop != null && frostRenderer != null) {
                     Modifier.drawWithContent {
                         @Suppress("UNUSED_VARIABLE")
-                        val tick = backdrop.drawTick + frostPosTick
+                        val tick = backdrop.drawTick + position.tick
                         val holder = backdrop.sourceHolder as? BackdropSourceHolder
                         val nativeCanvas = drawContext.canvas.nativeCanvas
                         var drewBlur = false
@@ -836,13 +806,9 @@ fun Modifier.liquidGlass(
                             nativeCanvas.isHardwareAccelerated &&
                             size.width >= 1f && size.height >= 1f
                         ) {
-                            val relLeft = frostPos[0] - backdrop.sourceOriginInWindow.x
-                            val relTop = frostPos[1] - backdrop.sourceOriginInWindow.y
-                            val pageBgArgb = if (AndroidColor.alpha(backdrop.lastBackgroundArgb) == 255) {
-                                backdrop.lastBackgroundArgb
-                            } else {
-                                c.bg.toArgb() or (0xFF shl 24)
-                            }
+                            val relLeft = position.left - backdrop.sourceOriginInWindow.x
+                            val relTop = position.top - backdrop.sourceOriginInWindow.y
+                            val pageBgArgb = backdrop.opaqueBackground(c.bg)
                             drewBlur = frostRenderer.draw(
                                 canvas = nativeCanvas,
                                 sourceNode = holder.node,
@@ -923,24 +889,14 @@ fun Modifier.glassSelectionLens(
                 }
             }
         }
-        val posHolder = remember { floatArrayOf(0f, 0f) }
-        var posTick by remember { mutableIntStateOf(0) }
+        val position = remember { GlassPosition() }
         val fallbackTint = if (tint.alpha > 0f) tint else Color.White.copy(alpha = if (isDark) 0.14f else 0.42f)
 
         this
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) {
-                    val p = coords.positionInWindow()
-                    if (posHolder[0] != p.x || posHolder[1] != p.y) {
-                        posHolder[0] = p.x
-                        posHolder[1] = p.y
-                        posTick = (posTick + 1) and 0x3FFFFFFF
-                    }
-                }
-            }
+            .then(position.tracker)
             .drawWithContent {
                 @Suppress("UNUSED_VARIABLE")
-                val tick = backdrop.drawTick + posTick
+                val tick = backdrop.drawTick + position.tick
                 val holder = backdrop.sourceHolder as? BackdropSourceHolder
                 val nativeCanvas = drawContext.canvas.nativeCanvas
                 val cornerPx = shape.topStart.toPx(size, this)
@@ -953,13 +909,9 @@ fun Modifier.glassSelectionLens(
                     nativeCanvas.isHardwareAccelerated &&
                     size.width >= 1f && size.height >= 1f
                 ) {
-                    val relLeft = posHolder[0] + offsetXPx() - backdrop.sourceOriginInWindow.x
-                    val relTop = posHolder[1] + offsetYPx() - backdrop.sourceOriginInWindow.y
-                    val pageBgArgb = if (AndroidColor.alpha(backdrop.lastBackgroundArgb) == 255) {
-                        backdrop.lastBackgroundArgb
-                    } else {
-                        c.bg.toArgb() or (0xFF shl 24)
-                    }
+                    val relLeft = position.left + offsetXPx() - backdrop.sourceOriginInWindow.x
+                    val relTop = position.top + offsetYPx() - backdrop.sourceOriginInWindow.y
+                    val pageBgArgb = backdrop.opaqueBackground(c.bg)
                     renderer.draw(
                         canvas = nativeCanvas,
                         sourceNode = holder.node,
@@ -1006,3 +958,25 @@ private fun compositeOverlay(under: Color, over: Color): Color {
         alpha = outA.coerceIn(0f, 1f),
     )
 }
+
+private class GlassPosition {
+    var left = 0f
+        private set
+    var top = 0f
+        private set
+    var tick by mutableIntStateOf(0)
+        private set
+    val tracker = Modifier.onGloballyPositioned { coordinates ->
+        if (coordinates.isAttached) {
+            val point = coordinates.positionInWindow()
+            if (left != point.x || top != point.y) {
+                left = point.x
+                top = point.y
+                tick = (tick + 1) and 0x3FFFFFFF
+            }
+        }
+    }
+}
+
+private fun GlassBackdropState.opaqueBackground(fallback: Color): Int =
+    if (AndroidColor.alpha(lastBackgroundArgb) == 255) lastBackgroundArgb else fallback.toArgb() or (0xFF shl 24)

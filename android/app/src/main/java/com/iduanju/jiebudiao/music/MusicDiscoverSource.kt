@@ -142,10 +142,10 @@ private fun MusicCatalogSource.rackLabel(): String {
     if (isMusicFree) return "MusicFree"
     val plugins = IdjApp.instance.plugins
     return buildList {
-        if (plugins.hasCapability(id, "daily")) add("日推")
-        if (plugins.hasCapability(id, "fm")) add("雷达")
-        if (plugins.hasCapability(id, "playlists")) add("歌单")
-        if (plugins.hasCapability(id, "charts")) add("榜单")
+        if (plugins.knownCapability(id, "daily")) add("日推")
+        if (plugins.knownCapability(id, "fm")) add("雷达")
+        if (plugins.knownCapability(id, "playlists")) add("歌单")
+        if (plugins.knownCapability(id, "charts")) add("榜单")
         if (isEmpty() && supportsSearch) add("搜索")
     }.take(2).joinToString(" · ")
 }

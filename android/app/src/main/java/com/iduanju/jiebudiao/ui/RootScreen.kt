@@ -75,6 +75,13 @@ import kotlinx.coroutines.launch
 /** The root tab pages: they cross-fade, everything else is pushed. */
 private val RootRoutes = setOf("home", "tvbox", "music", "novel", "audiobook", "sports", "profile")
 
+private fun tabDirection(routes: List<String>, from: String?, to: String?): Int {
+    val origin = routes.indexOf(from)
+    val destination = routes.indexOf(to)
+    return if (origin < 0 || destination < 0) 0 else destination.compareTo(origin)
+}
+
+
 /** How a bottom-tab tap should be served; see [decideTabAction]. */
 enum class TabAction { PopToTarget, TabNavigate }
 
@@ -315,7 +322,7 @@ fun RootScreen(initialRoute: String? = null) {
                 val ime = WindowInsets.ime.getBottom(density) > 0
                 val blocked = fullMusicVisible || fullAudiobookVisible ||
                     ((route == "home" || route == "novel") && novelImmersive) ||
-                    route.startsWith("player/") || route.startsWith("playerFromStart/") ||
+                    Routes.isPlayer(route) ||
                     (!metrics.useRail && ime)
                 val showAudioMiniBar = !blocked && audiobookPlayer.visible && !musicPlayer.isPlaying &&
                     com.iduanju.jiebudiao.music.AppAudioArbiter.activeOwner !in setOf(
@@ -373,12 +380,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 val from = initialState.destination.route
                                 val to = targetState.destination.route
                                 if (to in RootRoutes) {
-                                    val dir = if (from in RootRoutes) {
-                                        val fi = tabRoutes.indexOf(from)
-                                        val ti = tabRoutes.indexOf(to)
-                                        if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
-                                    } else 0
-                                    Motion.tabEnter(dir, reduceMotion)
+                                    Motion.tabEnter(tabDirection(tabRoutes, from, to), reduceMotion)
                                 } else Motion.pagePushEnter(reduceMotion)
                             },
                             exitTransition = {
@@ -386,14 +388,9 @@ fun RootScreen(initialRoute: String? = null) {
                                 val to = targetState.destination.route
                                 when {
                                     to in RootRoutes -> {
-                                        val dir = if (from in RootRoutes) {
-                                            val fi = tabRoutes.indexOf(from)
-                                            val ti = tabRoutes.indexOf(to)
-                                            if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
-                                        } else 0
-                                        Motion.tabExit(dir, reduceMotion)
+                                        Motion.tabExit(tabDirection(tabRoutes, from, to), reduceMotion)
                                     }
-                                    to?.startsWith("player/") == true || to?.startsWith("mangaRead/") == true -> androidx.compose.animation.ExitTransition.None
+                                    Routes.isImmersive(to) -> androidx.compose.animation.ExitTransition.None
                                     else -> Motion.pagePushExit(reduceMotion)
                                 }
                             },
@@ -402,14 +399,9 @@ fun RootScreen(initialRoute: String? = null) {
                                 val to = targetState.destination.route
                                 when {
                                     from in RootRoutes -> {
-                                        val dir = if (to in RootRoutes) {
-                                            val fi = tabRoutes.indexOf(from)
-                                            val ti = tabRoutes.indexOf(to)
-                                            if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
-                                        } else 0
-                                        Motion.tabEnter(dir, reduceMotion)
+                                        Motion.tabEnter(tabDirection(tabRoutes, from, to), reduceMotion)
                                     }
-                                    from?.startsWith("player/") == true || from?.startsWith("mangaRead/") == true -> androidx.compose.animation.EnterTransition.None
+                                    Routes.isImmersive(from) -> androidx.compose.animation.EnterTransition.None
                                     else -> Motion.pagePopEnter(reduceMotion)
                                 }
                             },
@@ -417,12 +409,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 val from = initialState.destination.route
                                 val to = targetState.destination.route
                                 if (from in RootRoutes) {
-                                    val dir = if (to in RootRoutes) {
-                                        val fi = tabRoutes.indexOf(from)
-                                        val ti = tabRoutes.indexOf(to)
-                                        if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
-                                    } else 0
-                                    Motion.tabExit(dir, reduceMotion)
+                                    Motion.tabExit(tabDirection(tabRoutes, from, to), reduceMotion)
                                 } else Motion.pagePopExit(reduceMotion)
                             },
                         ) {
@@ -821,44 +808,30 @@ fun RootScreen(initialRoute: String? = null) {
                                 onRead = { id, i, p -> nav.navigate("mangaRead/" + android.net.Uri.encode(id) + "/$i/$p") }) }
                         composable("mangaRead/{id}/{i}/{p}", arguments = listOf(navArgument("i") { type = NavType.IntType }, navArgument("p") { type = NavType.IntType })) { e ->
                             com.iduanju.jiebudiao.manga.MangaReaderScreen(e.arguments!!.getString("id")!!, e.arguments!!.getInt("i"), e.arguments!!.getInt("p"), onBack = { nav.popBackStack() }) }
-                        composable(
-                            "player/{sid}/{ep}?sportsLine={sportsLine}",
-                            arguments = listOf(
-                                navArgument("sportsLine") { type = NavType.StringType; nullable = true; defaultValue = null },
-                                navArgument("sid") { type = NavType.StringType },
-                                navArgument("ep") { type = NavType.IntType },
-                            ),
-                            enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 180)) },
-                            exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 160)) },
-                            popEnterTransition = { androidx.compose.animation.EnterTransition.None },
-                            popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 160)) },
-                        ) { e ->
-                            PlayerScreen(
-                                seriesId = e.arguments!!.getString("sid")!!,
-                                startEp = e.arguments!!.getInt("ep"),
-                                startLineId = e.arguments?.getString("sportsLine"),
-                                onBack = { nav.popBackStack() },
-                                onSwitchSeries = { sid -> nav.navigate(Routes.player(sid, 0)) { popUpTo("player/{sid}/{ep}?sportsLine={sportsLine}") { inclusive = true } } },
-                            )
-                        }
-                        composable(
-                            "playerFromStart/{sid}/{ep}",
-                            arguments = listOf(
-                                navArgument("sid") { type = NavType.StringType },
-                                navArgument("ep") { type = NavType.IntType },
-                            ),
-                            enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 180)) },
-                            exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 160)) },
-                            popEnterTransition = { androidx.compose.animation.EnterTransition.None },
-                            popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 160)) },
-                        ) { e ->
-                            PlayerScreen(
-                                seriesId = e.arguments!!.getString("sid")!!,
-                                startEp = e.arguments!!.getInt("ep"),
-                                onBack = { nav.popBackStack() },
-                                onSwitchSeries = { sid -> nav.navigate(Routes.player(sid, 0)) { popUpTo("playerFromStart/{sid}/{ep}") { inclusive = true } } },
-                                forceStartFromBeginning = true,
-                            )
+                        for (pattern in listOf(Routes.PLAYER, Routes.FROM_START)) {
+                            val fromStart = pattern == Routes.FROM_START
+                            composable(
+                                pattern,
+                                arguments = buildList {
+                                    add(navArgument("sid") { type = NavType.StringType })
+                                    add(navArgument("ep") { type = NavType.IntType })
+                                    if (!fromStart) add(navArgument("sportsLine") { type = NavType.StringType; nullable = true; defaultValue = null })
+                                },
+                                enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 180)) },
+                                exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 160)) },
+                                popEnterTransition = { androidx.compose.animation.EnterTransition.None },
+                                popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 160)) },
+                            ) { entry ->
+                                val args = entry.arguments!!
+                                PlayerScreen(
+                                    seriesId = args.getString("sid")!!,
+                                    startEp = args.getInt("ep"),
+                                    startLineId = args.getString("sportsLine"),
+                                    forceStartFromBeginning = fromStart,
+                                    onBack = { nav.popBackStack() },
+                                    onSwitchSeries = { sid -> nav.navigate(Routes.player(sid, 0)) { popUpTo(pattern) { inclusive = true } } },
+                                )
+                            }
                         }
                     }
                     }
