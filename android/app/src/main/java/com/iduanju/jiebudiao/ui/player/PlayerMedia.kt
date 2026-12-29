@@ -448,12 +448,16 @@ internal object MediaHeadCache {
     /** Marks the playing episode's key as eviction-protected (set from PlayerSession's Exo branch). */
     fun setActiveKey(key: String?) { activeKey = key }
 
+    private val directory get() = File(IdjApp.instance.cacheDir, "media-head")
+
+    fun diskBytes(): Long = cache?.cacheSpace ?: directory.walkTopDown().filter { it.extension == "exo" }.sumOf { it.length() }
+
     @Synchronized fun get(): SimpleCache? {
         if (!opened) {
             opened = true
             val app = IdjApp.instance
             val evictor = ActiveProtectedEvictor(MAX_BYTES) { activeKey }
-            cache = runCatching { SimpleCache(File(app.cacheDir, "media-head"), evictor, StandaloneDatabaseProvider(app)) }
+            cache = runCatching { SimpleCache(directory, evictor, StandaloneDatabaseProvider(app)) }
                 .onFailure { android.util.Log.w("IDJ", "media head cache unavailable", it) }.getOrNull()
                 // Fold last session's spans into the evictor now (onCacheInitialized gets no
                 // Cache), so the 96MiB cap is enforced from startup, not from first touch.

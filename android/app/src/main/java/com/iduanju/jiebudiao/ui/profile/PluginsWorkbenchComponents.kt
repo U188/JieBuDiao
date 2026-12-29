@@ -11,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
@@ -22,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -40,9 +38,7 @@ import com.iduanju.jiebudiao.ui.components.GlassConfirm
 import com.iduanju.jiebudiao.ui.components.GlassSearchField
 import com.iduanju.jiebudiao.ui.components.GlassTextField
 import com.iduanju.jiebudiao.ui.components.PillButton
-import com.iduanju.jiebudiao.ui.components.StartupCrashLog
 import com.iduanju.jiebudiao.ui.components.glassSurface
-import com.iduanju.jiebudiao.ui.player.StartupLog
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
@@ -448,160 +444,6 @@ internal fun PluginLogDialog(
                             lineHeight = 16.sp,
                             fontFamily = FontFamily.Monospace,
                         )
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextAction("关闭", onClick = onDismiss)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun StartupLogDialog(
-    onDismiss: () -> Unit,
-    onToast: (String) -> Unit,
-) {
-    val c = IdjThemeColors
-    val clip = LocalClipboardManager.current
-    var lines by remember { mutableStateOf(StartupLog.snapshot()) }
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            Modifier
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .heightIn(min = 240.dp, max = 560.dp)
-                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, fallbackAlpha = 2.4f)
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            LogHeader("起播性能日志", lines.size) {
-                TextAction("刷新") { lines = StartupLog.snapshot() }
-                if (lines.isNotEmpty()) {
-                    TextAction("复制") {
-                        clip.setText(androidx.compose.ui.text.AnnotatedString(lines.joinToString("\n")))
-                        onToast("已复制")
-                    }
-                    com.iduanju.jiebudiao.ui.components.GlassTextButton("清空", color = c.danger, fontSize = 13.sp) {
-                        StartupLog.clearBuffer()
-                        lines = emptyList()
-                    }
-                }
-            }
-            if (lines.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("暂无起播记录，播放任意一集后回来查看", color = c.tertiary, fontSize = 13.sp, textAlign = TextAlign.Center)
-                }
-            } else {
-                LazyColumn(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(c.bg.copy(alpha = 0.55f))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(lines.asReversed()) { line ->
-                        Text(
-                            line,
-                            color = c.text,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextAction("关闭", onClick = onDismiss)
-            }
-        }
-    }
-}
-
-/** Splits `crash.log` text into whole entries (newest last); a marker-less tail stays one entry. */
-private fun crashLogEntries(content: String): List<String> {
-    if (content.isBlank()) return emptyList()
-    val marker = StartupCrashLog.ENTRY_MARKER
-    if (!content.contains(marker)) return listOf(content.trim())
-    val out = mutableListOf<String>()
-    content.split(marker).forEachIndexed { i, part ->
-        if (part.isNotBlank()) out.add(if (i == 0) part.trim() else "$marker$part".trim())
-    }
-    return out
-}
-
-@Composable
-internal fun CrashLogDialog(
-    onDismiss: () -> Unit,
-    onToast: (String) -> Unit,
-) {
-    val c = IdjThemeColors
-    val clip = LocalClipboardManager.current
-    val ctx = LocalContext.current
-    var content by remember { mutableStateOf(StartupCrashLog.readCrashLog(ctx)) }
-    val entries = remember(content) { crashLogEntries(content) }
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            Modifier
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .heightIn(min = 240.dp, max = 560.dp)
-                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, fallbackAlpha = 2.4f)
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            LogHeader("崩溃日志", entries.size) {
-                TextAction("刷新") { content = StartupCrashLog.readCrashLog(ctx) }
-                if (content.isNotBlank()) {
-                    TextAction("复制") {
-                        clip.setText(androidx.compose.ui.text.AnnotatedString(content))
-                        onToast("已复制")
-                    }
-                    com.iduanju.jiebudiao.ui.components.GlassTextButton("清空", color = c.danger, fontSize = 13.sp) {
-                        if (StartupCrashLog.clearCrashLog(ctx)) {
-                            content = ""
-                        } else {
-                            content = StartupCrashLog.readCrashLog(ctx)
-                            onToast("清空失败")
-                        }
-                    }
-                }
-            }
-            if (content.isBlank()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("暂无崩溃记录", color = c.tertiary, fontSize = 13.sp, textAlign = TextAlign.Center)
-                }
-            } else {
-                LazyColumn(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(c.bg.copy(alpha = 0.55f))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(entries.asReversed()) { entry ->
-                        SelectionContainer {
-                            Text(
-                                entry,
-                                color = c.text,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
                     }
                 }
             }

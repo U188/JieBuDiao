@@ -312,6 +312,8 @@ object EpisodeCache {
     /** Where the app's own playlists and decrypted episodes live. */
     val folder: String by lazy { dir().canonicalPath + File.separator }
     private fun dir(): File = File(IdjApp.instance.cacheDir, "hg-play").apply { mkdirs() }
+
+    internal fun diskBytes(): Long = dir().walkTopDown().filter { it.isFile }.sumOf { it.length() } + MediaHeadCache.diskBytes()
     /** TVBox ids may be whole addresses: long ones keep a readable head and a hash, so names stay short and distinct. */
     private fun safeName(vid: String) = vid.replace(Regex("[^A-Za-z0-9_-]"), "_").let { if (it.length <= 80) it else it.take(47) + "-" + md5(vid) }
     private fun safePart(s: String?) = s.orEmpty().replace(Regex("[^A-Za-z0-9_-]"), "").take(24).ifEmpty { "q" }

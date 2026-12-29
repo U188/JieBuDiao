@@ -80,9 +80,9 @@ class AppUpdater(private val ctx: Context) {
     suspend fun autoCheck() {
         val now = System.currentTimeMillis()
         if (!AppRelease.shouldAutoCheck(autoCheckEnabled, sp.getLong(KEY_LAST, 0), now, AUTO_INTERVAL_MS)) return
-        val r = runCatching { fetchNewer() }.getOrNull() ?: return
+        val r = runCatching { fetchNewer() }.getOrElse { return }
         sp.edit().putLong(KEY_LAST, now).apply()
-        if (r.tag != sp.getString(KEY_IGNORED, null)) present(r)
+        if (r != null && r.tag != sp.getString(KEY_IGNORED, null)) present(r)
     }
 
     /** 我的 → 检查更新: always queries, ignores 忽略此版本, returns a footer message when there is no dialog. */
@@ -107,6 +107,7 @@ class AppUpdater(private val ctx: Context) {
     }
 
     private fun present(r: AppRelease) {
+        if (offer != null || phase is Phase.Downloading) return
         offer = r
         val f = apkFile(r)
         phase = if (f.isFile && f.length() == r.apkSize) Phase.Ready(f) else Phase.Idle
@@ -190,7 +191,8 @@ class AppUpdater(private val ctx: Context) {
                             part.delete()
                             error("校验失败（SHA-256 不一致）")
                         }
-                        val f = apkFile(r); part.renameTo(f)
+                        val f = apkFile(r)
+                        check(part.renameTo(f)) { "保存安装包失败" }
                         return@withContext Phase.Ready(f)
                     } catch (e: Exception) {
                         part.delete()

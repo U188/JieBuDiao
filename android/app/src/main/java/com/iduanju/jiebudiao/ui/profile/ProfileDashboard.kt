@@ -42,17 +42,17 @@ import com.iduanju.jiebudiao.ui.library.LibrarySources
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
-internal enum class ProfileTool(val title: String, val hint: String, val icon: ImageVector, val route: String? = null) {
+private enum class ProfileTool(val title: String, val hint: String, val icon: ImageVector, val route: String) {
     Playback("播放与弹幕", "倍速 · 连播 · 缓冲", Icons.Outlined.OndemandVideo, "playback-settings"),
     Filter("内容与过滤", "可见性 · 过滤词", Icons.Outlined.FilterAlt, "content-filter"),
     Navigation("界面与导航", "底栏 · 外观 · 电视版", Icons.Outlined.Dashboard, "sources"),
-    Backup("备份与同步", "WebDAV · 导出", ProfileIcons.cloud),
-    Storage("存储与诊断", "缓存 · 运行日志", ProfileIcons.server),
-    About("关于与更新", "版本 · 开源许可", Icons.Outlined.Info),
+    Backup("备份与同步", "WebDAV · 导出", ProfileIcons.cloud, "webdav"),
+    Storage("存储与诊断", "缓存 · 运行日志", ProfileIcons.server, "profile-storage"),
+    About("关于与更新", "版本 · 开源许可", Icons.Outlined.Info, "profile-about"),
 }
 
 @Composable
-internal fun ProfileDashboard(onTool: (ProfileTool) -> Unit) {
+fun ProfileScreen() {
     val app = IdjApp.instance
     val colors = IdjThemeColors
     val go = LocalNavigate.current
@@ -93,7 +93,7 @@ internal fun ProfileDashboard(onTool: (ProfileTool) -> Unit) {
                     Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
                         pair.forEachIndexed { column, tool ->
                             if (column > 0) Spacer(Modifier.width(1.dp).fillMaxHeight(.5f).background(colors.hairline))
-                            ToolCell(tool, rowHeight, large, narrow) { onTool(tool) }
+                            ToolCell(tool, rowHeight, large, narrow) { go(tool.route) }
                         }
                     }
                 }

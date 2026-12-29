@@ -65,6 +65,7 @@ import java.util.zip.Inflater
  * Legacy channel records are retained only as inert archive data for peer platforms.
  */
 object AppBackup {
+    private const val MAX_JSON_BYTES = 96 shl 20
     const val FILE_EXTENSION = "idjbackup"
     const val MAGIC_STRING = "idjbackup-v1"
     private val BINARY_HEADER = byteArrayOf(0x49, 0x44, 0x4A, 0x42, 0x01) // "IDJB" + v1
@@ -153,7 +154,28 @@ object AppBackup {
 
     suspend fun createBackupData(ctx: Context, preserving: RemoteCarryover? = null): ByteArray {
         val root = createBackupJson(ctx, preserving)
-        return withContext(Dispatchers.IO) { encodeArchive(root.toString().toByteArray(Charsets.UTF_8)) }
+        return withContext(Dispatchers.IO) {
+            val bytes = root.toString().toByteArray(Charsets.UTF_8)
+            if (bytes.size > MAX_JSON_BYTES) throw BackupException("备份内容超过 96 MB，无法生成可恢复的备份")
+            encodeArchive(bytes)
+        }
+    }
+
+    suspend fun restoreFile(ctx: Context, uri: android.net.Uri): RestoreSummary {
+        val bytes = withContext(Dispatchers.IO) {
+            ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    if (output.size() + count > (128 shl 20)) throw BackupException("备份文件过大（超过 128 MB）")
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            } ?: throw BackupException("无法读取备份文件")
+        }
+        return restore(ctx, bytes)
     }
 
     internal suspend fun createBackupJson(
@@ -225,7 +247,7 @@ object AppBackup {
                 } else {
                     out.write(buf, 0, n)
                 }
-                if (out.size() > (96 shl 20)) return null
+                if (out.size() > MAX_JSON_BYTES) return null
             }
             val bytes = out.toByteArray()
             bytes.takeIf { it.isNotEmpty() && it[0] == '{'.code.toByte() }

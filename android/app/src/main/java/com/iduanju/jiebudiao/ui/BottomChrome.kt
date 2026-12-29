@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import com.iduanju.jiebudiao.audiobook.AudiobookMiniPlayer
 import com.iduanju.jiebudiao.music.MusicMiniPlayerBar
-import com.iduanju.jiebudiao.music.musicM2ExpandedHeight
 import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
@@ -119,6 +118,7 @@ internal class DockScroll(private val followNestedScroll: Boolean, private val d
 }
 
 internal val DockHeight = 56.dp
+internal val CompactDockHeight = 48.dp
 private val BarGap = 4.dp
 
 internal data class BottomChromeMetrics(
@@ -126,7 +126,6 @@ internal data class BottomChromeMetrics(
     val music: Boolean,
     val audio: Boolean,
     val rail: Boolean,
-    val expandedHeight: Dp,
     val compactHeight: Dp,
     val useCompactInset: Boolean,
 ) {
@@ -134,7 +133,7 @@ internal data class BottomChromeMetrics(
     val travel = if (dock) DockHeight + BarGap else 0.dp
     val height = when {
         audio -> travel + compactHeight
-        music -> travel + expandedHeight
+        music -> travel + DockHeight
         dock -> DockHeight
         else -> 0.dp
     }
@@ -143,10 +142,8 @@ internal data class BottomChromeMetrics(
 
 @Composable
 internal fun rememberBottomChrome(dock: Boolean, music: Boolean, audio: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
-    val fontScale = LocalDensity.current.fontScale
-    val compactHeight = if (music || audio) maxOf(48.dp, (37 * fontScale).dp + 10.dp) else 48.dp
-    return BottomChromeMetrics(dock, music, audio, rail, musicM2ExpandedHeight(fontScale),
-        compactHeight, music && scroll.useCompactInset)
+    val compactHeight = if (audio) maxOf(CompactDockHeight, (37 * LocalDensity.current.fontScale).dp + 10.dp) else CompactDockHeight
+    return BottomChromeMetrics(dock, music, audio, rail, compactHeight, music && scroll.useCompactInset)
 }
 
 internal typealias DockItem = Pair<String, @Composable (Boolean) -> Unit>
@@ -243,7 +240,7 @@ internal fun BottomChrome(
             AnimatedVisibility(metrics.music, Modifier.align(Alignment.BottomEnd), enter, exit) {
                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                     val shift = metrics.compactHeight + BarGap
-                    val bar = Modifier.fillMaxWidth().height(metrics.expandedHeight)
+                    val bar = Modifier.fillMaxWidth().height(DockHeight)
                         .offset { IntOffset(0, -(metrics.travel.toPx() * (1f - progress.value)).roundToInt()) }
                         .layout { measurable, constraints ->
                             val amount = progress.value

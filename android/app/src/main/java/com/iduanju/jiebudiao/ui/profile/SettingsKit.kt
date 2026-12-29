@@ -115,11 +115,16 @@ internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null
 
 /** iOS Toggle row with icon, title and caption; the whole row toggles. */
 @Composable
-internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchRow(title, icon, sub, on, true, onChange)
+
+@Composable
+internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().pressWash(src).toggleable(on, src, null, role = Role.Switch) { haptics.toggle(it); onChange(it) }
+        Modifier.fillMaxWidth().pressWash(src).toggleable(on, src, null, enabled = enabled, role = Role.Switch) { haptics.toggle(it); onChange(it) }
+            .alpha(if (enabled) 1f else .55f)
             .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

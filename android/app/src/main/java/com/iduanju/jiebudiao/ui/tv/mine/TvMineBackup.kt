@@ -58,23 +58,7 @@ internal fun rememberMineBackupActions(): MineBackupActions {
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) host.confirm("从备份文件恢复？", "备份会与本机数据合并。", "合并恢复") {
             runBackup("备份恢复失败") {
-                val bytes = withContext(Dispatchers.IO) {
-                    appCtx.contentResolver.openInputStream(uri)?.use { stream ->
-                        val maxBytes = 128 * 1024 * 1024
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(64 * 1024)
-                        var total = 0
-                        while (true) {
-                            val n = stream.read(buf)
-                            if (n < 0) break
-                            total += n
-                            if (total > maxBytes) error("备份文件过大（超过 128 MB）")
-                            out.write(buf, 0, n)
-                        }
-                        out.toByteArray()
-                    } ?: error("无法读取备份文件")
-                }
-                AppBackup.restore(appCtx, bytes).toastText
+                AppBackup.restoreFile(appCtx, uri).toastText
             }
         }
     }

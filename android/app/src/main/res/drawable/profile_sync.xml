@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="196dp" android:height="140dp" android:viewportWidth="196" android:viewportHeight="140">
+    <path android:fillColor="#80FFF4D5" android:pathData="M112,41a34,34 0,1 0,68 0a34,34 0,1 0,-68 0" />
+    <path android:fillColor="#FFEBBF" android:pathData="M122,41a24,24 0,1 0,48 0a24,24 0,1 0,-48 0" />
+    <path android:pathData="M2,115L49,72 82,89 128,61 151,71 189,36 196,39V137H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="120" android:startY="55" android:endX="100" android:endY="132" android:startColor="#906596B2" android:endColor="#006596B2" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,116L42,94 97,102 141,87 163,89 196,67V139H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="145" android:startY="78" android:endX="135" android:endY="134" android:startColor="#AB6596B2" android:endColor="#006596B2" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#606293B5" android:pathData="M65,101a22,22 0,1 1,1 -44a35,35 0,0 1,67 6a19,19 0,1 1,1 38Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="1" android:pathData="M62,95a22,22 0,1 1,1 -44a35,35 0,0 1,67 6a19,19 0,1 1,1 38Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="84" android:startY="35" android:endX="93" android:endY="99" android:startColor="#FFFFFF" android:centerColor="#F4FBFF" android:endColor="#C1DDEE" />
+        </aapt:attr>
+    </path>
+    <path android:strokeColor="#356785" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="5" android:pathData="M79,59a18,18 0,0 1,32 -7l2,3m0,-11v11h-11m11,12a18,18 0,0 1,-32 7l-2,-3m0,11V71h11" />
+    <path android:strokeColor="#DDFFFFFF" android:strokeWidth="1.3" android:pathData="M10,85Q20,115 126,108T194,68" />
+    <path android:fillColor="#FFFFFF" android:pathData="M48,17l2,7 7,2 -7,2 -2,7 -2,-7 -7,-2 7,-2zM165,62l1,5 5,1 -5,1 -1,5 -1,-5 -5,-1 5,-1zM33,100a4,4 0,1 0,8 0a4,4 0,1 0,-8 0M171,100a3,3 0,1 0,6 0a3,3 0,1 0,-6 0" />
+</vector>

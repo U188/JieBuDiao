@@ -1,18 +1,25 @@
 package com.iduanju.jiebudiao.ui.profile
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
 /** iOS LicensesView (我的 → 开源许可), Android libraries + the shared ports. */
 @Composable
-fun LicensesScreen(onBack: () -> Unit) {
-    SettingsListPage("开源许可", onBack, spacing = 14.dp) {
+internal fun LicensesSheet(close: () -> Unit) {
+    GlassBottomSheet(close, title = "开源许可", doneText = "关闭") {
+        LazyColumn(Modifier.fillMaxWidth().clipProfilePanel()) { licenses() }
+    }
+}
+
+private fun LazyListScope.licenses() {
         license("戒不掉", "GPL-3.0 · 禁止付费分发", "本应用源码以 GPL-3.0 开源。")
         license("AndroidX · Jetpack Compose · Media3", "Apache License 2.0", "界面、播放器（ExoPlayer、HLS、DASH、SmoothStreaming、RTSP、RTMP、OkHttp 数据源）。")
         license("Jellyfin Media3 FFmpeg Decoder", "GPL-3.0", "音频软件解码。使用 org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1，源码见 github.com/jellyfin/jellyfin-androidx-media。")
@@ -35,15 +42,14 @@ fun LicensesScreen(onBack: () -> Unit) {
         license("UAV-Downloader · yt-dlp · JMComic-Crawler-Python", "Apache-2.0 · Unlicense · MIT",
             "部分站点解析与 18comic 图片还原算法参考这些项目，代码为独立实现。")
         license("MangaDex API · 包子漫画", null, "漫画解析为本应用独立实现；MangaDex 只请求全年龄 / 轻度分级内容。")
-    }
 }
 
-/** One card per project, like iOS. */
 private fun LazyListScope.license(name: String, license: String?, note: String?) = item(name, "license") {
     val c = IdjThemeColors
-    Column(Modifier.fillMaxWidth().clipProfilePanel().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(name, color = c.text, style = profileRowTitle)
-        license?.let { Text(it, color = c.secondary, style = IdjType.body) }
+        license?.let { Text(it, color = c.accent, style = profileSubtitle) }
         note?.let { Text(it, color = c.tertiary, style = profileSubtitle) }
     }
+    RowDivider()
 }

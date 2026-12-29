@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -24,6 +23,8 @@ import com.iduanju.jiebudiao.core.update.AppRelease
 import com.iduanju.jiebudiao.ui.components.ButtonTone
 import com.iduanju.jiebudiao.ui.components.DialogAction
 import com.iduanju.jiebudiao.ui.components.GlassAlert
+import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
+import com.iduanju.jiebudiao.ui.components.GlassTextButton
 import com.iduanju.jiebudiao.ui.components.GlassProgressBar
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -129,16 +130,11 @@ fun ReleaseListDialog(u: AppUpdater, onDismiss: () -> Unit) {
 
     LaunchedEffect(Unit) { reload() }
 
-    GlassAlert(
-        onDismissRequest = onDismiss,
-        title = "Android 版本列表",
-        icon = Icons.Outlined.History,
-        message = "当前版本 ${u.currentVersion.joinToString(".")}",
-        actions = listOf(
-            DialogAction(if (loading) "刷新中…" else "刷新", enabled = !loading) { reload() },
-            DialogAction("关闭", ButtonTone.Plain) { onDismiss() },
-        ),
-    ) {
+    GlassBottomSheet(onDismiss, title = "Android 版本", doneText = "关闭") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("当前版本 ${u.currentVersion.joinToString(".")}", Modifier.weight(1f), color = c.secondary, style = IdjType.meta)
+            GlassTextButton(if (loading) "刷新中…" else "刷新", enabled = !loading) { reload() }
+        }
         error?.let { Text(it, color = c.danger, fontSize = 13.sp, lineHeight = 18.sp) }
         when {
             loading && releases.isEmpty() -> {
@@ -151,7 +147,7 @@ fun ReleaseListDialog(u: AppUpdater, onDismiss: () -> Unit) {
             }
             releases.isNotEmpty() -> {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().padding(top = if (error != null) 10.dp else 0.dp).heightIn(max = 320.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = if (error != null) 10.dp else 0.dp).weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(releases, key = { _, item -> item.tag }) { index, rel ->

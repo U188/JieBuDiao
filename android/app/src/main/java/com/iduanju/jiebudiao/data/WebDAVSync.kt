@@ -138,12 +138,23 @@ class WebDAVSync(private val ctx: Context) {
         val username: String,
     )
 
-    suspend fun testConnection(): String {
-        if (busy != null) return "同步进行中"
-        val target = saveAndMakeTarget()
+    suspend fun testConnection(
+        url: String = serverURL, user: String = username, secret: String = password, folder: String = remoteFolder,
+    ): String {
+        if (busy != null) throw SyncException("同步进行中")
+        val draft = Config(url.trim(), user.trim(), secret, cleanFolder(folder), autoSync)
+        val target = draft.target()
         busy = "测试中…"
         return try {
             val code = withContext(Dispatchers.IO) { probeAndEnsureFolder(target) }
+            val changed = draft.url != savedConfig.url || draft.user != savedConfig.user || draft.folder != savedConfig.folder
+            saveConfig(draft.url, draft.user, draft.password, draft.folder)
+            if (changed) {
+                lastSyncAt = 0L
+                lastPulled = emptyList()
+                lastAutoAt = 0L
+                sp.edit().remove(KEY_LAST_AT).apply()
+            }
             val msg = if (code == 201) "连接成功，已自动创建目录 /${target.folder}/" else "WebDAV 连接正常"
             recordStatus(msg, stampDate = false)
             msg

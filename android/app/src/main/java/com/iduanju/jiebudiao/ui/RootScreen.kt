@@ -295,7 +295,7 @@ fun RootScreen(initialRoute: String? = null) {
 
         val chromeColors = when (route.substringBefore('/').substringBefore('?')) {
             "home", "detail", "search", "actor", "actorSearch", "category", "music", "library", "audiobook",
-            "profile", "plugins", "sources", "content-filter", "playback-settings", "webdav", "licenses" -> musicColors
+            "profile", "plugins", "sources", "content-filter", "playback-settings", "webdav", "profile-storage", "profile-about" -> musicColors
             else -> IdjThemeColors
         }
         val rootBg = chromeColors.bg
@@ -498,6 +498,8 @@ fun RootScreen(initialRoute: String? = null) {
                             }
                         musicPage("profile") { ProfileScreen() }
                         musicPage("webdav") { com.iduanju.jiebudiao.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
+                        musicPage("profile-storage") { com.iduanju.jiebudiao.ui.profile.StorageScreen { nav.popBackStack() } }
+                        musicPage("profile-about") { com.iduanju.jiebudiao.ui.profile.AboutScreen { nav.popBackStack() } }
                         composable("hongguo-login") { com.iduanju.jiebudiao.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
                         musicPage("sources") { com.iduanju.jiebudiao.ui.profile.NavigationSettingsScreen(hostDock) { nav.popBackStack() } }
                         musicPage("plugins") { com.iduanju.jiebudiao.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
@@ -746,7 +748,6 @@ fun RootScreen(initialRoute: String? = null) {
                             val pl = com.iduanju.jiebudiao.IdjApp.instance.musicStore.findPlaylistById(plId)
                             com.iduanju.jiebudiao.music.MusicPlaylistScreen(pl) { nav.popBackStack() }
                         }
-                        musicPage("licenses") { com.iduanju.jiebudiao.ui.profile.LicensesScreen(onBack = { nav.popBackStack() }) }
                         composable("actorRank") { com.iduanju.jiebudiao.ui.profile.ActorRankScreen(onBack = { nav.popBackStack() }) }
                         composable("actor/{id}?name={name}&avatar={avatar}&role={role}&intro={intro}&pluginId={pluginId}",
                             arguments = listOf("name", "avatar", "role", "intro", "pluginId").map { navArgument(it) { defaultValue = "" } }) { entry ->
