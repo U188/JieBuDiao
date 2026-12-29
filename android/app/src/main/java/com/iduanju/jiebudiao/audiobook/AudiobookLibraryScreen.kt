@@ -33,25 +33,39 @@ import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
 @Composable
-fun AudiobookLibraryScreen(onBack: () -> Unit, embedded: Boolean = false, onDiscover: () -> Unit = {}, onSearch: () -> Unit = {}) {
+fun AudiobookLibraryScreen(
+    onBack: () -> Unit,
+    embedded: Boolean = false,
+    onDiscover: () -> Unit = {},
+    onSearch: () -> Unit = {},
+    initialFavorites: Boolean = false,
+    initialManagedKey: String = "",
+) {
+    if (!embedded && !initialFavorites && initialManagedKey.isEmpty()) {
+        AudiobookHistoryScreen(onBack)
+        return
+    }
     val app = IdjApp.instance
     val store = app.audiobookStore
     val go = LocalNavigate.current
-    var favorites by rememberSaveable { mutableStateOf(false) }
+    var favorites by rememberSaveable { mutableStateOf(initialFavorites) }
     var filter by rememberSaveable { mutableStateOf("") }
-    var includeUnavailable by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Audiobook?>(null) }
     var clearing by remember { mutableStateOf(false) }
-    var managing by rememberSaveable { mutableStateOf(false) }
+    var managing by rememberSaveable { mutableStateOf(initialManagedKey.isNotEmpty()) }
     var sourceMenu by remember { mutableStateOf(false) }
     val history = store.recents
     val allBooks = if (favorites) store.favorites else history.map { it.book }
     val enabled = app.plugins.audiobookPlugins().map { it.id }.toSet()
+    var includeUnavailable by rememberSaveable {
+        mutableStateOf(allBooks.any { it.key == initialManagedKey && it.pluginId !in enabled })
+    }
     val names = app.plugins.plugins.associate { it.id to it.name }
     val sourceIds = allBooks.map { it.pluginId }.distinct()
     val hiddenCount = allBooks.count { it.pluginId !in enabled }
     LaunchedEffect(sourceIds) { if (filter !in sourceIds) filter = "" }
-    val books = allBooks.filter { (filter.isBlank() || filter == it.pluginId) && (includeUnavailable || it.pluginId in enabled) }
+    val filtered = allBooks.filter { (filter.isBlank() || filter == it.pluginId) && (includeUnavailable || it.pluginId in enabled) }
+    val books = if (managing && initialManagedKey.isNotEmpty()) filtered.sortedByDescending { it.key == initialManagedKey } else filtered
     val historyList = rememberLazyListState()
     val favoriteList = rememberLazyListState()
     val bottom = rootBottomInset()
@@ -95,7 +109,9 @@ fun AudiobookLibraryScreen(onBack: () -> Unit, embedded: Boolean = false, onDisc
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     UnderlineTabs(listOf(false, true), favorites, { if (it) "我的收藏" else "最近收听" }, small = true, onSelect = { favorites = it })
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { managing = !managing }) { Text(if (managing) "完成" else "管理") }
+                    TextButton(onClick = {
+                        if (managing && initialManagedKey.isNotEmpty()) onBack() else managing = !managing
+                    }) { Text(if (managing) "完成" else "管理") }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${books.size} 本", color = c.tertiary, fontSize = 12.sp, modifier = Modifier.weight(1f))

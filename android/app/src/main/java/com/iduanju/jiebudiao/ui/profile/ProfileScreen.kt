@@ -195,10 +195,11 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
     val manageGroupBlock: @Composable () -> Unit = {
         GroupItem {
             val adult = ia.cms.adultUnlocked
-            val n = ia.plugins.plugins.count { !it.adult || adult } + if (ia.settings.enableCMS) ia.cms.sites.count { !it.adult || adult } else 0
+            val pluginCount = ia.plugins.plugins.count { !it.adult || adult }
+            val n = pluginCount + if (ia.settings.enableCMS) ia.cms.sites.count { !it.adult || adult } else 0
             LinkRow("片源管理", ProfileIcons.sources, trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
             RowDivider()
-            LinkRow("插件", ProfileIcons.plugin, trailing = n.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
+            LinkRow("插件", ProfileIcons.plugin, trailing = pluginCount.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
             RowDivider()
             LinkRow("播放设置", ProfileIcons.play, sub = "倍速、连播、缓存与缓冲") { go("playback-settings") }
             RowDivider()
@@ -404,18 +405,6 @@ private fun ContinueCover(p: WatchProgress, onOpen: (String) -> Unit, onRemove: 
         GlassMenu(menu, { menu = false }) {
             GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true) { menu = false; onRemove(p.seriesId) }
         }
-    }
-}
-
-/** Plain library cell: 3:4 cover + one title line. */
-@Composable
-internal fun CoverCell(title: String, cover: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val c = IdjThemeColors
-    Column(modifier.pressClick(0.97f, label = title, onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.75f).clip(PosterShape).background(c.glass)) {
-            AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        }
-        Text(title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -132,7 +132,7 @@ internal fun chartSelection(charts: List<MusicChart>, day: Int): List<MusicTrack
                 val tracks = lists[(index + day) % lists.size]
                 if (depth >= tracks.size) continue
                 val track = tracks[(depth + day * 3 + index * 5) % tracks.size]
-                if (seen.add("${track.title.lowercase()}|${track.primaryArtistName.lowercase()}")) add(track)
+                if (seen.add(track.id)) add(track)
                 if (size == 30) return@buildList
             }
         }

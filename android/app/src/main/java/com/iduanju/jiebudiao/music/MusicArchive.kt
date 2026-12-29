@@ -1,32 +1,31 @@
 package com.iduanju.jiebudiao.music
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PageSize
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.IdjApp
@@ -36,112 +35,208 @@ import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+
+private enum class RackTab(val label: String) { All("全部"), Liked("喜欢"), Recent("最近听过") }
 
 @Composable
-internal fun ArchiveTab(tracks: List<MusicTrack>, currentIndex: Int, onChangeIndex: (Int) -> Unit) {
-    if (tracks.isEmpty()) {
-        EmptyState("还没有典藏唱片", Modifier.fillMaxSize(), note = "在播放页点喜欢，收藏你的第一张唱片")
-        return
-    }
-    val pager = rememberPagerState(initialPage = currentIndex.coerceIn(tracks.indices)) { tracks.size }
-    val index = pager.currentPage.coerceIn(tracks.indices)
-    val track = tracks[index]
-    val player = IdjApp.instance.musicPlayer
-    val colors = IdjThemeColors
-    val reduced = LocalReduceMotion.current
+internal fun ArchiveTab(
+    tracks: List<MusicTrack>, currentIndex: Int, onBack: (() -> Unit)? = null, onChangeIndex: (Int) -> Unit,
+) {
+    val app = IdjApp.instance
+    val store = app.musicStore
+    val state = remember { MusicM4LibraryState(LibraryTabKind.Liked) }
+    val recent = remember { store.recents }
+    val snapshot = remember { (tracks + store.favorites + recent).distinctBy { it.id } }
+    val localIds = remember { snapshot.filter { it.libraryLocal }.map { it.sourceTrackId } }
+    val files = if (localIds.isEmpty()) null else rememberLibraryFiles(localIds)
+    val network = rememberLibraryNetwork()
+    val results = rememberLibraryResults(state, store, snapshot, files, network, musicCatalogs(app))
     val scope = rememberCoroutineScope()
-    LaunchedEffect(pager.settledPage) { onChangeIndex(pager.settledPage) }
-    fun jump(target: Int) {
-        scope.launch { if (reduced) pager.scrollToPage(target) else pager.animateScrollToPage(target) }
-    }
-    fun play() {
-        if (player.hasActiveSession && player.currentTrack?.id == track.id) player.togglePlayPause()
-        else player.play(track, tracks)
-    }
-    BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = rootBottomInset()).background(Brush.verticalGradient(
-        listOf(colors.bg, colors.selectionFill.copy(alpha = .72f), colors.bg, colors.bg)))) {
-        val wide = maxWidth >= 600.dp && maxHeight < 480.dp
-        val size = if (wide) minOf(maxWidth * .44f, maxHeight.coerceAtLeast(210.dp))
-            else minOf(maxWidth * .81f, (maxHeight * .6f).coerceAtLeast(226.dp), 420.dp)
-        val sleeve: @Composable (Modifier) -> Unit = { modifier ->
-            BoxWithConstraints(modifier) {
-                HorizontalPager(pager, contentPadding = PaddingValues(horizontal = (maxWidth - size) / 2),
-                    pageSize = PageSize.Fixed(size), pageSpacing = 14.dp, key = { tracks[it].id }) { page ->
-                    val entry = tracks[page]
-                    RecordSleeve(entry.coverURL, entry.album.ifBlank { entry.title }, size,
-                        player.isPlaying && player.currentTrack?.id == entry.id,
-                        Modifier.padding(vertical = 16.dp).graphicsLayer {
-                            val distance = abs(pager.currentPage - page + pager.currentPageOffsetFraction).coerceAtMost(1f)
-                            scaleX = if (reduced) 1f else 1f - distance * .14f
-                            scaleY = scaleX
-                            alpha = 1f - distance * .54f
-                        }.pressClick { if (page == index) play() else jump(page) }, showTitle = true)
+    val go = LocalNavigate.current
+    var syncing by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(IdjThemeColors.bg)
+        .then(if (onBack != null) Modifier.statusBarsPadding() else Modifier), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = LocalLayoutMetrics.current.editorialPadding)
+            .padding(bottom = rootBottomInset()).imePadding()) {
+            if (results == null || files?.loading == true) {
+                LoadingState(text = "正在整理唱片架")
+            } else {
+                ArchiveBrowser(results, recent, snapshot.getOrNull(currentIndex)?.id, onBack, onChangeIndex) { song ->
+                    val device = song.track.libraryDevice
+                    when {
+                        song.track.libraryLocal && files?.error != null -> files.retry()
+                        song.track.source.isNAS && store.nasConfigs.none { it.id == device && it.enabled } -> go(MusicSourcePage.NAS.route)
+                        song.track.source.isNAS && network.connected && !syncing -> scope.launch {
+                            syncing = true
+                            try {
+                                state.syncLibraryNas(store, device)
+                                GlassToast.show(if (device in state.failedNas) "暂时无法连接，已保留目录" else "已更新设备目录")
+                            } finally { syncing = false }
+                        }
+                        song.blocked == "音源不可用" -> go(MusicSourcePage.Accounts.route)
+                        else -> GlassToast.show(song.blocked ?: "暂时无法播放")
+                    }
                 }
-            }
-        }
-        if (wide) {
-            Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                sleeve(Modifier.weight(1f))
-                ArchiveControls(tracks, index, Modifier.weight(1f), ::jump, ::play)
-            }
-        } else {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.SpaceEvenly) {
-                sleeve(Modifier.fillMaxWidth())
-                ArchiveControls(tracks, index, Modifier.fillMaxWidth(), ::jump, ::play)
             }
         }
     }
 }
 
 @Composable
-private fun ArchiveControls(tracks: List<MusicTrack>, index: Int, modifier: Modifier, jump: (Int) -> Unit, play: () -> Unit) {
-    val track = tracks[index]
-    val store = IdjApp.instance.musicStore
-    val player = IdjApp.instance.musicPlayer
+private fun ColumnScope.ArchiveBrowser(
+    results: LibraryResults, recent: List<MusicTrack>, initialId: String?, onBack: (() -> Unit)?,
+    onChangeIndex: (Int) -> Unit, retry: (LibrarySong) -> Unit,
+) {
+    val app = IdjApp.instance
+    val store = app.musicStore
     val colors = IdjThemeColors
-    val go = LocalNavigate.current
-    val playing = player.isPlaying && player.currentTrack?.id == track.id
-    val favorite = store.isFavorite(track)
-    var menu by rememberSaveable(track.id) { mutableStateOf(false) }
-    Column(modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("${index + 1} / ${tracks.size}  ·  ${track.sourceDisplayLabel}", style = IdjType.meta, color = colors.secondary)
-        Row(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ store.toggleFavorite(track) }) {
-                Icon(if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (favorite) "取消喜欢" else "喜欢",
-                    tint = if (favorite) colors.favorite else colors.secondary)
-            }
-            Text(track.title, Modifier.weight(1f), style = IdjType.heroTitle, color = colors.text,
-                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            IconButton({ menu = true }) { Icon(Icons.Filled.MoreHoriz, "更多操作", tint = colors.secondary) }
+    val focus = LocalFocusManager.current
+    val likes = remember(store.favorites) { store.favorites.mapTo(HashSet()) { it.id } }
+    val recentIds = remember(recent) { recent.mapTo(HashSet()) { it.id } }
+    val positions = remember(results) { results.songs.mapIndexed { index, song -> song.track.id to index }.toMap() }
+    var selectedId by rememberSaveable { mutableStateOf(initialId) }
+    var savedTab by rememberSaveable { mutableStateOf(RackTab.All) }
+    var savedSource by rememberSaveable { mutableStateOf("") }
+    var searchTab by rememberSaveable { mutableStateOf(RackTab.All) }
+    var searchSource by rememberSaveable { mutableStateOf("") }
+    var list by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf<String?>(null) }
+    var filters by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf<LibrarySong?>(null) }
+    var direct by remember { mutableStateOf(false) }
+    val searching = query != null
+    val tab = if (searching) searchTab else savedTab
+    val source = if (searching) searchSource else savedSource
+    val listState = rememberLazyListState()
+    val searchState = rememberLazyListState()
+    val visible = remember(results, likes, tab, source, query) {
+        val rows = when (tab) {
+            RackTab.All -> results.songs.filter { it.track.id in likes || it.track.id in recentIds }
+            RackTab.Liked -> results.songs.filter { it.track.id in likes }
+            RackTab.Recent -> recent.mapNotNull { track -> positions[track.id]?.let(results.songs::get) }
         }
-        Row(Modifier.widthIn(max = 400.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            if (track.artist.isNotBlank()) TextButton({ go(track.artistRoute()) }, Modifier.weight(1f, fill = false)) {
-                Text(track.artist, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            if (track.artist.isNotBlank() && track.album.isNotBlank()) Text("·", color = colors.secondary)
-            if (track.album.isNotBlank()) TextButton({ go(track.albumRoute()) }, Modifier.weight(1f, fill = false)) {
-                Text(track.album, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+        libraryResults(rows, query.orEmpty(), source, null)
+    }
+    val songs = visible.songs
+    val songPositions = remember(songs) { songs.mapIndexed { position, song -> song.track.id to position }.toMap() }
+    val index = songPositions[selectedId] ?: 0
+    fun pick(position: Int) {
+        val id = songs[position].track.id
+        if (searching) {
+            savedTab = searchTab
+            savedSource = searchSource
         }
-        Row(Modifier.widthIn(max = 286.dp).fillMaxWidth().padding(vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            IconButton({ jump(index - 1) }, enabled = index > 0) { Icon(Icons.Filled.ChevronLeft, "上一张") }
-            GlassButton(if (playing) "暂停" else "播放这张", Modifier.weight(1f).heightIn(min = 52.dp),
-                icon = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, shape = CircleShape, onClick = play)
-            IconButton({ jump(index + 1) }, enabled = index < tracks.lastIndex) { Icon(Icons.Filled.ChevronRight, "下一张") }
+        selectedId = id
+        positions[id]?.let(onChangeIndex)
+    }
+    fun open(song: LibrarySong, playlists: Boolean) {
+        direct = playlists
+        menu = song
+    }
+    fun cancelSearch() {
+        focus.clearFocus()
+        query = null
+    }
+    BackHandler(searching && menu == null && !filters && !app.musicPlayer.showFullPlayer && !app.audiobookPlayer.showPlayer) {
+        cancelSearch()
+    }
+    val toolbar: @Composable RowScope.() -> Unit = {
+        IconButton({
+            searchTab = savedTab
+            searchSource = savedSource
+            query = ""
+            searchState.requestScrollToItem(0)
+        }) { Icon(Icons.Filled.Search, "查找典藏", tint = colors.text) }
+        Row(Modifier.sizeIn(minWidth = 44.dp, minHeight = 46.dp).clickable(role = Role.Button) {
+            if (!list && songs.isNotEmpty() && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                listState.requestScrollToItem((index - 2).coerceAtLeast(0))
+            }
+            list = !list
+        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(if (list) Icons.Filled.LibraryMusic else Icons.Filled.ViewHeadline, if (list) "唱片架" else "列表",
+                Modifier.size(21.dp), tint = colors.accent)
+            if (onBack != null) Text(if (list) "唱片架" else "列表", style = IdjType.action, color = colors.accent)
         }
-        val strip = rememberLazyListState()
-        LaunchedEffect(index) { strip.scrollToItem((index - 2).coerceAtLeast(0)) }
-        LazyRow(Modifier.widthIn(max = 270.dp).padding(top = 10.dp), state = strip, horizontalArrangement = Arrangement.Center) {
-            itemsIndexed(tracks, key = { _, entry -> entry.id }) { position, entry ->
-                val selected = index == position
-                Box(Modifier.size(54.dp).selectable(selected) { jump(position) }.semantics { contentDescription = entry.title }
-                    .padding(2.dp).then(if (selected) Modifier.border(2.dp, colors.accent, RoundedCornerShape(11.dp)) else Modifier.alpha(.56f))) {
-                    YMCoverImage(entry.coverURL, Modifier.padding(4.dp).fillMaxSize(), corner = 8.dp)
+    }
+    if (searching) {
+        val requester = remember { FocusRequester() }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassTextField(query.orEmpty(), { query = it; searchState.requestScrollToItem(0) }, Modifier.weight(1f),
+                icon = Icons.Filled.Search, placeholder = "歌名、歌手或专辑", fieldModifier = Modifier.focusRequester(requester))
+            LibraryAction("取消", onClick = ::cancelSearch)
+        }
+        LaunchedEffect(Unit) { requester.requestFocus() }
+    } else if (onBack != null) {
+        Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(Icons.Filled.ChevronLeft, "返回曲库", tint = colors.text) }
+            Text("典藏唱片架", Modifier.weight(1f), style = IdjType.heroTitle, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            toolbar()
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RackTab.entries.forEach { entry ->
+                val active = entry == tab
+                Box(Modifier.sizeIn(minWidth = 44.dp, minHeight = 46.dp).selectable(active, role = Role.Tab) {
+                    if (searching) searchTab = entry else savedTab = entry
+                    (if (searching) searchState else listState).requestScrollToItem(0)
+                }, contentAlignment = Alignment.Center) {
+                    Text(entry.label, style = IdjType.category, color = if (active) colors.text else colors.secondary,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    if (active) Box(Modifier.align(Alignment.BottomCenter).size(22.dp, 3.dp).background(colors.accent, CircleShape))
                 }
             }
         }
+        Row(Modifier.widthIn(min = 44.dp, max = 110.dp).heightIn(min = 46.dp).clickable { focus.clearFocus(); filters = true },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Icon(Icons.Filled.Tune, "筛选来源", Modifier.size(19.dp), tint = colors.accent)
+            if (onBack != null || searching || source.isNotEmpty()) Text(results.filters[source] ?: "来源", Modifier.padding(start = 4.dp),
+                style = IdjType.action, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!searching && onBack == null) toolbar()
     }
-    if (menu) TrackMenu(track, tracks) { menu = false }
+    when {
+        results.songs.isEmpty() -> EmptyState("还没有典藏唱片")
+        songs.isEmpty() -> EmptyState("没找到歌曲", actionText = "查看全部", onAction = {
+            cancelSearch()
+            savedSource = ""
+            savedTab = RackTab.All
+        })
+        list || searching -> LazyColumn(Modifier.weight(1f), state = if (searching) searchState else listState,
+            contentPadding = PaddingValues(vertical = 10.dp)) {
+            itemsIndexed(songs, key = { _, song -> song.track.id }) { position, song ->
+                val track = song.track
+                val active = index == position
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).heightIn(min = 68.dp).clickable { pick(position); cancelSearch(); list = false },
+                        horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val ring = if (active) Modifier.border(2.dp, colors.accent, RoundedCornerShape(11.dp)).padding(3.dp) else Modifier.padding(3.dp)
+                        YMCoverImage(track.coverURL, Modifier.size(50.dp).then(ring), corner = 8.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, style = IdjType.workTitle, color = if (active) colors.accent else colors.text,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.rackLabel(), style = IdjType.meta, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    M4Heart(track, track.id in likes)
+                    IconButton({ open(song, false) }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "${track.title}歌曲操作", tint = colors.accent) }
+                }
+            }
+        }
+        else -> MusicM4Rack(visible, index, ::pick, ::open, retry)
+    }
+    if (filters) PlayerBottomSheet("筛选来源", { filters = false }, scroll = false) {
+        val options = linkedMapOf("" to "全部来源") + results.filters
+        MusicChoiceGrid(options.keys.toList(), source, { options.getValue(it) }, modifier = Modifier.weight(1f, fill = false),
+            onDismiss = { filters = false }) {
+            if (searching) searchSource = it else savedSource = it
+            (if (searching) searchState else listState).requestScrollToItem(0)
+        }
+    }
+    menu?.let { entry ->
+        val song = positions[entry.track.id]?.let(results.songs::get) ?: entry
+        M4TrackPanel(song.track, visible.queue, direct, song.blocked, { retry(song) }) { menu = null }
+    }
 }
+
+internal fun LibrarySong.rackLabel(): String = listOfNotNull(track.artist.takeIf { it.isNotBlank() }, label, blocked).joinToString(" · ")

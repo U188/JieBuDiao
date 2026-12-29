@@ -1,89 +1,40 @@
 package com.iduanju.jiebudiao.ui.profile
 
-import androidx.lifecycle.viewModelScope
-
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewModelScope
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.core.plugin.PluginException
 import com.iduanju.jiebudiao.core.plugin.PluginManifest
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
-import com.iduanju.jiebudiao.data.CMSStore
-import com.iduanju.jiebudiao.plugin.PluginAccountManager
+import com.iduanju.jiebudiao.music.MusicTheme
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.tvbox.ImportResult
-import com.iduanju.jiebudiao.ui.components.CheckRow
-import com.iduanju.jiebudiao.ui.components.GlassConfirm
-import com.iduanju.jiebudiao.ui.components.GlassMenu
-import com.iduanju.jiebudiao.ui.components.GlassMenuDivider
-import com.iduanju.jiebudiao.ui.components.GlassMenuItem
-import com.iduanju.jiebudiao.ui.components.GlassSearchField
-import com.iduanju.jiebudiao.ui.components.GlassSpinner
-import com.iduanju.jiebudiao.ui.components.GlassSwitch
-import com.iduanju.jiebudiao.ui.components.GlassTextField
-import com.iduanju.jiebudiao.ui.components.GlassToast
-import com.iduanju.jiebudiao.ui.components.Hairline
-import com.iduanju.jiebudiao.ui.components.Motion
-import com.iduanju.jiebudiao.ui.components.PillButton
-import com.iduanju.jiebudiao.ui.components.PillTone
-import com.iduanju.jiebudiao.ui.components.PlainIconButton
-import com.iduanju.jiebudiao.ui.components.dsCard
-import com.iduanju.jiebudiao.ui.components.glassSurface
-import com.iduanju.jiebudiao.ui.components.rowClick
+import com.iduanju.jiebudiao.ui.LocalBottomInset
+import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-internal enum class PluginWorkbenchMode(val label: String) {
-    WORKBENCH("频道工作台"),
-    SUBS("订阅"),
-    CMS("采集站"),
-}
 
 internal data class BucketStyle(val key: String, val label: String, val icon: ImageVector, val tint: Color)
 
@@ -93,76 +44,53 @@ internal fun bucketKeyFor(type: String): String = if (type in BUCKET_ORDER) type
 
 internal fun bucketStyle(c: IdjColors, key: String): BucketStyle = when (key) {
     "shortdrama" -> BucketStyle(key, "短剧", Icons.Outlined.Bolt, c.accent)
-    "novel" -> BucketStyle(key, "小说", Icons.AutoMirrored.Outlined.MenuBook, if (c.dark) Color(0xFF60A5FA) else Color(0xFF2563EB))
-    "comic" -> BucketStyle(key, "漫画", Icons.Outlined.CollectionsBookmark, if (c.dark) Color(0xFFA78BFA) else Color(0xFF7C3AED))
+    "novel" -> BucketStyle(key, "小说", Icons.AutoMirrored.Outlined.MenuBook, c.accent)
+    "comic" -> BucketStyle(key, "漫画", Icons.Outlined.CollectionsBookmark, c.accent)
     "audiobook" -> BucketStyle(key, "听书", Icons.Outlined.Headphones, c.accent)
     "music" -> BucketStyle(key, "音乐", Icons.Outlined.MusicNote, c.favorite)
-    "video" -> BucketStyle(key, "长视频", Icons.Outlined.Movie, c.accentWarm)
-    "live" -> BucketStyle(key, "直播", Icons.Outlined.LiveTv, c.danger)
-    "sports" -> BucketStyle(key, "赛事", Icons.Outlined.SportsSoccer, c.accentWarm)
-    "study" -> BucketStyle(key, "学习强国", Icons.Outlined.School, c.danger)
-    else -> BucketStyle(key, "其他", Icons.Outlined.Extension, c.secondary)
+    "video" -> BucketStyle(key, "长视频", Icons.Outlined.Movie, c.accent)
+    "live" -> BucketStyle(key, "直播", Icons.Outlined.LiveTv, c.accent)
+    "sports" -> BucketStyle(key, "赛事", Icons.Outlined.SportsSoccer, c.accent)
+    "study" -> BucketStyle(key, "学习强国", Icons.Outlined.School, c.accent)
+    else -> BucketStyle(key, "其他", Icons.Outlined.Extension, c.accent)
 }
 
-/**
- * Scheme B (频道折叠工作台) Plugin Management — scales cleanly to hundreds of plugins and dozens of subscriptions:
- * - Compact top bar (`检查更新` + `+` import menu)
- * - 3-card Health Overview strip (`已启用/总计`, `可更新`, `订阅源`)
- * - Mode switcher (`频道工作台` | `订阅` | `采集站`) + floating batch bar
- * - True LazyColumn virtualization: every bucket header and expanded plugin row is its own lazy item
- * - Two-level Subscription Center: summary cards on Level 1, drill-down searchable/filterable detail on Level 2
- */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PluginsScreen(onBack: () -> Unit) {
-    val c = IdjThemeColors
+    MusicTheme { PluginsContent(onBack) }
+}
+
+@Composable
+private fun PluginsContent(onBack: () -> Unit) {
+    val colors = IdjThemeColors
     val ia = IdjApp.instance
     val store = ia.plugins
     val cms = ia.cms
     val adult = cms.adultUnlocked
     val accounts = ia.pluginAccounts
-    val scope = rememberCoroutineScope()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val appCtx = ctx.applicationContext
+    val appCtx = ia.applicationContext
     val vm: PluginsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "plugins")
+    val browser = vm.browser
+    val catalog = browser.catalog
+    val tab = browser.tab
+    val focus = LocalFocusManager.current
+    LaunchedEffect(store) { withContext(Dispatchers.IO) { store.refreshSubscriptions(automatic = true) } }
 
-    LaunchedEffect(store) {
-        withContext(Dispatchers.IO) { store.refreshSubscriptions(automatic = true) }
-    }
-
-    val bundled by produceState(emptyList<Pair<String, PluginManifest>>()) {
-        value = withContext(Dispatchers.IO) { store.bundledManifests() }
-    }
-
-    var mode by vm::mode
     var selectedSubUrl by remember { mutableStateOf<String?>(null) }
     var message by vm::message
     var error by vm::error
     var busy by vm::busy
     var dialog by remember { mutableStateOf<String?>(null) }
-    var addMenuOpen by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var confirmBatchDelete by remember { mutableStateOf(false) }
     var loginPluginId by remember { mutableStateOf<String?>(null) }
     var viewingLogPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var managingDomainsPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
     var settingsPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    var search by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("all") }
-    var batchMode by remember { mutableStateOf(false) }
-    val selectedIds = remember { mutableStateListOf<String>() }
-    val collapsedBuckets = remember { mutableStateListOf<String>() }
-    val autoCollapsedBuckets = remember { mutableStateListOf<String>() }
-
-    var subListSearch by remember { mutableStateOf("") }
-    var subListFilter by remember { mutableStateOf("all") }
+    var detailsId by remember { mutableStateOf<String?>(null) }
+    var updateId by remember { mutableStateOf<String?>(null) }
     var subDetailSearch by remember { mutableStateOf("") }
     var subDetailType by remember { mutableStateOf("all") }
     var subDetailState by remember { mutableStateOf("all") }
-
-    var cmsSearch by remember { mutableStateOf("") }
-    var cmsFilter by remember { mutableStateOf("all") }
 
     fun report(ok: String?, err: String?) {
         message = ok ?: err
@@ -171,6 +99,7 @@ fun PluginsScreen(onBack: () -> Unit) {
     }
 
     fun run(work: suspend () -> String) {
+        if (busy) return
         busy = true; message = null
         vm.scope.launch {
             try { report(withContext(Dispatchers.IO) { work() }, null) }
@@ -183,7 +112,7 @@ fun PluginsScreen(onBack: () -> Unit) {
     suspend fun describe(r: PluginStore.Pasted) = when (r) {
         is PluginStore.Pasted.Plugin -> "已安装「${r.rec.name}」${r.rec.version}"
         is PluginStore.Pasted.Subscription -> {
-            withContext(Dispatchers.Main) { mode = PluginWorkbenchMode.SUBS }
+            withContext(Dispatchers.Main) { browser.switchTo(PluginTab.Subscriptions) }
             "已添加订阅（${r.sub.plugins.size} 个插件 / ${r.sub.cms.size} 个采集站），点击订阅按分类挑装"
         }
         is PluginStore.Pasted.TVBox -> when (val t = withContext(Dispatchers.Main) { IdjApp.instance.tvbox.importText(r.source) }) {
@@ -224,8 +153,26 @@ fun PluginsScreen(onBack: () -> Unit) {
     }
 
     val installed = store.plugins.filter { !it.adult || adult }
-    val hiddenAdultCount = store.plugins.size - installed.size
     val installedById = installed.associateBy { it.id }
+    val visibleCms = cms.sites.filter { !it.adult || adult }
+    val groups = remember(installed) {
+        val counts = installed.groupingBy { bucketKeyFor(it.type) }.eachCount()
+        BUCKET_ORDER.filter { it in counts }.associateWith { counts.getValue(it) }
+    }
+    val grouped = installed.size > DirectPluginLimit && groups.size > 1
+    val directory = tab == PluginTab.Installed && grouped && catalog.category == null && !catalog.searching
+    LaunchedEffect(catalog, grouped, groups) {
+        val category = catalog.category
+        if (category != null && (!grouped || category != "all" && category !in groups)) catalog.open()
+    }
+    LaunchedEffect(directory, installed.isEmpty()) {
+        if (directory || installed.isEmpty()) browser.manage(false)
+    }
+    val loginIds by produceState(emptySet<String>(), installed) {
+        value = withContext(Dispatchers.IO) {
+            installed.filter { store.manifest(it.id)?.login == true }.mapTo(mutableSetOf()) { it.id }
+        }
+    }
 
     val updatesMap = remember(store.plugins.toList(), store.subscriptions.toList(), adult) {
         val map = LinkedHashMap<String, Pair<String, PluginSubscription.Entry>>()
@@ -234,7 +181,7 @@ fun PluginsScreen(onBack: () -> Unit) {
                 if (e.adult == true && !adult) continue
                 val inst = installedById[e.id] ?: continue
                 val ver = e.version ?: continue
-                if (PluginManifest.compare(ver, inst.version) > 0) {
+                if (e.isUpdate(inst.version, inst.entryHash)) {
                     val prev = map[e.id]?.second?.version
                     if (prev == null || PluginManifest.compare(ver, prev) > 0) {
                         map[e.id] = sub.url to e
@@ -255,194 +202,134 @@ fun PluginsScreen(onBack: () -> Unit) {
         counts
     }
 
-    LaunchedEffect(installed.map { it.id }) {
-        val valid = installed.map { it.id }.toSet()
-        selectedIds.removeAll { it !in valid }
+    val activeSub = selectedSubUrl?.let { url -> store.subscriptions.firstOrNull { it.url == url } }
+    LaunchedEffect(activeSub) { if (activeSub == null) selectedSubUrl = null }
+    fun back() {
+        focus.clearFocus()
+        if (activeSub != null) selectedSubUrl = null else browser.back(onBack)
     }
-
-    val activeSub = selectedSubUrl?.let { u -> store.subscriptions.firstOrNull { it.url == u } }
-    LaunchedEffect(activeSub) { if (selectedSubUrl != null && activeSub == null) selectedSubUrl = null }
-    BackHandler(enabled = selectedSubUrl != null) { selectedSubUrl = null }
-
-    val visibleCms = cms.sites.filter { !it.adult || adult }
-    val showCmsTab = ia.settings.enableCMS || visibleCms.isNotEmpty()
-    val effectiveMode = if (!showCmsTab && mode == PluginWorkbenchMode.CMS) PluginWorkbenchMode.WORKBENCH else mode
-
-    val listState = rememberLazyListState()
-    val subDetailListState = rememberLazyListState()
-    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-
-    val filteredInstalled = installed.filter { p ->
-        val manifest = store.manifest(p.id)
-        when (filter) {
-            "enabled" -> if (!p.enabled) return@filter false
-            "disabled" -> if (p.enabled) return@filter false
-            "updatable" -> if (!updatesMap.containsKey(p.id)) return@filter false
-            "login" -> if (manifest?.login != true) return@filter false
-            "adult" -> if (!p.adult) return@filter false
-        }
-        val q = search.trim().lowercase()
-        q.isEmpty() || "${p.name} ${p.id} ${typeLabel(p.type)} ${originLabel(p.origin)}".lowercase().contains(q)
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        SubPage(
-            title = activeSub?.name?.ifEmpty { "订阅详情" } ?: "插件",
-            onBack = { if (activeSub != null) selectedSubUrl = null else onBack() },
-            pinned = {
-                val st = if (activeSub != null) subDetailListState else listState
-                st.firstVisibleItemIndex > 0 || st.firstVisibleItemScrollOffset > 4
-            },
-            trailing = {
-                PluginsTopBarTrailing(
-                    activeSub = activeSub,
-                    busy = busy,
-                    hasUpdates = updatesMap.isNotEmpty(),
-                    enableCMS = ia.settings.enableCMS,
-                    addMenuOpen = addMenuOpen,
-                    onToggleAddMenu = { addMenuOpen = it },
-                    onRefreshSub = { sub ->
-                        if (!busy) run {
-                            val updated = store.refreshSubscription(sub.url)
-                            updated?.error?.let { throw PluginException("E_INSTALL", it) }
-                            "已刷新「${updated?.name?.ifEmpty { sub.name } ?: sub.name}」"
-                        }
-                    },
-                    onDeleteSub = { sub -> removing = "sub:${sub.url}" to sub.name.ifEmpty { sub.url } },
-                    onRefreshAll = {
-                        if (!busy) run {
-                            store.refreshSubscriptions()
-                            "已并发检查 ${store.subscriptions.size} 个订阅更新"
-                        }
-                    },
-                    onOpenDialog = { dialog = it },
-                    onPickFiles = { picker.launch(arrayOf("*/*")) },
-                )
-            },
-        ) { top ->
-            if (activeSub != null) {
-                SubscriptionDetailContent(
-                    sub = activeSub,
-                    top = top,
-                    bottomInset = bottomInset,
-                    listState = subDetailListState,
-                    adult = adult,
-                    enableCMS = ia.settings.enableCMS,
-                    busy = busy,
-                    message = message,
-                    error = error,
-                    installedById = installedById,
-                    subPresenceCount = subPresenceCount,
-                    store = store,
-                    cms = cms,
-                    search = subDetailSearch,
-                    onSearchChange = { subDetailSearch = it },
-                    selectedType = subDetailType,
-                    onTypeChange = { subDetailType = it },
-                    selectedState = subDetailState,
-                    onStateChange = { subDetailState = it },
-                    runTask = ::run,
-                    describePasted = ::describe,
-                )
+    BackHandler { back() }
+    fun refresh() {
+        run {
+            if (activeSub == null) {
+                store.refreshSubscriptions()
+                "已检查 ${store.subscriptions.size} 个订阅更新"
             } else {
-                PluginsMainList(
-                    top = top,
-                    bottomInset = bottomInset,
-                    listState = listState,
-                    store = store,
-                    cms = cms,
-                    accounts = accounts,
-                    scope = vm.scope,
-                    adult = adult,
-                    enableCMS = ia.settings.enableCMS,
-                    showCmsTab = showCmsTab,
-                    effectiveMode = effectiveMode,
-                    onModeChange = { m ->
-                        mode = m
-                        if (m != PluginWorkbenchMode.WORKBENCH) {
-                            batchMode = false
-                            selectedIds.clear()
-                        }
-                    },
-                    installed = installed,
-                    filteredInstalled = filteredInstalled,
-                    hiddenAdultCount = hiddenAdultCount,
-                    installedById = installedById,
-                    updatesMap = updatesMap,
-                    bundled = bundled,
-                    visibleCms = visibleCms,
-                    busy = busy,
-                    message = message,
-                    error = error,
-                    search = search,
-                    onSearchChange = { search = it },
-                    filter = filter,
-                    onFilterChange = { filter = it },
-                    batchMode = batchMode,
-                    onBatchModeChange = { on ->
-                        batchMode = on
-                        if (!on) selectedIds.clear()
-                    },
-                    selectedIds = selectedIds,
-                    collapsedBuckets = collapsedBuckets,
-                    autoCollapsedBuckets = autoCollapsedBuckets,
-                    subListSearch = subListSearch,
-                    onSubListSearchChange = { subListSearch = it },
-                    subListFilter = subListFilter,
-                    onSubListFilterChange = { subListFilter = it },
-                    cmsSearch = cmsSearch,
-                    onCmsSearchChange = { cmsSearch = it },
-                    cmsFilter = cmsFilter,
-                    onCmsFilterChange = { cmsFilter = it },
-                    onOpenSubDetail = { s, updInSub ->
-                        subDetailSearch = ""
-                        subDetailType = "all"
-                        subDetailState = if (updInSub > 0) "updatable" else "all"
-                        selectedSubUrl = s.url
-                    },
-                    onOpenDialog = { dialog = it },
-                    onOpenLogin = { loginPluginId = it },
-                    onOpenLogs = { id, name -> viewingLogPlugin = id to name },
-                    onOpenDomains = { id, name -> managingDomainsPlugin = id to name },
-                    onOpenSettings = { id, name -> settingsPlugin = id to name },
-                    onRemove = { key, name -> removing = key to name },
-                    report = ::report,
-                    runTask = ::run,
-                    describePasted = ::describe,
-                )
-            }
-        }
-
-        FloatingBatchBar(
-            visible = batchMode && activeSub == null && effectiveMode == PluginWorkbenchMode.WORKBENCH,
-            selectedIds = selectedIds,
-            filteredIds = filteredInstalled.map { it.id },
-            onBatchEnable = { on ->
-                val n = store.setEnabledBatch(selectedIds.toSet(), on)
-                selectedIds.clear()
-                report(if (on) "已批量启用 $n 个插件" else "已批量停用 $n 个插件", null)
-            },
-            onRequestBatchDelete = { confirmBatchDelete = true },
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 14.dp),
-        )
-
-        AnimatedVisibility(
-            busy,
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (batchMode) 76.dp else 18.dp),
-            enter = Motion.riseEnter,
-            exit = Motion.riseExit,
-        ) {
-            Row(
-                Modifier.glassSurface(RoundedCornerShape(50), shadowRadius = 16.dp, fallbackAlpha = 2.2f).padding(horizontal = 18.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                GlassSpinner(size = 18.dp, stroke = 2.dp)
-                Text(message ?: "正在处理…", color = c.text, fontSize = 14.sp)
+                val updated = store.refreshSubscription(activeSub.url)
+                updated?.error?.let { throw PluginException("E_INSTALL", it) }
+                "已刷新「${updated?.name?.ifEmpty { activeSub.name } ?: activeSub.name}」"
             }
         }
     }
-
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val hasItems = when (tab) {
+        PluginTab.Installed -> installed.isNotEmpty()
+        PluginTab.Subscriptions -> store.subscriptions.isNotEmpty()
+        PluginTab.Sites -> visibleCms.isNotEmpty()
+    }
+    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().padding(bottom = LocalBottomInset.current), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = 16.dp)) {
+            if (!keyboard || activeSub != null) PluginsHeader(activeSub?.name?.ifEmpty { "订阅详情" } ?: "插件", ::back) {
+                when {
+                    activeSub != null -> {
+                        PlainIconButton(Icons.Outlined.Refresh, "刷新此订阅", enabled = !busy, onClick = ::refresh)
+                        PlainIconButton(Icons.Outlined.Delete, "移除订阅", tint = colors.danger, enabled = !busy) {
+                            removing = "sub:" + activeSub.url to activeSub.name.ifEmpty { activeSub.url }
+                        }
+                    }
+                    browser.managing -> {
+                        Text("已选 ${browser.selected.size}", color = colors.accent, fontSize = 14.sp)
+                        TextAction("取消") { browser.manage(false) }
+                    }
+                    else -> {
+                        if (tab == PluginTab.Installed && hasItems) TextAction("管理", enabled = !busy) {
+                            if (directory) catalog.open("all")
+                            browser.manage(true)
+                        }
+                        if (!directory && hasItems && tab != PluginTab.Sites) {
+                            PlainIconButton(Icons.Outlined.Refresh, if (tab == PluginTab.Installed) "检查插件更新" else "刷新订阅",
+                                Modifier.background(colors.surface, CircleShape), tint = colors.accent, enabled = !busy, onClick = ::refresh)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        PlainIconButton(Icons.Outlined.Add, "添加插件或订阅", Modifier.background(colors.accent, CircleShape),
+                            tint = colors.onAccent, enabled = !busy) { dialog = "add" }
+                    }
+                }
+            }
+            if (busy) GlassLoadingBar()
+            if (activeSub != null) {
+                key(activeSub.url) {
+                    SubscriptionDetailContent(
+                        sub = activeSub,
+                        adult = adult, enableCMS = ia.settings.enableCMS, busy = busy, message = message, error = error,
+                        installedById = installedById, subPresenceCount = subPresenceCount, store = store, cms = cms,
+                        search = subDetailSearch, onSearchChange = { subDetailSearch = it },
+                        selectedType = subDetailType, onTypeChange = { subDetailType = it },
+                        selectedState = subDetailState, onStateChange = { subDetailState = it },
+                        runTask = ::run, describePasted = ::describe,
+                    )
+                }
+            } else {
+                if (!keyboard) {
+                    PluginTabs(browser)
+                    if (tab == PluginTab.Sites) {
+                        Group { SwitchRow("苹果 CMS 采集站", null, "开启后在视频首页与搜索中显示", ia.settings.enableCMS, ia.settings::updateEnableCMS) }
+                    }
+                }
+                if (hasItems) {
+                    Spacer(Modifier.height(10.dp))
+                    GlassSearchField(catalog.query, {
+                        browser.selected = emptySet()
+                        catalog.search(it)
+                    }, placeholder = tab.hint, minHeight = 46.dp, onSearch = { focus.clearFocus() })
+                }
+                when {
+                    directory -> PluginDirectory(catalog, groups, updatesMap.size, installed.count { !it.enabled }, ::refresh)
+                    tab == PluginTab.Installed -> InstalledPluginList(
+                        browser, installed, if (grouped) groups else emptyMap(), updatesMap.keys, loginIds, busy,
+                        onDetails = { detailsId = it }, onUpdate = { updateId = it }, onAdd = { dialog = "add" },
+                        runTask = ::run,
+                    )
+                    tab == PluginTab.Subscriptions -> SubscriptionList(catalog, store.subscriptions.toList(), installedById, adult, busy,
+                        onAdd = { dialog = "sub" }, onRemoveFailed = { dialog = "failed" },
+                        onOpen = { sub, hasUpdates ->
+                            focus.clearFocus()
+                            subDetailSearch = ""
+                            subDetailType = "all"
+                            subDetailState = if (hasUpdates) "updatable" else "all"
+                            selectedSubUrl = sub.url
+                        },
+                    )
+                    else -> CmsList(catalog, visibleCms, ia.settings.enableCMS, onAdd = { dialog = "cms" },
+                        onRemove = { removing = "cms:" + it.key to it.name })
+                }
+            }
+        }
+    }
+    if (dialog == "add") PluginAddSheet({ dialog = null }, { dialog = it }) {
+        dialog = null
+        picker.launch(arrayOf("*/*"))
+    }
+    if (dialog == "failed") GlassConfirm({ dialog = null }, "清理刷新失败的订阅？", "清理", {
+        dialog = null
+        val count = store.removeFailedSubscriptions()
+        report("已清理 $count 个失效订阅", null)
+    }, message = "已安装的插件会保留。", destructive = true)
+    installedById[detailsId]?.let { plugin ->
+        PluginDetailsSheet(plugin, updatesMap[plugin.id]?.second, vm.scope, busy, onDismiss = { detailsId = null },
+            onLogin = { loginPluginId = plugin.id }, onUpdate = { updateId = plugin.id },
+            onLog = { viewingLogPlugin = plugin.id to plugin.name }, onSettings = { settingsPlugin = plugin.id to plugin.name },
+            onRemove = { removing = "plugin:" + plugin.id to plugin.name }, runTask = ::run)
+    }
+    installedById[updateId]?.let { plugin ->
+        updatesMap[plugin.id]?.let { (origin, entry) ->
+            val change = if (plugin.version == entry.version) "同版本内容有更新" else "v${plugin.version} → v${entry.version}"
+            GlassConfirm({ updateId = null }, "更新${plugin.name}？", "更新", {
+                updateId = null
+                run { describe(store.interpret(entry.manifest, "订阅：" + origin)) }
+            }, message = change, confirmEnabled = !busy)
+        }
+    }
     PluginsScreenDialogs(
         dialog = dialog,
         adult = adult,
@@ -450,16 +337,24 @@ fun PluginsScreen(onBack: () -> Unit) {
         onDismissDialog = { dialog = null },
         onInputUrl = { text -> dialog = null; run { describe(store.interpret(text)) } },
         onPasteText = { text -> dialog = null; run { describe(store.interpret(text, "paste")) } },
-        onAddCms = { name, api, isAdult -> dialog = null; run { val s = cms.add(name, api, isAdult); "已添加「${s.name}」· ${s.categories.size} 个分类" } },
+        onAddCms = { name, api, isAdult ->
+            dialog = null
+            run {
+                val site = cms.add(name, api, isAdult)
+                withContext(Dispatchers.Main) {
+                    ia.settings.updateEnableCMS(true)
+                    browser.switchTo(PluginTab.Sites)
+                    browser.catalog.open()
+                }
+                "已添加「${site.name}」· ${site.categories.size} 个分类"
+            }
+        },
         loginPluginId = loginPluginId,
         onLoginDismiss = { loginPluginId = null },
         onLoginReport = { name -> report("已登录：$name", null) },
         viewingLogPlugin = viewingLogPlugin,
         onViewingLogDismiss = { viewingLogPlugin = null },
         onLogToast = { msg -> report(msg, null) },
-        managingDomainsPlugin = managingDomainsPlugin,
-        onManagingDismiss = { managingDomainsPlugin = null },
-        onDomainsToast = { ok, err -> report(ok, err) },
         settingsPlugin = settingsPlugin,
         onSettingsDismiss = { settingsPlugin = null },
         onSettingsToast = { ok, err -> report(ok, err) },
@@ -467,26 +362,16 @@ fun PluginsScreen(onBack: () -> Unit) {
         onRemoveDismiss = { removing = null },
         onConfirmRemove = { key, name ->
             val id = key.substringAfter(':')
-            when {
-                key.startsWith("plugin:") -> store.remove(id)
-                key.startsWith("cms:") -> cms.remove(id)
-                else -> {
+            removing = null
+            if (key.startsWith("plugin:")) {
+                run { store.remove(id); "已删除「$name」" }
+            } else {
+                if (key.startsWith("cms:")) cms.remove(id) else {
                     store.removeSubscription(id)
                     if (selectedSubUrl == id) selectedSubUrl = null
                 }
+                report("已删除「$name」", null)
             }
-            removing = null
-            report("已删除「$name」", null)
-        },
-        confirmBatchDelete = confirmBatchDelete,
-        selectedCount = selectedIds.size,
-        onBatchDismiss = { confirmBatchDelete = false },
-        onConfirmBatch = {
-            val n = store.removeBatch(selectedIds.toSet())
-            selectedIds.clear()
-            batchMode = false
-            confirmBatchDelete = false
-            report("已批量卸载 $n 个插件", null)
         },
     )
 }
@@ -496,6 +381,6 @@ internal class PluginsViewModel : androidx.lifecycle.ViewModel() {
     var message by androidx.compose.runtime.mutableStateOf<String?>(null)
     var error by androidx.compose.runtime.mutableStateOf(false)
     var busy by androidx.compose.runtime.mutableStateOf(false)
-    var mode by androidx.compose.runtime.mutableStateOf(PluginWorkbenchMode.WORKBENCH)
+    val browser = PluginBrowser()
     val scope: kotlinx.coroutines.CoroutineScope get() = viewModelScope
 }

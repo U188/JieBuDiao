@@ -64,6 +64,8 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+internal fun musicM2ExpandedHeight(fontScale: Float): Dp = maxOf(54.dp, (34 * fontScale).dp + 16.dp)
+
 @Composable
 internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp) {
     val player = IdjApp.instance.musicPlayer
@@ -110,7 +112,7 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
                 Crossfade(track.coverURL, Modifier.size(32.dp).graphicsLayer {
                     scaleX = 1f - .1f * collapse.value
                     scaleY = scaleX
-                }.continuitySharedElement("music-cover-${track.id}"), tween(220), label = "miniArtwork") { cover ->
+                }.continuitySharedElement("music-cover-${track.id}"), tween(if (reduced) 0 else 220), label = "miniArtwork") { cover ->
                     YMCoverImage(cover, Modifier.fillMaxSize(), isCircle = true)
                 }
                 Column(Modifier.weight(1f)) {
@@ -128,7 +130,7 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
                 modifier = Modifier.size(48.dp).continuitySharedElement("music-play-${track.id}")) {
                 Box(Modifier.size(30.dp).background(colors.selectionFill, CircleShape), contentAlignment = Alignment.Center) {
                     if (player.isLoading) CircularProgressIndicator(Modifier.size(15.dp), color = colors.accent, strokeWidth = 2.dp)
-                    else Crossfade(player.isPlaying, animationSpec = tween(150), label = "miniTransport") { playing ->
+                    else Crossfade(player.isPlaying, animationSpec = tween(if (reduced) 0 else 150), label = "miniTransport") { playing ->
                         Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             if (playing) "暂停" else "播放", Modifier.size(19.dp), tint = colors.text)
                     }
@@ -182,13 +184,14 @@ private fun MiniLyric(player: MusicPlayerController, fallback: String) {
 @Composable
 private fun MiniProgress(player: MusicPlayerController, trackId: String, compact: Boolean, modifier: Modifier) {
     val colors = IdjThemeColors
-    var drag by remember(trackId, compact) { mutableStateOf<Float?>(null) }
+    val canSeek = !compact && !player.isLoading
+    var drag by remember(trackId, canSeek) { mutableStateOf<Float?>(null) }
     val duration = player.duration
     if (duration <= 0 || !duration.isFinite()) return
     fun seek(value: Float) {
         miniSeekState(player.currentTime, duration, value).seekSeconds?.let(player::seekTo)
     }
-    val input = if (compact) Modifier else Modifier.semantics {
+    val input = if (!canSeek) Modifier else Modifier.semantics {
         contentDescription = "播放进度"
         progressBarRangeInfo = ProgressBarRangeInfo(miniSeekState(player.currentTime, duration, drag).progress, 0f..1f)
         setProgress { seek(it); true }
@@ -220,7 +223,7 @@ private fun MiniProgress(player: MusicPlayerController, trackId: String, compact
         val thickness = 2.dp.toPx()
         drawLine(colors.hairline, start, Offset(size.width, start.y), thickness, StrokeCap.Round)
         drawLine(colors.accent, start, end, thickness, StrokeCap.Round)
-        if (!compact) drawCircle(colors.accent, (if (drag != null) 4.dp else 2.5.dp).toPx(), end)
+        if (canSeek) drawCircle(colors.accent, (if (drag != null) 4.dp else 2.5.dp).toPx(), end)
     }
 }
 

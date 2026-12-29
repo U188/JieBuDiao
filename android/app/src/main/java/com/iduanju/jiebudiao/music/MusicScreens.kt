@@ -5,27 +5,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
@@ -41,6 +30,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 internal enum class MusicDestination(val label: String) {
@@ -50,32 +40,32 @@ internal enum class MusicDestination(val label: String) {
 }
 
 @Composable
-internal fun MusicHomePage(vm: MusicHomeViewModel) {
-    val destination = vm.destination
+internal fun MusicHomePage(vm: MusicHomeViewModel, searchOnly: Boolean = false) {
+    val destination = if (searchOnly) MusicDestination.Search else vm.destination
     val store = IdjApp.instance.musicStore
     val player = IdjApp.instance.musicPlayer
     val go = LocalNavigate.current
-    val sources = musicCatalogs(IdjApp.instance)
+    val sources by remember { derivedStateOf { musicCatalogs(IdjApp.instance) } }
     val source = sources.selectedCatalog(store.catalogId)
     val session = remember(source) { vm.sessionFor(source) }
-    val searchHistory = remember { SearchHistoryStore(IdjApp.instance, "music") }
+    val focus = LocalFocusManager.current
     val personalPages = rememberSaveableStateHolder()
-    val catalogPages = key(source) { rememberSaveableStateHolder() }
-    var librarySegment by rememberSaveable { mutableIntStateOf(0) }
-    val library = destination == MusicDestination.Library
+    val catalogPages = key(sources) { rememberSaveableStateHolder() }
     val pad = LocalLayoutMetrics.current.editorialPadding
     val bottom = rootBottomInset()
 
-    BackHandler(enabled = destination != MusicDestination.Discover && !player.showFullPlayer && !IdjApp.instance.audiobookPlayer.showPlayer) {
-        vm.select(MusicDestination.Discover)
+    BackHandler(enabled = !searchOnly && destination != MusicDestination.Discover && !player.showFullPlayer && !IdjApp.instance.audiobookPlayer.showPlayer) {
+        vm.backFromTab()
     }
+    LaunchedEffect(destination) { focus.clearFocus() }
+    LaunchedEffect(sources) { vm.pruneSources(sources) }
     LaunchedEffect(session, destination) {
         if (destination.usesCatalog && source != null) store.selectCatalog(source.id)
         if (destination == MusicDestination.Discover) session.refreshIfNeeded()
     }
-    if (library) {
+    if (destination == MusicDestination.Library) {
         LaunchedEffect(store.loginFingerprint) {
-            if (store.hasAnyLoggedInSource && store.cloudPlaylists.isEmpty()) store.syncCloudPlaylists()
+            vm.loadLibrary(store)
         }
     }
     fun openPlaylist(playlist: MusicPlaylist) {
@@ -85,93 +75,63 @@ internal fun MusicHomePage(vm: MusicHomeViewModel) {
 
     Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         val reduced = LocalReduceMotion.current
-        AnimatedContent(destination to if (library) librarySegment else 0, transitionSpec = {
-            val direction = targetState.first.compareTo(initialState.first).takeIf { it != 0 }
-                ?: targetState.second.compareTo(initialState.second)
+        AnimatedContent(destination, transitionSpec = {
+            val direction = targetState.compareTo(initialState)
             Motion.tabEnter(direction, reduced) togetherWith Motion.tabExit(direction, reduced)
-        }, label = "musicPage") { (tab, segment) ->
+        }, label = "musicPage") { tab ->
             val masthead: @Composable () -> Unit = {
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(tab.label, Modifier.weight(1f).semantics { heading() }, color = IdjThemeColors.text,
                         style = IdjType.masthead.copy(fontSize = 28.sp, lineHeight = 36.sp))
-                    if (tab.usesCatalog) MusicCatalogPicker(sources, source, store::selectCatalog) { go(MusicSourcePage.Accounts.route) }
+                    if (tab == MusicDestination.Discover) {
+                        DiscoverSourcePicker(sources, session, store::selectCatalog,
+                            onManage = { go(MusicSourcePage.Accounts.route) },
+                            onRefresh = { session.refreshIfNeeded(force = true) })
+                    }
                 }
             }
             val pages = if (tab.usesCatalog) catalogPages else personalPages
-            val pageKey = if (tab.usesCatalog) "${tab.name}:${source?.id}" else "${tab.name}:$segment"
+            val pageKey = if (tab.usesCatalog) "${tab.name}:${source?.id}" else tab.name
             pages.SaveableStateProvider(pageKey) {
                 val listState = rememberLazyListState()
-                if (tab == destination && (tab != MusicDestination.Library || segment == librarySegment)) {
+                val activePage = tab == destination
+                if (activePage) {
                     ExpandDockAtTop(listState)
-                    LaunchedEffect(listState, vm.reselect) {
-                        if (vm.reselect) {
-                            if (reduced) listState.scrollToItem(0) else listState.animateScrollToItem(0)
-                            vm.reselect = false
+                    if (!searchOnly && vm.reselect) {
+                        LaunchedEffect(listState) {
+                            try {
+                                focus.clearFocus()
+                                if (reduced || listState.layoutInfo.totalItemsCount == 0 || tab == MusicDestination.Settings) {
+                                    listState.requestScrollToItem(0)
+                                } else listState.animateScrollToItem(0)
+                            } finally {
+                                if (vm.destination == tab) vm.reselect = false
+                            }
                         }
                     }
                 }
-                Box(Modifier.widthIn(max = 1120.dp + pad * 2).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.widthIn(max = 1120.dp + pad * 2).fillMaxSize().musicM2Scroll(listState, activePage),
+                    contentAlignment = Alignment.TopCenter) {
                     when (tab) {
-                        MusicDestination.Search -> MusicSearchTab(listState, pad, bottom, masthead, session, searchHistory, ::openPlaylist)
+                        MusicDestination.Search -> MusicM3SearchTab(listState, pad, bottom, session, sources,
+                            vm.searchHistory, vm.searchPage, store::selectCatalog, ::openPlaylist)
                         MusicDestination.Discover -> DiscoverTab(listState, pad, bottom, masthead, session,
                             isCurrent = { vm.destination == MusicDestination.Discover },
                             onOpenCharts = { go("music/charts?src=${Uri.encode(source?.id)}") },
                             onOpenDaily = { go("music/daily?src=${Uri.encode(source?.id)}") },
+                            onOpenPlaylists = { go("music/recommendations?src=${Uri.encode(source?.id)}") },
                             onOpenPlaylist = ::openPlaylist,
                             onOpenChart = { chart ->
                                 MusicProviderHub.rememberChart(chart)
                                 go(MusicRoutes.chart(chart.id))
                             })
-                        MusicDestination.Library -> LibraryTab(listState, pad, bottom, masthead, segment,
-                            onSegment = { librarySegment = it }, onDiscover = { vm.select(MusicDestination.Discover) })
-                        MusicDestination.Settings -> MusicSettingsTab(listState, pad, bottom, masthead)
+                        MusicDestination.Library -> MusicM4LibraryTab(listState, pad, bottom, vm.libraryPage, sources,
+                            store::saveLibraryFavorites, { vm.select(MusicDestination.Discover) }, ::openPlaylist)
+                        MusicDestination.Settings -> key(vm.settingsRoot) { MusicSettingsTab(listState, pad, bottom, masthead) }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MusicCatalogPicker(
-    sources: List<MusicCatalogSource>,
-    selected: MusicCatalogSource?,
-    onSelect: (String) -> Unit,
-    onManage: () -> Unit,
-) {
-    val colors = IdjThemeColors
-    val focus = LocalFocusManager.current
-    var expanded by remember { mutableStateOf(false) }
-    Box(Modifier.widthIn(max = minOf(148.dp, LocalLayoutMetrics.current.contentWidth() * .44f))
-        .clickable(role = Role.Button, onClickLabel = "切换音源") {
-            focus.clearFocus()
-            if (sources.isEmpty()) onManage() else expanded = true
-        }.sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.CenterEnd) {
-        Row(Modifier.background(colors.surface, CircleShape).border(1.dp, colors.hairline, CircleShape)
-            .heightIn(min = 28.dp).padding(horizontal = 10.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.GraphicEq, null, Modifier.size(14.dp), tint = colors.accent)
-            Text(selected?.name ?: "添加音源", Modifier.weight(1f, fill = false), style = IdjType.action.copy(fontSize = 12.sp, lineHeight = 17.sp),
-                color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(14.dp), tint = colors.secondary)
-        }
-    }
-    if (expanded) GlassBottomSheet({ expanded = false }, title = "切换音源") {
-        val names = sources.groupingBy { it.name }.eachCount()
-        MusicChoiceGrid(sources, selected, { it.name }, detail = { source ->
-            when {
-                names[source.name] != 1 -> source.id
-                source.isMusicFree -> "MusicFree"
-                source.isNas -> "个人音乐库"
-                source.account != null -> "已登录"
-                else -> ""
-            }
-        }, modifier = Modifier.weight(1f, fill = false), onDismiss = { expanded = false }) { onSelect(it.id) }
-        GlassMenuDivider()
-        GlassMenuItem("管理音源与账号", icon = Icons.Outlined.Layers) {
-            expanded = false
-            onManage()
         }
     }
 }
@@ -180,25 +140,12 @@ private fun MusicCatalogPicker(
 internal fun MusicCollectionScreen(vm: MusicHomeViewModel, chartSource: String?, onBack: () -> Unit) {
     val go = LocalNavigate.current
     if (chartSource != null) {
-        val source = musicCatalogs(IdjApp.instance).find { it.id == chartSource }
-        val session = remember(source) { vm.sessionFor(source) }
-        MusicDetailPage("排行榜", source?.name, onBack) {
-            LaunchedEffect(session) { session.refreshIfNeeded() }
-            ChartsTab(session, onRefresh = { session.refreshIfNeeded(force = true, retry = CatalogSection.Charts) },
-                onOpenChart = { chart ->
-                    MusicProviderHub.rememberChart(chart)
-                    go(MusicRoutes.chart(chart.id))
-                },
-                onOpenPlugins = { go("plugins") })
-        }
+        MusicM1ChartsScreen(vm, chartSource, vm.chartsPages, onBack, onOpenChart = { chart ->
+            MusicProviderHub.rememberChart(chart)
+            go(MusicRoutes.chart(chart.id))
+        }, onOpenPlugins = { go("plugins") })
     } else {
-        MusicDetailPage("典藏唱片架", null, onBack) {
-            val store = IdjApp.instance.musicStore
-            val tracks = remember(store.favorites, store.recents) {
-                (store.favorites.asSequence() + store.recents.asSequence()).distinctBy { it.id }.take(18).toList()
-            }
-            ArchiveTab(tracks, vm.archiveIndex) { vm.archiveIndex = it }
-        }
+        ArchiveTab(emptyList(), vm.archiveIndex, onBack = onBack) { vm.archiveIndex = it }
     }
 }
 
@@ -207,14 +154,50 @@ internal class MusicHomeViewModel(private val state: androidx.lifecycle.SavedSta
         private set
     var archiveIndex by mutableIntStateOf(0)
     var reselect by mutableStateOf(false)
+    var settingsRoot by mutableIntStateOf(0)
+        private set
+    val searchHistory by lazy { SearchHistoryStore(IdjApp.instance, "music") }
+    val dailyPages = MusicM1DailyState()
+    val recommendationPages = MusicM1RecommendationsState()
+    val chartsPages = MusicM1ChartsState()
+    val searchPage = MusicM3SearchState()
+    val libraryPage = MusicM4LibraryState()
 
     fun select(target: MusicDestination) {
         reselect = target == destination
+        if (reselect) {
+            if (target == MusicDestination.Settings) settingsRoot++
+            return
+        }
+        if (target == MusicDestination.Settings) state["settingsOrigin"] = destination
         destination = target
         state["destination"] = target
     }
 
+    fun backFromTab() {
+        val origin = if (destination == MusicDestination.Settings) state.get<MusicDestination>("settingsOrigin") else null
+        select(origin ?: MusicDestination.Discover)
+    }
+
     private var current: MusicCatalogSession? = null
+    private val recent = LinkedHashMap<MusicCatalogSource, MusicCatalogSession>()
+    private var libraryAccount: String? = null
+    private var libraryCheckedAt = 0L
+
+    fun loadLibrary(store: MusicStore) {
+        val account = store.loginFingerprint
+        if (account.isEmpty() || store.cloudPlaylists.isNotEmpty() || store.syncingCloudPlaylists) return
+        val now = System.nanoTime()
+        if (account == libraryAccount && now - libraryCheckedAt < 60_000_000_000L) return
+        libraryAccount = account
+        libraryCheckedAt = now
+        viewModelScope.launch { store.syncCloudPlaylists() }
+    }
+
+    fun pruneSources(sources: List<MusicCatalogSource>) {
+        recent.keys.removeAll { it !in sources }
+        searchPage.updateSources(sources)
+    }
 
     fun dailyFor(source: MusicCatalogSource): MusicProviderHub.DailyRecResult? =
         current?.takeIf { it.source == source }?.daily
@@ -223,8 +206,13 @@ internal class MusicHomeViewModel(private val state: androidx.lifecycle.SavedSta
         current?.let { previous ->
             if (previous.source == source) return previous
             previous.cancel()
+            previous.source?.let { recent[it] = previous }
         }
-        return MusicCatalogSession(source, viewModelScope).also { current = it }
+        val session = source?.let { recent.remove(it) } ?: MusicCatalogSession(source, viewModelScope)
+        recent.keys.removeAll { it.id == source?.id }
+        if (recent.size > 3) recent.remove(recent.keys.first())
+        current = session
+        return session
     }
 }
 
@@ -234,7 +222,6 @@ internal enum class CatalogSection(val label: String) {
 
 internal class MusicCatalogSession(val source: MusicCatalogSource?, private val scope: CoroutineScope) {
     val search = MusicSearchController(scope, { source?.search(it).orEmpty() }, { source?.searchPlaylists(it).orEmpty() })
-    var query by mutableStateOf("")
     var charts by mutableStateOf<List<MusicChart>>(emptyList())
         private set
     var daily by mutableStateOf<MusicProviderHub.DailyRecResult?>(null)
@@ -247,33 +234,38 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
         private set
     var refreshing by mutableStateOf(false)
         private set
-    private var refreshedAt = 0L
+    private val nextRefresh = mutableMapOf<CatalogSection, Long>()
     private var loadJob: Job? = null
     var failures by mutableStateOf(emptySet<CatalogSection>())
         private set
 
     fun cancel() {
         loadJob?.cancel()
-        search.clear()
+        loadJob = null
+        loading = false
+        refreshing = false
+        if (search.searching) search.clear()
     }
 
     fun refreshIfNeeded(force: Boolean = false, retry: CatalogSection? = null) {
         val catalog = source ?: return
         if (catalog.isNas || loadJob?.isActive == true) return
-        if (!force && retry == null && System.currentTimeMillis() - refreshedAt < 15 * 60_000L) return
+        val now = System.nanoTime()
+        val sections = when {
+            retry != null -> listOf(retry)
+            catalog.isMusicFree -> listOf(CatalogSection.Playlists, CatalogSection.Charts)
+            else -> CatalogSection.entries
+        }.filter { force || retry != null || (nextRefresh[it] ?: now) <= now }
+        if (sections.isEmpty()) return
         loadJob = scope.launch {
             loading = true
             refreshing = force
             suspend fun load(section: CatalogSection) {
+                if (section !in sections) return
                 try {
                     when (section) {
-                        CatalogSection.Daily -> daily = catalog.daily() ?: catalog.chartDaily(charts)
-                        CatalogSection.Charts -> {
-                            charts = catalog.charts().filter { it.tracks.isNotEmpty() }.distinctBy { it.id }
-                            if (daily == null || daily?.origin == MusicProviderHub.DailyOrigin.ChartSelection) {
-                                daily = catalog.chartDaily(charts)
-                            }
-                        }
+                        CatalogSection.Daily -> daily = catalog.daily()
+                        CatalogSection.Charts -> charts = catalog.charts().filter { it.tracks.isNotEmpty() }.distinctBy { it.id }
                         CatalogSection.Playlists -> recommendations = catalog.playlists()
                         CatalogSection.Radio -> fm = catalog.fm()
                     }
@@ -281,30 +273,30 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (_: Exception) {
+                    ensureActive()
                     failures = failures + section
                 }
+                val populated = when (section) {
+                    CatalogSection.Charts -> charts.isNotEmpty()
+                    CatalogSection.Daily -> !daily?.tracks.isNullOrEmpty()
+                    CatalogSection.Playlists -> !recommendations?.playlists.isNullOrEmpty()
+                    CatalogSection.Radio -> !fm?.tracks.isNullOrEmpty()
+                }
+                val ttlSeconds = if (populated && section !in failures) 900L else 45L
+                nextRefresh[section] = System.nanoTime() + ttlSeconds * 1_000_000_000L
             }
             try {
-                when {
-                    retry != null -> load(retry)
-                    catalog.isMusicFree -> coroutineScope {
-                        launch { load(CatalogSection.Playlists) }
-                        launch { load(CatalogSection.Charts) }
-                    }
-                    else -> {
-                        load(CatalogSection.Daily)
-                        val needsCharts = daily == null || daily?.origin == MusicProviderHub.DailyOrigin.ChartSelection
-                        if (needsCharts) load(CatalogSection.Charts)
-                        load(CatalogSection.Playlists)
-                        load(CatalogSection.Radio)
-                        if (!needsCharts) load(CatalogSection.Charts)
-                    }
+                coroutineScope {
+                    launch { load(CatalogSection.Charts) }
+                    load(CatalogSection.Daily)
+                    load(CatalogSection.Playlists)
+                    load(CatalogSection.Radio)
                 }
-                val populated = charts.isNotEmpty() || !daily?.tracks.isNullOrEmpty() || fm != null || !recommendations?.playlists.isNullOrEmpty()
-                refreshedAt = if (populated) System.currentTimeMillis() else 0L
             } finally {
-                loading = false
-                refreshing = false
+                if (coroutineContext[Job]?.isActive == true) {
+                    loading = false
+                    refreshing = false
+                }
             }
         }
     }

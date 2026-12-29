@@ -40,7 +40,7 @@ internal object ConfigLocalApplier {
             removeNativeKeys(ctx, local, merged)
             writePrefsCollections(ctx, local, merged)
             writeLegadoSources(ctx, local, merged)
-            removedIds(local, merged, ConfigSyncNames.PLUGIN_BUNDLES).forEach { app.plugins.remove(it) }
+            app.plugins.removeBatch(removedIds(local, merged, ConfigSyncNames.PLUGIN_BUNDLES))
         }
         withContext(Dispatchers.Main.immediate) {
             removedIds(local, merged, ConfigSyncNames.TVBOX_REPOS).forEach { app.tvbox.remove(it) }

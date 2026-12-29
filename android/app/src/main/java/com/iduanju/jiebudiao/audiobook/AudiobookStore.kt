@@ -21,9 +21,10 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
     private fun load() = AudiobookLibraryState.fromPrefs(AudiobookLibraryState.KEYS.associateWith { prefs.getString(it, null) })
     private fun nextTime() = maxOf(clock(), library.latestTimestamp() + 1)
     private fun update(next: AudiobookLibraryState) {
-        if (next == library) return
+        val previous = library
+        if (next == previous) return
         library = next
-        prefs.edit().apply { next.toPrefs().forEach { (key, value) -> putString(key, value) } }.apply()
+        prefs.edit().apply { next.toPrefs(previous).forEach { (key, value) -> putString(key, value) } }.apply()
     }
 
     fun progress(book: Audiobook): AudiobookProgress? = recents.firstOrNull { it.book.key == book.key }
@@ -48,7 +49,8 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
     fun save(progress: AudiobookProgress, sessionStartedAt: Long) =
         update(library.save(progress.copy(updatedAtMs = nextTime()), sessionStartedAt))
 
-    fun removeHistory(book: Audiobook) = update(library.deleteHistory(book.key, nextTime()))
+    fun removeHistory(book: Audiobook) = removeHistory(setOf(book.key))
+    fun removeHistory(keys: Set<String>) = update(library.deleteHistory(keys, nextTime()))
     fun clearHistory() = update(library.clearHistory(nextTime()))
     fun isFavorite(book: Audiobook) = library.favorites.any { it.book.key == book.key }
     fun toggleFavorite(book: Audiobook) = update(library.setFavorite(book, !isFavorite(book), nextTime()))

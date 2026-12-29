@@ -135,13 +135,17 @@ class PluginAccountManager(ctx: Context) {
         return "https://$host/"
     }
 
-    fun onPluginRemoved(pluginId: String) {
-        profiles.remove(pluginId)
-        lastSyncNote.remove(pluginId)
-        syncing.remove(pluginId)
-        synchronized(lastPullAt) { lastPullAt.remove(pluginId); lastPullAt.remove("novel:$pluginId") }
-        novelPrefs.edit().remove("cloudShelf.$pluginId").apply()
-        IdjApp.instance.musicStore.invalidateCloudPlaylists(pluginId)
+    internal fun onPluginsRemoved(pluginIds: Set<String>) {
+        val editor = novelPrefs.edit()
+        for (pluginId in pluginIds) {
+            profiles.remove(pluginId)
+            lastSyncNote.remove(pluginId)
+            syncing.remove(pluginId)
+            synchronized(lastPullAt) { lastPullAt.remove(pluginId); lastPullAt.remove("novel:$pluginId") }
+            editor.remove("cloudShelf.$pluginId")
+        }
+        editor.apply()
+        IdjApp.instance.musicStore.invalidateCloudPlaylists(pluginIds)
         saveProfiles()
     }
 

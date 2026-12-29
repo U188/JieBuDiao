@@ -321,13 +321,16 @@ class SettingsStore(ctx: Context) {
         setHomeHidden(norm, false)
     }
 
-    fun removeSourceFromFolder(sourceKey: String) {
-        val norm = normalizeHomeKey(sourceKey)
-        val next = homeFolders.mapNotNull { f ->
-            if (norm !in f.sourceKeys) f
-            else {
-                val rem = f.sourceKeys.filterNot { it == norm }
-                if (rem.isEmpty()) null else f.copy(sourceKeys = rem, lastActiveKey = f.lastActiveKey?.takeIf { it in rem } ?: rem.first())
+    fun removeSourceFromFolder(sourceKey: String) = removeSourcesFromFolders(setOf(sourceKey))
+
+    internal fun removeSourcesFromFolders(sourceKeys: Set<String>) {
+        val removed = sourceKeys.mapTo(HashSet(), ::normalizeHomeKey)
+        val next = homeFolders.mapNotNull { folder ->
+            val remaining = folder.sourceKeys.filterNot { it in removed }
+            when {
+                remaining.size == folder.sourceKeys.size -> folder
+                remaining.isEmpty() -> null
+                else -> folder.copy(sourceKeys = remaining, lastActiveKey = folder.lastActiveKey?.takeIf { it in remaining } ?: remaining.first())
             }
         }
         if (next != homeFolders) {

@@ -1,13 +1,10 @@
 package com.iduanju.jiebudiao.music
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -17,9 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,134 +32,122 @@ import com.iduanju.jiebudiao.ui.theme.IdjType
 internal fun MusicTrack.artistRoute() = MusicRoutes.artist(primaryArtistName, artistId, catalogId, coverURL)
 internal fun MusicTrack.albumRoute() = MusicRoutes.album(album, albumId, primaryArtistName, artistId, catalogId, coverURL)
 
-private enum class TrackPanel(val title: String) {
-    Actions("歌曲操作"), Playlists("加入本机歌单"), Create("新建本机歌单")
-}
-
 @Composable
 internal fun TrackMenu(track: MusicTrack, queue: List<MusicTrack>, close: () -> Unit) {
-    var panel by rememberSaveable(track.id) { mutableStateOf(TrackPanel.Actions) }
-    val back: (() -> Unit)? = when (panel) {
-        TrackPanel.Actions -> null
-        TrackPanel.Playlists -> ({ panel = TrackPanel.Actions })
-        TrackPanel.Create -> ({ panel = TrackPanel.Playlists })
-    }
-    PlayerBottomSheet(panel.title, close, scroll = panel != TrackPanel.Playlists, onBack = back) {
-        when (panel) {
-            TrackPanel.Actions -> TrackActions(track, queue, close) { panel = TrackPanel.Playlists }
-            TrackPanel.Playlists -> PlaylistPicker(track, close) { panel = TrackPanel.Create }
-            TrackPanel.Create -> NewPlaylistForm(track, close)
-        }
+    M4TrackPanel(track, queue, close = close)
+}
+
+@Composable
+internal fun M4TrackPanel(
+    track: MusicTrack, queue: List<MusicTrack>, direct: Boolean = false, blocked: String? = null,
+    retry: () -> Unit = {}, close: () -> Unit,
+) {
+    var picking by rememberSaveable(track.id, direct) { mutableStateOf(direct) }
+    val back: (() -> Unit)? = if (picking && !direct) ({ picking = false }) else null
+    PlayerBottomSheet(if (picking) "加入歌单" else "歌曲操作", close, scroll = !picking, onBack = back) {
+        if (picking) MusicM4PlaylistPicker(track, close)
+        else TrackActions(track, queue, blocked, retry, close) { picking = true }
     }
 }
 
 @Composable
-private fun TrackSummary(track: MusicTrack) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        YMCoverImage(track.coverURL, Modifier.size(50.dp), corner = 10.dp)
+internal fun M4Heart(track: MusicTrack, liked: Boolean) {
+    val colors = IdjThemeColors
+    IconToggleButton(checked = liked, onCheckedChange = { IdjApp.instance.musicStore.toggleFavorite(track) }) {
+        Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+            (if (liked) "取消喜欢" else "喜欢") + track.title, Modifier.size(24.dp),
+            tint = if (liked) colors.favorite else colors.secondary)
+    }
+}
+
+@Composable
+internal fun M4TrackStub(track: MusicTrack, showHeart: Boolean) {
+    val colors = IdjThemeColors
+    Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(colors.selectionFill, colors.bg)),
+        RoundedCornerShape(18.dp)).padding(start = 14.dp, end = 6.dp, top = 16.dp, bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.rotate(-7f)) { MusicM4Pressing(track, 64.dp) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(track.title, style = IdjType.category, color = IdjThemeColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOf(track.artist, track.sourceDisplayLabel).filter { it.isNotBlank() }.joinToString(" · "),
-                style = IdjType.meta, color = IdjThemeColors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(track.title, style = IdjType.navigationTitle, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (track.artist.isNotBlank()) Text(track.artist, style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.sourceDisplayLabel, style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (showHeart) {
+            Canvas(Modifier.size(1.dp, 58.dp)) {
+                drawLine(colors.tertiary.copy(.47f), Offset.Zero, Offset(0f, size.height), 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
+            }
+            M4Heart(track, IdjApp.instance.musicStore.isFavorite(track))
         }
     }
 }
 
 @Composable
-private fun TrackActions(track: MusicTrack, queue: List<MusicTrack>, close: () -> Unit, choosePlaylist: () -> Unit) {
+private fun TrackActions(
+    track: MusicTrack, queue: List<MusicTrack>, blocked: String?, retry: () -> Unit, close: () -> Unit, choosePlaylist: () -> Unit,
+) {
     val app = IdjApp.instance
     val player = app.musicPlayer
     val go = LocalNavigate.current
-    val source = catalogForDetail(track.catalogId)
-    val favorite = app.musicStore.isFavorite(track)
-    TrackSummary(track)
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TrackAction("下一首播放", Icons.Filled.SkipNext) { close(); player.addToQueueNext(track) }
-        TrackAction(if (favorite) "取消喜欢" else "喜欢", if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) {
+    val source = if (track.libraryLocal) null else catalogForDetail(track.catalogId)
+    val current = player.hasActiveSession && player.currentTrack?.id == track.id
+    M4TrackStub(track, true)
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        TrackAction("全屏播放", Icons.Filled.Fullscreen) {
             close()
-            app.musicStore.toggleFavorite(track)
+            when {
+                current -> player.showFullPlayer = true
+                blocked != null -> retry()
+                else -> player.play(track, queue, openFull = true)
+            }
         }
-        TrackAction("加入歌单", Icons.AutoMirrored.Filled.PlaylistAdd, choosePlaylist)
+        TrackAction("加入歌单", Icons.AutoMirrored.Filled.PlaylistAdd, primary = true, onClick = choosePlaylist)
+        TrackAction("下一首播放", Icons.Filled.SkipNext) {
+            close()
+            if (blocked == null) player.addToQueueNext(track) else retry()
+        }
     }
-    HorizontalDivider(color = IdjThemeColors.hairline)
+    if (blocked != null || !track.libraryLocal) HorizontalDivider(color = IdjThemeColors.hairline)
     Column {
-        if (source == null) {
-            GlassMenuItem("音源已停用或移除 · 管理", icon = Icons.Filled.Settings) { close(); go(MusicSourcePage.Accounts.route) }
-        } else {
+        if (blocked != null) SettingsLink(Icons.Filled.Info, blocked, "查看来源") { close(); retry() }
+        if (source != null) {
             if (track.artist.isNotBlank() && (source.supportsSearch || app.plugins.hasCapability(source.id, "artist"))) {
-                SettingsLink(Icons.Filled.Person, "查看歌手", track.primaryArtistName) { close(); go(track.artistRoute()) }
+                SettingsLink(Icons.Filled.Person, "歌手", track.primaryArtistName) { close(); go(track.artistRoute()) }
             }
             if (track.album.isNotBlank() && (source.supportsSearch || app.plugins.hasCapability(source.id, "album"))) {
-                SettingsLink(Icons.Filled.Album, "查看专辑", track.album) { close(); go(track.albumRoute()) }
+                SettingsLink(Icons.Filled.Album, "专辑", track.album) { close(); go(track.albumRoute()) }
+            }
+        } else if (!track.libraryLocal && blocked == null) {
+            SettingsLink(Icons.Filled.Settings, "音源已停用或移除", "管理") {
+                close()
+                go(if (track.source.isNAS) MusicSourcePage.NAS.route else MusicSourcePage.Accounts.route)
             }
         }
-        SettingsLink(Icons.Filled.PlayCircle, "打开全屏播放") {
-            close()
-            if (player.currentTrack?.id == track.id) player.showFullPlayer = true else player.play(track, queue, openFull = true)
-        }
     }
 }
 
 @Composable
-private fun RowScope.TrackAction(title: String, icon: ImageVector, onClick: () -> Unit) {
-    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(IdjThemeColors.bg)
-        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 4.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)) {
-        Icon(icon, null, tint = IdjThemeColors.accent)
-        Text(title, style = IdjType.action, color = IdjThemeColors.text, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
-private fun PlaylistPicker(track: MusicTrack, close: () -> Unit, create: () -> Unit) {
-    val store = IdjApp.instance.musicStore
+private fun RowScope.TrackAction(title: String, icon: ImageVector, primary: Boolean = false, onClick: () -> Unit) {
     val colors = IdjThemeColors
-    val shape = RoundedCornerShape(14.dp)
-    LazyVerticalGrid(GridCells.Adaptive(148.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)), Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) { TrackSummary(track) }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            GlassButton("新建本机歌单", Modifier.fillMaxWidth(), ButtonTone.Tinted, icon = Icons.Filled.Add, onClick = create)
+    Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = onClick).padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(49.dp).background(if (primary) colors.accent else colors.selectionFill, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = if (primary) colors.onAccent else colors.accent)
         }
-        items(store.playlists, key = { it.id }) { sheet ->
-            val added = sheet.tracks.any { it.id == track.id }
-            Row(Modifier.clip(shape).background(if (added) colors.selectionFill else colors.surface)
-                .border(1.dp, if (added) colors.accent else colors.hairline, shape)
-                .clickable(enabled = !added, role = Role.Button) {
-                    store.addTrack(track, sheet.id)
-                    close()
-                    GlassToast.show("已加入「${sheet.name}」")
-                }.padding(11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                YMCoverImage(sheet.displayCoverURL, Modifier.size(36.dp), corner = 8.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(sheet.name, style = IdjType.action, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (added) Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = colors.accent)
-                        Text(if (added) "已添加" else "${sheet.displayTrackCount} 首", style = IdjType.meta,
-                            color = if (added) colors.accent else colors.secondary)
-                    }
-                }
-            }
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Text("仅加入本机歌单，不会写回云端。", style = IdjType.meta, color = colors.secondary)
-        }
+        Text(title, style = IdjType.action, color = colors.text, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
 internal fun NewPlaylistDialog(onClose: () -> Unit) {
-    PlayerBottomSheet(TrackPanel.Create.title, onClose) { NewPlaylistForm(null, onClose) }
-}
-
-@Composable
-private fun NewPlaylistForm(track: MusicTrack?, close: () -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    if (track != null) TrackSummary(track)
-    GlassTextField(name, { name = it }, label = "歌单名称", placeholder = "给歌单取个名字")
-    GlassButton(if (track == null) "创建" else "创建并加入", Modifier.fillMaxWidth(), enabled = name.isNotBlank()) {
-        val sheet = IdjApp.instance.musicStore.createPlaylist(name.trim(), listOfNotNull(track))
-        close()
-        GlassToast.show(if (track == null) "已创建「${sheet.name}」" else "已创建并加入「${sheet.name}」")
+    PlayerBottomSheet("新建本机歌单", onClose) {
+        var name by rememberSaveable { mutableStateOf("") }
+        GlassTextField(name, { name = it }, label = "歌单名称", placeholder = "给歌单取个名字")
+        GlassButton("创建", Modifier.fillMaxWidth(), enabled = name.isNotBlank()) {
+            val sheet = IdjApp.instance.musicStore.createPlaylist(name.trim())
+            onClose()
+            GlassToast.show("已创建「${sheet.name}」")
+        }
     }
 }

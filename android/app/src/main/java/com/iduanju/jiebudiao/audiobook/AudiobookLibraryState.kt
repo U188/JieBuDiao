@@ -27,7 +27,7 @@ internal data class AudiobookLibraryState(
         val progress = (history + other.history).groupBy { it.book.key }.values.map { versions ->
             versions.maxWith(compareBy<AudiobookProgress> { it.updatedAtMs }.thenBy { it.toJSON().toString() })
         }.filter { it.updatedAtMs > maxOf(cleared, deleted[it.book.key] ?: 0) }
-            .sortedWith(compareByDescending<AudiobookProgress> { it.updatedAtMs }.thenBy { it.book.key }).take(100)
+            .sortedWith(compareByDescending<AudiobookProgress> { it.updatedAtMs }.thenBy { it.book.key }).take(HISTORY_LIMIT)
         val saved = (favorites + other.favorites).groupBy { it.book.key }.values.map { versions ->
             versions.maxWith(compareBy<AudiobookFavorite> { it.updatedAtMs }.thenBy { it.toJSON().toString() })
         }.filter { it.updatedAtMs > (favDeleted[it.book.key] ?: 0) }
@@ -40,13 +40,25 @@ internal data class AudiobookLibraryState(
 
     fun save(progress: AudiobookProgress, sessionStartedAt: Long): AudiobookLibraryState {
         // A background tick from a session opened before deletion must not restore the row.
-        if (sessionStartedAt <= historyDeletion(progress.book.key)) return this
-        return merge(AudiobookLibraryState(history = listOf(progress)))
+        val book = progress.book
+        val deletedAt = historyDeletion(book.key)
+        if (sessionStartedAt <= deletedAt || progress.updatedAtMs <= deletedAt) return this
+        if (progress.updatedAtMs <= (history.firstOrNull()?.updatedAtMs ?: 0L)) {
+            return merge(AudiobookLibraryState(history = listOf(progress)))
+        }
+        return copy(history = buildList {
+            add(progress)
+            for (entry in history) {
+                if (entry.book.pluginId == book.pluginId && entry.book.id == book.id) continue
+                add(entry)
+                if (size == HISTORY_LIMIT) break
+            }
+        })
     }
 
-    fun deleteHistory(key: String, at: Long) = copy(
-        history = history.filterNot { it.book.key == key },
-        historyDeleted = historyDeleted + (key to maxOf(at, historyDeleted[key] ?: 0)),
+    fun deleteHistory(keys: Set<String>, at: Long) = copy(
+        history = history.filterNot { it.book.key in keys },
+        historyDeleted = historyDeleted + keys.associateWith { maxOf(at, historyDeleted[it] ?: 0) },
     )
 
     fun clearHistory(at: Long) = copy(history = emptyList(), historyClearedAt = maxOf(at, historyClearedAt))
@@ -66,15 +78,22 @@ internal data class AudiobookLibraryState(
         historyDeleted.values.maxOrNull() ?: 0, favorites.maxOfOrNull { it.updatedAtMs } ?: 0,
         favoriteDeleted.values.maxOrNull() ?: 0, listened.values.maxOfOrNull { it.values.maxOrNull() ?: 0 } ?: 0)
 
-    fun toPrefs(): Map<String, String> = linkedMapOf(
-        "history" to JSONArray(history.map { it.toJSON() }).toString(),
-        "historyMeta" to JSONObject().put("deleted", JSONObject(historyDeleted)).put("clearedAt", historyClearedAt).toString(),
-        "favorites" to JSONArray(favorites.map { it.toJSON() }).toString(),
-        "favoriteMeta" to JSONObject(favoriteDeleted).toString(),
-        "listened" to JSONObject().apply { listened.forEach { (key, chapters) -> put(key, JSONObject(chapters)) } }.toString(),
-    )
+    fun toPrefs(previous: AudiobookLibraryState? = null): Map<String, String> = buildMap {
+        if (history != previous?.history) put("history", JSONArray(history.map { it.toJSON() }).toString())
+        if (previous == null || historyDeleted != previous.historyDeleted || historyClearedAt != previous.historyClearedAt) {
+            put("historyMeta", JSONObject().put("deleted", JSONObject(historyDeleted)).put("clearedAt", historyClearedAt).toString())
+        }
+        if (favorites != previous?.favorites) put("favorites", JSONArray(favorites.map { it.toJSON() }).toString())
+        if (favoriteDeleted != previous?.favoriteDeleted) put("favoriteMeta", JSONObject(favoriteDeleted).toString())
+        if (listened != previous?.listened) {
+            val chaptersByBook = JSONObject()
+            listened.forEach { (key, chapters) -> chaptersByBook.put(key, JSONObject(chapters)) }
+            put("listened", chaptersByBook.toString())
+        }
+    }
 
     companion object {
+        private const val HISTORY_LIMIT = 100
         const val PREFS = "idj_audiobook"
         val KEYS = setOf("history", "historyMeta", "favorites", "favoriteMeta", "listened")
         private fun mergeClocks(a: Map<String, Long>, b: Map<String, Long>) =

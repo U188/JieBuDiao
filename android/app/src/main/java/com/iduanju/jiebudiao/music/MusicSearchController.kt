@@ -6,57 +6,45 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-internal class MusicSearchController(
+internal enum class MusicSearchGroup(val label: String) { Songs("歌曲"), Playlists("歌单") }
+
+internal enum class MusicSearchStatus { Idle, Loading, Ready, Failed }
+
+private class SearchBranch<Item>(
     private val scope: CoroutineScope,
-    private val search: suspend (String) -> List<MusicTrack>,
-    private val searchPlaylists: suspend (String) -> List<MusicPlaylist> = { emptyList() },
+    private val request: suspend (String) -> List<Item>,
 ) {
-    var results by mutableStateOf<List<MusicTrack>>(emptyList())
+    var rows by mutableStateOf<List<Item>>(emptyList())
         private set
-    var playlists by mutableStateOf<List<MusicPlaylist>>(emptyList())
-        private set
-    var searching by mutableStateOf(false)
-        private set
-    var error by mutableStateOf<String?>(null)
+    var status by mutableStateOf(MusicSearchStatus.Idle)
         private set
     private var generation = 0
     private var job: Job? = null
 
-    fun submit(query: String) {
-        val term = query.trim()
-        if (term.isEmpty()) return
+    fun start(term: String, enabled: Boolean, waitMs: Long) {
         clear()
+        if (!enabled || term.isEmpty()) return
         val token = generation
-        searching = true
+        status = MusicSearchStatus.Loading
         job = scope.launch {
             try {
-                coroutineScope {
-                    launch { deliver(token, "歌曲", { search(term) }) { results = it } }
-                    launch { deliver(token, "歌单", { searchPlaylists(term) }) { playlists = it } }
-                }
+                delay(waitMs)
+                val items = request(term)
                 ensureActive()
-                if (token == generation && results.isEmpty() && playlists.isEmpty() && error == null) {
-                    error = "当前音源未找到相关歌曲或歌单"
+                if (generation == token) {
+                    rows = items
+                    status = MusicSearchStatus.Ready
                 }
-            } finally {
-                if (token == generation) searching = false
+            } catch (cancelled: CancellationException) {
+                if (generation == token) status = MusicSearchStatus.Idle
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation == token) status = MusicSearchStatus.Failed
             }
-        }
-    }
-
-    private suspend fun <Result> deliver(token: Int, group: String, request: suspend () -> Result, commit: (Result) -> Unit) {
-        try {
-            val value = request()
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (token == generation) commit(value)
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (_: Exception) {
-            if (token == generation) error = if (error == null) "${group}搜索失败，请重试" else "搜索失败，请重试"
         }
     }
 
@@ -64,9 +52,54 @@ internal class MusicSearchController(
         generation++
         job?.cancel()
         job = null
-        results = emptyList()
-        playlists = emptyList()
-        searching = false
-        error = null
+        rows = emptyList()
+        status = MusicSearchStatus.Idle
+    }
+}
+
+internal class MusicSearchController(
+    private val scope: CoroutineScope,
+    search: suspend (String) -> List<MusicTrack>,
+    searchPlaylists: suspend (String) -> List<MusicPlaylist> = { emptyList() },
+) {
+    private val songs = SearchBranch(scope, search)
+    private val lists = SearchBranch(scope, searchPlaylists)
+    var term by mutableStateOf("")
+        private set
+    val results get() = songs.rows
+    val playlists get() = lists.rows
+    val searching get() = songs.status == MusicSearchStatus.Loading || lists.status == MusicSearchStatus.Loading
+    val error: String? get() = when {
+        songs.status == MusicSearchStatus.Failed && lists.status == MusicSearchStatus.Failed -> "搜索失败，请重试"
+        songs.status == MusicSearchStatus.Failed -> "歌曲搜索失败，请重试"
+        lists.status == MusicSearchStatus.Failed -> "歌单搜索失败，请重试"
+        term.isNotEmpty() && !searching && results.isEmpty() && playlists.isEmpty() -> "当前音源未找到相关歌曲或歌单"
+        else -> null
+    }
+
+    fun status(group: MusicSearchGroup) = if (group == MusicSearchGroup.Songs) songs.status else lists.status
+
+    fun submit(query: String) {
+        if (query.isNotBlank()) request(query, true, true)
+    }
+
+    fun request(query: String, withSongs: Boolean, withPlaylists: Boolean, waitMs: Long = 0) {
+        term = query.trim()
+        songs.start(term, withSongs, waitMs)
+        lists.start(term, withPlaylists, waitMs)
+    }
+
+    fun retry(group: MusicSearchGroup) {
+        if (status(group) != MusicSearchStatus.Failed) return
+        when (group) {
+            MusicSearchGroup.Songs -> songs.start(term, true, 0)
+            MusicSearchGroup.Playlists -> lists.start(term, true, 0)
+        }
+    }
+
+    fun clear() {
+        term = ""
+        songs.clear()
+        lists.clear()
     }
 }

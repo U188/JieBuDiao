@@ -182,13 +182,40 @@ class AudiobookPlayerController(private val context: Context, private val store:
     }
 
     fun start(book: Audiobook, chapter: AudiobookChapter? = null, directory: AudiobookDirectory = AudiobookDirectory()) {
+        start(book, chapter, directory, history = null)
+    }
+
+    internal fun toggleDiscoveryBook(book: Audiobook) {
+        if (visible && this.book?.key == book.key) toggle()
+        else start(book, null, AudiobookDirectory(), history = null, expand = false)
+    }
+
+    internal fun isCurrent(record: AudiobookProgress) =
+        visible && book?.key == record.book.key && chapterId == record.chapterId
+
+    internal fun start(record: AudiobookProgress, rewind: Boolean): Long {
+        val live = isCurrent(record) && loadedChapterId == record.chapterId
+        val position = if (live) exo?.currentPosition ?: positionMs else record.positionMs
+        val startAt = if (rewind) (position - 15_000L).coerceAtLeast(0L) else position.coerceAtLeast(0L)
+        if (rewind && live && playing && durationMs > 0) {
+            seek(startAt)
+        } else {
+            val history = record.copy(positionMs = startAt, completed = !rewind && record.completed)
+            val chapters = if (live && error == null) directory else AudiobookDirectory()
+            start(record.book, null, chapters, history)
+        }
+        return startAt
+    }
+
+    private fun start(book: Audiobook, chapter: AudiobookChapter?, directory: AudiobookDirectory,
+        history: AudiobookProgress?, expand: Boolean = history == null) {
         saveProgress()
         listeningSessionStartedAt = store.beginListening()
-        val progress = store.progress(book)
+        val progress = history ?: store.progress(book)
         val target = chapter?.id ?: progress?.chapterId
         val resume = progress?.takeIf { it.chapterId == target }
         launchLoad(book, target, directory, resume?.takeUnless { it.completed }?.positionMs ?: 0, chapter == null && resume?.completed == true)
-        showPlayer = true
+        showPlayer = expand
     }
 
     private fun launchLoad(
@@ -198,8 +225,8 @@ class AudiobookPlayerController(private val context: Context, private val store:
         job?.cancel()
         val token = ++generation
         loading = true // Keep the foreground service across chapter-resolution gaps.
-        exo?.pause()
         loadedChapterId = null
+        exo?.pause()
         exo?.stop()
         book = requestedBook
         chapterId = target

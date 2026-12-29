@@ -28,6 +28,9 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -120,6 +123,30 @@ internal fun AudioPlayerSurface(
     }
 }
 
+@Composable
+internal fun AudioFavoriteButton(
+    favorite: Boolean, label: String, activeColor: Color = IdjThemeColors.accent,
+    inactiveColor: Color = IdjThemeColors.secondary, iconSize: Dp = 22.dp, onClick: () -> Unit,
+) {
+    IconButton(onClick, Modifier.size(48.dp).semantics { selected = favorite }) {
+        Icon(if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, label, Modifier.size(iconSize),
+            tint = if (favorite) activeColor else inactiveColor)
+    }
+}
+
+@Composable
+internal fun AudioPlayPauseButton(
+    playing: Boolean, loading: Boolean, label: String, modifier: Modifier = Modifier,
+    background: Color = Color.Transparent, tint: Color = YMColors.fg, onClick: () -> Unit,
+) {
+    IconButton(onClick, modifier.size(48.dp).semantics { contentDescription = label }) {
+        Box(Modifier.size(41.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
+            if (loading) CircularProgressIndicator(Modifier.size(15.dp), color = if (background == Color.Transparent) YMColors.accent else tint, strokeWidth = 2.dp)
+            else Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(19.dp), tint = tint)
+        }
+    }
+}
+
 /** One capsule implementation; module adapters supply metadata and available actions. */
 @Composable
 internal fun AudioMiniPlayerBar(
@@ -158,11 +185,8 @@ internal fun AudioMiniPlayerBar(
             modifier = Modifier.size(48.dp).testTag("${tag}Previous")) {
             Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasPrevious && !loading) 1f else .35f))
         }
-        IconButton(onClick = onToggle, modifier = Modifier.size(48.dp).testTag("${tag}Toggle")
-            .continuitySharedElement("$mediaKey-play")) {
-            if (loading) CircularProgressIndicator(Modifier.size(15.dp), color = YMColors.accent, strokeWidth = 2.dp)
-            else Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "播放/暂停", Modifier.size(19.dp), tint = YMColors.fg)
-        }
+        AudioPlayPauseButton(playing, loading, "播放/暂停",
+            Modifier.testTag("${tag}Toggle").continuitySharedElement("$mediaKey-play"), onClick = onToggle)
         IconButton(onClick = onNext, enabled = hasNext && !loading, modifier = Modifier.size(48.dp).testTag("${tag}Next")) {
             Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasNext && !loading) .85f else .35f))
         }

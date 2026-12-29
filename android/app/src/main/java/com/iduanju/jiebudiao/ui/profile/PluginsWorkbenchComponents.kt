@@ -1,20 +1,12 @@
 package com.iduanju.jiebudiao.ui.profile
 
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,10 +14,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -42,51 +31,26 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.core.cms.CMSSite
-import com.iduanju.jiebudiao.core.plugin.PluginException
-import com.iduanju.jiebudiao.core.plugin.PluginManifest
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.data.CMSStore
-import com.iduanju.jiebudiao.plugin.PluginAccountManager
 import com.iduanju.jiebudiao.plugin.PluginStore
-import com.iduanju.jiebudiao.tvbox.ImportResult
 import com.iduanju.jiebudiao.ui.components.CheckRow
 import com.iduanju.jiebudiao.ui.components.GlassConfirm
-import com.iduanju.jiebudiao.ui.components.GlassMenu
-import com.iduanju.jiebudiao.ui.components.GlassMenuDivider
-import com.iduanju.jiebudiao.ui.components.GlassMenuItem
 import com.iduanju.jiebudiao.ui.components.GlassSearchField
-import com.iduanju.jiebudiao.ui.components.GlassSpinner
-import com.iduanju.jiebudiao.ui.components.GlassSwitch
 import com.iduanju.jiebudiao.ui.components.GlassTextField
-import com.iduanju.jiebudiao.ui.components.GlassToast
-import com.iduanju.jiebudiao.ui.components.Hairline
-import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.PillButton
-import com.iduanju.jiebudiao.ui.components.PillTone
-import com.iduanju.jiebudiao.ui.components.PlainIconButton
 import com.iduanju.jiebudiao.ui.components.StartupCrashLog
 import com.iduanju.jiebudiao.ui.components.dsCard
 import com.iduanju.jiebudiao.ui.components.glassSurface
-import com.iduanju.jiebudiao.ui.components.rowClick
 import com.iduanju.jiebudiao.ui.player.StartupLog
-import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun SubscriptionDetailContent(
     sub: PluginSubscription,
-    top: Dp,
-    bottomInset: Dp,
-    listState: LazyListState,
     adult: Boolean,
     enableCMS: Boolean,
     busy: Boolean,
@@ -106,6 +70,8 @@ internal fun SubscriptionDetailContent(
     describePasted: suspend (PluginStore.Pasted) -> String,
 ) {
     val c = IdjThemeColors
+    val page = remember(sub.url, search, selectedType, selectedState) { PluginPage() }
+    val sitePage = remember(sub.url) { PluginPage() }
     val subVisiblePlugins = sub.plugins.filter { it.adult != true || adult }
     val subTypes = remember(subVisiblePlugins) {
         subVisiblePlugins.map { bucketKeyFor(it.type ?: "other") }.distinct()
@@ -115,7 +81,7 @@ internal fun SubscriptionDetailContent(
     val filteredEntries = subVisiblePlugins.filter { e ->
         if (selectedType != "all" && bucketKeyFor(e.type ?: "other") != selectedType) return@filter false
         val inst = installedById[e.id]
-        val newer = inst != null && e.isUpdate(inst.version, store.installedEntryHash(inst.id))
+        val newer = inst != null && e.isUpdate(inst.version, inst.entryHash)
         when (selectedState) {
             "missing" -> if (inst != null) return@filter false
             "updatable" -> if (!newer) return@filter false
@@ -135,19 +101,19 @@ internal fun SubscriptionDetailContent(
     }
     val actionableFiltered = filteredEntries.filter { e ->
         val inst = installedById[e.id]
-        inst == null || e.isUpdate(inst.version, store.installedEntryHash(inst.id))
+        inst == null || e.isUpdate(inst.version, inst.entryHash)
     }
     val subInstalledCount = subVisiblePlugins.count { installedById.containsKey(it.id) }
     val subUpdatableCount = subVisiblePlugins.count { e ->
         val inst = installedById[e.id]
-        inst != null && e.isUpdate(inst.version, store.installedEntryHash(inst.id))
+        inst != null && e.isUpdate(inst.version, inst.entryHash)
     }
     val subVisibleCms = if (enableCMS) sub.cms.filter { it.adult != true || adult } else emptyList()
 
     LazyColumn(
-        Modifier.fillMaxSize().imePadding(),
-        state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 10.dp, bottom = bottomInset + 56.dp),
+        Modifier.fillMaxSize(),
+        state = page.scroll,
+        contentPadding = PaddingValues(top = 10.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item("sub_header") {
@@ -164,7 +130,7 @@ internal fun SubscriptionDetailContent(
                 }
                 if (actionableFiltered.isNotEmpty()) {
                     PillButton(
-                        title = "安装 / 更新当前筛选（${actionableFiltered.size}）",
+                        title = "安装 / 更新全部匹配项（${actionableFiltered.size}）",
                         modifier = Modifier.fillMaxWidth(),
                         icon = Icons.Outlined.Download,
                         small = true,
@@ -184,8 +150,8 @@ internal fun SubscriptionDetailContent(
             }
         }
 
-        item("sub_search_filters") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        stickyHeader(key = "sub_search_filters") {
+            Column(Modifier.fillMaxWidth().background(c.bg).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassSearchField(search, onSearchChange, placeholder = "在订阅内搜索插件名、ID 或简介", minHeight = 40.dp)
                 if (subTypes.size > 1) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -202,6 +168,7 @@ internal fun SubscriptionDetailContent(
                     if (subUpdatableCount > 0) WorkbenchChip("可更新 $subUpdatableCount", selectedState == "updatable", tint = c.accentWarm) { onStateChange("updatable") }
                     WorkbenchChip("已安装 $subInstalledCount", selectedState == "installed", tint = c.ok) { onStateChange("installed") }
                 }
+                if (displayEntries.size > PluginPageSize) PluginPager(page, "订阅插件", displayEntries.size)
             }
         }
 
@@ -217,9 +184,9 @@ internal fun SubscriptionDetailContent(
                 ) { onSearchChange(""); onTypeChange("all"); onStateChange("all") }
             }
         } else {
-            items(displayEntries, key = { "sube_${it.id}_${it.manifest}" }) { e ->
+            items(displayEntries.pluginPage(page.number), key = { "sube_${it.id}_${it.manifest}" }) { e ->
                 val inst = installedById[e.id]
-                val newer = inst != null && e.isUpdate(inst.version, store.installedEntryHash(inst.id))
+                val newer = inst != null && e.isUpdate(inst.version, inst.entryHash)
                 val dupCount = subPresenceCount[e.id] ?: 1
                 val verLine = when {
                     inst != null && newer && inst.version == e.version -> "v${inst.version} · 内容有更新"
@@ -256,7 +223,8 @@ internal fun SubscriptionDetailContent(
                 Text("附带采集站（${subVisibleCms.size}）", color = c.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
             }
             val uniqueSubCms = subVisibleCms.distinctBy { it.api }
-            items(uniqueSubCms, key = { "subc_${it.api}" }) { e ->
+            if (uniqueSubCms.size > PluginPageSize) item("sub_cms_pages") { PluginPager(sitePage, "采集站", uniqueSubCms.size) }
+            items(uniqueSubCms.pluginPage(sitePage.number), key = { "subc_${it.api}" }) { e ->
                 val added = cms.sites.any { st -> runCatching { com.iduanju.jiebudiao.core.cms.MacCMS.normalize(e.api) == st.api }.getOrDefault(false) }
                 Box(Modifier.fillMaxWidth().dsCard(15.dp)) {
                     EntryRow(
@@ -269,328 +237,6 @@ internal fun SubscriptionDetailContent(
                         if (!busy) runTask { val st = cms.add(e.name, e.api, e.adult ?: false, "订阅：" + sub.url); "已添加采集站 ${st.name}" }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun HealthOverviewRow(
-    enabledCount: Int,
-    totalCount: Int,
-    updatableCount: Int,
-    subCount: Int,
-    failedSubCount: Int,
-    effectiveMode: PluginWorkbenchMode,
-    filter: String,
-    onTapEnabled: () -> Unit,
-    onTapUpdatable: () -> Unit,
-    onTapSubs: () -> Unit,
-) {
-    val c = IdjThemeColors
-    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HealthStatCard(
-            modifier = Modifier.weight(1f),
-            label = "已启用",
-            value = "$enabledCount",
-            suffix = "/$totalCount",
-            dotColor = if (enabledCount > 0) c.ok else c.tertiary,
-            active = effectiveMode == PluginWorkbenchMode.WORKBENCH && filter == "enabled",
-            onClick = onTapEnabled,
-        )
-        HealthStatCard(
-            modifier = Modifier.weight(1f),
-            label = "可更新",
-            value = "$updatableCount",
-            suffix = "",
-            dotColor = if (updatableCount > 0) c.accentWarm else c.ok,
-            valueColor = if (updatableCount > 0) c.accentWarm else c.text,
-            active = effectiveMode == PluginWorkbenchMode.WORKBENCH && filter == "updatable",
-            onClick = onTapUpdatable,
-        )
-        HealthStatCard(
-            modifier = Modifier.weight(1f),
-            label = if (failedSubCount > 0) "订阅异常" else "订阅源",
-            value = if (failedSubCount > 0) "$failedSubCount" else "$subCount",
-            suffix = if (failedSubCount > 0) "/$subCount" else "",
-            dotColor = if (failedSubCount > 0) c.danger else if (subCount > 0) c.accent else c.tertiary,
-            valueColor = if (failedSubCount > 0) c.danger else c.text,
-            active = effectiveMode == PluginWorkbenchMode.SUBS,
-            onClick = onTapSubs,
-        )
-    }
-}
-
-@Composable
-internal fun ModeSwitcherRow(
-    effectiveMode: PluginWorkbenchMode,
-    showCmsTab: Boolean,
-    installedCount: Int,
-    subCount: Int,
-    cmsCount: Int,
-    batchMode: Boolean,
-    onModeChange: (PluginWorkbenchMode) -> Unit,
-    onBatchModeChange: (Boolean) -> Unit,
-) {
-    val c = IdjThemeColors
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            Modifier.weight(1f)
-                .clip(RoundedCornerShape(13.dp))
-                .background(c.card)
-                .border(0.8.dp, c.cardBorder, RoundedCornerShape(13.dp))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            val modes = buildList {
-                add(PluginWorkbenchMode.WORKBENCH to installedCount)
-                add(PluginWorkbenchMode.SUBS to subCount)
-                if (showCmsTab) add(PluginWorkbenchMode.CMS to cmsCount)
-            }
-            modes.forEach { (m, count) ->
-                val on = effectiveMode == m
-                Box(
-                    Modifier.weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (on) c.accent else Color.Transparent)
-                        .clickable { onModeChange(m) }
-                        .padding(vertical = 7.dp, horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "${m.label} $count",
-                        color = if (on) c.onAccent else c.secondary,
-                        fontSize = 12.sp,
-                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-        if (effectiveMode == PluginWorkbenchMode.WORKBENCH && installedCount > 0) {
-            Box(
-                Modifier.clip(RoundedCornerShape(12.dp))
-                    .background(if (batchMode) c.accentSoft else c.card)
-                    .border(0.8.dp, if (batchMode) c.accentLine else c.cardBorder, RoundedCornerShape(12.dp))
-                    .clickable { onBatchModeChange(!batchMode) }
-                    .padding(horizontal = 11.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(if (batchMode) "完成" else "批量", color = if (batchMode) c.accent else c.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun WorkbenchSearchBar(
-    search: String,
-    onSearchChange: (String) -> Unit,
-    filter: String,
-    onFilterChange: (String) -> Unit,
-    totalCount: Int,
-    disabledCount: Int,
-    updatableCount: Int,
-    loginCount: Int,
-    adultCount: Int,
-    showFoldToggle: Boolean,
-    anyCollapsed: Boolean,
-    onToggleFoldAll: () -> Unit,
-) {
-    val c = IdjThemeColors
-    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        GlassSearchField(search, onSearchChange, placeholder = "搜索插件名、ID 或来源", minHeight = 40.dp)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                WorkbenchChip("全部 $totalCount", filter == "all") { onFilterChange("all") }
-                WorkbenchChip("已启用", filter == "enabled", tint = c.ok) { onFilterChange("enabled") }
-                if (disabledCount > 0) WorkbenchChip("已停用 $disabledCount", filter == "disabled") { onFilterChange("disabled") }
-                if (updatableCount > 0) WorkbenchChip("可更新 $updatableCount", filter == "updatable", tint = c.accentWarm) { onFilterChange("updatable") }
-                if (loginCount > 0) WorkbenchChip("需登录 $loginCount", filter == "login") { onFilterChange("login") }
-                if (adultCount > 0) WorkbenchChip("18+ $adultCount", filter == "adult", tint = c.danger) { onFilterChange("adult") }
-            }
-            if (showFoldToggle) {
-                Box(
-                    Modifier.clip(CircleShape).background(c.card).border(0.8.dp, c.cardBorder, CircleShape)
-                        .clickable(onClick = onToggleFoldAll).padding(horizontal = 9.dp, vertical = 5.dp),
-                ) {
-                    Text(if (anyCollapsed) "全展开" else "全收起", color = c.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun BucketHeaderRow(
-    style: BucketStyle,
-    enabledCount: Int,
-    totalCount: Int,
-    updatesCount: Int,
-    collapsed: Boolean,
-    batchMode: Boolean,
-    allSelectedInBucket: Boolean,
-    allEnabled: Boolean,
-    onToggleCollapse: () -> Unit,
-    onToggleBucketSelect: () -> Unit,
-    onToggleBucketEnabled: () -> Unit,
-) {
-    val c = IdjThemeColors
-    val shape = if (collapsed) RoundedCornerShape(16.dp) else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(top = 6.dp)
-            .clip(shape)
-            .background(c.card)
-            .border(0.8.dp, c.cardBorder, shape)
-            .clickable(onClick = onToggleCollapse)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Outlined.ExpandMore, null, tint = c.secondary, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(style.tint.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-            Icon(style.icon, null, tint = style.tint, modifier = Modifier.size(16.dp))
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(style.label, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.width(8.dp))
-        Text(
-            "$enabledCount/$totalCount",
-            color = c.secondary,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.clip(CircleShape).background(c.glass).padding(horizontal = 7.dp, vertical = 2.dp),
-        )
-        if (updatesCount > 0) {
-            Spacer(Modifier.width(6.dp))
-            MiniBadge("$updatesCount 更新", c.accentWarm, c.warmSoft)
-        }
-        Spacer(Modifier.weight(1f))
-        if (batchMode) {
-            Text(
-                if (allSelectedInBucket) "取消本组" else "全选本组",
-                color = c.accent,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleBucketSelect).padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        } else {
-            Text(
-                if (allEnabled) "全停" else "全开",
-                color = if (allEnabled) c.secondary else style.tint,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(CircleShape)
-                    .background(if (allEnabled) c.glass else style.tint.copy(alpha = 0.15f))
-                    .clickable(onClick = onToggleBucketEnabled)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-internal fun SubscriptionSummaryCard(
-    sub: PluginSubscription,
-    visibleCount: Int,
-    installedCount: Int,
-    updatableCount: Int,
-    showCmsCount: Boolean,
-    onClick: () -> Unit,
-) {
-    val c = IdjThemeColors
-    val errText = sub.error?.takeIf { it.isNotBlank() }
-    val dotColor = when {
-        errText != null -> c.danger
-        updatableCount > 0 -> c.accentWarm
-        else -> c.ok
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 10.dp).dsCard(16.dp).rowClick(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(dotColor))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(sub.name.ifEmpty { sub.url }, color = c.text, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(errText ?: sub.url, color = if (errText != null) c.danger else c.secondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                MiniBadge("$visibleCount 插件", c.secondary, c.glass)
-                if (installedCount > 0) MiniBadge("已装 $installedCount", c.ok, c.okSoft)
-                if (updatableCount > 0) MiniBadge("可更新 $updatableCount", c.accentWarm, c.warmSoft)
-                if (showCmsCount) MiniBadge("${sub.cms.size} 采集站", c.secondary, c.glass)
-            }
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.secondary, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-internal fun FloatingBatchBar(
-    visible: Boolean,
-    selectedIds: MutableList<String>,
-    filteredIds: List<String>,
-    onBatchEnable: (Boolean) -> Unit,
-    onRequestBatchDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val c = IdjThemeColors
-    AnimatedVisibility(visible = visible, modifier = modifier, enter = Motion.riseEnter, exit = Motion.riseExit) {
-        val count = selectedIds.size
-        val allSelected = filteredIds.isNotEmpty() && filteredIds.all { it in selectedIds }
-        Row(
-            Modifier.glassSurface(RoundedCornerShape(50), shadowRadius = 18.dp, fallbackAlpha = 2.4f).padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("已选 $count", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            BatchPill(if (allSelected) "全不选" else "全选", c.text, c.glass) {
-                if (allSelected) selectedIds.removeAll(filteredIds.toSet())
-                else filteredIds.forEach { if (it !in selectedIds) selectedIds.add(it) }
-            }
-            BatchPill("启用", if (count > 0) c.ok else c.tertiary, if (count > 0) c.okSoft else c.glass, enabled = count > 0) { onBatchEnable(true) }
-            BatchPill("停用", if (count > 0) c.text else c.tertiary, c.glass, enabled = count > 0) { onBatchEnable(false) }
-            BatchPill("卸载", if (count > 0) c.danger else c.tertiary, if (count > 0) c.dangerSoft else c.glass, enabled = count > 0, onClick = onRequestBatchDelete)
-        }
-    }
-}
-
-@Composable
-private fun HealthStatCard(
-    modifier: Modifier,
-    label: String,
-    value: String,
-    suffix: String,
-    dotColor: Color,
-    valueColor: Color = IdjThemeColors.text,
-    active: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val c = IdjThemeColors
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        modifier.clip(shape)
-            .background(if (active) c.accentSoft else c.card)
-            .border(0.8.dp, if (active) c.accentLine else c.cardBorder, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-            Text(label, color = c.secondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, color = valueColor, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
-            if (suffix.isNotEmpty()) {
-                Text(suffix, color = c.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(bottom = 1.dp))
             }
         }
     }
@@ -623,16 +269,6 @@ private fun MiniBadge(text: String, fg: Color, bg: Color) {
 }
 
 @Composable
-private fun BatchPill(label: String, fg: Color, bg: Color, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        Modifier.clip(CircleShape).background(bg).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 11.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-@Composable
 internal fun EmptyWorkbenchCard(icon: ImageVector, title: String, sub: String, actionLabel: String, onAction: () -> Unit) {
     val c = IdjThemeColors
     Column(
@@ -651,96 +287,6 @@ internal fun EmptyWorkbenchCard(icon: ImageVector, title: String, sub: String, a
 }
 
 @Composable
-internal fun WorkbenchPluginRow(
-    title: String,
-    tags: List<String>,
-    sub: String,
-    on: Boolean,
-    hasUpdate: Boolean,
-    batchMode: Boolean,
-    selected: Boolean,
-    onToggle: (Boolean) -> Unit,
-    extraActions: List<Pair<String, () -> Unit>>,
-    onRemove: () -> Unit,
-) {
-    val c = IdjThemeColors
-    var menu by remember { mutableStateOf(false) }
-    val dotColor = when { hasUpdate -> c.accentWarm; on -> c.ok; else -> c.tertiary }
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (batchMode) {
-            Icon(if (selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, tint = if (selected) c.accent else c.tertiary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(12.dp))
-        } else {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-            Spacer(Modifier.width(12.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, color = if (on) c.text else c.secondary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                tags.forEach { t ->
-                    when (t) {
-                        "可更新" -> MiniBadge(t, c.accentWarm, c.warmSoft)
-                        "已登录" -> MiniBadge(t, c.ok, c.okSoft)
-                        "18+" -> MiniBadge(t, c.danger, c.dangerSoft)
-                        else -> Tag(t)
-                    }
-                }
-            }
-            Text(sub, color = c.secondary, fontSize = 11.5.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-        }
-        if (!batchMode) {
-            Spacer(Modifier.width(6.dp))
-            GlassSwitch(on, onToggle, label = title)
-            Box {
-                PlainIconButton(Icons.Rounded.MoreHoriz, "更多：$title", tint = c.secondary) { menu = true }
-                GlassMenu(menu, { menu = false }) {
-                    extraActions.forEach { (label, action) -> GlassMenuItem(label) { menu = false; action() } }
-                    GlassMenuDivider()
-                    GlassMenuItem("卸载", icon = Icons.Outlined.Delete, destructive = true) { menu = false; onRemove() }
-                }
-            }
-        } else {
-            Spacer(Modifier.width(10.dp))
-        }
-    }
-}
-
-@Composable
-internal fun SourceRow(
-    icon: ImageVector,
-    title: String,
-    tags: List<String>,
-    sub: String,
-    on: Boolean,
-    onToggle: (Boolean) -> Unit,
-    extraActions: List<Pair<String, () -> Unit>> = emptyList(),
-    onRemove: () -> Unit,
-) {
-    val c = IdjThemeColors
-    var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = if (on) c.accent else c.secondary, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, color = c.text, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                tags.forEach { Tag(it) }
-            }
-            Text(sub, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-        }
-        Spacer(Modifier.width(8.dp))
-        GlassSwitch(on, onToggle, label = title)
-        Box {
-            PlainIconButton(Icons.Rounded.MoreHoriz, "更多：$title", tint = c.secondary) { menu = true }
-            GlassMenu(menu, { menu = false }) {
-                extraActions.forEach { (label, action) -> GlassMenuItem(label) { menu = false; action() } }
-                GlassMenuItem("删除", icon = Icons.Outlined.Delete, destructive = true) { menu = false; onRemove() }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun EntryRow(title: String, tags: List<String>, action: String?, sub: String? = null, padded: Boolean = false, recommended: Boolean = false, onAction: () -> Unit) {
     val c = IdjThemeColors
     Row(
@@ -751,7 +297,7 @@ internal fun EntryRow(title: String, tags: List<String>, action: String?, sub: S
         Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (recommended) MiniBadge("推荐", Color.White, Color(0xFFC5382B))
+                if (recommended) MiniBadge("推荐", c.onAccent, c.accent)
                 tags.forEach { t ->
                     when (t) {
                         "可更新" -> MiniBadge(t, c.accentWarm, c.warmSoft)

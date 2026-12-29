@@ -9,9 +9,9 @@ import androidx.lifecycle.LifecycleOwner
 
 /** Policy controlling whether background music automatically resumes after a video / TTS / audiobook finishes. */
 enum class MusicResumePolicy(val key: String, val label: String, val detail: String) {
-    SMART("smart", "智能恢复", "短看视频（≤ 3 分钟）退出自动淡入续播；长看保持悬浮条暂停"),
-    ALWAYS("always", "总是恢复", "退出视频或听书后一律淡入续播（拔出耳机除外）"),
-    MANUAL("manual", "仅手动恢复", "看视频中断后保持暂停，仅手动点击续播");
+    SMART("smart", "智能恢复", "中断不超过 3 分钟时续播"),
+    ALWAYS("always", "总是恢复", "不限中断时长"),
+    MANUAL("manual", "仅手动恢复", "中断后保持暂停");
 
     companion object {
         fun fromKey(raw: String?): MusicResumePolicy = entries.firstOrNull { it.key == raw } ?: SMART

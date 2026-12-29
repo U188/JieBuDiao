@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import com.iduanju.jiebudiao.audiobook.AudiobookMiniPlayer
 import com.iduanju.jiebudiao.music.MusicMiniPlayerBar
+import com.iduanju.jiebudiao.music.musicM2ExpandedHeight
 import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
@@ -142,8 +143,10 @@ internal data class BottomChromeMetrics(
 
 @Composable
 internal fun rememberBottomChrome(dock: Boolean, music: Boolean, audio: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
-    val textHeight = (34 * LocalDensity.current.fontScale).dp
-    return BottomChromeMetrics(dock, music, audio, rail, maxOf(54.dp, textHeight + 16.dp),
+    val fontScale = LocalDensity.current.fontScale
+    val textHeight = (34 * fontScale).dp
+    val expandedHeight = if (music) musicM2ExpandedHeight(fontScale) else maxOf(54.dp, textHeight + 16.dp)
+    return BottomChromeMetrics(dock, music, audio, rail, expandedHeight,
         if (music) maxOf(48.dp, textHeight + 10.dp) else 48.dp, music && scroll.useCompactInset)
 }
 
@@ -262,7 +265,7 @@ internal fun BottomChrome(
 private fun DockTabs(navigation: DockNavigation, selected: Int, onSelect: (Int) -> Unit, width: Dp, modifier: Modifier) {
     val items = navigation.items
     val slots = ((width - 10.dp) / 48.dp).toInt().coerceAtLeast(2)
-    val overflow = items.size > slots
+    val overflow = !navigation.inMusic && items.size > slots
     val last = slots - 1
     var menu by remember(navigation, slots) { mutableStateOf(false) }
     fun visible(group: List<DockItem>): List<DockItem> {
@@ -277,10 +280,9 @@ private fun DockTabs(navigation: DockNavigation, selected: Int, onSelect: (Int) 
         val musicInMenu = navigation.host.size > slots && navigation.musicIndex >= last
         val tabs = navigation.copy(
             host = visible(navigation.host),
-            music = visible(navigation.music),
             musicIndex = if (musicInMenu) -1 else navigation.musicIndex,
         )
-        SwipeableGlassTabBar(selected.coerceAtMost(last), tabs) { index ->
+        SwipeableGlassTabBar(selected.coerceAtMost(tabs.items.lastIndex), tabs) { index ->
             if (overflow && index == last) menu = true else onSelect(index)
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

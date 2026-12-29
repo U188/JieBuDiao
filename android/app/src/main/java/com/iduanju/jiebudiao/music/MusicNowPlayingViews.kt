@@ -12,21 +12,31 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
+import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.continuitySharedBounds
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import kotlinx.coroutines.flow.first
 
 internal enum class PlayerSheet { Signal, Effects, Sources, Queue, Sleep }
 
@@ -43,7 +53,8 @@ fun MusicNowPlayingOverlay(
 
     val dragOffsetY = remember { Animatable(0f) }
     val predictiveBackProgress = remember { Animatable(0f) }
-    val dismissThresholdPx = with(density) { 280.dp.toPx() }.coerceAtLeast(1f)
+    val dragRangePx = with(density) { 280.dp.toPx() }
+    val dismissThresholdPx = with(density) { 58.dp.toPx() / .42f }
 
     val visible = player.showFullPlayer && track != null
     val visibleState = remember { MutableTransitionState(false) }
@@ -76,18 +87,16 @@ fun MusicNowPlayingOverlay(
     }
 
     // Continuous combined progress across drag & predictive back; drives RootScreen backdrop smoothly on every frame.
-    fun dragProgress() = maxOf((dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f), predictiveBackProgress.value)
+    fun dragProgress() = maxOf((dragOffsetY.value / dragRangePx).coerceIn(0f, 1f), predictiveBackProgress.value)
     val notifyDrag by rememberUpdatedState(onDismissDragProgress)
-    LaunchedEffect(dismissThresholdPx) {
+    LaunchedEffect(dragRangePx) {
         snapshotFlow { dragProgress() }.collect { notifyDrag(it) }
     }
     // Reset drag/back state only after the exit transition finishes (or before a fresh open), never before closing.
-    LaunchedEffect(visibleState.currentState, visibleState.targetState) {
-        if (!visibleState.currentState && !visibleState.targetState) {
-            dragOffsetY.snapTo(0f)
-            predictiveBackProgress.snapTo(0f)
-            onDismissDragProgress(0f)
-        }
+    LaunchedEffect(visible) {
+        if (!visible) snapshotFlow { visibleState.isIdle }.first { it }
+        dragOffsetY.snapTo(0f)
+        predictiveBackProgress.snapTo(0f)
     }
 
     // System predictive back drives the exact same 1:1 scale-down (to 0.82f) and underlying page restore.
@@ -125,7 +134,7 @@ fun MusicNowPlayingOverlay(
                                 val cornerDp = 28.dp * progress
                                 scaleX = 1f - .18f * progress
                                 scaleY = scaleX
-                                translationY = dragOffsetY.value + (predictiveBackProgress.value * dismissThresholdPx * 0.28f)
+                                translationY = dragOffsetY.value + (predictiveBackProgress.value * dragRangePx * 0.28f)
                                 shape = RoundedCornerShape(cornerDp)
                                 clip = cornerDp > 0.dp
                             }
@@ -143,12 +152,39 @@ fun MusicNowPlayingOverlay(
                 }
             }
             when (sheet) {
-                PlayerSheet.Signal -> NowPlayingSignalDialog(player, store, track, close) { sheet = PlayerSheet.Effects }
-                PlayerSheet.Effects -> MusicEffectsDialog(player.fxStore, player.audioRoute.info, close)
+                PlayerSheet.Signal -> PlayerSettings(M5Page.Output, close)
+                PlayerSheet.Effects -> PlayerSettings(M5Page.Effects, close)
                 PlayerSheet.Sources -> NowPlayingAltsDialog(player, store, track, altsVm.alts, altsVm.loadingAlts, close)
-                PlayerSheet.Queue -> NowPlayingQueueDialog(player, close)
-                PlayerSheet.Sleep -> NowPlayingSleepDialog(player, close)
+                PlayerSheet.Queue -> MusicM2Queue(player, close)
+                PlayerSheet.Sleep -> PlayerSettings(M5Page.Sleep, close)
                 null -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSettings(start: M5Page, dismiss: () -> Unit) {
+    var stack by rememberSaveable(start) { mutableStateOf(listOf(start)) }
+    val pages = rememberSaveableStateHolder()
+    val page = stack.last()
+    val navigate = LocalNavigate.current
+    fun back() {
+        if (stack.size == 1) return dismiss()
+        pages.removeState(page.name)
+        stack = stack.dropLast(1)
+    }
+    Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        CompositionLocalProvider(LocalNavigate provides { route ->
+            dismiss()
+            IdjApp.instance.musicPlayer.showFullPlayer = false
+            navigate(route)
+        }) {
+            Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                pages.SaveableStateProvider(page.name) {
+                    MusicM5Detail(page, rememberLazyListState(), LocalLayoutMetrics.current.editorialPadding, 0.dp,
+                        open = { target -> if (target != stack.last()) stack = stack + target }, back = ::back)
+                }
             }
         }
     }

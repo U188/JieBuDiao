@@ -1,9 +1,13 @@
 package com.iduanju.jiebudiao.music
 
+import android.content.ContentUris
+import android.provider.MediaStore.Audio.Media
+import com.iduanju.jiebudiao.IdjApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -67,7 +71,25 @@ object MusicProviderHub {
         val isCached: Boolean,
     )
 
-    private val chartsById = HashMap<String, MusicChart>()
+    private class DetailCache<Item> {
+        private val entries = LinkedHashMap<String, Pair<MusicCatalogSource?, Item>>(16, .75f, true)
+
+        fun put(id: String, pluginId: String?, item: Item) {
+            val source = pluginId?.takeIf { it.isNotBlank() }?.let { catalogForDetail(it) ?: return }
+            synchronized(entries) {
+                entries[id] = source to item
+                if (entries.size > 16) entries.remove(entries.keys.first())
+            }
+        }
+
+        fun get(id: String): Item? {
+            val (source, item) = synchronized(entries) { entries[id] } ?: return null
+            return if (source == null || source == catalogForDetail(source.id)) item else null
+        }
+    }
+
+    private val chartsById = DetailCache<MusicChart>()
+    private val remotePlaylistsById = DetailCache<MusicPlaylist>()
 
     enum class DailyOrigin(val title: String) {
         PersonalDaily("猜你喜欢"), PublicDaily("每日推荐"), ChartSelection("榜单精选"),
@@ -80,14 +102,16 @@ object MusicProviderHub {
     )
 
     internal fun rememberChart(chart: MusicChart) {
-        synchronized(chartsById) { chartsById[chart.id] = chart }
+        chartsById.put(chart.id, chart.pluginId, chart)
     }
 
     internal fun rememberPlaylist(playlist: MusicPlaylist) {
-        synchronized(remotePlaylistsById) { remotePlaylistsById[playlist.id] = playlist }
+        if (playlist.source != null || !playlist.pluginId.isNullOrBlank()) {
+            remotePlaylistsById.put(playlist.id, playlist.pluginId, playlist)
+        }
     }
 
-    fun findCachedChart(id: String): MusicChart? = synchronized(chartsById) { chartsById[id] }
+    fun findCachedChart(id: String): MusicChart? = chartsById.get(id)
 
     internal fun fetchKugouDailyRecommendations(cookie: String): List<MusicTrack> {
         val (token, userid, _, dfid) = parseKugouCookie(cookie)
@@ -153,10 +177,7 @@ object MusicProviderHub {
         val isPersonalized: Boolean,
     )
 
-    private val remotePlaylistsById = HashMap<String, MusicPlaylist>()
-
-    fun findCachedRemotePlaylist(id: String): MusicPlaylist? =
-        synchronized(remotePlaylistsById) { remotePlaylistsById[id] }
+    fun findCachedRemotePlaylist(id: String): MusicPlaylist? = remotePlaylistsById.get(id)
 
     internal fun formatPlayCount(count: Double): String = when {
         count >= 100_000_000.0 -> String.format(Locale.US, "%.1f亿", count / 100_000_000.0)
@@ -784,6 +805,22 @@ object MusicProviderHub {
 
     // ── Stream Resolution & Auto-Fallback ───────────────────────────────────────────────────────────
 
+    private fun resolveLibraryFile(track: MusicTrack): ResolvedAudio? {
+        val mediaId = track.sourceTrackId.toLongOrNull() ?: return null
+        val uri = ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, mediaId)
+        val resolver = IdjApp.instance.contentResolver
+        val columns = arrayOf(Media.DATE_ADDED, Media.SIZE)
+        val matches = try {
+            resolver.query(uri, columns, null, null, null)?.use { cursor ->
+                cursor.moveToFirst() && track.id == "local:$mediaId:${cursor.getLong(0)}:${cursor.getLong(1)}"
+            }
+        } catch (_: SecurityException) {
+            return null
+        }
+        if (matches != true) return null
+        return ResolvedAudio(uri.toString(), emptyMap(), track.source, track.qualityLabel, MusicEntitlement.FULL, isCached = false)
+    }
+
     suspend fun resolveStream(
         track: MusicTrack,
         cachedFilePath: String?,
@@ -793,7 +830,9 @@ object MusicProviderHub {
         autoFallback: Boolean,
         preferredQuality: MusicAudioQuality = MusicAudioQuality.HIRES,
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
+        if (track.libraryLocal) return@withContext resolveLibraryFile(track)
         val track = track.routedToInstalledPlugin()
+        var offline: ResolvedAudio? = null
         if (!cachedFilePath.isNullOrBlank()) {
             val cachedFile = java.io.File(cachedFilePath)
             val ext = cachedFile.extension.lowercase(Locale.ROOT)
@@ -801,8 +840,8 @@ object MusicProviderHub {
             val wantsLossless = preferredQuality == MusicAudioQuality.HIRES || preferredQuality == MusicAudioQuality.LOSSLESS
             val isLoggedInOnline = track.pluginId?.let { com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.isLoggedIn(it) } == true
             val shouldUpgradeLossyCache = isLoggedInOnline && wantsLossless && !isCachedLossless
-            if (!shouldUpgradeLossyCache) {
-                val fileBytes = runCatching { cachedFile.length() }.getOrDefault(0L)
+            val fileBytes = cachedFile.length()
+            if (fileBytes >= MUSIC_CACHE_MIN_BYTES) {
                 val estKbps = if (track.duration > 10.0 && fileBytes > 0L) ((fileBytes * 8.0) / (track.duration * 1000.0)).toInt() else 0
                 val qLabel = when {
                     isCachedLossless && estKbps >= 1200 -> "Hi-Res 母带 · 离线缓存"
@@ -812,7 +851,7 @@ object MusicProviderHub {
                     ext == "m4a" || ext == "aac" -> "AAC · 离线缓存"
                     else -> "${track.qualityLabel} · 离线缓存"
                 }
-                return@withContext ResolvedAudio(
+                offline = ResolvedAudio(
                     url = "file://$cachedFilePath",
                     headers = emptyMap(),
                     actualSource = track.source,
@@ -820,6 +859,7 @@ object MusicProviderHub {
                     entitlement = MusicEntitlement.FULL,
                     isCached = true,
                 )
+                if (!shouldUpgradeLossyCache || !IdjApp.instance.musicNetwork(wifi = false)) return@withContext offline
             }
         }
 
@@ -864,14 +904,16 @@ object MusicProviderHub {
         if (primary != null && primary.entitlement == MusicEntitlement.FULL) {
             return@withContext primary
         }
+        ensureActive()
+        if (offline != null) return@withContext offline
+        if (!autoFallback && track.pluginId != null) return@withContext primary
 
         // Upgrade preview-only or unavailable results via enabled LX Music custom sources
         if (!preferLX && lxSources.isNotEmpty()) {
             LXMusicRuntime.resolveAudio(track, preferredQuality, lxSources)?.let { return@withContext it }
         }
 
-        val allowCrossFallback = autoFallback || (primary == null && track.pluginId.isNullOrBlank())
-        if (!allowCrossFallback) return@withContext primary
+        if (!autoFallback) return@withContext primary
 
         // 1. Personal NAS match (always full lossless if user owns it)
         bestMatch(track, nasTracks)?.let { match ->
@@ -893,6 +935,7 @@ object MusicProviderHub {
             .filter { it.id != track.pluginId }
             .sortedBy { if (ia.pluginAccounts.isLoggedIn(it.id)) 0 else 1 }
         for (rec in orderedPlugins) {
+            ensureActive()
             val prov = PluginMusic(rec.id)
             val hits = runCatching { prov.search("${track.title} ${track.primaryArtistName}", 6) }.getOrDefault(emptyList())
             val match = bestMatch(track, hits) ?: continue
@@ -915,6 +958,7 @@ object MusicProviderHub {
         val mfPlugins = ia.musicFreeStore.enabledPlugins("search")
             .filter { it.pluginID != track.pluginId }
         for (mf in mfPlugins) {
+            ensureActive()
             val hits = runCatching { MusicFreeRuntime.search(mf, "${track.title} ${track.primaryArtistName}", 1, 6) }
                 .getOrDefault(emptyList())
             val match = bestMatch(track, hits) ?: continue

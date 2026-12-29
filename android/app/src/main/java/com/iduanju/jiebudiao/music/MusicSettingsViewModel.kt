@@ -2,6 +2,8 @@ package com.iduanju.jiebudiao.music
 
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -24,12 +26,68 @@ class MusicSettingsViewModel : ViewModel() {
     var importing by mutableStateOf(false)
         private set
     var importError by mutableStateOf<String?>(null)
+    var importResult by mutableStateOf<String?>(null)
+        private set
+    val busy get() = importing || updating != null
+    var updating by mutableStateOf<String?>(null)
+        private set
+    val updateNotes = mutableStateMapOf<String, String>()
+    val nasSyncs = mutableStateMapOf<String, NasSync>()
+    val signingOut = mutableStateSetOf<String>()
+    var clearing by mutableStateOf(false)
+        private set
+    var clearResult by mutableStateOf<Int?>(null)
+        private set
+
+    enum class NasSync { Reading, Updated, Unavailable }
+
+    fun logout(id: String) {
+        if (!signingOut.add(id)) return
+        launch {
+            try {
+                IdjApp.instance.pluginAccounts.logout(id)
+                GlassToast.show("已退出登录")
+            } finally {
+                signingOut.remove(id)
+            }
+        }
+    }
+
+    fun syncNas(config: MusicNASConfig) {
+        if (nasSyncs[config.id] == NasSync.Reading) return
+        val store = IdjApp.instance.musicStore
+        nasSyncs[config.id] = NasSync.Reading
+        launch {
+            val tracks = MusicProviderHub.fetchNASTracks(config)
+            if (config !in store.nasConfigs) {
+                nasSyncs.remove(config.id)
+                return@launch
+            }
+            if (tracks.isNotEmpty()) store.updateNASTracks(tracks, config.id)
+            nasSyncs[config.id] = if (tracks.isEmpty()) NasSync.Unavailable else NasSync.Updated
+        }
+    }
+
+    fun clearAudioCache() {
+        if (clearing) return
+        val store = IdjApp.instance.musicStore
+        clearing = true
+        clearResult = null
+        launch {
+            try {
+                clearResult = store.clearCache()
+            } finally {
+                clearing = false
+            }
+        }
+    }
 
     fun importSource(free: Boolean, url: String? = null, script: String = "", file: Uri? = null) {
-        if (importing) return
+        if (busy) return
         val app = IdjApp.instance
         importing = true
         importError = null
+        importResult = null
         launch {
             try {
                 val text = if (file == null) script else withContext(Dispatchers.IO) {
@@ -50,6 +108,7 @@ class MusicSettingsViewModel : ViewModel() {
                     "已导入洛雪音源「${source.name}」 · ${source.platformBadges.joinToString("/")}"
                 }
                 adding.value = false
+                importResult = message
                 GlassToast.show(message)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -62,14 +121,22 @@ class MusicSettingsViewModel : ViewModel() {
         }
     }
 
-    fun refresh(update: suspend () -> String) {
+    fun refresh(id: String = "", update: suspend () -> String) {
+        if (busy) return
+        updating = id
+        updateNotes.remove(id)
         launch {
             try {
-                GlassToast.show("已更新 ${update()}")
+                val message = "已更新 ${update()}"
+                updateNotes[id] = message
+                GlassToast.show(message)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                GlassToast.show("更新失败：${error.message}")
+                updateNotes[id] = "更新失败，仍保留原版本。"
+                GlassToast.show("更新失败，请检查来源后重试")
+            } finally {
+                updating = null
             }
         }
     }

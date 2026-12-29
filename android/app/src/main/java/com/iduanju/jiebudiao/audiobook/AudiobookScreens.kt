@@ -51,21 +51,9 @@ internal fun AudioCover(book: Audiobook, modifier: Modifier) {
 }
 
 @Composable
-internal fun BookRow(book: Audiobook, subtitle: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(IdjThemeColors.card)
-        .clickable(onClick = onClick).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        AudioCover(book, Modifier.size(64.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(book.title, color = IdjThemeColors.text, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = IdjThemeColors.secondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = IdjThemeColors.tertiary)
-    }
-}
-
-@Composable
-fun AudiobookDetailScreen(pluginId: String, bookId: String, onBack: () -> Unit) {
+fun AudiobookDetailScreen(
+    pluginId: String, bookId: String, openDirectory: Boolean = false, initialChapterId: String = "", onBack: () -> Unit,
+) {
     val app = IdjApp.instance
     val scope = rememberCoroutineScope()
     val vm: AudiobookDetailViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "audiobook-detail-$pluginId-$bookId")
@@ -111,6 +99,32 @@ fun AudiobookDetailScreen(pluginId: String, bookId: String, onBack: () -> Unit) 
             finally { busy = false }
         }
     }
+    var pendingDirectory by rememberSaveable { mutableStateOf(openDirectory) }
+    fun locateChapter(selected: Audiobook, immediate: Boolean) {
+        scope.launch {
+            locating = true; busy = true; error = null
+            try {
+                val target = initialChapterId.takeIf { immediate && it.isNotBlank() }
+                    ?: player.chapterId.takeIf { player.book?.key == selected.key && !it.isNullOrBlank() }
+                    ?: app.audiobookStore.progress(selected)?.chapterId?.takeIf { it.isNotBlank() }
+                    ?: directory.chapters.firstOrNull()?.id
+                while (target != null && directory.hasMore && directory.chapters.none { it.id == target }) loadPage()
+                val chapters = if (descending) directory.chapters.asReversed() else directory.chapters
+                val index = chapters.indexOfFirst { it.id == target }
+                if (index < 0 && target != null) error = "上次章节已不在当前目录中"
+                val item = if (index < 0) chapters.size + 1 else index + 1
+                if (immediate || index < 0) list.requestScrollToItem(item) else list.animateScrollToItem(item)
+                pendingDirectory = false
+            } catch (failure: CancellationException) { throw failure }
+            catch (failure: Exception) {
+                error = audioError(failure)
+                list.requestScrollToItem(directory.chapters.size + 1)
+            } finally { locating = false; busy = false }
+        }
+    }
+    LaunchedEffect(book?.key, busy, error) {
+        if (pendingDirectory && !busy && error == null) book?.let { locateChapter(it, immediate = true) }
+    }
     val shown = if (descending) directory.chapters.asReversed() else directory.chapters
     Column(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding().testTag("audiobookDetail")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -147,22 +161,7 @@ fun AudiobookDetailScreen(pluginId: String, bookId: String, onBack: () -> Unit) 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("目录 · ${directory.chapters.size}${if (directory.hasMore) "+" else ""}", color = IdjThemeColors.text, modifier = Modifier.weight(1f))
                         TextButton(onClick = { descending = !descending }) { Text(if (descending) "倒序" else "正序") }
-                        TextButton(enabled = !busy && !locating, onClick = {
-                            scope.launch {
-                                locating = true; busy = true; error = null
-                                try {
-                                    val target = if (player.book?.key == b.key) player.chapterId else progress?.chapterId
-                                    if (target != null) {
-                                        while (directory.hasMore && directory.chapters.none { it.id == target }) loadPage()
-                                        val index = (if (descending) directory.chapters.asReversed() else directory.chapters).indexOfFirst { it.id == target }
-                                        if (index >= 0) list.animateScrollToItem(index + 1)
-                                        else error = "上次章节已不在当前目录中"
-                                    }
-                                } catch (e: CancellationException) { throw e }
-                                catch (e: Exception) { error = audioError(e) }
-                                finally { locating = false; busy = false }
-                            }
-                        }) { Text("定位") }
+                        TextButton(enabled = !busy && !locating, onClick = { locateChapter(b, immediate = false) }) { Text("定位") }
                     }
                 }
             }

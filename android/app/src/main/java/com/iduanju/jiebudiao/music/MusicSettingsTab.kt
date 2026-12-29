@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,15 +29,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
-import com.iduanju.jiebudiao.ui.components.GlassMenuItem
 import com.iduanju.jiebudiao.ui.components.GlassSwitch
-import com.iduanju.jiebudiao.ui.components.GlassToast
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
-private enum class PreferencePanel { Quality, Effects, Resume, Cache, About }
+private data class SettingsEntry(val page: M5Page, val index: Int, val offset: Int) : java.io.Serializable
 
 @Composable
 internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, masthead: @Composable () -> Unit) {
@@ -44,9 +42,24 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
     val store = app.musicStore
     val player = app.musicPlayer
     val colors = IdjThemeColors
-    val go = LocalNavigate.current
-    var panel by rememberSaveable { mutableStateOf<PreferencePanel?>(null) }
-    val dismiss = { panel = null }
+    var about by rememberSaveable { mutableStateOf(false) }
+    var stack by rememberSaveable { mutableStateOf(emptyList<SettingsEntry>()) }
+    val pages = rememberSaveableStateHolder()
+    fun open(page: M5Page) {
+        stack = stack + SettingsEntry(page, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        listState.requestScrollToItem(0)
+    }
+    stack.lastOrNull()?.let { entry ->
+        fun back() {
+            pages.removeState(entry.page.name)
+            stack = stack.dropLast(1)
+            listState.requestScrollToItem(entry.index, entry.offset)
+        }
+        pages.SaveableStateProvider(entry.page.name) {
+            MusicM5Detail(entry.page, listState, pad, bottom, ::open, ::back)
+        }
+        return
+    }
 
     LazyColumn(state = listState, modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
         contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom)) {
@@ -57,7 +70,7 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
             val summary = if (plugins == 0 && devices == 0) "添加音乐插件或连接个人 NAS" else "$plugins 个音乐插件 · $devices 台 NAS"
             Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(17.dp))
                 .background(Brush.horizontalGradient(listOf(colors.selectionFill, colors.surface)))
-                .clickable(role = Role.Button) { go(MusicSourcePage.Accounts.route) }.padding(16.dp),
+                .clickable(role = Role.Button) { open(M5Page.Accounts) }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(44.dp).background(colors.accent, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Layers, null, Modifier.size(26.dp), tint = colors.onAccent)
@@ -72,18 +85,21 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
         item("playback") {
             val effects = player.fxStore.settings
             SettingsGroup("播放与音效") {
-                SettingsLink(Icons.Outlined.Headphones, "首选音质", store.settings.preferredQuality.label) {
-                    panel = PreferencePanel.Quality
+                SettingsLink(Icons.Outlined.Headphones, "音质与输出", store.settings.preferredQuality.label) {
+                    open(M5Page.Output)
                 }
                 SettingsDivider()
-                SettingsLink(Icons.Outlined.Tune, "音效与均衡器", if (effects.on) effects.preset else "原始直通",
+                SettingsLink(Icons.Outlined.Tune, "音效与均衡器", if (effects.on) effects.preset else "已关闭",
                     valueIcon = if (effects.on) Icons.Outlined.GraphicEq else null) {
-                    player.audioRoute.refresh()
-                    panel = PreferencePanel.Effects
+                    open(M5Page.Effects)
+                }
+                SettingsDivider()
+                SettingsLink(Icons.Outlined.Bedtime, "睡眠定时", player.sleepPresetMinutes?.let { "$it 分钟" } ?: "未开启") {
+                    open(M5Page.Sleep)
                 }
                 SettingsDivider()
                 SettingsLink(Icons.Outlined.Restore, "中断后续播", AppAudioArbiter.resumePolicy.label) {
-                    panel = PreferencePanel.Resume
+                    open(M5Page.Resume)
                 }
                 SettingsDivider()
                 SettingsToggle(Icons.Outlined.SwapHoriz, "失败自动换源", store.settings.autoFallback) { enabled ->
@@ -97,12 +113,12 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
                     store.updateSettings { it.copy(lrclibEnabled = enabled) }
                 }
                 SettingsDivider()
-                SettingsLink(Icons.Outlined.Storage, "离线缓存", store.formattedCacheSize) { panel = PreferencePanel.Cache }
+                SettingsLink(Icons.Outlined.Storage, "缓存管理", store.formattedCacheSize) { open(M5Page.Cache) }
             }
         }
         item("about") {
             Box(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.Center) {
-                TextButton({ panel = PreferencePanel.About }) {
+                TextButton({ about = true }) {
                     Icon(Icons.Outlined.Shield, null, Modifier.size(16.dp), tint = colors.secondary)
                     Text("关于音乐与本机数据", Modifier.padding(start = 5.dp), style = IdjType.meta, color = colors.secondary)
                 }
@@ -110,28 +126,9 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
         }
     }
 
-    when (panel) {
-        PreferencePanel.Quality -> PreferenceChoices("首选音质", "播放时按音源实际支持的档位匹配。",
-            MusicAudioQuality.entries, store.settings.preferredQuality, { it.label }, { it.detail }, dismiss) { quality ->
-            if (quality != store.settings.preferredQuality) player.switchQuality(quality)
-        }
-        PreferencePanel.Resume -> PreferenceChoices("中断后续播", "看视频或听书时，音乐会先暂停。",
-            MusicResumePolicy.entries, AppAudioArbiter.resumePolicy, { it.label }, { it.detail }, dismiss, AppAudioArbiter::updatePolicy)
-        PreferencePanel.Effects -> MusicEffectsDialog(player.fxStore, player.audioRoute.info, dismiss)
-        PreferencePanel.Cache -> GlassBottomSheet(dismiss, title = "离线缓存", scroll = true) {
-            Text("已缓存 ${store.cachedCount} 首歌曲，占用 ${store.formattedCacheSize}。清空后不影响歌单和收藏。",
-                Modifier.padding(vertical = 12.dp), color = colors.secondary, style = IdjType.body)
-            GlassMenuItem("清空缓存", icon = Icons.Outlined.DeleteOutline, destructive = true, enabled = store.cachedCount > 0) {
-                store.clearCache()
-                dismiss()
-                GlassToast.show("已清空离线音乐缓存")
-            }
-        }
-        PreferencePanel.About -> GlassBottomSheet(dismiss, title = "关于音乐与本机数据", doneText = "完成", scroll = true) {
-            Text("音乐由你添加的插件或个人 NAS 提供。登录凭证保存在本机，使用音源时直接连接对应服务。\n\n开启失败自动换源后，会优先匹配个人 NAS，再尝试其他已安装的音乐插件。",
-                Modifier.padding(vertical = 12.dp), color = colors.secondary, style = IdjType.body)
-        }
-        null -> Unit
+    if (about) GlassBottomSheet({ about = false }, title = "关于音乐与本机数据", doneText = "完成", scroll = true) {
+        Text("音乐由你添加的插件或个人 NAS 提供。登录凭证保存在本机，使用音源时直接连接对应服务。\n\n开启失败自动换源后，会优先匹配个人 NAS，再尝试其他已安装的音乐插件。",
+            Modifier.padding(vertical = 12.dp), color = colors.secondary, style = IdjType.body)
     }
 }
 
@@ -182,17 +179,5 @@ private fun SettingsRow(icon: ImageVector, title: String, hint: String?, modifie
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         trailing()
-    }
-}
-
-@Composable
-private fun <Option : Any> PreferenceChoices(
-    title: String, hint: String, options: List<Option>, selected: Option, label: (Option) -> String, detail: (Option) -> String,
-    dismiss: () -> Unit, select: (Option) -> Unit,
-) {
-    val colors = IdjThemeColors
-    GlassBottomSheet(dismiss, title = title, scroll = true) {
-        Text(hint, Modifier.padding(vertical = 8.dp), style = IdjType.action, color = colors.secondary)
-        MusicChoiceGrid(options, selected, label, detail, onDismiss = dismiss, onSelect = select)
     }
 }

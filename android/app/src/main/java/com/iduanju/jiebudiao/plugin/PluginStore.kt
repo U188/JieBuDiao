@@ -303,21 +303,7 @@ class PluginStore(private val ctx: Context,
     }
 
     fun remove(id: String) {
-        synchronized(live) { live.remove(id)?.inst?.close(); sportsLive.remove(id)?.inst?.close() }
-        settingsStore.remove(id)
-        manifestCache.remove(id)
-        capsCache.remove(id)
-        extraDomainsCache.remove(id)
-        File(root, id).deleteRecursively()
-        onMainSync {
-            plugins.removeAll { it.id == id }
-            runCatching { com.iduanju.jiebudiao.IdjApp.instance.settings.removeSourceFromFolder(id) }
-            save()
-            invalidateContent(id)
-            com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
-            com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
-        }
-        runCatching { com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.onPluginRemoved(id) }
+        removeBatch(setOf(id))
     }
 
     fun clearData(id: String) {
@@ -330,8 +316,8 @@ class PluginStore(private val ctx: Context,
             invalidateContent(id)
             com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
+            runCatching { com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.onPluginDataCleared(id) }
         }
-        runCatching { com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.onPluginDataCleared(id) }
         log(id, "已清除 cookie 与插件存储")
     }
 
@@ -468,15 +454,7 @@ class PluginStore(private val ctx: Context,
     }
 
     fun setEnabled(id: String, on: Boolean) {
-        onMainSync {
-            val i = plugins.indexOfFirst { it.id == id }
-            if (i >= 0) {
-                plugins[i] = plugins[i].copy(enabled = on)
-                save()
-                com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(id)
-                com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
-            }
-        }
+        setEnabledBatch(setOf(id), on)
     }
 
     fun setEnabledBatch(ids: Set<String>, on: Boolean): Int {
@@ -519,15 +497,15 @@ class PluginStore(private val ctx: Context,
             val before = plugins.size
             plugins.removeAll { it.id in ids }
             removed = before - plugins.size
+            val app = com.iduanju.jiebudiao.IdjApp.instance
+            runCatching { app.settings.removeSourcesFromFolders(ids) }
             if (removed > 0) {
                 save()
                 ids.forEach(::invalidateContent)
                 com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
                 com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
             }
-        }
-        for (id in ids) {
-            runCatching { com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.onPluginRemoved(id) }
+            runCatching { app.pluginAccounts.onPluginsRemoved(ids) }
         }
         return removed
     }

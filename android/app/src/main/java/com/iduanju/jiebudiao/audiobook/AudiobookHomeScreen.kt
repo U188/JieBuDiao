@@ -2,12 +2,7 @@ package com.iduanju.jiebudiao.audiobook
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -23,15 +18,10 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.plugin.*
 import com.iduanju.jiebudiao.novel.NovelPoster
-import com.iduanju.jiebudiao.novel.NovelRankPodium
-import com.iduanju.jiebudiao.novel.NovelRankRow
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
-import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 
 internal fun Audiobook.asNovelCard() = NovelHit(url = id, name = title, author = narrator.ifBlank { author }, cover = cover,
     intro = description, latest = if (chapterCount > 0) "$chapterCount 章" else "")
@@ -40,151 +30,58 @@ internal fun Audiobook.asNovelCard() = NovelHit(url = id, name = title, author =
 fun AudiobookHomeScreen() {
     val app = IdjApp.instance
     val go = LocalNavigate.current
-    val sources = app.plugins.audiobookPlugins().map { p -> AudioDiscoverySource(p.id, p.name, p.version,
-        app.plugins.hasCapability(p.id, "home"), app.plugins.hasCapability(p.id, "category")) }
+    val sources = app.plugins.audiobookPlugins().map { plugin ->
+        AudioDiscoverySource(plugin.id, plugin.name, plugin.version,
+            app.plugins.hasCapability(plugin.id, "home"), app.plugins.hasCapability(plugin.id, "category"),
+            app.plugins.hasCapability(plugin.id, "search"))
+    }
     val model: AudiobookDiscoveryModel = viewModel()
     val controller = model.controller
     var shelf by rememberSaveable { mutableStateOf(true) }
     var selectedId by rememberSaveable { mutableStateOf(sources.firstOrNull()?.id.orEmpty()) }
     val source = sources.firstOrNull { it.id == selectedId } ?: sources.firstOrNull()
-    val pager = rememberPagerState(initialPage = sources.indexOf(source).coerceAtLeast(0)) { sources.size }
-    val scope = rememberCoroutineScope()
     val c = IdjThemeColors
-    LaunchedEffect(sources, shelf) {
+    LaunchedEffect(sources, source, shelf) {
         controller.updateSources(sources)
-        if (sources.isNotEmpty()) {
-            val index = sources.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
-            selectedId = sources[index].id
-            pager.scrollToPage(index)
-        } else selectedId = ""
+        selectedId = source?.id.orEmpty()
+        controller.activate(if (shelf) null else source)
     }
-    LaunchedEffect(pager, sources) {
-        snapshotFlow { pager.settledPage }.distinctUntilChanged().collect { sources.getOrNull(it)?.let { selectedId = it.id } }
-    }
-    LaunchedEffect(source, shelf) { controller.activate(if (shelf) null else source) }
     DisposableEffect(controller) { onDispose { controller.activate(null) } }
     BackHandler(!shelf) { if (!controller.back()) shelf = true }
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().testTag("audiobookHome")) {
-        val inset = LocalLayoutMetrics.current.editorialPadding
-        EditorialMasthead("听书", Modifier.padding(horizontal = inset),
-            actions = listOf(
-                EditorialAction(Icons.Rounded.Search, "搜索全部听书源") { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) },
-                EditorialAction(Icons.Rounded.Tune, "管理听书源") { go("plugins") },
-            ))
-        Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 4.dp)) {
-            UnderlineTabs(listOf(true, false), shelf, { if (it) "我的书架" else "发现" }, onSelect = { shelf = it })
-        }
         if (shelf) {
-            AudiobookLibraryScreen(onBack = {}, embedded = true, onDiscover = { shelf = false },
-                onSearch = { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) })
-        } else if (sources.isEmpty()) {
-            EmptyState("添加听书源，发现好故事", note = "导入听书插件后，可在这里浏览各个源的分类与推荐。",
-                actionText = "导入听书源", onAction = { go("plugins") }, modifier = Modifier.padding(20.dp))
-        } else {
-            LazyRow(Modifier.fillMaxWidth().testTag("audiobookSources"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(sources, key = { it.id }) { s -> ToneChip(s.name, s.id == selectedId, small = true) {
-                    selectedId = s.id
-                    scope.launch { pager.scrollToPage(sources.indexOf(s)) }
-                } }
-            }
-            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { sources[it].id }, beyondViewportPageCount = 0) { index ->
-                val target = sources[index]
-                val session = controller.active?.takeIf { it.source == target }
-                if (session == null) DiscoverySkeleton()
-                else AudiobookDiscoveryPage(session, controller, onSearch = { go(audiobookSearchRoute("", target.id, true)) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscoverySkeleton() {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SkeletonBlock(Modifier.fillMaxWidth(.65f).height(32.dp))
-        repeat(5) { RowSkeleton() }
-    }
-}
-
-@Composable
-private fun AudiobookDiscoveryPage(session: AudioDiscoverySession, controller: AudiobookDiscoveryController, onSearch: () -> Unit) {
-    val go = LocalNavigate.current
-    val c = IdjThemeColors
-    val groups = session.groups
-    val group = groups.firstOrNull { it.key == session.groupKey } ?: groups.firstOrNull()
-    val home = session.home.content
-    val hasOverview = home?.let { it.items.isNotEmpty() || it.sections.isNotEmpty() } == true
-    val state = session.page
-    val content = state.content
-    val bottom = rootBottomInset()
-    if (!session.source.home) {
-        EmptyState("这个听书源提供搜索找书", note = "暂未提供发现栏目。", actionText = "搜索此源", onAction = onSearch)
-        return
-    }
-    Column(Modifier.fillMaxSize().testTag("audiobookSource:${session.source.id}")) {
-        if (home == null) {
-            if (session.home.error != null) ErrorState("${session.source.name}暂时无法加载", note = session.home.error, onRetry = controller::retry)
-            else DiscoverySkeleton()
-            return@Column
-        }
-        if (groups.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 4.dp)) {
-                if (hasOverview) TextButton(onClick = controller::showHome) { Text("推荐", color = if (session.homeSelected) c.accent else c.secondary) }
-                UnderlineTabs(groups, group ?: groups.first(), { it.title }, small = true, onSelect = controller::selectGroup)
-            }
-            if (!session.homeSelected && group != null && group.entries.size > 1) LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(group.entries, key = { it.id }) { category -> ToneChip(category.name, session.selected?.id == category.id, small = true) { controller.select(category) } }
-            }
-        }
-        val children = content?.categories?.takeIf { it.isNotEmpty() } ?: session.selected?.children.orEmpty()
-        val secondLevel = group?.entries.orEmpty().map { it.id }.toSet()
-        if (!session.homeSelected && children.isNotEmpty() && children.any { it.id !in secondLevel }) LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(children, key = { it.id }) { category -> ToneChip(category.name, false, small = true) { controller.select(category, descend = true) } }
-        }
-        if (session.trail.isNotEmpty()) TextButton(onClick = { controller.back() }) { Text("返回 ${session.trail.last().name}") }
-        key(session.source.id, session.source.version, if (session.homeSelected) "home" else session.selected?.id) {
-            val list = rememberLazyListState(state.scrollIndex, state.scrollOffset)
-            com.iduanju.jiebudiao.ui.ExpandDockAtTop(list)
-            DisposableEffect(state, list) { onDispose { state.scrollIndex = list.firstVisibleItemIndex; state.scrollOffset = list.firstVisibleItemScrollOffset } }
-            GlassPullToRefresh(state.busy && content != null && !state.failedMore, controller::refresh, Modifier.weight(1f)) {
-                LazyColumn(Modifier.fillMaxSize().testTag("audiobookDiscoveryList"), state = list, contentPadding = PaddingValues(bottom = bottom)) {
-                    if (state.error != null) item("error") {
-                        ErrorState(if (content == null) "暂时无法加载" else "更新失败，已保留上次内容", note = state.error, onRetry = controller::retry)
-                    }
-                    if (state.busy && content == null) items(6, key = { "loading$it" }) { RowSkeleton(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
-                    content?.sections?.forEach { section -> item("section:${section.id}") {
-                        EditorialSectionHeader(section.title, Modifier.padding(horizontal = 16.dp),
-                            onMore = if (section.categoryId.isNotBlank() && session.source.category) ({
-                                controller.select(AudiobookCategory(section.categoryId, section.title))
-                            }) else null)
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            items(section.items, key = { it.key }) { book -> AudiobookShelfCell(book, Modifier.width(104.dp)) { go(audiobookDetailRoute(book)) } }
-                        }
-                    } }
-                    val books = content?.items.orEmpty()
-                    val ranked = !session.homeSelected && session.selected?.isRank == true
-                    if (ranked && books.size >= 3) item("podium") {
-                        NovelRankPodium(books.take(3).map { it.asNovelCard() }) { hit -> books.firstOrNull { it.id == hit.url }?.let { go(audiobookDetailRoute(it)) } }
-                    }
-                    if (ranked) itemsIndexed(if (books.size >= 3) books.drop(3) else books, key = { _, b -> b.key }) { i, b ->
-                        NovelRankRow(b.asNovelCard(), i + if (books.size >= 3) 4 else 1) { go(audiobookDetailRoute(b)) }
-                    } else items(books, key = { it.key }) { book -> AudiobookEditorialRow(book) { go(audiobookDetailRoute(book)) } }
-                    if (content != null && books.isEmpty() && content.sections.isEmpty() && !state.busy && state.error == null) item("empty") {
-                        EmptyState("这个栏目暂无书籍", note = "可以切换上方分类，或稍后下拉刷新。")
-                    }
-                    if (!session.homeSelected && content?.hasMore == true && state.error == null) item("more") {
-                        LaunchedEffect(state.nextPage, state.busy) { if (!state.busy) controller.loadMore() }
-                        GlassLoadingBar(Modifier.padding(horizontal = 16.dp, vertical = 20.dp))
-                    }
-                    if (books.isNotEmpty() && content?.hasMore != true && !state.busy) item("end") {
-                        Text("已显示全部", color = c.tertiary, style = IdjType.meta, modifier = Modifier.fillMaxWidth().padding(20.dp))
-                    }
+            Row(Modifier.fillMaxWidth().padding(horizontal = LocalLayoutMetrics.current.editorialPadding),
+                verticalAlignment = Alignment.CenterVertically) {
+                AudiobookTabs(shelf, { shelf = it }, Modifier.weight(1f))
+                IconButton(onClick = { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) }) {
+                    Icon(Icons.Rounded.Search, "搜索全部听书源", tint = c.text)
+                }
+                IconButton(onClick = { go("plugins") }) {
+                    Icon(Icons.Rounded.Tune, "管理听书源", tint = c.text)
                 }
             }
+            AudiobookShelfHome(
+                onDiscover = { shelf = false },
+                onSearch = { go(audiobookSearchRoute("", source?.id.orEmpty(), false)) },
+                onManageSources = { go("plugins") },
+            )
+        } else {
+            AudiobookDiscovery(
+                sources = sources,
+                source = source,
+                controller = controller,
+                onShelf = { shelf = true },
+                onSource = { selectedId = it.id },
+                onSearch = { currentOnly -> go(audiobookSearchRoute("", source?.id.orEmpty(), currentOnly)) },
+                onManage = { go("plugins") },
+            )
         }
     }
+}
+
+@Composable
+internal fun AudiobookTabs(shelf: Boolean, onSelect: (Boolean) -> Unit, modifier: Modifier = Modifier, small: Boolean = false) {
+    UnderlineTabs(listOf(true, false), shelf, { if (it) "我的书架" else "发现" }, small, onSelect, modifier)
 }
 
 @Composable

@@ -3,7 +3,9 @@ package com.iduanju.jiebudiao.ui
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.iduanju.jiebudiao.music.LocalMusicM2Continuity
 import com.iduanju.jiebudiao.music.MusicDestination
+import com.iduanju.jiebudiao.music.MusicM2Continuity
 import com.iduanju.jiebudiao.music.MusicHomeViewModel
 import com.iduanju.jiebudiao.music.MusicHomePage
 import com.iduanju.jiebudiao.music.MusicCollectionScreen
@@ -220,6 +222,9 @@ fun RootScreen(initialRoute: String? = null) {
         val navigation = remember(tabRoutes, music != null) { dockNavigation(tabRoutes, music != null) }
         val selected = music?.let { musicDockDestinations.indexOf(it.destination) + 1 } ?: tabRoutes.indexOf(route)
         val goHome: () -> Unit = {
+            if (nav.currentDestination?.route == "music") {
+                nav.popBackStack("music", inclusive = true, saveState = true)
+            }
             if (nav.currentBackStackEntry?.destination?.route != "home" && !nav.popBackStack("home", inclusive = false)) {
                 nav.navigate("home") {
                     popUpTo(nav.graph.id) { inclusive = true }
@@ -233,7 +238,7 @@ fun RootScreen(initialRoute: String? = null) {
             if (target == "home") {
                 goHome()
             } else if (target == "music" && cur != target) {
-                nav.navigate("music") { launchSingleTop = true }
+                nav.navigate("music") { launchSingleTop = true; restoreState = true }
             } else if (cur != target) {
                 // Poisoned stack (e.g. deep link built [home, profile, novel]): pop straight
                 // back to the target root instead of save/restore, which would restore the
@@ -258,7 +263,7 @@ fun RootScreen(initialRoute: String? = null) {
         // only restore novel. See decideNavigate.
         val navigate: (String) -> Unit = { r ->
             if (r == "home/music" || r == "music" && !showMusicTab) {
-                nav.navigate("music") { launchSingleTop = true }
+                nav.navigate("music") { launchSingleTop = true; restoreState = true }
             } else if (r == "home/manga") {
                 com.iduanju.jiebudiao.ui.home.HomeJump.label = "漫画"
                 goHome()
@@ -288,7 +293,7 @@ fun RootScreen(initialRoute: String? = null) {
         }
 
         val chromeColors = when (route.substringBefore('/').substringBefore('?')) {
-            "home", "detail", "search", "actor", "actorSearch", "category", "music", "library" -> musicColors
+            "home", "detail", "search", "actor", "actorSearch", "category", "music", "library", "audiobook", "plugins" -> musicColors
             else -> IdjThemeColors
         }
         val rootBg = chromeColors.bg
@@ -300,6 +305,7 @@ fun RootScreen(initialRoute: String? = null) {
                 LocalNavigate provides navigate,
                 LocalLayoutMetrics provides metrics,
                 LocalReduceMotion provides reduceMotion,
+                LocalMusicM2Continuity provides remember(back) { MusicM2Continuity() },
                 LocalSharedTransitionScope provides this,
                 LocalGlassBackdrop provides if (metrics.useRail || !com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseBackdropBlur) null else rootBackdrop,
             ) {
@@ -323,7 +329,8 @@ fun RootScreen(initialRoute: String? = null) {
                 }
                 val chrome = rememberBottomChrome(dock, showGlobalMiniBar, showAudioMiniBar, metrics.useRail, scroll)
                 val bottomInset = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + chrome.occupied + 12.dp
-                val selectDock: (Int) -> Unit = { index ->
+                val selectDock: (Int) -> Unit = select@{ index ->
+                    if (nav.currentBackStackEntry !== back || index !in navigation.items.indices) return@select
                     scroll.expand()
                     if (index == 0) goHome()
                     else if (music != null) music.select(musicDockDestinations[index - 1])
@@ -496,6 +503,18 @@ fun RootScreen(initialRoute: String? = null) {
                         composable("playback-settings") { com.iduanju.jiebudiao.ui.profile.PlaybackSettingsScreen(onBack = { nav.popBackStack() }) }
                         composable("novel") { com.iduanju.jiebudiao.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, isRootTab = true, onFullScreenChange = { novelImmersive = it }) }
                         musicPage("music") { entry -> MusicHomePage(musicHomeModel(entry)) }
+                        musicPage("music/search") { entry ->
+                            val owner = remember(entry) {
+                                nav.currentBackStack.value.lastOrNull { it.destination.route == "music" } ?: entry
+                            }
+                            MusicHomePage(musicHomeModel(owner), searchOnly = true)
+                        }
+                        musicPage("music/recommendations?src={src}", arguments = listOf(navArgument("src") { defaultValue = "" })) { entry ->
+                            val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
+                            com.iduanju.jiebudiao.music.RecommendedPlaylists(musicHomeModel(owner), entry.arguments?.getString("src").orEmpty()) {
+                                nav.popBackStack()
+                            }
+                        }
                         musicPage("music/charts?src={src}", arguments = listOf(navArgument("src") { defaultValue = "" })) { entry ->
                             val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
                             MusicCollectionScreen(musicHomeModel(owner), entry.arguments?.getString("src").orEmpty()) { nav.popBackStack() }
@@ -504,7 +523,9 @@ fun RootScreen(initialRoute: String? = null) {
                             val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
                             MusicCollectionScreen(musicHomeModel(owner), null) { nav.popBackStack() }
                         }
-                        composable("audiobook") { com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen() }
+                        composable("audiobook") {
+                            MusicTheme { com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen() }
+                        }
                         val playSportsLine: (String, String, String) -> Unit = { pid, mid, lineId ->
                             val sid = com.iduanju.jiebudiao.data.Catalog.sportsSeriesId(pid, mid)
                             nav.navigate(Routes.player(sid, 1) + "?sportsLine=" + android.net.Uri.encode(lineId))
@@ -616,23 +637,49 @@ fun RootScreen(initialRoute: String? = null) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        composable("audiobook/library") { com.iduanju.jiebudiao.audiobook.AudiobookLibraryScreen(onBack = { nav.popBackStack() }) }
+                        composable(
+                            "audiobook/library?tab={tab}&manage={manage}",
+                            arguments = listOf(
+                                navArgument("tab") { defaultValue = "history" },
+                                navArgument("manage") { defaultValue = "" },
+                            ),
+                        ) { entry ->
+                            MusicTheme {
+                                com.iduanju.jiebudiao.audiobook.AudiobookLibraryScreen(
+                                    onBack = { nav.popBackStack() },
+                                    initialFavorites = entry.arguments?.getString("tab") == "favorites",
+                                    initialManagedKey = entry.arguments?.getString("manage").orEmpty(),
+                                )
+                            }
+                        }
                         composable("audiobook/search?q={q}&source={source}&current={current}",
                             arguments = listOf("q", "source", "current").map { navArgument(it) { defaultValue = "" } },
                         ) { e ->
-                            com.iduanju.jiebudiao.audiobook.AudiobookSearchScreen(
-                                initialQuery = e.arguments?.getString("q").orEmpty(),
-                                sourceId = e.arguments?.getString("source").orEmpty(),
-                                initialCurrentOnly = e.arguments?.getString("current") == "true",
-                                onBack = { nav.popBackStack() },
-                            )
+                            MusicTheme {
+                                com.iduanju.jiebudiao.audiobook.AudiobookSearchScreen(
+                                    initialQuery = e.arguments?.getString("q").orEmpty(),
+                                    sourceId = e.arguments?.getString("source").orEmpty(),
+                                    initialCurrentOnly = e.arguments?.getString("current") == "true",
+                                    onBack = { nav.popBackStack() },
+                                )
+                            }
                         }
-                        composable("audiobook/book/{pluginId}/{bookId}") { e ->
-                            com.iduanju.jiebudiao.audiobook.AudiobookDetailScreen(
-                                pluginId = e.arguments?.getString("pluginId").orEmpty(),
-                                bookId = e.arguments?.getString("bookId").orEmpty(),
-                                onBack = { nav.popBackStack() },
-                            )
+                        composable(
+                            "audiobook/book/{pluginId}/{bookId}?directory={directory}&chapter={chapter}",
+                            arguments = listOf(
+                                navArgument("directory") { type = NavType.BoolType; defaultValue = false },
+                                navArgument("chapter") { defaultValue = "" },
+                            ),
+                        ) { e ->
+                            MusicTheme {
+                                com.iduanju.jiebudiao.audiobook.AudiobookDetailScreen(
+                                    pluginId = e.arguments?.getString("pluginId").orEmpty(),
+                                    bookId = e.arguments?.getString("bookId").orEmpty(),
+                                    openDirectory = e.arguments?.getBoolean("directory") == true,
+                                    initialChapterId = e.arguments?.getString("chapter").orEmpty(),
+                                    onBack = { nav.popBackStack() },
+                                )
+                            }
                         }
                         composable("audiobook/player") {
                             LaunchedEffect(Unit) {
@@ -642,7 +689,7 @@ fun RootScreen(initialRoute: String? = null) {
                                     launchSingleTop = true
                                 }
                             }
-                            com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen()
+                            MusicTheme { com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen() }
                         }
                         musicPage(
                             "music/daily?src={src}",
@@ -655,7 +702,12 @@ fun RootScreen(initialRoute: String? = null) {
                             }
                         }
                         MusicSourcePage.entries.forEach { page ->
-                            musicPage(page.route) { com.iduanju.jiebudiao.music.MusicSettingsScreen(page) { nav.popBackStack() } }
+                            musicPage(page.route) { entry ->
+                                val fromAccounts = remember(entry) {
+                                    nav.previousBackStackEntry?.destination?.route == MusicSourcePage.Accounts.route
+                                }
+                                com.iduanju.jiebudiao.music.MusicSettingsScreen(page, fromAccounts) { nav.popBackStack() }
+                            }
                         }
                         musicPage(
                             "music/artist?name={name}&id={id}&src={src}&cover={cover}",
