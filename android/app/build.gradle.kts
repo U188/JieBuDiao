@@ -20,8 +20,8 @@ android {
         minSdk = MIN_SDK_VERSION
         targetSdk = 35
         // The parallel audiobook QA app needs a visibly higher version so an install cannot be mistaken for the previous build.
-        versionCode = if (isolatedAudiobook) 148 else 147
-        versionName = "1.0.31-android"
+        versionCode = if (isolatedAudiobook) 149 else 148
+        versionName = "1.0.32-android"
         manifestPlaceholders["appLabel"] = "戒不掉"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Chaquopy requires an explicit ABI list (each one costs about 17 MB): ARM by default, emulators with
