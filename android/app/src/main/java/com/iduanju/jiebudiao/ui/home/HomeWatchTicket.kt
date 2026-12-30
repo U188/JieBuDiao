@@ -37,18 +37,19 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.library.LibrarySources
-import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
-    val colors = IdjThemeColors
+    val skin = homeSkin
+    val colors = skin.video
     val go = LocalNavigate.current
     val state = rememberLazyListState()
     val metrics = LocalLayoutMetrics.current
     val pair = metrics.widthDp.dp - metrics.railStartInset >= 700.dp && list.size > 1
     val stub = when { metrics.widthDp < 356 -> 48.dp; metrics.widthDp >= 550 -> 64.dp; else -> 57.dp }
     val shape = RoundedCornerShape(15.dp)
-    Box(modifier.fillMaxWidth().clip(shape).background(colors.glass).border(.7.dp, colors.cardBorder, shape)) {
+    Box(modifier.fillMaxWidth().clip(shape).background(skin.ticket).border(.7.dp, colors.cardBorder, shape)) {
         LazyRow(Modifier.fillMaxWidth().padding(end = stub), state = state,
             flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start)) {
             itemsIndexed(list, key = { _, record -> record.seriesId }) { index, record ->
@@ -77,7 +78,8 @@ internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, mo
 @Composable
 private fun WatchTicket(record: WatchProgress, onOpen: (String) -> Unit, modifier: Modifier) {
     val app = IdjApp.instance
-    val colors = IdjThemeColors
+    val skin = homeSkin
+    val colors = skin.video
     val go = LocalNavigate.current
     val metrics = LocalLayoutMetrics.current
     val compact = metrics.widthDp < 356
@@ -100,7 +102,7 @@ private fun WatchTicket(record: WatchProgress, onOpen: (String) -> Unit, modifie
             EditorialCover(record.cover, Modifier.width(width), aspect = width / 44.dp, radius = 9.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(tag, fontSize = 11.sp, color = colors.accent, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(tag, Modifier.videoTag(), fontSize = 11.sp, color = skin.signal, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(record.title, color = colors.text, fontSize = 14.sp, lineHeight = 20.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

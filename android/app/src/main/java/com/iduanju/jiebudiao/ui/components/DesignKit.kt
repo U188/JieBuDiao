@@ -903,7 +903,7 @@ fun DSTag(text: String) {
     }
 }
 
-enum class StatusTone { Ok, Warn, Muted, Accent }
+enum class StatusTone { Ok, Warn, Muted, Accent, SolidAccent }
 
 /** `.st`: status label. */
 @Composable
@@ -912,9 +912,10 @@ fun DSStatus(text: String, tone: StatusTone) {
     val (fg, bg) = when (tone) {
         StatusTone.Ok -> c.ok to c.okSoft; StatusTone.Warn -> c.accentWarm to c.warmSoft
         StatusTone.Muted -> c.tertiary to c.glass; StatusTone.Accent -> c.accent to c.accentSoft
+        StatusTone.SolidAccent -> c.onAccent to c.accent
     }
-    Box(Modifier.height(20.dp).clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = fg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Box(Modifier.heightIn(min = 20.dp).clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = fg, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

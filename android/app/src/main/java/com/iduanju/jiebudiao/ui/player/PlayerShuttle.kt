@@ -50,6 +50,8 @@ import androidx.core.content.ContextCompat
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.components.rememberHaptics
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
+import com.iduanju.jiebudiao.ui.theme.mediaSkin
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -198,7 +200,7 @@ private fun ShuttleOptions(
     landscape: Boolean, expanded: Boolean, showQuality: Boolean,
 ) {
     val ink = Color.White
-    val active = Color(0xFFA4DCFF)
+    val active = mediaSkin.shuttleActive
     val speed = if (session.holdLocked) session.holdSpeed else session.speed
     val quality = session.quality?.takeIf { it.isNotBlank() } ?: session.tags.res ?: "画质"
     @Composable fun Option(label: String, text: String?, icon: ImageVector? = null, tint: Color = ink, onClick: () -> Unit) {
@@ -243,6 +245,7 @@ private fun ShuttleTime(clock: PlaybackClock, preview: SeekPreviewState, landsca
 @Composable
 internal fun ShuttleSpeed(session: PlayerSession, steps: List<Float>) {
     val colors = IdjThemeColors
+    val speedTick = homeSkin.speedTick
     val haptics = rememberHaptics()
     val speed = if (session.holdLocked) session.holdSpeed else session.speed
     val current = steps.indices.minBy { abs(steps[it] - speed) }
@@ -285,7 +288,7 @@ internal fun ShuttleSpeed(session: PlayerSession, steps: List<Float>) {
                 val major = index % 5 == 0
                 val base = Offset(inset + (size.width - 2 * inset) * ratio, heightAt(ratio).toPx())
                 val direction = Offset((1 - 2 * ratio) * .7f, 1f)
-                val tint = when { selected -> Color(0xFFC66B46); major -> colors.secondary; else -> colors.ornamentGold.copy(.7f) }
+                val tint = when { selected -> speedTick; major -> colors.secondary; else -> colors.ornamentGold.copy(.7f) }
                 drawLine(tint, base - direction * 4.dp.toPx(), base + direction * (if (major) 12.dp else 4.dp).toPx(),
                     (if (selected) 4.dp else 1.7.dp).toPx(), StrokeCap.Round)
             }
@@ -316,6 +319,7 @@ internal fun ShuttleSpeed(session: PlayerSession, steps: List<Float>) {
 
 @Composable
 private fun ShuttleRail(session: PlayerSession, preview: SeekPreviewState, landscape: Boolean, enabled: Boolean, scrubbing: Boolean) {
+    val progressInk = mediaSkin.shuttleProgress
     val clock = session.clock
     val emphasis = animateFloatAsState(if (scrubbing) 1f else 0f, tween(150), label = "shuttlePress")
     val second = remember(clock) { derivedStateOf { clock.pos / 1000 } }
@@ -384,7 +388,7 @@ private fun ShuttleRail(session: PlayerSession, preview: SeekPreviewState, lands
         drawPath(track, Color(0x48000000), style = Stroke(stroke.width + 1.dp.toPx(), cap = StrokeCap.Round))
         drawPath(track, Color(0x4DFFFFFF), style = stroke)
         if (end > start) drawPath(arc(start, end), Color(0x50FFFFFF), style = stroke)
-        if (progress > 0f) drawPath(arc(0f, progress), Color(0xFFD6EEFF), style = stroke)
+        if (progress > 0f) drawPath(arc(0f, progress), progressInk, style = stroke)
         if (press > 0f) {
             val ticks = (width / 25.dp.toPx()).roundToInt().coerceAtLeast(1) * 5
             val tickColor = Color.White.copy(.7f * press)

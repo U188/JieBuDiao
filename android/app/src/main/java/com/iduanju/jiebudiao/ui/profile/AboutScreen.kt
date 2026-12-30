@@ -48,7 +48,7 @@ internal fun AboutScreen(onBack: () -> Unit) {
     val close = { panel = null }
     ProfileSettingsPage("关于与更新", onBack) {
         Spacer(Modifier.height(8.dp))
-        Column(Modifier.fillMaxWidth().profileLayer(hero = true).background(IdjThemeColors.surface)) {
+        Column(Modifier.fillMaxWidth().profileLayer(hero = true).profileCover()) {
             Lighthouse()
             VersionRow(updater) { vm.perform("检查更新") { updater.manualCheck() } }
         }

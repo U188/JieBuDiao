@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
         }
         com.iduanju.jiebudiao.ui.components.GlassRenderSafety.beginStartupRenderProbe()
         setContent {
-            IdjTheme {
+            IdjTheme(skinId = IdjApp.instance.settings.skinId) {
                 Surface(Modifier.fillMaxSize(), color = IdjThemeColors.bg) {
                     RootScreen(initialRoute = incomingRoute.value)
                 }

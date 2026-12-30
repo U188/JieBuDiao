@@ -51,6 +51,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.LocalBottomInset
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.launch
 
 private enum class ShelfFilter(val title: String) { All("全部"), Live("直播"), Unwatched("未看"), Watching("在看") }
@@ -165,7 +166,7 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
                                     }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                         Text(choice.title, Modifier.padding(horizontal = 7.dp), color = if (active) colors.text else colors.secondary, fontSize = 15.sp,
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-                                        Spacer(Modifier.padding(top = 4.dp).size(27.dp, 2.dp).background(if (active) colors.liveDot else Color.Transparent, CircleShape))
+                                        Spacer(Modifier.padding(top = 4.dp).size(27.dp, 2.dp).background(if (active) homeSkin.collectionMarker else Color.Transparent, CircleShape))
                                     }
                                 }
                             }

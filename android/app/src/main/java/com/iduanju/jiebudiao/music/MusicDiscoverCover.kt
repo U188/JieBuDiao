@@ -44,7 +44,7 @@ internal fun DiscoverCover(
         if (source.isNas) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("本地唱片", Modifier.weight(1f), style = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), color = colors.text)
-                Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick { go(MusicSourcePage.NAS.route) },
+                Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick { go(MusicRoutes.NAS) },
                     contentAlignment = Alignment.CenterEnd) {
                     Text("NAS 设置", style = IdjType.meta, color = colors.accent)
                 }

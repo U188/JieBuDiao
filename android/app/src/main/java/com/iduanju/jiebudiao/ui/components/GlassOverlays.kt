@@ -56,6 +56,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.SharedOverlay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -118,7 +119,7 @@ fun GlassDialog(
     title: String? = null,
     contentPadding: PaddingValues = PaddingValues(20.dp),
     content: @Composable ColumnScope.() -> Unit,
-) {
+) = SharedOverlay {
     Dialog(onDismissRequest, DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible, usePlatformDefaultWidth = false)) {
         WindowGlass(DesignTokens.Editorial.glassBlur, if (IdjThemeColors.dark) 0.42f else 0.26f)
         val cfg = LocalConfiguration.current
@@ -252,7 +253,7 @@ fun GlassBottomSheet(
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp),
     leading: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) {
+) = SharedOverlay {
     val c = IdjThemeColors
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
@@ -309,7 +310,7 @@ fun GlassMenu(
     offset: DpOffset = DpOffset(0.dp, 6.dp),
     origin: TransformOrigin = TransformOrigin(1f, 0f),
     content: @Composable ColumnScope.() -> Unit,
-) {
+) = SharedOverlay {
     val c = IdjThemeColors
     val reduceMotion = LocalReduceMotion.current
     val expandProgress = remember { Animatable(0f) }

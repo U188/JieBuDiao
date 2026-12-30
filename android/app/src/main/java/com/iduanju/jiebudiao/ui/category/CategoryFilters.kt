@@ -78,7 +78,7 @@ internal fun CategoryHeader(
         LazyColumn {
             items(sources, key = { it.id }) { source ->
                 val chosen = source.id == current?.id
-                val ink = if (chosen) colors.accent else colors.text
+                val ink = if (chosen) IdjThemeColors.accent else colors.text
                 Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).pressClick {
                     showSources = false
                     if (!chosen) onSource(source.id)

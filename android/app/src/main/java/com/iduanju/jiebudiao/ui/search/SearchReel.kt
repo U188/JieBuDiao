@@ -51,6 +51,7 @@ import com.iduanju.jiebudiao.ui.detail.detailMarker as searchMarker
 import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -65,6 +66,7 @@ internal fun SearchReel(
 ) {
     val colors = IdjThemeColors
     val inset = LocalLayoutMetrics.current.pagePadding
+    val skin = homeSkin
     val marker = searchMarker
     val count = hot.size
     val current = slot.mod(count)
@@ -111,6 +113,7 @@ internal fun SearchReel(
                         drag = 0f
                     }), contentAlignment = Alignment.Center) {
                 BlurredCover(series.cover, Modifier.matchParentSize().drawWithContent {
+                if (skin.detailToned) drawRect(skin.hero)
                     drawContent()
                     drawRect(Brush.radialGradient(listOf(Color.Transparent, colors.bg), radius = size.height * .63f))
                     drawRect(Brush.verticalGradient(0f to colors.bg, .25f to Color.Transparent, .75f to Color.Transparent, 1f to colors.bg))
@@ -169,18 +172,19 @@ internal fun SearchReel(
         if (count > 1) RankDial(current, hot, ::select)
     }
     if (showRanks) GlassBottomSheet({ showRanks = false }, title = "热搜榜", doneText = "关闭") {
+        val sheet = IdjThemeColors
         LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = current)) {
             itemsIndexed(hot) { index, item ->
                 Row(Modifier.fillMaxWidth().pressClick { select(index); showRanks = false }.padding(vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text((index + 1).toString().padStart(2, '0'), color = if (current == index) marker else colors.accent,
+                    Text((index + 1).toString().padStart(2, '0'), color = if (current == index) skin.markerInk else sheet.accent,
                         fontSize = 21.sp, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic)
                     EditorialCover(item.cover, Modifier.width(45.dp), aspect = .75f, radius = 7.dp)
                     Column(Modifier.weight(1f)) {
                         Text(item.title, color = colors.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(HomeFmt.meta(item), style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (index == current) Icon(Icons.Rounded.Check, "当前选中", tint = colors.accent)
+                    if (index == current) Icon(Icons.Rounded.Check, "当前选中", tint = sheet.accent)
                 }
             }
         }
@@ -214,7 +218,7 @@ private fun RankDial(current: Int, hot: List<HGSeries>, select: (Int) -> Unit) {
             }
             for (index in hot.indices) {
                 if (index != current && (index % stride != 0 || abs(index - current) < stride)) continue
-                Text((index + 1).toString().padStart(2, '0'), color = if (index == current) marker else colors.secondary,
+                Text((index + 1).toString().padStart(2, '0'), color = if (index == current) homeSkin.markerInk else colors.secondary,
                     fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 25.dp).offset(x = gap * index).width(24.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1)

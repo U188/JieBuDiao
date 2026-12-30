@@ -95,6 +95,32 @@ internal sealed interface HomeTopEntry {
     }
 }
 
+private val HomeTopEntry.isShortDrama: Boolean
+    get() = when (this) {
+        is HomeTopEntry.Group -> group == HomeTypeGroup.SHORTDRAMA
+        is HomeTopEntry.Folder -> folder.groupKey == HomeTypeGroup.SHORTDRAMA.type
+        is HomeTopEntry.Source -> HomeTypeGroup.ofPage(page) == HomeTypeGroup.SHORTDRAMA
+    }
+
+private val HomeTopEntry.isNamedShortDramaFolder: Boolean
+    get() = this is HomeTopEntry.Folder && folder.groupKey == null && folder.name == HomeTypeGroup.SHORTDRAMA.label &&
+        members.none { page -> HomeTypeGroup.ofPage(page)?.let { it != HomeTypeGroup.SHORTDRAMA } == true }
+
+internal fun List<HomeTopEntry>.shortDramaFirst(): List<HomeTopEntry> {
+    val pinned = firstOrNull { it is HomeTopEntry.Group && it.isShortDrama }
+        ?: firstOrNull { it is HomeTopEntry.Folder && it.isShortDrama }
+        ?: firstOrNull { it.isShortDrama }
+        ?: firstOrNull { it.isNamedShortDramaFolder } ?: return this
+    if (pinned === first()) return this
+    return listOf(pinned) + (this - pinned)
+}
+
+internal val List<HomeTopEntry>.firstMovableIndex: Int
+    get() = if (firstOrNull()?.let { it.isShortDrama || it.isNamedShortDramaFolder } == true) 1 else 0
+
+internal val List<HomeTopEntry>.pinActionTitle: String
+    get() = if (firstMovableIndex == 0) "置顶" else "移到第二位"
+
 internal fun homeTopBarEntries(allManageable: List<HomePageRef> = allManageableHomePages()): List<HomeTopEntry> {
     val settings = IdjApp.instance.settings
     val byKey = allManageable.associateBy { it.key }

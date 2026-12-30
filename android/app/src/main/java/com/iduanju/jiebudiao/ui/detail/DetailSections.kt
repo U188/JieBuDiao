@@ -31,10 +31,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as DrawSize
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
@@ -57,6 +60,7 @@ import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Dimension
@@ -94,7 +98,7 @@ internal fun LazyListScope.detailBody(
                 item { ChannelSection(episodes, sid, resume, onPlay, inset) }
             } else {
                 if (detail.lines.size > 1) item {
-                    VideoSectionHeader("线路", "共 ${detail.lines.size} 条", inset, Modifier.padding(top = 12.dp), marker = detailMarker)
+                    VideoSectionHeader("线路", "共 ${detail.lines.size} 条", inset, Modifier.padding(top = 12.dp), marker = homeSkin.detailPencil)
                     LazyRow(Modifier.padding(vertical = 10.dp), contentPadding = PaddingValues(horizontal = inset),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         itemsIndexed(detail.lines, key = { index, line -> "$index:${line.id}" }) { index, line ->
@@ -106,7 +110,7 @@ internal fun LazyListScope.detailBody(
                 if (episodes.size > 1 || (episodes.isNotEmpty() && detail.lines.size > 1)) {
                     val total = if (detail.lines.size > 1 || textual) episodes.size else maxOf(detail.totalEps, episodes.size)
                     item {
-                        VideoSectionHeader("选集", "全 $total 集", inset, Modifier.padding(bottom = 7.dp), marker = detailMarker) {
+                        VideoSectionHeader("选集", "全 $total 集", inset, Modifier.padding(bottom = 7.dp), marker = homeSkin.detailPencil) {
                             if (episodes.size > 1) MoreLink(if (reversed) "倒序" else "正序", Icons.Rounded.SwapVert, onReverse)
                         }
                     }
@@ -352,11 +356,17 @@ private fun DetailEpisodeRow(
     inset: Dp,
     onPick: (Int) -> Unit,
 ) {
-    val colors = IdjThemeColors
+    val skin = homeSkin
+    val colors = skin.video
     val top = if (row == 0) 12.dp else 0.dp
     val bottom = if (last) 12.dp else 0.dp
-    Column(Modifier.fillMaxWidth().padding(horizontal = inset)
-        .clip(RoundedCornerShape(top, top, bottom, bottom)).background(colors.card)) {
+    val shape = RoundedCornerShape(top, top, bottom, bottom)
+    val strip = Modifier.fillMaxWidth().padding(horizontal = inset)
+    val surface = if (last && skin.detailToned) {
+        val shade = if (colors.dark) colors.bg.copy(alpha = .45f) else colors.text.copy(alpha = .14f)
+        strip.dropShadow(shape, Shadow(radius = 18.dp, spread = (-7).dp, offset = DpOffset(0.dp, 5.dp), color = shade))
+    } else strip
+    Column(surface.clip(shape).background(colors.card)) {
         if (row == 0) FilmEdge() else HorizontalDivider(color = colors.bg)
         Row(Modifier.fillMaxWidth()) {
             repeat(EpisodeColumns) { column ->
@@ -371,8 +381,12 @@ private fun DetailEpisodeRow(
                         .pressClick(label = EpisodeNames.full(episode)) { onPick(episode.ep) }
                         .semantics { selected = current }, contentAlignment = Alignment.Center) {
                         if (current) {
-                            val marker = detailMarker
+                            val marker = skin.detailPencil
                             Canvas(Modifier.size(48.dp, 38.dp)) {
+                                if (skin.detailToned) {
+                                    drawOval(marker.copy(alpha = .11f), Offset(size.width * .07f, size.height * .12f),
+                                        DrawSize(size.width * .86f, size.height * .76f))
+                                }
                                 drawScribbleEllipse(marker, 1.8.dp.toPx(), seed = 29, inset = 3.dp.toPx())
                                 drawScribbleEllipse(marker.copy(alpha = .42f), 1.1.dp.toPx(), seed = 11, inset = 2.dp.toPx())
                             }
@@ -392,7 +406,7 @@ private fun DetailEpisodeRow(
 
 @Composable
 private fun FilmEdge() {
-    val color = IdjThemeColors.hairline
+    val color = homeSkin.filmEdge
     Canvas(Modifier.fillMaxWidth().height(11.dp)) {
         val count = (size.width / 12.dp.toPx()).roundToInt().coerceAtLeast(1)
         val pitch = size.width / count
@@ -407,7 +421,7 @@ private fun ChannelSection(channels: List<HGEpisode>, sid: String, resume: Watch
     var channelGroup by rememberSaveable(sid) { mutableStateOf<String?>(null) }
     val groups = remember(channels) { channels.mapNotNull { it.page?.takeIf(String::isNotBlank) }.distinct() }
     val group = channelGroup?.takeIf { it in groups } ?: resume?.let { channels.getOrNull(it.episodeIndex)?.page } ?: groups.firstOrNull()
-    VideoSectionHeader("频道", "共 ${channels.size} 个", inset, Modifier.padding(top = 20.dp), marker = detailMarker)
+    VideoSectionHeader("频道", "共 ${channels.size} 个", inset, Modifier.padding(top = 20.dp), marker = homeSkin.detailPencil)
     if (groups.size > 1) LazyRow(Modifier.padding(top = 10.dp), contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(groups, key = { it }) { name -> ToneChip(name, name == group, neutral = true, small = true) { channelGroup = name } }
     }
@@ -453,7 +467,7 @@ internal fun CastShelf(cast: List<com.iduanju.jiebudiao.core.hongguo.HGCelebrity
     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
     val ia = IdjApp.instance
     val fallbackPid = remember(seriesId) { com.iduanju.jiebudiao.core.plugin.PluginVideo.pluginId(seriesId) }
-    VideoSectionHeader("演员", inset = inset, modifier = Modifier.padding(top = 24.dp), marker = detailMarker)
+    VideoSectionHeader("演员", inset = inset, modifier = Modifier.padding(top = 24.dp), marker = homeSkin.detailPencil)
     LazyRow(Modifier.padding(top = 12.dp), contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         itemsIndexed(cast, key = { i, p -> "$i:${p.id}" }) { _, p ->
             Column(
@@ -495,7 +509,7 @@ private fun Intro(text: String, inset: Dp) {
     var open by rememberSaveable(text) { mutableStateOf(false) }
     var clamped by remember(text) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(top = 14.dp).animateContentSize(DS.panel())) {
-        VideoSectionHeader("剧情简介", inset = inset, modifier = Modifier.heightIn(min = 44.dp), marker = detailMarker) {
+        VideoSectionHeader("剧情简介", inset = inset, modifier = Modifier.heightIn(min = 44.dp), marker = homeSkin.detailPencil) {
             if (clamped || open) {
                 MoreLink(if (open) "收起" else "展开", if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown) { open = !open }
             }
@@ -519,7 +533,7 @@ internal fun RelatedShelf(
     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
     val cardWidth = ((LocalLayoutMetrics.current.widthDp.dp - inset * 2 - 24.dp) / 3).coerceAtMost(128.dp)
     val cardHeight = cardWidth * (4f / 3f)
-    VideoSectionHeader("系列", "共 ${items.size} 季", inset = inset, modifier = Modifier.padding(top = 4.dp), marker = detailMarker) {
+    VideoSectionHeader("系列", "共 ${items.size} 季", inset = inset, modifier = Modifier.padding(top = 4.dp), marker = homeSkin.detailPencil) {
         MoreLink("搜全系列", Icons.Filled.Search) {
             val base = com.iduanju.jiebudiao.core.hongguo.SeasonParser.parse(items.firstOrNull { it.seriesId == currentId }?.title ?: "").base
             if (base.isNotBlank()) go(actorSearchRoute(base, currentId))

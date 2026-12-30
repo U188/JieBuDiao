@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -43,6 +44,7 @@ import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 internal fun AudiobookShelfHome(
@@ -149,6 +151,7 @@ private fun AudiobookDesk(
     onOpen: () -> Unit, onDirectory: () -> Unit, onManageSources: () -> Unit,
 ) {
     val colors = IdjThemeColors
+    val skin = homeSkin
     val layout = audiobookLayout()
     val lineup = shelf.recent
     val index = lineup.indexOf(record)
@@ -165,8 +168,11 @@ private fun AudiobookDesk(
         .chartsSwipe(index, lineup.size) { onSelect(lineup[it].book.key) }) {
         Box(Modifier.matchParentSize().padding(start = if (narrow) 0.dp else layout.width * .07f)
             .dropShadow(shape, audiobookPanelShadow).clip(shape).background(colors.surface).drawBehind {
-                drawRect(Brush.radialGradient(listOf(colors.accent.copy(alpha = .15f), colors.accent.copy(alpha = 0f)),
-                    Offset(size.width * .06f, size.height * .83f), size.width * .5f))
+                val start = skin.apricot
+                if (start == null) {
+                    drawRect(Brush.radialGradient(listOf(colors.accent.copy(alpha = .15f), colors.accent.copy(alpha = 0f)),
+                        Offset(size.width * .06f, size.height * .83f), size.width * .5f))
+                } else drawRect(Brush.linearGradient(0f to start, .69f to lerp(start, colors.surface, .52f), 1f to colors.surface))
             })
         Column(Modifier.fillMaxWidth().padding(start = if (layout.width <= 341.dp) 8.dp else 12.dp,
             end = if (compact) 11.dp else 15.dp)) {
@@ -190,7 +196,7 @@ private fun AudiobookDesk(
                         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             val credit = book.narratorCredit()
                             if (credit.isNotEmpty()) Text(credit, Modifier.weight(1.6f, fill = false), style = audiobookByline,
-                                color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = skin.audioDetail, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(source, Modifier.weight(1f, fill = false), style = audiobookByline, color = colors.tertiary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -203,10 +209,10 @@ private fun AudiobookDesk(
         if (swap) Box(Modifier.align(Alignment.TopEnd).width(48.dp).clickable(role = Role.Button, onClickLabel = "换听下一本，查看进度") {
             onSelect(lineup[(index + 1) % lineup.size].book.key)
         }, contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(min = 36.dp).drawBehind { drawPath(ribbonPath(size.width, size.height), colors.selectionFill) }
+            Column(Modifier.widthIn(min = 36.dp).drawBehind { drawPath(ribbonPath(size.width, size.height), skin.teal) }
                 .padding(top = 9.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.GraphicEq, null, Modifier.size(20.dp), tint = colors.accent)
-                Text("换听", style = IdjType.meta, fontWeight = FontWeight.SemiBold, color = colors.accent)
+                Icon(Icons.Rounded.GraphicEq, null, Modifier.size(20.dp), tint = skin.audioDetail)
+                Text("换听", style = IdjType.meta, fontWeight = FontWeight.SemiBold, color = skin.audioDetail)
             }
         }
     }
@@ -247,7 +253,7 @@ private fun DeskChapter(record: AudiobookProgress, available: Boolean, onDirecto
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AudiobookListen(record.book, record, Modifier.weight(1f), compact)
             Text("目录", Modifier.clickable(role = Role.Button, onClick = onDirectory).sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .wrapContentSize(), style = IdjType.action, fontSize = 14.sp, color = colors.secondary)
+                .wrapContentSize(), style = IdjType.action, fontSize = 14.sp, color = homeSkin.directoryInk)
         }
     } else {
         Text("来源失效，进度已保留", style = IdjType.meta, color = colors.warning)

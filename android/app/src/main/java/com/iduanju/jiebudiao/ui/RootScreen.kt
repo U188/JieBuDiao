@@ -10,9 +10,7 @@ import com.iduanju.jiebudiao.music.MusicM2Continuity
 import com.iduanju.jiebudiao.music.MusicHomeViewModel
 import com.iduanju.jiebudiao.music.MusicHomePage
 import com.iduanju.jiebudiao.music.MusicCollectionScreen
-import com.iduanju.jiebudiao.music.MusicSourcePage
-import com.iduanju.jiebudiao.music.MusicTheme
-import com.iduanju.jiebudiao.music.musicColors
+import com.iduanju.jiebudiao.music.M5Page
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -70,7 +68,10 @@ import com.iduanju.jiebudiao.ui.player.PlayerScreen
 import com.iduanju.jiebudiao.ui.profile.ProfileScreen
 import com.iduanju.jiebudiao.ui.search.SearchScreen
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
+import com.iduanju.jiebudiao.ui.theme.IdjColors
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -302,11 +303,8 @@ fun RootScreen(initialRoute: String? = null) {
             return (musicOverlayOpenProgress * (1f - dismiss)).coerceIn(0f, 1f)
         }
 
-        val chromeColors = when (route.substringBefore('/').substringBefore('?')) {
-            "home", "detail", "search", "actor", "actorSearch", "category", "music", "library", "novel", "audiobook", "sports",
-            "profile", "plugins", "sources", "content-filter", "playback-settings", "webdav", "profile-storage", "profile-about" -> musicColors
-            else -> IdjThemeColors
-        }
+        val pageColors = destinationColors(route)
+        val chromeColors = pageColors.overlayColors ?: pageColors
         val rootBg = chromeColors.bg
         val rootBackdrop = rememberGlassBackdrop(rootBg)
 
@@ -361,7 +359,7 @@ fun RootScreen(initialRoute: String? = null) {
                             },
                     ) {
                         if (showChromeNav && metrics.useRail) {
-                            CompositionLocalProvider(LocalIdjColors provides chromeColors) {
+                            ProvideColors(chromeColors) {
                                 GlassNavigationRail(
                                     selected = selected,
                                     items = navigation.items,
@@ -425,20 +423,18 @@ fun RootScreen(initialRoute: String? = null) {
                                 }
                             },
                         ) {
-                            composable("home") {
+                            themedPage("home") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    MusicTheme {
-                                        HomeScreen(
-                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                            onSearch = { nav.navigate("search") },
-                                            onPlay = { nav.navigate(Routes.player(it, 0)) },
-                                            onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
-                                            onImmersiveChanged = { novelImmersive = it },
-                                        )
-                                    }
+                                    HomeScreen(
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onSearch = { nav.navigate("search") },
+                                        onPlay = { nav.navigate(Routes.player(it, 0)) },
+                                        onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
+                                        onImmersiveChanged = { novelImmersive = it },
+                                    )
                                 }
                             }
-                            composable("tvbox") {
+                            themedPage("tvbox") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                     com.iduanju.jiebudiao.tvbox.TVBoxHubScreen(
                                         onOpenConfig = { nav.navigate("tvbox/config") },
@@ -447,87 +443,79 @@ fun RootScreen(initialRoute: String? = null) {
                                     )
                                 }
                             }
-                            composable("tvbox/config") { com.iduanju.jiebudiao.tvbox.TVBoxConfigScreen(onBack = { nav.popBackStack() }) }
-                            composable("search") {
+                            themedPage("tvbox/config") { com.iduanju.jiebudiao.tvbox.TVBoxConfigScreen(onBack = { nav.popBackStack() }) }
+                            themedPage("search") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    MusicTheme {
-                                        SearchScreen(
-                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                            onBack = { nav.popBackStack() },
-                                        )
-                                    }
+                                    SearchScreen(
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onBack = { nav.popBackStack() },
+                                    )
                                 }
                             }
-                            composable(
+                            themedPage(
                                 "category?source={source}",
                                 arguments = listOf(navArgument("source") { defaultValue = "" }),
                             ) {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    MusicTheme {
-                                        CategoryScreen(
-                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                            onSearch = { nav.navigate("search") },
-                                            onBack = { nav.popBackStack() },
-                                        )
-                                    }
+                                    CategoryScreen(
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onSearch = { nav.navigate("search") },
+                                        onBack = { nav.popBackStack() },
+                                    )
                                 }
                             }
-                            composable("library/history") {
+                            themedPage("library/history") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    MusicTheme {
-                                        com.iduanju.jiebudiao.ui.library.WatchHistoryScreen(
-                                            onBack = { nav.popBackStack() },
-                                            onHome = goHome,
-                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                            onPlay = { nav.navigate(Routes.resume(it)) },
-                                        )
-                                    }
+                                    com.iduanju.jiebudiao.ui.library.WatchHistoryScreen(
+                                        onBack = { nav.popBackStack() },
+                                        onHome = goHome,
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onPlay = { nav.navigate(Routes.resume(it)) },
+                                    )
                                 }
                             }
-                            composable("library/favorites") {
+                            themedPage("library/favorites") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    MusicTheme {
-                                        com.iduanju.jiebudiao.ui.library.LibraryListScreen(
-                                            onBack = { nav.popBackStack() },
-                                            onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                            onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
-                                        )
-                                    }
+                                    com.iduanju.jiebudiao.ui.library.LibraryListScreen(
+                                        onBack = { nav.popBackStack() },
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
+                                    )
                                 }
                             }
-                        musicPage("profile") { ProfileScreen() }
-                        musicPage("webdav") { com.iduanju.jiebudiao.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
-                        musicPage("profile-storage") { com.iduanju.jiebudiao.ui.profile.StorageScreen { nav.popBackStack() } }
-                        musicPage("profile-about") { com.iduanju.jiebudiao.ui.profile.AboutScreen { nav.popBackStack() } }
-                        composable("hongguo-login") { com.iduanju.jiebudiao.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
-                        musicPage("sources") { com.iduanju.jiebudiao.ui.profile.NavigationSettingsScreen(hostDock) { nav.popBackStack() } }
-                        musicPage("plugins") { com.iduanju.jiebudiao.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
-                        musicPage("content-filter") { com.iduanju.jiebudiao.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
-                        musicPage("playback-settings") { com.iduanju.jiebudiao.ui.profile.PlaybackSettingsScreen(onBack = { nav.popBackStack() }) }
+                        themedPage("profile") { ProfileScreen() }
+                        themedPage("webdav") { com.iduanju.jiebudiao.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
+                        themedPage("profile-storage") { com.iduanju.jiebudiao.ui.profile.StorageScreen { nav.popBackStack() } }
+                        themedPage("profile-about") { com.iduanju.jiebudiao.ui.profile.AboutScreen { nav.popBackStack() } }
+                        themedPage("hongguo-login") { com.iduanju.jiebudiao.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
+                        themedPage("sources") { com.iduanju.jiebudiao.ui.profile.NavigationSettingsScreen(hostDock) { nav.popBackStack() } }
+                        themedPage("plugins") { com.iduanju.jiebudiao.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
+                        themedPage("content-filter") { com.iduanju.jiebudiao.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
+                        themedPage("playback-settings") { com.iduanju.jiebudiao.ui.profile.PlaybackSettingsScreen(onBack = { nav.popBackStack() }) }
                         composable("novel") { com.iduanju.jiebudiao.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, isRootTab = true, onFullScreenChange = { novelImmersive = it }) }
-                        musicPage("music") { entry -> MusicHomePage(musicHomeModel(entry)) }
-                        musicPage("music/search") { entry ->
+                        themedPage("music") { entry -> MusicHomePage(musicHomeModel(entry)) }
+                        themedPage("music/search") { entry ->
                             val owner = remember(entry) {
                                 nav.currentBackStack.value.lastOrNull { it.destination.route == "music" } ?: entry
                             }
                             MusicHomePage(musicHomeModel(owner)) { nav.popBackStack() }
                         }
-                        musicPage("music/recommendations?src={src}", arguments = listOf(navArgument("src") { defaultValue = "" })) { entry ->
+                        themedPage("music/recommendations?src={src}", arguments = listOf(navArgument("src") { defaultValue = "" })) { entry ->
                             val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
                             com.iduanju.jiebudiao.music.RecommendedPlaylists(musicHomeModel(owner), entry.arguments?.getString("src").orEmpty()) {
                                 nav.popBackStack()
                             }
                         }
-                        musicPage("music/charts?src={src}", arguments = listOf(navArgument("src") { defaultValue = "" })) { entry ->
+                        themedPage("music/charts?src={src}", arguments = listOf(navArgument("src") { defaultValue = "" })) { entry ->
                             val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
                             MusicCollectionScreen(musicHomeModel(owner), entry.arguments?.getString("src").orEmpty()) { nav.popBackStack() }
                         }
-                        musicPage("music/archive") { entry ->
+                        themedPage("music/archive") { entry ->
                             val owner = remember(entry) { nav.previousBackStackEntry ?: entry }
                             MusicCollectionScreen(musicHomeModel(owner), null) { nav.popBackStack() }
                         }
-                        composable("audiobook") {
-                            MusicTheme { com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen() }
+                        themedPage("audiobook") {
+                            com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen()
                         }
                         val playSportsLine: (String, String, String) -> Unit = { pid, mid, lineId ->
                             val sid = com.iduanju.jiebudiao.data.Catalog.sportsSeriesId(pid, mid)
@@ -540,7 +528,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 androidx.lifecycle.ViewModelProvider(entry)[com.iduanju.jiebudiao.ui.sports.SportsFixtureSelection::class.java].select(game)
                             }
                         }
-                        musicPage("sports") { entry ->
+                        themedPage("sports") { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsHomeStateScreen(
                                 owner = remember(entry) { nav.getBackStackEntry(nav.graph.id) },
                                 onInstall = { nav.navigate("plugins") },
@@ -556,14 +544,14 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        musicPage("sports/bulletin?leagues={leagues}") { entry ->
+                        themedPage("sports/bulletin?leagues={leagues}") { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsMultiNewsScreen(
                                 leagueIds = Routes.sportsLeagueIds(entry.arguments?.getString("leagues")),
                                 onBack = { nav.popBackStack() },
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        musicPage("sports/schedule?leagues={leagues}&date={date}") { entry ->
+                        themedPage("sports/schedule?leagues={leagues}&date={date}") { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsScheduleScreen(
                                 leagueIds = Routes.sportsLeagueIds(entry.arguments?.getString("leagues")),
                                 initialDate = entry.arguments?.getString("date"),
@@ -572,7 +560,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlayLine = playSportsLine,
                             )
                         }
-                        musicPage("sports/replays?leagues={leagues}") { entry ->
+                        themedPage("sports/replays?leagues={leagues}") { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsReplaysScreen(
                                 leagueIds = Routes.sportsLeagueIds(entry.arguments?.getString("leagues")),
                                 onBack = { nav.popBackStack() },
@@ -581,7 +569,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlayLine = playSportsLine,
                             )
                         }
-                        musicPage("sports/league/{pluginId}/{leagueId}?tab={tab}&date={date}",
+                        themedPage("sports/league/{pluginId}/{leagueId}?tab={tab}&date={date}",
                             arguments = listOf(navArgument("tab") { defaultValue = "matches" }, navArgument("date") { nullable = true; defaultValue = null }),
                         ) { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsStateDestinationScreen(
@@ -598,7 +586,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        musicPage(
+                        themedPage(
                             "sports/match/{pluginId}/{matchId}?leagueId={leagueId}&date={date}",
                             arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null },
                                 navArgument("date") { nullable = true; defaultValue = null }),
@@ -616,7 +604,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        musicPage(
+                        themedPage(
                             "sports/team/{pluginId}/{teamId}?leagueId={leagueId}",
                             arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null }),
                         ) { entry ->
@@ -633,7 +621,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlayLine = playSportsLine,
                             )
                         }
-                        musicPage(
+                        themedPage(
                             "sports/player/{pluginId}/{playerId}?teamId={teamId}&leagueId={leagueId}",
                             arguments = listOf(
                                 navArgument("teamId") { nullable = true; defaultValue = null },
@@ -648,7 +636,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        musicPage(
+                        themedPage(
                             "sports/news/{pluginId}/{newsId}?leagueId={leagueId}",
                             arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null }),
                         ) { entry ->
@@ -659,7 +647,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        composable(
+                        themedPage(
                             "audiobook/library?tab={tab}&manage={manage}&source={source}&filter={filter}",
                             arguments = listOf(
                                 navArgument("tab") { defaultValue = "history" },
@@ -668,46 +656,40 @@ fun RootScreen(initialRoute: String? = null) {
                                 navArgument("filter") { defaultValue = "" },
                             ),
                         ) { entry ->
-                            MusicTheme {
-                                com.iduanju.jiebudiao.audiobook.AudiobookLibraryScreen(
-                                    onBack = { nav.popBackStack() },
-                                    initialFavorites = entry.arguments?.getString("tab") == "favorites",
-                                    initialManagedKey = entry.arguments?.getString("manage").orEmpty(),
-                                    sourceId = entry.arguments?.getString("source").orEmpty(),
-                                    filter = entry.arguments?.getString("filter").orEmpty(),
-                                )
-                            }
+                            com.iduanju.jiebudiao.audiobook.AudiobookLibraryScreen(
+                                onBack = { nav.popBackStack() },
+                                initialFavorites = entry.arguments?.getString("tab") == "favorites",
+                                initialManagedKey = entry.arguments?.getString("manage").orEmpty(),
+                                sourceId = entry.arguments?.getString("source").orEmpty(),
+                                filter = entry.arguments?.getString("filter").orEmpty(),
+                            )
                         }
-                        composable("audiobook/search?q={q}&source={source}&current={current}",
+                        themedPage("audiobook/search?q={q}&source={source}&current={current}",
                             arguments = listOf("q", "source", "current").map { navArgument(it) { defaultValue = "" } },
                         ) { e ->
-                            MusicTheme {
-                                com.iduanju.jiebudiao.audiobook.AudiobookSearchScreen(
-                                    initialQuery = e.arguments?.getString("q").orEmpty(),
-                                    sourceId = e.arguments?.getString("source").orEmpty(),
-                                    initialCurrentOnly = e.arguments?.getString("current") == "true",
-                                    onBack = { nav.popBackStack() },
-                                )
-                            }
+                            com.iduanju.jiebudiao.audiobook.AudiobookSearchScreen(
+                                initialQuery = e.arguments?.getString("q").orEmpty(),
+                                sourceId = e.arguments?.getString("source").orEmpty(),
+                                initialCurrentOnly = e.arguments?.getString("current") == "true",
+                                onBack = { nav.popBackStack() },
+                            )
                         }
-                        composable(
+                        themedPage(
                             "audiobook/book/{pluginId}/{bookId}?directory={directory}&chapter={chapter}",
                             arguments = listOf(
                                 navArgument("directory") { type = NavType.BoolType; defaultValue = false },
                                 navArgument("chapter") { defaultValue = "" },
                             ),
                         ) { e ->
-                            MusicTheme {
-                                com.iduanju.jiebudiao.audiobook.AudiobookDetailScreen(
-                                    pluginId = e.arguments?.getString("pluginId").orEmpty(),
-                                    bookId = e.arguments?.getString("bookId").orEmpty(),
-                                    openDirectory = e.arguments?.getBoolean("directory") == true,
-                                    initialChapterId = e.arguments?.getString("chapter").orEmpty(),
-                                    onBack = { nav.popBackStack() },
-                                )
-                            }
+                            com.iduanju.jiebudiao.audiobook.AudiobookDetailScreen(
+                                pluginId = e.arguments?.getString("pluginId").orEmpty(),
+                                bookId = e.arguments?.getString("bookId").orEmpty(),
+                                openDirectory = e.arguments?.getBoolean("directory") == true,
+                                initialChapterId = e.arguments?.getString("chapter").orEmpty(),
+                                onBack = { nav.popBackStack() },
+                            )
                         }
-                        composable("audiobook/player") {
+                        themedPage("audiobook/player") {
                             LaunchedEffect(Unit) {
                                 audiobookPlayer.showPlayer = audiobookPlayer.book != null
                                 nav.navigate("audiobook") {
@@ -715,9 +697,9 @@ fun RootScreen(initialRoute: String? = null) {
                                     launchSingleTop = true
                                 }
                             }
-                            MusicTheme { com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen() }
+                            com.iduanju.jiebudiao.audiobook.AudiobookHomeScreen()
                         }
-                        musicPage(
+                        themedPage(
                             "music/daily?src={src}",
                             arguments = listOf(navArgument("src") { defaultValue = "" }),
                         ) { entry ->
@@ -727,12 +709,13 @@ fun RootScreen(initialRoute: String? = null) {
                                 nav.popBackStack()
                             }
                         }
-                        MusicSourcePage.entries.forEach { page ->
-                            musicPage(page.route) {
+                        for (page in M5Page.entries) {
+                            val route = page.sourceRoute ?: continue
+                            themedPage(route) {
                                 com.iduanju.jiebudiao.music.MusicSettingsScreen(page) { nav.popBackStack() }
                             }
                         }
-                        musicPage(
+                        themedPage(
                             "music/artist?name={name}&id={id}&src={src}&cover={cover}",
                             arguments = listOf("name", "id", "src", "cover").map { navArgument(it) { defaultValue = "" } },
                         ) { e ->
@@ -745,7 +728,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        musicPage(
+                        themedPage(
                             "music/album?name={name}&id={id}&artist={artist}&aid={aid}&src={src}&cover={cover}",
                             arguments = listOf("name", "id", "artist", "aid", "src", "cover").map { navArgument(it) { defaultValue = "" } },
                         ) { e ->
@@ -760,18 +743,18 @@ fun RootScreen(initialRoute: String? = null) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        musicPage("music/chart/{id}") { e ->
+                        themedPage("music/chart/{id}") { e ->
                             val chartId = android.net.Uri.decode(e.arguments?.getString("id").orEmpty())
                             val chart = com.iduanju.jiebudiao.music.MusicProviderHub.findCachedChart(chartId)
                             com.iduanju.jiebudiao.music.MusicChartScreen(chart) { nav.popBackStack() }
                         }
-                        musicPage("music/playlist/{id}") { e ->
+                        themedPage("music/playlist/{id}") { e ->
                             val plId = android.net.Uri.decode(e.arguments?.getString("id").orEmpty())
                             val pl = com.iduanju.jiebudiao.IdjApp.instance.musicStore.findPlaylistById(plId)
                             com.iduanju.jiebudiao.music.MusicPlaylistScreen(pl) { nav.popBackStack() }
                         }
-                        composable("actorRank") { com.iduanju.jiebudiao.ui.profile.ActorRankScreen(onBack = { nav.popBackStack() }) }
-                        composable("actor/{id}?name={name}&avatar={avatar}&role={role}&intro={intro}&pluginId={pluginId}",
+                        themedPage("actorRank") { com.iduanju.jiebudiao.ui.profile.ActorRankScreen(onBack = { nav.popBackStack() }) }
+                        themedPage("actor/{id}?name={name}&avatar={avatar}&role={role}&intro={intro}&pluginId={pluginId}",
                             arguments = listOf("name", "avatar", "role", "intro", "pluginId").map { navArgument(it) { defaultValue = "" } }) { entry ->
                             val args = requireNotNull(entry.arguments)
                             val actor = com.iduanju.jiebudiao.core.hongguo.HGCelebrity(
@@ -781,27 +764,23 @@ fun RootScreen(initialRoute: String? = null) {
                                 pluginId = args.getString("pluginId").orEmpty().ifEmpty { null },
                             )
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                MusicTheme {
-                                    com.iduanju.jiebudiao.ui.profile.ActorProfileScreen(actor, onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.detail(it)) })
-                                }
+                                com.iduanju.jiebudiao.ui.profile.ActorProfileScreen(actor, onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.detail(it)) })
                             }
                         }
-                        composable(
+                        themedPage(
                             "actorSearch/{name}?source={source}",
                             arguments = listOf(navArgument("source") { defaultValue = "" }),
                         ) { e ->
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                MusicTheme {
-                                    SearchScreen(
-                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                        initialQuery = e.arguments!!.getString("name")!!,
-                                        initialSource = e.arguments?.getString("source").orEmpty(),
-                                        onBack = { nav.popBackStack() },
-                                    )
-                                }
+                                SearchScreen(
+                                    onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                    initialQuery = e.arguments!!.getString("name")!!,
+                                    initialSource = e.arguments?.getString("source").orEmpty(),
+                                    onBack = { nav.popBackStack() },
+                                )
                             }
                         }
-                        composable("board/{genre}/{sub}") { e ->
+                        themedPage("board/{genre}/{sub}") { e ->
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                 com.iduanju.jiebudiao.ui.category.BoardScreen(
                                     com.iduanju.jiebudiao.ui.home.BoardSpec.Hongguo(
@@ -813,7 +792,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 )
                             }
                         }
-                        composable("plugin-board/{pid}/{cid}/{title}/{isRank}") { e ->
+                        themedPage("plugin-board/{pid}/{cid}/{title}/{isRank}") { e ->
                             val a = requireNotNull(e.arguments)
                             val spec = com.iduanju.jiebudiao.ui.home.BoardSpec.Plugin(
                                 pluginId = android.net.Uri.decode(a.getString("pid").orEmpty()),
@@ -825,23 +804,21 @@ fun RootScreen(initialRoute: String? = null) {
                                 com.iduanju.jiebudiao.ui.category.BoardScreen(spec, onBack = { nav.popBackStack() }, onOpenDetail = { nav.navigate(Routes.detail(it)) })
                             }
                         }
-                        composable(Routes.DETAIL, arguments = listOf(navArgument("sid") { type = NavType.StringType })) { e ->
+                        themedPage(Routes.DETAIL, arguments = listOf(navArgument("sid") { type = NavType.StringType })) { e ->
                             val sid = e.arguments!!.getString("sid")!!
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                MusicTheme {
-                                    DetailScreen(
-                                        seriesId = sid,
-                                        onBack = { nav.popBackStack() },
-                                        onPlay = { s, ep -> nav.navigate(Routes.player(s, ep)) },
-                                        onPlayFromBeginning = { s, ep -> nav.navigate(Routes.fromBeginning(s, ep)) },
-                                        onOpenSeries = { nav.navigate(Routes.detail(it)) },
-                                    )
-                                }
+                                DetailScreen(
+                                    seriesId = sid,
+                                    onBack = { nav.popBackStack() },
+                                    onPlay = { s, ep -> nav.navigate(Routes.player(s, ep)) },
+                                    onPlayFromBeginning = { s, ep -> nav.navigate(Routes.fromBeginning(s, ep)) },
+                                    onOpenSeries = { nav.navigate(Routes.detail(it)) },
+                                )
                             }
                         }
-                        composable("manga/{id}") { e -> com.iduanju.jiebudiao.manga.MangaDetailScreen(e.arguments!!.getString("id")!!, onBack = { nav.popBackStack() },
+                        themedPage("manga/{id}") { e -> com.iduanju.jiebudiao.manga.MangaDetailScreen(e.arguments!!.getString("id")!!, onBack = { nav.popBackStack() },
                                 onRead = { id, i, p -> nav.navigate("mangaRead/" + android.net.Uri.encode(id) + "/$i/$p") }) }
-                        composable("mangaRead/{id}/{i}/{p}", arguments = listOf(navArgument("i") { type = NavType.IntType }, navArgument("p") { type = NavType.IntType })) { e ->
+                        themedPage("mangaRead/{id}/{i}/{p}", arguments = listOf(navArgument("i") { type = NavType.IntType }, navArgument("p") { type = NavType.IntType })) { e ->
                             com.iduanju.jiebudiao.manga.MangaReaderScreen(e.arguments!!.getString("id")!!, e.arguments!!.getInt("i"), e.arguments!!.getInt("p"), onBack = { nav.popBackStack() }) }
                         for (pattern in listOf(Routes.PLAYER, Routes.FROM_START)) {
                             val fromStart = pattern == Routes.FROM_START
@@ -879,7 +856,7 @@ fun RootScreen(initialRoute: String? = null) {
                         if (progress > .001f) drawRect(Color.Black, alpha = .30f * progress)
                     })
 
-                    CompositionLocalProvider(LocalIdjColors provides chromeColors) {
+                    ProvideColors(chromeColors) {
                         BottomChrome(chrome, scroll, navigation, selected, selectDock,
                             Modifier.align(if (metrics.useRail) Alignment.BottomEnd else Alignment.BottomCenter)
                                 .padding(end = if (metrics.useRail) 20.dp else 0.dp))
@@ -890,7 +867,7 @@ fun RootScreen(initialRoute: String? = null) {
                         onDismissDragProgress = { musicDragDismissFraction = it },
                     )
                     com.iduanju.jiebudiao.audiobook.AudiobookPlayerOverlay(onDismissDragProgress = { audiobookDragDismissFraction = it })
-                    if (updater.offer != null) MusicTheme { com.iduanju.jiebudiao.update.UpdateDialog(updater) }
+                    if (updater.offer != null) ProvideColors(homeSkin.base) { com.iduanju.jiebudiao.update.UpdateDialog(updater) }
                     com.iduanju.jiebudiao.ui.components.SiteVerifyHostOverlay()
                 }
             }
@@ -898,10 +875,42 @@ fun RootScreen(initialRoute: String? = null) {
     }
 }
 
-private fun NavGraphBuilder.musicPage(
-    route: String, arguments: List<NamedNavArgument> = emptyList(), content: @Composable (NavBackStackEntry) -> Unit,
+@Composable
+private fun destinationColors(route: String): IdjColors = when (route.substringBefore('/').substringBefore('?')) {
+    "home", "detail", "profile" -> homeSkin.base
+    "search", "actorSearch", "actor", "category" -> homeSkin.video
+    "actorRank", "board", "plugin-board", "tvbox" -> homeSkin.legacyVideo
+    "hongguo-login" -> homeSkin.legacyProfile
+    "manga" -> homeSkin.legacyNovel
+    "mangaRead" -> mediaColors
+    "library" -> if (route == "library/favorites") homeSkin.collection else homeSkin.profile
+    "music" -> when (route.substringAfter('/', "").substringBefore('/').substringBefore('?')) {
+        "archive", "playlist" -> homeSkin.musicLibrary
+        "search", "artist", "album" -> homeSkin.musicSearch
+        "settings" -> homeSkin.musicSettings
+        else -> homeSkin.music
+    }
+    "novel" -> homeSkin.novel
+    "audiobook" -> when (route.substringAfter('/', "").substringBefore('/').substringBefore('?')) {
+        "library" -> homeSkin.audioLibrary
+        "search" -> homeSkin.audioSearch
+        "book" -> homeSkin.audioDetailPage
+        else -> homeSkin.audio
+    }
+    "sources" -> homeSkin.navigation
+    "webdav" -> homeSkin.sync
+    "playback-settings", "profile-storage" -> homeSkin.collection
+    "plugins", "content-filter", "profile-about" -> homeSkin.profile
+    "sports" -> homeSkin.sports
+    else -> IdjThemeColors
+}
+
+private fun NavGraphBuilder.themedPage(
+    route: String,
+    arguments: List<NamedNavArgument> = emptyList(),
+    content: @Composable androidx.compose.animation.AnimatedContentScope.(NavBackStackEntry) -> Unit,
 ) {
-    composable(route, arguments) { entry -> MusicTheme { content(entry) } }
+    composable(route, arguments) { entry -> ProvideColors(destinationColors(route)) { content(entry) } }
 }
 
 @Composable

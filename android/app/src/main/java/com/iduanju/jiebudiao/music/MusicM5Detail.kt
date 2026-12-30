@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -31,19 +32,30 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
+import com.iduanju.jiebudiao.ui.theme.SkinBranch
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
-internal enum class M5Page(val title: String) {
+internal enum class M5Page(val title: String, val sourceRoute: String? = null) {
     Output("音质与输出"), Effects("音效与均衡器"), Sleep("睡眠定时"), Cache("缓存管理"), Resume("中断后续播"),
-    Accounts("音源与账号"), MusicFree("MusicFree"), LX("洛雪音源"), NAS("个人 NAS"),
+    Accounts("音源与账号", MusicRoutes.ACCOUNTS), MusicFree("MusicFree", "music/settings/musicfree"),
+    LX("洛雪音源", "music/settings/lx"), NAS("个人 NAS", MusicRoutes.NAS);
+
+    fun colors(skin: SkinBranch) = when (this) {
+        Accounts, MusicFree, LX, NAS, Cache -> skin.musicLibrary
+        Output, Resume -> skin.musicSettings
+        Effects -> skin.musicEffects
+        Sleep -> skin.musicSleep
+    }
 }
 
 @Composable
 internal fun MusicM5Detail(
     page: M5Page, listState: LazyListState, pad: Dp, bottom: Dp, open: (M5Page) -> Unit, back: () -> Unit,
-) {
+) = ProvideColors(page.colors(homeSkin)) {
     if (page == M5Page.Output) {
         MusicM5OutputPage(listState, pad, bottom, back)
-        return
+        return@ProvideColors
     }
     val app = IdjApp.instance
     val catalogs = if (page == M5Page.Accounts || page == M5Page.MusicFree) musicCatalogs(app) else emptyList()
@@ -91,12 +103,19 @@ internal fun M5List(state: LazyListState, padding: PaddingValues, content: LazyL
 }
 
 @Composable
+internal fun Modifier.m5Cover(sourceEntry: Boolean = false): Modifier {
+    val shape = RoundedCornerShape(22.dp)
+    val panel = spreadShadow(shape, 7.dp, 20.dp, .13f)
+    val skin = homeSkin
+    if (!sourceEntry && !skin.musicToned) return panel.background(IdjThemeColors.surface, shape)
+    val colors = if (sourceEntry) M5Page.Accounts.colors(skin) else IdjThemeColors
+    return panel.clip(shape).background(remember(skin, colors) { skin.settingsCover(colors) })
+}
+
+@Composable
 internal fun M5Card(featured: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    val colors = IdjThemeColors
-    val shape = RoundedCornerShape(if (featured) 22.dp else 16.dp)
-    val depth = if (featured) Modifier.spreadShadow(shape, 7.dp, 20.dp, .13f) else Modifier
-    Column(Modifier.fillMaxWidth().then(depth).background(colors.surface, shape)
-        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    val panel = if (featured) Modifier.m5Cover() else Modifier.background(IdjThemeColors.surface, RoundedCornerShape(16.dp))
+    Column(Modifier.fillMaxWidth().then(panel).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -124,6 +143,12 @@ internal fun M5Note(text: String, error: Boolean = false) {
 }
 
 @Composable
+internal fun M5PrimaryAction(label: String, enabled: Boolean = true, action: () -> Unit) {
+    if (homeSkin.musicToned) GlassButton(label, enabled = enabled, onClick = action)
+    else M5Action(label, enabled, action = action)
+}
+
+@Composable
 internal fun M5Action(label: String, enabled: Boolean = true, danger: Boolean = false, action: () -> Unit) {
     val colors = IdjThemeColors
     Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(12.dp))
@@ -148,10 +173,12 @@ internal fun M5Toggle(title: String, checked: Boolean, note: String? = null, cha
 }
 
 @Composable
-internal fun M5Choice(title: String, note: String?, selected: Boolean, select: () -> Unit) {
+internal fun M5Choice(title: String, note: String?, selected: Boolean, icon: ImageVector? = null, select: () -> Unit) {
     val colors = IdjThemeColors
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (selected) colors.selectionFill else colors.surface)
         .selectable(selected, role = Role.RadioButton, onClick = select).heightIn(min = 48.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) Icon(icon, null, Modifier.padding(end = 12.dp).size(24.dp),
+            tint = if (selected) colors.accent else colors.tertiary)
         Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, color = if (selected) colors.accent else colors.text, style = MusicType.row)
             if (!note.isNullOrBlank()) M5Note(note)

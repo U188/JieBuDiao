@@ -14,6 +14,9 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
 /** Navigation route builders for Music secondary pages. */
 object MusicRoutes {
+    const val ACCOUNTS = "music/settings"
+    const val NAS = "music/settings/nas"
+
     fun artist(name: String, artistId: String?, sourceId: String, cover: String = ""): String =
         "music/artist?name=${Uri.encode(name)}&id=${Uri.encode(artistId.orEmpty())}&src=${Uri.encode(sourceId)}&cover=${Uri.encode(cover)}"
 
@@ -24,21 +27,13 @@ object MusicRoutes {
     fun playlist(playlistId: String): String = "music/playlist/${Uri.encode(playlistId)}"
 }
 
-internal enum class MusicSourcePage(val route: String, val title: String) {
-    Accounts("music/settings", "音源与账号"),
-    MusicFree("music/settings/musicfree", "MusicFree"),
-    LX("music/settings/lx", "洛雪音源"),
-    NAS("music/settings/nas", "个人 NAS"),
-}
-
 @Composable
-internal fun MusicSettingsScreen(page: MusicSourcePage, onBack: () -> Unit) {
+internal fun MusicSettingsScreen(page: M5Page, onBack: () -> Unit) {
     val go = LocalNavigate.current
     val list = rememberLazyListState()
     val pad = LocalLayoutMetrics.current.editorialPadding
     Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding().musicM2Scroll(list, true),
         contentAlignment = Alignment.TopCenter) {
-        MusicM5Detail(M5Page.valueOf(page.name), list, pad, rootBottomInset(),
-            open = { go(MusicSourcePage.valueOf(it.name).route) }, back = onBack)
+        MusicM5Detail(page, list, pad, rootBottomInset(), open = { go(requireNotNull(it.sourceRoute)) }, back = onBack)
     }
 }

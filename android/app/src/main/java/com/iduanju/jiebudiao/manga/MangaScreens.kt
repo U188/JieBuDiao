@@ -64,7 +64,7 @@ import com.iduanju.jiebudiao.core.manga.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.BackToTopDisc
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import coil.compose.AsyncImage
@@ -532,7 +532,7 @@ fun MangaReaderScreen(id: String, startIndex: Int, startPage: Int, onBack: () ->
                     val failure = error
                     if (failure != null) {
                         Text(failure, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
-                        GlassButton("重试", tone = ButtonTone.Tinted, colors = IdjDarkColors) { error = null; attempt++ }
+                        GlassButton("重试", tone = ButtonTone.Tinted, colors = mediaColors) { error = null; attempt++ }
                     } else GlassSpinner(color = Color.White)
                 }
             } else if (vertical) {
@@ -634,7 +634,7 @@ private enum class PagePhase { Loading, Shown, Failed }
 private fun ChapterEnd(d: MangaDetail, index: Int, go: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(horizontal = 32.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
         Text("本章完", color = Color.White.copy(0.7f), fontSize = 15.sp)
-        if (index + 1 < d.chapters.size) GlassButton("下一章：" + d.chapters[index + 1].title, colors = IdjDarkColors) { go(index + 1) }
+        if (index + 1 < d.chapters.size) GlassButton("下一章：" + d.chapters[index + 1].title, colors = mediaColors) { go(index + 1) }
         else Text("已是最新一章", color = Color.White.copy(0.5f), fontSize = 12.sp)
     }
 }

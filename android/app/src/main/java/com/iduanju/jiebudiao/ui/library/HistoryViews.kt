@@ -39,8 +39,8 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.detail.clockText
-import com.iduanju.jiebudiao.ui.detail.detailMarker
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 private val WatchProgress.positionText: String
     get() = if (seconds > 0 && !isLive) clockText(seconds).padStart(if (seconds >= 3600) 8 else 5, '0') else ""
@@ -114,7 +114,7 @@ internal fun HistorySpotlight(
         Column(Modifier.fillMaxWidth().heightIn(min = (width * .55f).coerceIn(180.dp, 284.dp))
             .padding(horizontal = inset, vertical = 12.dp), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.FastRewind, null, Modifier.size(17.dp), tint = detailMarker)
+                Icon(Icons.Rounded.FastRewind, null, Modifier.size(17.dp), tint = homeSkin.historyMarker)
                 Text("$day ${entry.time}", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(8.dp))
@@ -189,7 +189,7 @@ internal fun HistoryRecordRow(
 @Composable
 internal fun HistoryDateHeading(day: HistoryDay, inset: Dp, trailing: @Composable () -> Unit) {
     val colors = IdjThemeColors
-    val marker = detailMarker
+    val marker = homeSkin.historyMarker
     Row(Modifier.fillMaxWidth().padding(horizontal = inset).padding(top = 8.dp).heightIn(min = 50.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(day.title, Modifier.semantics { heading() }.drawBehind {

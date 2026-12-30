@@ -165,10 +165,10 @@ fun Modifier.glassSurface(
 )
 
 internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): Modifier {
-    val base = if (colors.dark) colors.bg else colors.surface
+    val base = colors.tabbar
     if (!mini) {
         val liquid = GlassStylePref.style == GlassStyle.LIQUID
-        val opacity = if (liquid) glassLerp(.99f, .83f, GlassStylePref.strength) else .96f
+        val opacity = if (liquid) glassLerp(.99f, .83f, GlassStylePref.strength) else base.alpha
         val shade = Color(0xFF19364B).copy(alpha = if (colors.dark) .22f else .16f)
         val highlight = Color.White.copy(alpha = if (colors.dark) .72f else 1f)
         val warm = colors.ornamentGold
@@ -189,7 +189,7 @@ internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): M
     val shadow = Shadow(radius = 24.dp, color = Color(0xFF19364B).copy(alpha = if (colors.dark) .22f else .16f), offset = DpOffset(0.dp, 10.dp))
     val shape = RoundedCornerShape(24.dp)
     return dropShadow(shape, shadow)
-        .background(base.copy(alpha = .84f), shape)
+        .background(colors.miniSurface, shape)
         .background(Brush.verticalGradient(
             0f to rim.copy(alpha = rim.alpha * .48f), .28f to Color.Transparent,
             .80f to Color.Transparent, 1f to colors.ornamentGold.copy(alpha = .15f),

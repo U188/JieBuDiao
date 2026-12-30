@@ -40,6 +40,7 @@ import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.continuitySharedElement
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -213,7 +214,7 @@ private fun NowPlayingMetaAndTransport(
                 heart.animateTo(1f, spring(dampingRatio = .48f, stiffness = 450f))
             }
         }) {
-            val liked = if (colors.dark) Color(0xFFFFA1AD) else Color(0xFFBC4355)
+            val liked = homeSkin.playerFavorite
             Icon(if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (favorite) "取消喜欢" else "喜欢",
                 Modifier.size(26.dp).graphicsLayer { scaleX = heart.value; scaleY = heart.value }, tint = if (favorite) liked else colors.text)
         }

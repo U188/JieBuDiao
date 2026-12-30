@@ -37,6 +37,7 @@ import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import java.time.LocalDate
 import kotlin.math.abs
@@ -121,7 +122,7 @@ internal fun MusicM1DailyCover(
     val rim = Color.White.copy(if (IdjThemeColors.dark) .13f else .35f)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = if (short) 10.dp else 14.dp)
         .spreadShadow(dailyShape, 12.dp, 28.dp, .19f).spreadShadow(dailyShape).clip(dailyShape)
-        .background(Brush.linearGradient(listOf(Color(0xFF548095), Color(0xFF223F56))))
+        .background(homeSkin.dailyCover)
         .border(1.dp, rim, dailyShape).dailySwipe(count > 1, onBrowse)) {
         val height = dailyCoverHeight(maxWidth)
         val diameter = (maxWidth * .445f).coerceAtMost(if (short) 145.dp else 222.dp)
@@ -192,7 +193,7 @@ private fun DailyRecord(cover: String, diameter: Dp, playing: Boolean, loading: 
             drawCircle(Color.White.copy(.38f), radius - 3.dp.toPx(), style = Stroke(1.dp.toPx()))
             drawCircle(ink, radius * .46f)
         }
-        Box(Modifier.size(diameter * .41f).clip(CircleShape).background(Color(0xFF356785)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(diameter * .41f).clip(CircleShape).background(homeSkin.dailyLabel), contentAlignment = Alignment.Center) {
             if (cover.isNotBlank()) YMCoverImage(cover, Modifier.fillMaxSize().graphicsLayer { rotationZ = turn.value }, isCircle = true)
             Spacer(Modifier.matchParentSize().background(Color(0x550A2136)))
             if (loading) GlassSpinner(size = 22.dp, color = Color.White)

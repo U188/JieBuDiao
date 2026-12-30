@@ -47,6 +47,7 @@ import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.detail.detailMarker
 import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -93,9 +94,9 @@ internal fun CategoryViewfinder(
                 when {
                     series != null -> {
                         if (count > 1) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text((index + 1).toString().padStart(2, '0'), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
+                            Text((index + 1).toString().padStart(2, '0'), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = homeSkin.signal)
                             Box(Modifier.size(34.dp, 1.5.dp).background(colors.hairline)) {
-                                Box(Modifier.fillMaxHeight().fillMaxWidth((index + 1f) / count).background(colors.accent))
+                                Box(Modifier.fillMaxHeight().fillMaxWidth((index + 1f) / count).background(homeSkin.signal))
                             }
                             Text(count.toString().padStart(2, '0'), fontSize = 12.sp, color = colors.secondary, maxLines = 1)
                         }
@@ -162,6 +163,7 @@ private fun FilmLens(
     onStep: (Int) -> Unit, onDrag: (Boolean) -> Unit, onOpen: () -> Unit,
 ) {
     val colors = IdjThemeColors
+    val skin = homeSkin
     val reduced = LocalReduceMotion.current
     val rotation = animateFloatAsState(turns * 20f, if (dragging || reduced) snap() else tween(300), label = "lensRing")
     val dragAngle = remember { mutableFloatStateOf(0f) }
@@ -228,9 +230,9 @@ private fun FilmLens(
                 lineTo(size.width, 0f)
                 lineTo(center.x, size.height)
                 close()
-            }, colors.accent)
+            }, skin.signal)
         }
-        Box(Modifier.fillMaxSize(.81f).clip(CircleShape).background(colors.selectionFill), contentAlignment = Alignment.Center) frame@{
+        Box(Modifier.fillMaxSize(.81f).clip(CircleShape).background(skin.hero), contentAlignment = Alignment.Center) frame@{
             if (series == null) {
                 Icon(Icons.Outlined.Camera, null, Modifier.fillMaxSize(.38f), tint = colors.tertiary)
                 return@frame

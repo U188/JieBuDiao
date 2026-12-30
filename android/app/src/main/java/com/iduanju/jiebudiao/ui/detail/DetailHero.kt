@@ -23,14 +23,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -41,10 +46,11 @@ import com.iduanju.jiebudiao.data.Catalog
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 internal val detailBarHeight = 50.dp
 internal val detailMarker: Color
-    @Composable get() = if (IdjThemeColors.dark) Color(0xFFEC946E) else Color(0xFFC66B46)
+    @Composable get() = homeSkin.detailPencil
 
 @Composable
 internal fun PrimaryPlayButton(
@@ -54,8 +60,12 @@ internal fun PrimaryPlayButton(
     onLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val colors = IdjThemeColors
+    val skin = homeSkin
+    val colors = skin.video
     val ringSize = if (compact) 17.dp else 19.dp
+    val surface = if (skin.detailToned && !compact) {
+        Modifier.dropShadow(CircleShape, Shadow(radius = 14.dp, color = skin.base.accent.copy(alpha = .18f), offset = DpOffset(0.dp, 5.dp)))
+    } else Modifier
     Box(
         Modifier.heightIn(min = 46.dp).pressLongClick(
             label = title, longLabel = "从头观看", onLongClick = onLongClick, onClick = onClick,
@@ -63,7 +73,7 @@ internal fun PrimaryPlayButton(
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.clip(CircleShape).background(colors.accent)
+            surface.clip(CircleShape).background(colors.accent)
                 .heightIn(min = if (compact) 28.dp else 32.dp)
                 .padding(start = if (compact) 6.dp else 8.dp, end = if (compact) 10.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -143,7 +153,7 @@ internal fun DetailHero(
                     )
                 }
             }
-            Box(Modifier.fillMaxWidth().padding(top = detailBarHeight)
+            Box(Modifier.fillMaxWidth().detailWash().padding(top = detailBarHeight)
                 .heightIn(min = (width * .51f).coerceIn(178.dp, 254.dp))
                 .padding(horizontal = inset, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
                 DetailInfo(detail, sid, title, Modifier.fillMaxWidth(if (cover.isBlank()) 1f else .6f), titleSize, playButton)
@@ -151,6 +161,25 @@ internal fun DetailHero(
         }
     }
     if (preview) DetailImagePreview(cover) { preview = false }
+}
+
+@Composable
+private fun Modifier.detailWash(): Modifier {
+    val skin = homeSkin
+    if (!skin.detailToned) return this
+    return drawWithCache {
+        val origin = Offset(0f, size.height * .56f)
+        val radius = size.height * .44f
+        val wash = Brush.radialGradient(
+            0f to skin.hero, .55f to skin.heroEnd.copy(alpha = .78f), 1f to skin.heroEnd.copy(alpha = 0f),
+            center = origin, radius = radius,
+        )
+        onDrawBehind {
+            scale(scaleX = size.width * .72f / radius, scaleY = 1f, pivot = origin) {
+                drawCircle(wash, radius, origin)
+            }
+        }
+    }
 }
 
 @Composable
@@ -171,7 +200,7 @@ private fun DetailInfo(
                 color = colors.text, fontSize = titleSize.sp, lineHeight = (titleSize * 1.22f).sp,
                 fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (finished) {
-                val ink = if (colors.dark) Color(0xFFF19A77) else Color(0xFFAA4E33)
+                val ink = homeSkin.detailStamp
                 Text("完\n结", Modifier.border(1.dp, ink, RoundedCornerShape(4.dp)).padding(2.dp),
                     color = ink, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, lineHeight = 12.sp)
             }
@@ -257,7 +286,7 @@ internal fun DetailNavigation(
                 library.toggleFavorite(sid, detail.title, detail.cover)
             }, contentAlignment = Alignment.Center) {
                 Icon(if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null,
-                    Modifier.size(21.dp), tint = if (favorite) detailMarker else colors.text)
+                    Modifier.size(21.dp), tint = if (favorite) homeSkin.detailFavorite else colors.text)
             }
             if (detail.title.isNotBlank()) {
                 Box(Modifier.size(44.dp).pressClick(label = "分享") {

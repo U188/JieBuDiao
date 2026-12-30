@@ -122,7 +122,7 @@ fun SportsHomeScreen(
             val (pluginId, namedMatch) = hero
             val (pluginName, match) = namedMatch
             Column(
-                Modifier.padding(horizontal = Gutter).background(c.surface).pointerInput(pluginId, match.id) {
+                Modifier.padding(horizontal = Gutter).background(SportsPanel).pointerInput(pluginId, match.id) {
                     detectTapGestures(
                         onPress = {
                             heroPressed = true

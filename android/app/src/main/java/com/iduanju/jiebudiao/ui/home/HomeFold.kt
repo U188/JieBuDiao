@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -44,6 +45,7 @@ import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.SkeletonBlock
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -206,9 +208,10 @@ private fun FoldFrames(
 
 @Composable
 private fun FoldCover(film: HGSeries, slot: Int, motion: CoverMotion, height: Dp) {
-    val colors = IdjThemeColors
+    val skin = homeSkin
+    val colors = skin.video
     var loaded by remember(film.cover) { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(colors.selectionFill), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(skin.hero), contentAlignment = Alignment.Center) {
         Icon(Icons.Outlined.Movie, null, Modifier.size(22.dp).drawWithContent { if (!loaded) drawContent() }, tint = colors.secondary)
         if (film.cover.isNotBlank()) AsyncImage(film.cover, null, Modifier.matchParentSize().graphicsLayer {
             colorFilter = FoldFilters.getOrNull((motion.weights[slot] * FoldFilters.size).roundToInt())
@@ -236,10 +239,17 @@ private fun FoldCover(film: HGSeries, slot: Int, motion: CoverMotion, height: Dp
     }
 }
 @Composable
+internal fun Modifier.videoTag(): Modifier {
+    val fill = homeSkin.tagFill ?: return this
+    return background(fill, RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
+}
+
+@Composable
 private fun FoldCaption(
     film: HGSeries, index: Int, number: String, meta: String, open: (() -> Unit)?, motion: CoverMotion, stacked: Boolean, wide: Boolean,
 ) {
-    val colors = IdjThemeColors
+    val skin = homeSkin
+    val colors = skin.video
     val metrics = LocalLayoutMetrics.current
     val size = when {
         wide -> (metrics.widthDp * .036f).coerceIn(28f, 36f)
@@ -258,7 +268,7 @@ private fun FoldCaption(
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(if (wide) 12.dp else 6.dp))
             val label: @Composable (Modifier) -> Unit = { limit ->
-                Text(number, limit, color = colors.accent, fontSize = if (wide) 12.5.sp else 11.5.sp,
+                Text(number, limit.videoTag(), color = skin.signal, fontSize = if (wide) 12.5.sp else 11.5.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (stacked || meta.isEmpty()) {

@@ -41,6 +41,7 @@ import com.iduanju.jiebudiao.ui.detail.clockText
 import com.iduanju.jiebudiao.ui.library.LibrarySources
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 private enum class ProfileTool(val title: String, val hint: String, val icon: ImageVector, val route: String) {
     Playback("播放与弹幕", "倍速 · 连播 · 缓冲", Icons.Outlined.OndemandVideo, "playback-settings"),
@@ -106,16 +107,23 @@ fun ProfileScreen() {
 @Composable
 private fun RowScope.ToolCell(tool: ProfileTool, rowHeight: Dp, large: Boolean, narrow: Boolean, onClick: () -> Unit) {
     val colors = IdjThemeColors
+    val skin = homeSkin
+    val tint = when (tool) {
+        ProfileTool.Playback, ProfileTool.Storage -> skin.clay
+        ProfileTool.Filter, ProfileTool.About -> skin.jade
+        ProfileTool.Navigation -> skin.iris
+        ProfileTool.Backup -> skin.slate
+    }
     val cell = Modifier.weight(1f).fillMaxHeight().heightIn(min = rowHeight).rowClick(onClick = onClick)
         .padding(start = 11.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
     if (large) {
         Column(cell, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-            Icon(tool.icon, null, Modifier.size(22.dp), tint = colors.secondary)
+            Icon(tool.icon, null, Modifier.size(22.dp), tint = tint)
             Text(tool.title, color = colors.text, style = profileRowTitle, fontSize = 15.sp)
         }
     } else {
         Row(cell, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(tool.icon, null, Modifier.size(21.dp), tint = colors.secondary)
+            Icon(tool.icon, null, Modifier.size(21.dp), tint = tint)
             Column {
                 Text(tool.title, color = colors.text, style = profileRowTitle, fontSize = if (narrow) 14.sp else 16.sp)
                 if (!narrow) Text(tool.hint, Modifier.padding(top = 4.dp), color = colors.secondary,
@@ -128,16 +136,17 @@ private fun RowScope.ToolCell(tool: ProfileTool, rowHeight: Dp, large: Boolean, 
 @Composable
 private fun RowScope.ProfileTile(title: String, count: String, illustration: Int, height: Dp, accent: Boolean, compactArt: Boolean, onClick: () -> Unit) {
     val colors = IdjThemeColors
-    val background = if (accent) Modifier.profileIllustratedSurface() else Modifier.background(colors.surface)
+    val skin = homeSkin
+    val background = Brush.linearGradient(if (accent) skin.spotlight else skin.favorites)
     Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = height).pressClick(onClick = onClick)
-        .profileLayer().then(background)) {
+        .profileLayer().background(background)) {
         val artHeight = height * if (compactArt) .48f else .72f
         Image(painterResource(illustration), null, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 7.dp)
             .fillMaxWidth(.53f).height(artHeight), alignment = Alignment.BottomEnd, alpha = if (colors.dark) .87f else 1f,
             colorFilter = profileArtFilter)
         Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 14.dp, bottom = if (compactArt) artHeight else 28.dp)) {
-            Text(title, color = colors.text, style = IdjType.navigationTitle)
-            Text(count, Modifier.padding(top = 4.dp), color = colors.secondary, style = IdjType.meta)
+            Text(title, color = if (accent) skin.spotInk else skin.favoriteInk, style = IdjType.navigationTitle)
+            Text(count, Modifier.padding(top = 4.dp), color = if (accent) skin.spotDetail else skin.favoriteDetail, style = IdjType.meta)
         }
     }
 }

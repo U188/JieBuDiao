@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -66,14 +67,10 @@ private fun <T> ColumnScope.CatalogRows(
                     EmptyWorkbenchCard(Icons.Outlined.SearchOff, "没有匹配的结果", "换个关键词或清除筛选。", "清除筛选") {
                         if (catalog.searching) catalog.search("") else catalog.filter("all")
                     }
-                } else item {
-                    ProfileCard {
-                        rows.forEachIndexed { index, entry ->
-                            key(keyOf(entry)) {
-                                if (index > 0) Hairline(Modifier.padding(horizontal = 14.dp))
-                                row(entry)
-                            }
-                        }
+                } else itemsIndexed(rows, key = { _, entry -> keyOf(entry) }) { index, entry ->
+                    Column(Modifier.fillMaxWidth().clipProfilePanel(first = index == 0, last = index == rows.lastIndex)) {
+                        if (index > 0) Hairline(Modifier.padding(horizontal = 14.dp))
+                        row(entry)
                     }
                 }
                 item { footer() }
@@ -214,17 +211,12 @@ private fun PluginBatchBar(browser: PluginBrowser, ids: List<String>, pageIds: L
 @Composable
 internal fun ColumnScope.SubscriptionList(
     catalog: PluginCatalog, subscriptions: List<PluginSubscription>, installed: Map<String, PluginStore.Installed>,
-    adult: Boolean, busy: Boolean, onAdd: () -> Unit, onRemoveFailed: () -> Unit, onOpen: (PluginSubscription, Boolean) -> Unit,
+    pending: Map<String, Set<PluginSubscription.Entry>>, busy: Boolean, onAdd: () -> Unit, onRemoveFailed: () -> Unit,
+    onOpen: (PluginSubscription, Boolean) -> Unit,
 ) {
     if (subscriptions.isEmpty()) {
         EmptyCatalog(Icons.Outlined.RssFeed, "还没有订阅", "添加订阅后，可以从中挑选插件。", "添加订阅", onAdd)
         return
-    }
-    val updates = remember(subscriptions, installed, adult) {
-        subscriptions.associate { sub -> sub.url to sub.plugins.count { entry ->
-            val plugin = installed[entry.id]
-            (adult || entry.adult != true) && plugin != null && entry.isUpdate(plugin.version, plugin.entryHash)
-        } }
     }
     val page = catalog.page
     val query = catalog.query.trim()
@@ -232,26 +224,25 @@ internal fun ColumnScope.SubscriptionList(
         if (query.isEmpty()) subscriptions else subscriptions.filter { "${it.name} ${it.url}".contains(query, true) }
     }
     val failed = scoped.count { !it.error.isNullOrBlank() }
-    val available = scoped.count { updates.getValue(it.url) > 0 }
-    val matches = scoped.filter {
+    val available = scoped.count { pending.getValue(it.url).isNotEmpty() }
+    val matches = remember(scoped, pending, page.filter) {
         when (page.filter) {
-            "updatable" -> updates.getValue(it.url) > 0
-            "failed" -> !it.error.isNullOrBlank()
-            else -> true
+            "updatable" -> scoped.filter { pending.getValue(it.url).isNotEmpty() }
+            "failed" -> scoped.filter { !it.error.isNullOrBlank() }
+            else -> scoped
         }
     }
-    CatalogRows(catalog, matches.pluginPage(page.number), { it.url }, controls = {
+    CatalogRows(catalog, matches, { it.url }, controls = {
         PluginFilters(mapOf("all" to "全部 ${scoped.size}", "updatable" to "有更新 $available", "failed" to "刷新失败 $failed"), page.filter, catalog::filter)
-        PluginPager(page, if (catalog.searching) "搜索结果" else "我的订阅", matches.size)
     }, footer = {
         if (!catalog.searching && failed > 0) GlassTextButton("清理全部失效订阅（$failed）", Modifier.fillMaxWidth(),
             color = IdjThemeColors.danger, enabled = !busy, onClick = onRemoveFailed)
     }) { sub ->
-        val visible = sub.plugins.filter { adult || it.adult != true }
-        val count = updates.getValue(sub.url)
+        val installedCount = remember(sub.plugins, installed) { sub.plugins.count { it.id in installed } }
+        val count = pending.getValue(sub.url).size
         val status = if (!sub.error.isNullOrBlank()) " · 刷新失败" else if (count > 0) " · 可更新 $count 个" else ""
         CatalogRow(Icons.Outlined.RssFeed, sub.name.ifEmpty { sub.url },
-            "${visible.size} 个插件 · 已安装 ${visible.count { it.id in installed }} 个$status", { onOpen(sub, count > 0) }) {
+            "${sub.plugins.size} 个插件 · 已安装 $installedCount 个$status", { onOpen(sub, count > 0) }) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = IdjThemeColors.secondary)
         }
     }

@@ -128,7 +128,7 @@ private fun TrackActions(
         } else if (!track.libraryLocal && blocked == null) {
             SettingsLink(Icons.Filled.Settings, "音源已停用或移除", "管理") {
                 close()
-                go(if (track.source.isNAS) MusicSourcePage.NAS.route else MusicSourcePage.Accounts.route)
+                go(if (track.source.isNAS) MusicRoutes.NAS else MusicRoutes.ACCOUNTS)
             }
         }
     }

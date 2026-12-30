@@ -41,6 +41,7 @@ import com.iduanju.jiebudiao.ui.components.RoundIconButton
 import com.iduanju.jiebudiao.ui.components.Tone
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -231,9 +232,9 @@ private fun ReplayItem(row: ReplayRow, lead: Boolean, multi: Boolean, open: () -
             Box(Modifier.fillMaxWidth().heightIn(min = height).padding(start = 18.dp, end = if (playable) 76.dp else 18.dp,
                 top = 92.dp, bottom = 18.dp), contentAlignment = Alignment.BottomStart) { Caption(Modifier) }
             if (playable) Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 18.dp)
-                .size(48.dp).background(Color.White, androidx.compose.foundation.shape.CircleShape)
+                .size(48.dp).background(homeSkin.sportsAction, androidx.compose.foundation.shape.CircleShape)
                 .pressClick(label = label, onClick = play), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(24.dp), tint = Color(0xFF223648))
+                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(24.dp), tint = homeSkin.sportsActionInk)
             }
         }
     } else Row(Modifier.padding(horizontal = Gutter).padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,

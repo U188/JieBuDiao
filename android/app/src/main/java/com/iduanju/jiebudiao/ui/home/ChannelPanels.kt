@@ -33,6 +33,7 @@ internal fun ChannelActions(
     val entry = selected.entry
     val parent = selected.parent
     val index = entries.indexOfFirst { it.token == entry.token }
+    val firstMovable = entries.firstMovableIndex
     val tokens = entries.map { it.token }
     val folder = (parent as? HomeTopEntry.Folder)?.folder ?: (entry as? HomeTopEntry.Folder)?.folder
     if (!selected.sorting && folder?.requiresUnlock == true) {
@@ -67,13 +68,13 @@ internal fun ChannelActions(
             }
             return@GlassBottomSheet
         }
-        if (index > 0) ChannelOption("置顶", Icons.Rounded.VerticalAlignTop) {
-            settings.pinTopBarToken(entry.token, tokens)
+        if (index > firstMovable) ChannelOption(entries.pinActionTitle, Icons.Rounded.VerticalAlignTop) {
+            settings.pinTopBarToken(entry.token, tokens, firstMovable)
             onDismiss()
         }
         if (selected.sorting) {
-            if (index > 1) ChannelOption("上移一位", Icons.Rounded.KeyboardArrowUp) { move(-1) }
-            if (index in 0 until entries.lastIndex) ChannelOption("下移一位", Icons.Rounded.KeyboardArrowDown) { move(1) }
+            if (index > firstMovable + 1) ChannelOption("上移一位", Icons.Rounded.KeyboardArrowUp) { move(-1) }
+            if (index in firstMovable until entries.lastIndex) ChannelOption("下移一位", Icons.Rounded.KeyboardArrowDown) { move(1) }
             return@GlassBottomSheet
         }
         when (entry) {

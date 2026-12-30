@@ -43,7 +43,7 @@ import com.iduanju.jiebudiao.core.novel.NovelChapter
 import com.iduanju.jiebudiao.core.novel.NovelSource
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjColors
-import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.util.Locale
@@ -326,7 +326,7 @@ internal fun NovelReaderScreen(
             }
         }
         }
-        CompositionLocalProvider(LocalIdjColors provides colors) {
+        ProvideColors(colors) {
         if(busy)GlassSpinner(Modifier.align(Alignment.Center),size=24.dp,color=colors.accent,stroke=2.dp)
         if(error!=null)Text(error,color=colors.danger,fontSize=13.sp,lineHeight=19.sp,modifier=Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=56.dp).padding(horizontal=20.dp).widthIn(max=560.dp).clip(RoundedCornerShape(14.dp)).background(panel).padding(horizontal=14.dp,vertical=12.dp))
         AnimatedVisibility(menuState,Modifier.fillMaxSize(),enter=fadeIn(Motion.fade()),exit=fadeOut(Motion.fade())){Box(Modifier.fillMaxSize()){

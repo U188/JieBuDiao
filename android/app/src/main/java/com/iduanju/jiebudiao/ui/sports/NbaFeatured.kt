@@ -37,6 +37,7 @@ import com.iduanju.jiebudiao.core.plugin.SportsSide
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.launch
 
 internal fun SportsMatch.bannerCandidate(): String? = cover?.takeIf { image ->
@@ -87,7 +88,7 @@ internal fun FeaturedGames(games: List<SportsCluster>, index: Int, onFocus: (Int
         }
     }
     BoxWithConstraints(Modifier.padding(horizontal = HomeGutter).fillMaxWidth().shadow(12.dp, shape,
-        ambientColor = Color(0xFF1B3C60), spotColor = Color(0xFF1B3C60)).cycleOnSwipe(index, games.size, 40.dp, onFocus)) {
+        ambientColor = homeSkin.sportsShadow, spotColor = homeSkin.sportsShadow).cycleOnSwipe(index, games.size, 40.dp, onFocus)) {
         val width = maxWidth
         val pane = width + HomeGutter * 2
         val short = LocalLayoutMetrics.current.heightDp <= 440
@@ -95,15 +96,15 @@ internal fun FeaturedGames(games: List<SportsCluster>, index: Int, onFocus: (Int
         val gap = if (short) 10.dp else (pane * .057f).coerceIn(17.dp, 26.dp)
         val home = teamTint(match.home)
         val away = teamTint(match.away)
+        val base = homeSkin.sportsField
+        val fieldShadow = homeSkin.sportsFieldShadow
         Image(painterResource(R.drawable.sports_arena), null, contentScale = ContentScale.FillBounds,
             modifier = Modifier.matchParentSize().drawWithCache {
-                val base = Brush.verticalGradient(0f to Color(0xFF102439), .29f to Color(0xFF172E47),
-                    .76f to Color(0xFF0A182D), 1f to Color(0xFF152A42))
                 fun glow(color: Color, position: Float) = Brush.radialGradient(listOf(color, Color.Transparent),
                     Offset(this.size.width * position, this.size.height * .37f), this.size.width * .69f)
                 val left = glow(home.copy(.86f), -.09f)
                 val right = glow(away.copy(.83f), 1.09f)
-                val shade = Brush.horizontalGradient(listOf(Color.Transparent, Color(0x50112139), Color.Transparent))
+                val shade = Brush.horizontalGradient(listOf(Color.Transparent, fieldShadow.copy(alpha = .31f), Color.Transparent))
                 val lamp = Brush.radialGradient(listOf(Color.Transparent, light), radius = this.size.width * .56f)
                 onDrawWithContent {
                     drawRect(base)
@@ -119,9 +120,9 @@ internal fun FeaturedGames(games: List<SportsCluster>, index: Int, onFocus: (Int
                 .padding(horizontal = 8.dp).padding(top = if (short) 12.dp else (pane * .056f).coerceIn(20.dp, 28.dp), bottom = if (short) 3.dp else 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (match.isLive) Spacer(Modifier.size(7.dp).background(Color(0xFFFF675E), CircleShape))
+                    if (match.isLive) Spacer(Modifier.size(7.dp).background(SportsIndicator, CircleShape))
                     Text(match.phaseText, style = IdjType.action, fontSize = 13.sp, lineHeight = 18.sp,
-                        color = Color.White, textAlign = TextAlign.Center)
+                        color = homeSkin.sportsPhase, textAlign = TextAlign.Center)
                 }
                 if (match.home.isNotBlank() && match.away.isNotBlank()) {
                     val rise = remember(game.focusKey) { Animatable(if (reduce) 1f else 0f) }

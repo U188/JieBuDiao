@@ -9,6 +9,9 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -31,6 +34,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -63,7 +67,7 @@ internal fun M5Sleep(list: LazyListState, padding: PaddingValues) {
                     left == null -> "设置时长"
                     left <= 30 -> "正在淡出"
                     else -> "剩余时间"
-                })
+                }, markProgress = homeSkin.musicToned && active != null)
             }
         }
         item("duration") {
@@ -119,7 +123,7 @@ internal fun AudioSleepTimer(
 }
 
 @Composable
-internal fun SleepHorizon(seconds: Int, progress: Float, status: String) {
+internal fun SleepHorizon(seconds: Int, progress: Float, status: String, markProgress: Boolean = false) {
     val colors = IdjThemeColors
     val time = remember(seconds) {
         val target = Calendar.getInstance()
@@ -136,6 +140,12 @@ internal fun SleepHorizon(seconds: Int, progress: Float, status: String) {
                 quadraticTo(size.width / 2, -size.height * .55f, size.width, size.height * .7f)
             }
             drawPath(path, colors.accent.copy(alpha = .22f), style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 10f))))
+            if (markProgress) {
+                val fraction = progress.coerceIn(0f, 1f)
+                val marker = Offset(size.width * fraction, size.height * (.7f - 2.5f * fraction * (1f - fraction)))
+                drawCircle(colors.accent.copy(alpha = .14f), 9.dp.toPx(), marker)
+                drawCircle(colors.accent, 4.dp.toPx(), marker)
+            }
             val wave = Path().apply {
                 moveTo(0f, size.height * .54f)
                 cubicTo(size.width * .34f, size.height * .59f, size.width * .42f, size.height, size.width, size.height * .58f)
@@ -171,7 +181,14 @@ internal fun M5Resume(list: LazyListState, padding: PaddingValues) {
             M5Heading("恢复策略")
             Column(Modifier.selectableGroup().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MusicResumePolicy.entries.forEach { option ->
-                    M5Choice(option.label, option.detail, option == policy) { AppAudioArbiter.updatePolicy(option) }
+                    val icon = when (option) {
+                        MusicResumePolicy.SMART -> Icons.Outlined.Timer
+                        MusicResumePolicy.ALWAYS -> Icons.Outlined.Replay
+                        MusicResumePolicy.MANUAL -> Icons.Outlined.Pause
+                    }
+                    M5Choice(option.label, option.detail, option == policy, if (homeSkin.musicToned) icon else null) {
+                        AppAudioArbiter.updatePolicy(option)
+                    }
                 }
                 if (policy != MusicResumePolicy.MANUAL) M5Note("视频、听书或朗读结束后，只恢复中断前正在播放的音乐。应用退到后台或耳机断开时保持暂停。")
             }

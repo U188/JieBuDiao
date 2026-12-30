@@ -45,7 +45,7 @@ object LiveDanmakuBridge {
     }
     private val transport = LiveDanmakuTransport({ request, listener -> client.newWebSocket(request, listener) })
 
-    fun messages(config: LiveDanmaku): Flow<HGDanmaku> = transport.messages(config)
+    fun messages(config: LiveDanmaku, onStatus: (String) -> Unit = {}): Flow<HGDanmaku> = transport.messages(config, onStatus)
 }
 
 internal class LiveDanmakuTransport(
@@ -57,7 +57,7 @@ internal class LiveDanmakuTransport(
     private val owner = AtomicReference<Job?>()
     private data class Delivery(val attempt: Job, val item: HGDanmaku)
 
-    fun messages(config: LiveDanmaku): Flow<HGDanmaku> = flow {
+    fun messages(config: LiveDanmaku, onStatus: (String) -> Unit = {}): Flow<HGDanmaku> = flow {
         // The data class is publicly constructible. Reuse the declaration validator before any I/O.
         val source = LiveDanmaku.parse(JSONObject().apply {
             put("protocol", config.protocol)
@@ -74,15 +74,28 @@ internal class LiveDanmakuTransport(
                 }.build()
                 val admission = Admission()
                 var backoffMs = 1_000L
+                var lastStatus = ""
+                fun report(status: String) {
+                    if (lastStatus == status) return
+                    lastStatus = status
+                    onStatus(status)
+                }
                 while (isActive) {
                     var stable = false
                     launch {
                         val generation = coroutineContext.job
                         val attempt = Attempt(generation)
                         try {
-                            attempt.run(request, source.codec()) { text, color, arrivalNs ->
+                            var received = false
+                            attempt.run(request, source.codec(), onConnected = {
+                                if (!received) report("已连接，等待弹幕")
+                            }) { text, color, arrivalNs ->
                                 generation.ensureActive()
                                 admission.accept(text, color, arrivalNs)?.let {
+                                    if (!received) {
+                                        received = true
+                                        report("已收到弹幕")
+                                    }
                                     queue.trySend(Delivery(generation, it))
                                 }
                             }
@@ -94,6 +107,8 @@ internal class LiveDanmakuTransport(
                             stable = attempt.stable()
                         }
                     }.join()
+                    ensureActive()
+                    report("连接中断，正在重试")
                     if (stable) backoffMs = 1_000L
                     delay(backoffMs)
                     backoffMs = minOf(backoffMs * 2, 8_000L)
@@ -156,7 +171,7 @@ internal class LiveDanmakuTransport(
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = generation.cancel()
 
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-        suspend fun run(request: Request, codec: LiveCodec, emit: (String, String, Long) -> Unit) {
+        suspend fun run(request: Request, codec: LiveCodec, onConnected: () -> Unit, emit: (String, String, Long) -> Unit) {
             generation.ensureActive()
             val socket = connect(request, this)
             fun send(bytes: ByteArray) {
@@ -166,6 +181,7 @@ internal class LiveDanmakuTransport(
             try {
                 openedNs = withTimeout(7_000L) { opened.await() }
                 send(codec.hello())
+                if (codec.ready) onConnected()
                 val heartbeatNs = codec.heartbeatMs * 1_000_000L
                 // Before Douyu loginres this is the ACK deadline. Huya starts ready.
                 var next = nanoTime() + if (codec.ready) heartbeatNs else 12_000_000_000L
@@ -190,7 +206,10 @@ internal class LiveDanmakuTransport(
                     codec.receive(frame.bytes.toByteArray(), ::send) { text, color ->
                         emit(text, color, frame.arrivalNs)
                     }
-                    if (!ready && codec.ready) next = nanoTime() + heartbeatNs
+                    if (!ready && codec.ready) {
+                        onConnected()
+                        next = nanoTime() + heartbeatNs
+                    }
                 }
             } finally {
                 socket.cancel()

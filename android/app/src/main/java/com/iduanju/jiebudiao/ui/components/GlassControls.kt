@@ -63,7 +63,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjColors
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlin.math.roundToInt
@@ -450,7 +450,7 @@ fun GlassLoadingBar(modifier: Modifier = Modifier, height: Dp = 3.dp, colors: Id
 /** Single- or multi-choice capsule; [onMedia] = over video / artwork (dark palette). */
 @Composable
 fun OptionChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onMedia: Boolean = false, enabled: Boolean = true, minHeight: Dp = 32.dp, icon: ImageVector? = null, onClick: () -> Unit) {
-    val c = if (onMedia) IdjDarkColors else IdjThemeColors
+    val c = if (onMedia) mediaColors else IdjThemeColors
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     Row(
@@ -480,7 +480,7 @@ fun <T> GlassSegments(
     onMedia: Boolean = false,
     enabled: Boolean = true,
 ) {
-    val c = if (onMedia) IdjDarkColors else IdjThemeColors
+    val c = if (onMedia) mediaColors else IdjThemeColors
     val haptics = rememberHaptics()
     val idx = options.indexOfFirst { it.second == selected }
     val track = RoundedCornerShape(12.dp)

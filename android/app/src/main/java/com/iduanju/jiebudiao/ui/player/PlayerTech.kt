@@ -28,7 +28,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.ExoPlayer
 import com.iduanju.jiebudiao.ui.components.pressClick
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 
 /** What the decoder is really playing. */
 @Immutable
@@ -118,7 +118,7 @@ internal fun StatusBadges(t: TechTags, enhanceOn: Boolean, hdrOn: Boolean, nativ
         if (enhanceOn && nativeRange == null) add("AI 超分" to true)
     }
     if (items.isEmpty()) return
-    val pc = IdjDarkColors
+    val pc = mediaColors
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         items.forEach { (label, accent) ->
             Box(Modifier.heightIn(min = 19.dp).clip(RoundedCornerShape(6.dp))

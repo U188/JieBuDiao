@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.core.novel.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.flow.first
 
 
@@ -41,7 +43,7 @@ import kotlinx.coroutines.flow.first
  * These deliberately non-inline composition boundaries also keep the library layout in its own method.
  */
 @Composable
-internal fun NovelScreenBody(content: @Composable () -> Unit) = com.iduanju.jiebudiao.music.MusicTheme(content)
+internal fun NovelScreenBody(content: @Composable () -> Unit) = ProvideColors(homeSkin.novel, content)
 
 @Composable
 internal fun NovelLibraryLayout(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {

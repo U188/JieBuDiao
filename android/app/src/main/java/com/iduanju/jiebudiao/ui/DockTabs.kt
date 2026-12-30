@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -267,7 +268,13 @@ private fun DockButton(
         contentDescription = label
         onClick(label) { onClick(); true }
     }
-    Column(modifier.then(semantics), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(modifier.then(semantics).drawBehind {
+        if (active && colors.dockSelection.alpha > 0f) {
+            val inset = 5.dp.toPx()
+            val height = size.height - inset * 2
+            drawRoundRect(colors.dockSelection, Offset(0f, inset), Size(size.width, height), CornerRadius(height / 2))
+        }
+    }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(Modifier.height(27.dp).graphicsLayer {
             translationY = -1.5.dp.toPx() * lift.value
             scaleX = 1f + .06f * lift.value

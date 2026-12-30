@@ -41,6 +41,7 @@ import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
@@ -114,7 +115,8 @@ internal fun FeedTabs(
     modifier: Modifier = Modifier.padding(top = 4.dp, bottom = HomeHeaderSpacing.categoryToContent),
     onSelect: (Int) -> Unit,
 ) {
-    val colors = IdjThemeColors
+    val skin = homeSkin
+    val colors = skin.video
     val metrics = LocalLayoutMetrics.current
     val reduced = LocalReduceMotion.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -138,7 +140,7 @@ internal fun FeedTabs(
                 .drawBehind {
                     if (active) {
                         val baseline = size.height - 5.dp.toPx()
-                        drawLine(colors.accent, Offset(center.x - 7.dp.toPx(), baseline),
+                        drawLine(skin.marker, Offset(center.x - 7.dp.toPx(), baseline),
                             Offset(center.x + 7.dp.toPx(), baseline), 3.dp.toPx(), StrokeCap.Round)
                     }
                 }.padding(bottom = 3.dp), contentAlignment = Alignment.Center) {

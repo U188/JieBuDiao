@@ -52,6 +52,7 @@ import com.iduanju.jiebudiao.ui.components.GlassPullToRefresh
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -65,6 +66,10 @@ internal val Ivory: Color @Composable get() = IdjThemeColors.text
 internal val Sand: Color @Composable get() = IdjThemeColors.secondary
 internal val Muted: Color @Composable get() = IdjThemeColors.tertiary
 internal val Gold: Color @Composable get() = IdjThemeColors.accent
+internal val SportsDetail: Color @Composable get() = homeSkin.sportsDetail
+internal val SportsIndicator: Color @Composable get() = homeSkin.sportsIndicator
+internal val SportsPanel: Color @Composable get() = homeSkin.sportsPanel
+internal val SportsShadow: Color @Composable get() = homeSkin.sportsShadow
 internal val Rule: Color @Composable get() = IdjThemeColors.hairline
 internal val TeamNameStyle = IdjType.body.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
 internal val SpotlightStyle = IdjType.heroTitle.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold)
@@ -214,17 +219,17 @@ internal fun MatchStatus(match: SportsMatch, extra: String? = null) {
     }
     val period = if (match.isLive) match.period ?: match.phase.label.takeUnless { match.phase == SportsPhase.LIVE } else null
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (match.isLive) Spacer(Modifier.size(6.dp).background(IdjThemeColors.liveDot, CircleShape))
+        if (match.isLive) Spacer(Modifier.size(6.dp).background(SportsIndicator, CircleShape))
         Text(listOfNotNull(label, period, extra).distinct().joinToString(" · "),
-            color = if (match.isLive) IdjThemeColors.danger else Sand, style = TimeStyle)
+            color = if (match.isLive) SportsDetail else Sand, style = TimeStyle)
     }
 }
 
 @Composable
 internal fun Modifier.sportsPanel(hero: Boolean = true, shape: RoundedCornerShape = RoundedCornerShape(if (hero) 22.dp else 17.dp)): Modifier {
-    val shade = Color(0xFF1B3C60)
+    val shade = SportsShadow
     return shadow(if (hero) 11.dp else 6.dp, shape,
-        ambientColor = shade, spotColor = shade).background(IdjThemeColors.surface)
+        ambientColor = shade, spotColor = shade).background(SportsPanel)
 }
 
 @Composable

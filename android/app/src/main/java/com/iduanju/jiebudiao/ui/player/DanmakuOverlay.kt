@@ -514,7 +514,11 @@ private fun liveWindow(seriesId: String, config: LiveDanmaku, enabled: Boolean):
                 }
             }
             try {
-                LiveDanmakuBridge.messages(config).catch { /* optional side channel */ }.collect { message ->
+                val pluginId = PluginVideo.pluginId(seriesId)
+                fun report(status: String) {
+                    if (pluginId != null) IdjApp.instance.plugins.log(pluginId, "直播弹幕：$status")
+                }
+                LiveDanmakuBridge.messages(config, ::report).catch { report("接收停止") }.collect { message ->
                     if (window.size >= 480) window.removeFirst()
                     window.addLast(message)
                     changed.trySend(Unit)

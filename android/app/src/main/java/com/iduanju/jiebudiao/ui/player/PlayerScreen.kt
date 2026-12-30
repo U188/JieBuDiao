@@ -13,7 +13,6 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,11 +35,11 @@ import com.iduanju.jiebudiao.ui.components.DS
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.MiniButton
 import com.iduanju.jiebudiao.ui.components.GlassBackdropState
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
-import com.iduanju.jiebudiao.music.musicColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
+import com.iduanju.jiebudiao.ui.theme.mediaSkin
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
-import com.iduanju.jiebudiao.ui.theme.materialScheme
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import kotlinx.coroutines.delay
 
 /**
@@ -131,21 +130,19 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
     LaunchedEffect(session.live) { if (session.live && ui.panel == PlayerPanel.Speed) ui.panel = null }
 
     val padCapable = !inPip && dims.tablet && dims.landscape && metrics.widthDp >= 840 && !session.channelList && isPortraitMedia(session) && session.detail != null
-    val palette = if (session.shuttle) musicColors else IdjDarkColors
-    CompositionLocalProvider(LocalIdjColors provides palette) {
-        MaterialTheme(colorScheme = remember(palette) { palette.materialScheme() }) {
-            Row(Modifier.fillMaxSize().background(Color.Black)) {
-                PlayerStage(session, ui, enhance, nextDrama, hud, seekPreview, cast, dims, inPip, label, activity, padCapable, onBack, { pip.enter() }, onSwitchSeries, {
-                    val text = if (session.channelList) session.episode?.title.orEmpty() else session.detail?.title.orEmpty()
-                    if (text.isNotEmpty()) {
-                        // 泛型 getSystemService(Class) 是 API 23 才有的，Android 5 上要用字符串版本
-                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("title", text))
-                        session.hint = if (session.channelList) "已复制频道名" else "已复制剧名"
-                    }
-                }, Modifier.weight(1f).fillMaxHeight())
-                if (padCapable && ui.padDrawerOpen) PadDrawer(session, ui, onSwitchSeries)
-            }
+    val palette = if (session.shuttle) homeSkin.base else mediaColors
+    ProvideColors(palette) {
+        Row(Modifier.fillMaxSize().background(Color.Black)) {
+            PlayerStage(session, ui, enhance, nextDrama, hud, seekPreview, cast, dims, inPip, label, activity, padCapable, onBack, { pip.enter() }, onSwitchSeries, {
+                val text = if (session.channelList) session.episode?.title.orEmpty() else session.detail?.title.orEmpty()
+                if (text.isNotEmpty()) {
+                    // 泛型 getSystemService(Class) 是 API 23 才有的，Android 5 上要用字符串版本
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("title", text))
+                    session.hint = if (session.channelList) "已复制频道名" else "已复制剧名"
+                }
+            }, Modifier.weight(1f).fillMaxHeight())
+            if (padCapable && ui.padDrawerOpen) PadDrawer(session, ui, onSwitchSeries)
         }
     }
 }
@@ -217,7 +214,7 @@ private fun PlayerStage(
         // rotated to phone portrait while locked, so it can always be undone).
         if ((dims.wide || ui.locked) && ui.panel == null && present) Box(Modifier.align(Alignment.CenterStart).padding(start = dims.pad).graphicsLayer { this.alpha = fade.value }) {
             CircleBtn(if (ui.locked) Icons.Filled.Lock else Icons.Filled.LockOpen, if (ui.locked) "解锁" else "锁屏", ui.showChrome, dims.button, dims.buttonIcon,
-                tint = if (!ui.locked) Color.White else if (session.shuttle) Color(0xFFA4DCFF) else IdjDarkColors.accent) {
+                tint = if (!ui.locked) Color.White else if (session.shuttle) mediaSkin.shuttleActive else mediaColors.accent) {
                 ui.locked = !ui.locked
                 ui.showChrome = true
                 session.hint = if (ui.locked) "已锁定屏幕" else "已解锁"
@@ -244,7 +241,7 @@ private fun PlayerStage(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (cast.loading) Text(if (cast.active == null) "正在搜索设备…" else "正在连接…")
-                    cast.error?.let { Text(it, color = IdjDarkColors.accentWarm) }
+                    cast.error?.let { Text(it, color = mediaColors.accentWarm) }
                     if (cast.active == null) cast.devices.forEach { device -> TextButton(onClick = { cast.cast(device) }, enabled = !cast.loading) { Text(device.name) } }
                 }
             },
@@ -271,7 +268,7 @@ private fun DanmakuLayer(session: PlayerSession, ui: PlayerUi, dims: PlayerDimen
         bottomLimit = if (dims.landscape) 96.dp else 210.dp,
         previewActive = preview,
         liveConfig = session.liveDanmaku,
-        liveEnabled = ui.danmaku,
+        liveEnabled = ui.danmaku && session.error == null,
         externalUrl = session.danmakuUrl,
         externalLan = session.stream?.lan ?: true,
         externalEndpointPluginId = session.endpointPluginId,

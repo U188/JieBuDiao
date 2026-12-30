@@ -50,7 +50,8 @@ import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.components.GlassBackdropState
 import com.iduanju.jiebudiao.ui.components.pressClick
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
+import com.iduanju.jiebudiao.ui.theme.mediaSkin
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
 private val titleShadow = TextStyle(shadow = Shadow(Color.Black.copy(0.65f), blurRadius = 6f))
@@ -94,9 +95,10 @@ internal fun TopBar(
 ) {
     val d = session.detail
     val lib = IdjApp.instance.library
-    val pc = IdjDarkColors
+    val pc = mediaColors
     val nativeRange = if (session.nativeHdr) session.tags.range else null
     val shuttle = session.shuttle
+    val activeTint = if (shuttle) mediaSkin.shuttleActive else pc.accent
     val edge = if (shuttle) Modifier.displayCutoutPadding().padding(horizontal = if (dims.landscape) 14.dp else 6.dp) else Modifier.padding(horizontal = dims.pad)
     val buttonSize = if (shuttle && !dims.tablet) 40.dp else dims.button
     Column(modifier.fillMaxWidth().statusBarsPadding().then(edge).padding(top = if (dims.landscape && !shuttle) 12.dp else 6.dp).graphicsLayer { this.alpha = alpha() }) {
@@ -138,7 +140,7 @@ internal fun TopBar(
             } else Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(when { shuttle -> 0.dp; dims.tablet -> 10.dp; else -> 8.dp }), verticalAlignment = Alignment.CenterVertically) {
                 CircleBtn(Icons.Filled.Cast, if (castActive) "投屏中，管理投屏" else "投屏", enabled, buttonSize, dims.buttonIcon,
-                    tint = if (!castActive) Color.White else if (shuttle) Color(0xFFAFE4FF) else pc.accent, plain = shuttle, onClick = onCast)
+                    tint = if (castActive) activeTint else Color.White, plain = shuttle, onClick = onCast)
                 CircleBtn(Icons.Filled.PictureInPictureAlt, "画中画", enabled, buttonSize, dims.buttonIcon, plain = shuttle, onClick = onPip)
                 if (!session.queued) {
                     if (session.channelList) {
@@ -157,8 +159,8 @@ internal fun TopBar(
                     }
                 }
                 if (padSplit) CircleBtn(Icons.Filled.GridView, if (ui.padDrawerOpen) "收起选集" else "展开选集", enabled, dims.button, dims.buttonIcon,
-                    tint = if (ui.padDrawerOpen) Color(0xFFAFE4FF) else Color.White, plain = shuttle) { ui.padDrawerOpen = !ui.padDrawerOpen }
-                CircleBtn(Icons.Filled.MoreHoriz, "更多", enabled, buttonSize, dims.buttonIcon, plain = shuttle) { ui.toggle(PlayerPanel.More) }
+                    tint = if (ui.padDrawerOpen) activeTint else Color.White, plain = shuttle) { ui.padDrawerOpen = !ui.padDrawerOpen }
+                CircleBtn(Icons.Filled.Settings, "播放设置", enabled, buttonSize, dims.buttonIcon, plain = shuttle) { ui.toggle(PlayerPanel.More) }
             }
         }
         if (!dims.wide && session.queued) Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
@@ -332,7 +334,7 @@ internal fun PortraitDockRow(
     onOrientation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pc = IdjDarkColors
+    val pc = mediaColors
     Row(modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.weight(1f),
@@ -462,10 +464,10 @@ private fun MetaRow(session: PlayerSession, ui: PlayerUi, label: String, enabled
 @Composable
 private fun LinePill(session: PlayerSession, enabled: Boolean, onClick: () -> Unit) {
     val name = session.line?.name?.ifBlank { null } ?: "线路 ${session.currentLineIndex + 1}"
-    Row(Modifier.clip(RoundedCornerShape(6.dp)).background(IdjDarkColors.accent.copy(0.20f)).pressClick(0.96f, enabled = enabled, label = "线路 $name", onClick = onClick)
+    Row(Modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.accent.copy(0.20f)).pressClick(0.96f, enabled = enabled, label = "线路 $name", onClick = onClick)
         .padding(start = 7.dp, end = 3.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, color = IdjDarkColors.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 108.dp))
-        Icon(Icons.Filled.ExpandMore, null, Modifier.size(14.dp), tint = IdjDarkColors.accent)
+        Text(name, color = mediaColors.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 108.dp))
+        Icon(Icons.Filled.ExpandMore, null, Modifier.size(14.dp), tint = mediaColors.accent)
     }
 }
 
@@ -604,7 +606,7 @@ internal fun CircleBtn(icon: ImageVector, label: String, enabled: Boolean = true
 /** Landscape console chip: icon + title + value; accent capsule when on. Plain wells: the console is the glass. */
 @Composable
 internal fun LandChip(icon: ImageVector, title: String, value: String?, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val pc = IdjDarkColors
+    val pc = mediaColors
     Row(Modifier.heightIn(min = 34.dp).graphicsLayer { alpha = if (enabled) 1f else 0.45f }
         .clip(CircleShape).background(if (on) pc.accentSoft else Color.White.copy(0.10f))
         .border(0.8.dp, if (on) pc.accentLine else Color.White.copy(0.12f), CircleShape)
@@ -618,7 +620,7 @@ internal fun LandChip(icon: ImageVector, title: String, value: String?, on: Bool
 /** Portrait action row cell (spec `.pact`): 23 dp icon over an 11 sp caption that carries the current value. */
 @Composable
 internal fun RowScope.ActionBtn(icon: ImageVector, title: String, value: String?, active: Boolean, accent: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val pc = IdjDarkColors
+    val pc = mediaColors
     val bg by animateColorAsState(if (active) Color.White.copy(0.15f) else Color.Transparent, DS.select(), label = "pact")
     Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(bg)
         .graphicsLayer { alpha = if (enabled) 1f else 0.42f }

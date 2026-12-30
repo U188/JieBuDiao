@@ -36,11 +36,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.plugin.PluginNovelShelfItem
-import com.iduanju.jiebudiao.music.MusicTheme
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.launch
 
 internal enum class ShelfFilter(val label: String) { All("全部"), Reading("在读"), Local("本地") }
@@ -76,7 +76,7 @@ internal fun NovelShelf(
     onSearch: () -> Unit,
     onRank: () -> Unit,
     onSources: () -> Unit,
-) = MusicTheme {
+) {
     val colors = IdjThemeColors
     val visible = remember(entries, state.filter) {
         when (state.filter) {
@@ -257,13 +257,16 @@ private fun ShelfDesk(
     index: Int, count: Int, onSwap: (Int) -> Unit, onBook: (ShelfEntry) -> Unit, onContinue: (ShelfEntry) -> Unit,
 ) {
     val colors = IdjThemeColors
+    val skin = homeSkin
     val reduced = LocalReduceMotion.current
     val shadow = Shadow(18.dp, if (colors.dark) Color(0x4D091623) else Color(0x1F143753), offset = DpOffset(0.dp, 7.dp))
     Box(Modifier.fillMaxWidth().padding(top = 17.dp, bottom = 30.dp).cycleOnSwipe(index, count, 44.dp, onSwap)) {
         val page = Modifier.matchParentSize().padding(start = width * .22f)
         Box(page.padding(end = 5.dp).offset(y = 6.dp).graphicsLayer { rotationZ = .75f }
             .background(colors.placeholder, pageShape))
-        Box(page.dropShadow(pageShape, shadow).background(colors.surface, pageShape))
+        Box(page.dropShadow(pageShape, shadow).background(Brush.linearGradient(
+            0f to skin.sage, .76f to lerp(skin.sage, colors.surface, .5f), 1f to colors.surface,
+        ), pageShape))
         Crossfade(lead, animationSpec = tween(if (reduced) 0 else 300), label = "shelfLead") { entry ->
             Row(Modifier.fillMaxWidth().heightIn(min = 214.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 13.dp else 18.dp)) {
@@ -287,7 +290,7 @@ private fun ShelfDesk(
                     entry.fraction?.let { fraction ->
                         Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(colors.hairline)) {
+                            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(skin.readingTrack)) {
                                 Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(colors.accent, CircleShape))
                             }
                             Text("${(fraction * 100).toInt()}%", style = IdjType.meta, color = colors.accent)
@@ -308,11 +311,11 @@ private fun ShelfDesk(
                     drawPath(Path().apply {
                         lineTo(size.width, 0f); lineTo(size.width, size.height)
                         lineTo(size.width / 2, size.height - 7.dp.toPx()); lineTo(0f, size.height); close()
-                    }, colors.selectionFill)
+                    }, skin.bookmark)
                     drawContent()
                 }.padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.Refresh, null, Modifier.size(17.dp), tint = colors.accent)
-                    Text("换读", style = IdjType.dockLabel, fontSize = 11.sp, color = colors.accent)
+                    Icon(Icons.Rounded.Refresh, null, Modifier.size(17.dp), tint = skin.bookmarkInk)
+                    Text("换读", style = IdjType.dockLabel, fontSize = 11.sp, color = skin.bookmarkInk)
                 }
             }
         }

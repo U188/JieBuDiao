@@ -20,6 +20,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSettingsViewModel) {
@@ -36,12 +37,12 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 if (configs.isEmpty()) {
                     M5Heading("连接个人曲库")
                     M5Note("支持 Navidrome、Emby 和飞牛音乐。")
-                    M5Action("添加 NAS") { adding = true }
+                    M5PrimaryAction("添加 NAS") { adding = true }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             M5Note("${configs.size} 台服务器")
-                            Text("$total 首已索引", color = colors.text, style = IdjType.masthead)
+                            Text("$total 首已索引", color = if (homeSkin.musicToned) colors.accent else colors.text, style = IdjType.masthead)
                         }
                         Icon(Icons.Outlined.Storage, null, Modifier.size(62.dp), tint = colors.accent)
                     }
@@ -49,7 +50,7 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 }
             }
         }
-        if (configs.isNotEmpty()) item("servers") { M5Heading("音乐服务器") { M5Action("添加 NAS") { adding = true } } }
+        if (configs.isNotEmpty()) item("servers") { M5Heading("音乐服务器") { M5PrimaryAction("添加 NAS") { adding = true } } }
         items(configs, key = { "server:${it.id}" }) { config ->
             val count = store.nasTrackCount(config.id)
             val state = store.nasSyncs[config.id]
@@ -65,7 +66,9 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 Box(Modifier.fillMaxWidth().height(6.dp).background(colors.selectionFill, CircleShape)) {
                     if (total > 0) Spacer(Modifier.fillMaxWidth(count.toFloat() / total).fillMaxHeight().background(colors.accent, CircleShape))
                 }
-                M5Note(status, error = state == NasSync.Unavailable)
+                if (homeSkin.musicToned && state == NasSync.Updated) {
+                    Text(status, style = MusicType.credit, color = colors.success)
+                } else M5Note(status, error = state == NasSync.Unavailable)
                 M5Actions {
                     val label = when (state) {
                         NasSync.Reading -> "同步中"

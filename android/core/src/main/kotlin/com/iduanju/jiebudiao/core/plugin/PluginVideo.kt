@@ -409,6 +409,13 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         }
         val first = streams.firstOrNull() ?: throw ProviderException.upstream("插件没有返回可播放地址")
         val liveDanmaku = if (m.type == PluginType.live) LiveDanmaku.parse(o.optJSONObject("liveDanmaku")) else null
+        if (m.type == PluginType.live) {
+            inst.host.log(when {
+                liveDanmaku != null -> "直播弹幕：已获取 ${liveDanmaku.protocol} 配置"
+                o.has("liveDanmaku") -> "直播弹幕：插件返回的配置无效"
+                else -> "直播弹幕：插件未提供配置"
+            })
+        }
         val danmakuUrl = if (liveDanmaku == null) PluginOut.url(o.opt("danmaku")) else ""
         return HGResolvedVideo(ep.vid, first.url, streams = streams, expiresAt = o.optLong("expiresAt"),
             danmaku = danmakuUrl.takeIf { it.isNotEmpty() && allowsAuxUrl(it) }.also {

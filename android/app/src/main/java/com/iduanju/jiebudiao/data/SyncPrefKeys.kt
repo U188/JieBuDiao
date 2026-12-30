@@ -22,6 +22,7 @@ internal object SyncPrefKeys {
     /** 设备 ID、引导页、更新检查、缓存与本机网络探测结果、页面选中记忆。 */
     private val deviceLocalKeys = mapOf(
         PREFS_IDJ to setOf(
+            SettingsStore.KEY_SKIN_ID,
             "stv.onboarding.done", "update.lastCheck", "update.ignoredTag", "stv.danmaku.did", "stv.danmaku.iid",
             "hg.purePlayerDevice", "dev.playerSystemProxy", "playbackCacheMB", MusicStore.CLOUD_PLAYLISTS_KEY,
             // 播放缓冲偏好与本机内存/网络状况相关，设备本地不同步（三条 kind 新键 + 旧单值键）。

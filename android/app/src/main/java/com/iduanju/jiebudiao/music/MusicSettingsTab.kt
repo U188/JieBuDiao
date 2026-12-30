@@ -14,34 +14,39 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.components.GlassSwitch
+import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 private data class SettingsEntry(val page: M5Page, val index: Int, val offset: Int) : java.io.Serializable
 
 @Composable
-internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, masthead: @Composable () -> Unit) {
+internal fun MusicSettingsTab(
+    listState: LazyListState, pad: Dp, bottom: Dp, sources: List<MusicCatalogSource>, masthead: @Composable () -> Unit,
+) {
     val app = IdjApp.instance
     val store = app.musicStore
     val player = app.musicPlayer
     val colors = IdjThemeColors
+    val toned = homeSkin.musicToned
     var about by rememberSaveable { mutableStateOf(false) }
     var stack by rememberSaveable { mutableStateOf(emptyList<SettingsEntry>()) }
     val pages = rememberSaveableStateHolder()
@@ -65,20 +70,24 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
         contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom)) {
         item("masthead") { masthead() }
         item("accounts") {
-            val plugins = app.plugins.plugins.count { it.type == "music" } + app.musicFreeStore.plugins.size
-            val devices = store.nasConfigs.size
-            val summary = if (plugins == 0 && devices == 0) "添加音乐插件或连接个人 NAS" else "$plugins 个音乐插件 · $devices 台 NAS"
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp)
-                .spreadShadow(RoundedCornerShape(22.dp), 7.dp, 20.dp, .13f).clip(RoundedCornerShape(22.dp))
-                .background(Brush.horizontalGradient(listOf(colors.selectionFill, colors.surface)))
+            val current = if (toned) sources.selectedCatalog(store.catalogId) else null
+            val summary = if (current != null) "浏览音源 · ${current.name}" else {
+                val plugins = app.plugins.plugins.count { it.type == "music" } + app.musicFreeStore.plugins.size
+                val devices = store.nasConfigs.size
+                if (plugins == 0 && devices == 0) "添加音乐插件或连接个人 NAS" else "$plugins 个音乐插件 · $devices 台 NAS"
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).m5Cover(sourceEntry = true)
                 .clickable(role = Role.Button) { open(M5Page.Accounts) }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(44.dp).background(colors.accent, CircleShape), contentAlignment = Alignment.Center) {
+                if (current != null) {
+                    SettingsJacket(sources.indexOf(current), 60.dp)
+                } else Box(Modifier.size(44.dp).background(colors.accent, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Layers, null, Modifier.size(26.dp), tint = colors.onAccent)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("音源与账号", style = MusicType.section, color = colors.text)
-                    Text(summary, style = MusicType.credit, color = colors.secondary)
+                    Text(M5Page.Accounts.title, style = MusicType.section, color = colors.text)
+                    Text(summary, style = MusicType.credit, color = colors.secondary,
+                        maxLines = if (toned) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
                 }
                 Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = colors.secondary)
             }
@@ -86,15 +95,7 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
         item("playback") {
             val effects = player.fxStore.settings
             SettingsGroup("播放与音效") {
-                SettingsLink(Icons.Outlined.Headphones, "音质与输出", store.settings.preferredQuality.label) {
-                    open(M5Page.Output)
-                }
-                SettingsDivider()
-                SettingsLink(Icons.Outlined.Tune, "音效与均衡器", if (effects.on) effects.preset else "已关闭",
-                    valueIcon = if (effects.on) Icons.Outlined.GraphicEq else null) {
-                    open(M5Page.Effects)
-                }
-                SettingsDivider()
+                PlaybackLinks(store.settings.preferredQuality.label, effects, ::open)
                 SettingsLink(Icons.Outlined.Bedtime, "睡眠定时", player.sleepRemainingSec?.let { "剩余 ${fmtSec(it.toDouble())}" } ?: "未开启") {
                     open(M5Page.Sleep)
                 }
@@ -134,11 +135,66 @@ internal fun MusicSettingsTab(listState: LazyListState, pad: Dp, bottom: Dp, mas
 }
 
 @Composable
+internal fun SettingsJacket(index: Int, size: Dp) {
+    RecordJacket(index, Modifier.size(size).rotate(-7f).spreadShadow(RoundedCornerShape(10), 5.dp, 10.dp, .18f))
+}
+
+@Composable
+private fun PlaybackLinks(quality: String, effects: MusicFXSettings, open: (M5Page) -> Unit) {
+    val preset = if (effects.on) effects.preset else "已关闭"
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (homeSkin.musicToned && maxWidth >= 292.dp * LocalDensity.current.fontScale) {
+            Column {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                    val half = Modifier.weight(1f).fillMaxHeight()
+                    PlaybackLink(M5Page.Output.title, Icons.Outlined.Headphones, quality, half, M5Page.Output.colors(homeSkin)) {
+                        open(M5Page.Output)
+                    }
+                    VerticalDivider(Modifier.padding(vertical = 16.dp), color = IdjThemeColors.hairline)
+                    PlaybackLink(M5Page.Effects.title, Icons.Outlined.Tune, preset, half, M5Page.Effects.colors(homeSkin)) {
+                        open(M5Page.Effects)
+                    }
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = IdjThemeColors.hairline)
+            }
+        } else Column {
+            SettingsLink(Icons.Outlined.Headphones, M5Page.Output.title, quality) { open(M5Page.Output) }
+            SettingsDivider()
+            SettingsLink(Icons.Outlined.Tune, M5Page.Effects.title, preset,
+                valueIcon = if (effects.on) Icons.Outlined.GraphicEq else null) { open(M5Page.Effects) }
+            SettingsDivider()
+        }
+    }
+}
+
+@Composable
+internal fun PlaybackLink(
+    title: String, icon: ImageVector, value: String, modifier: Modifier, colors: IdjColors = IdjThemeColors, onClick: () -> Unit,
+) {
+    Column(modifier.clickable(role = Role.Button, onClick = onClick).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, null, Modifier.size(18.dp), tint = colors.accent)
+            Text(title, style = MusicType.credit, color = colors.secondary)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, Modifier.weight(1f), style = MusicType.section, color = colors.accent, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Outlined.ChevronRight, null, Modifier.size(17.dp), tint = colors.tertiary)
+        }
+    }
+}
+
+@Composable
 internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 28.dp)) {
         Text(title, Modifier.padding(start = 3.dp, bottom = 14.dp), color = IdjThemeColors.text, style = MusicType.section)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(IdjThemeColors.surface), content = content)
+        SettingsPanel(content)
     }
+}
+
+@Composable
+internal fun SettingsPanel(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(IdjThemeColors.surface), content = content)
 }
 
 @Composable
@@ -172,7 +228,7 @@ internal fun SettingsToggle(icon: ImageVector, title: String, checked: Boolean, 
 private fun SettingsRow(icon: ImageVector, title: String, hint: String?, modifier: Modifier, trailing: @Composable () -> Unit) {
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, Modifier.size(22.dp), tint = IdjThemeColors.accent)
+        Icon(icon, null, Modifier.size(22.dp), tint = if (homeSkin.musicToned) IdjThemeColors.secondary else IdjThemeColors.accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, style = MusicType.row, color = IdjThemeColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!hint.isNullOrBlank()) Text(hint, style = MusicType.credit, color = IdjThemeColors.secondary,

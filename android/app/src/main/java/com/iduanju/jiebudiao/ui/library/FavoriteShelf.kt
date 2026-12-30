@@ -11,7 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -138,7 +138,7 @@ internal fun FavoriteShelf(
                 }
             }
             Box {
-                PlainIconButton(Icons.Rounded.MoreHoriz, "收藏操作", tint = colors.secondary) { menu = active }
+                PlainIconButton(Icons.Rounded.ExpandMore, "展开收藏操作", tint = colors.secondary) { menu = active }
                 menu?.let { film ->
                     FavoriteActions(true, { menu = null }, { onOpen(film, true) }, { onOpen(film, false) }, { onRemove(film) })
                 }

@@ -48,6 +48,7 @@ import com.iduanju.jiebudiao.ui.components.GlassProgressBar
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
 private val jacketShape = RoundedCornerShape(4.dp, 7.dp, 7.dp, 4.dp)
@@ -150,11 +151,13 @@ internal fun ribbonPath(width: Float, height: Float) = Path().apply {
 }
 
 @Composable
-internal fun AudiobookProgressLine(progress: AudiobookProgress, live: Boolean, modifier: Modifier, bookmark: Boolean = false) {
+internal fun AudiobookProgressLine(
+    progress: AudiobookProgress, live: Boolean, modifier: Modifier, bookmark: Boolean = false,
+) {
+    val colors = homeSkin.audioProgress
     val player = IdjApp.instance.audiobookPlayer
     val duration = if (live && player.durationMs > 0) player.durationMs else progress.durationMs
     val elapsed = if (live) remember(player) { derivedStateOf { player.positionMs / 1000 } }.value * 1000 else progress.positionMs
-    val colors = IdjThemeColors
     val timeStyle = IdjType.meta.copy(fontFeatureSettings = "tnum")
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (bookmark) 10.dp else 8.dp)) {
         Text(if (duration > 0) audioTime(elapsed) else "已听至 ${audioTime(elapsed)}", style = timeStyle,
@@ -172,7 +175,7 @@ internal fun AudiobookProgressLine(progress: AudiobookProgress, live: Boolean, m
                     if (marker == null) drawCircle(colors.accent, 4.dp.toPx(), Offset(end, center.y))
                     else translate(end - 2.5.dp.toPx(), -2.dp.toPx()) { drawPath(marker, colors.accent) }
                 }
-            })
+            }, colors = colors)
             Text(audioTime(duration), style = timeStyle, color = colors.tertiary)
         }
     }

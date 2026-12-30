@@ -140,8 +140,11 @@ fun PluginsScreen(onBack: () -> Unit) {
 
     val plugins = store.plugins.toList()
     val savedSubscriptions = store.subscriptions.toList()
-    val subscriptions = remember(savedSubscriptions) {
-        savedSubscriptions.map { subscription -> subscription.copy(plugins = subscription.plugins.distinct()) }
+    val subscriptions = remember(savedSubscriptions, adult) {
+        savedSubscriptions.map { subscription ->
+            val entries = if (adult) subscription.plugins else subscription.plugins.filterNot { it.adult == true }
+            subscription.copy(plugins = entries.distinct())
+        }
     }
     val sites = cms.sites.toList()
     val installed = remember(plugins, adult) { if (adult) plugins else plugins.filterNot { it.adult } }
@@ -166,30 +169,34 @@ fun PluginsScreen(onBack: () -> Unit) {
         }
     }
 
-    val updatesMap = remember(installedById, subscriptions, adult) {
+    val pending = remember(installedById, subscriptions) {
+        subscriptions.associate { sub ->
+            sub.url to sub.plugins.filterTo(linkedSetOf()) { entry ->
+                val plugin = installedById[entry.id]
+                plugin != null && entry.isUpdate(plugin.version, plugin.entryHash)
+            }
+        }
+    }
+    val updatesMap = remember(pending) {
         val map = LinkedHashMap<String, Pair<String, PluginSubscription.Entry>>()
-        for (sub in subscriptions) {
-            for (e in sub.plugins) {
-                if (e.adult == true && !adult) continue
-                val inst = installedById[e.id] ?: continue
-                val ver = e.version ?: continue
-                if (e.isUpdate(inst.version, inst.entryHash)) {
-                    val prev = map[e.id]?.second?.version
-                    if (prev == null || PluginManifest.compare(ver, prev) > 0) {
-                        map[e.id] = sub.url to e
-                    }
+        for ((url, entries) in pending) {
+            for (entry in entries) {
+                val version = entry.version ?: continue
+                val previous = map[entry.id]?.second?.version
+                if (previous == null || PluginManifest.compare(version, previous) > 0) {
+                    map[entry.id] = url to entry
                 }
             }
         }
         map
     }
 
-    val subPresenceCount = remember(subscriptions, adult) {
+    val subPresenceCount = remember(subscriptions) {
         val counts = HashMap<String, Int>()
         for (sub in subscriptions) {
             val seen = HashSet<String>()
             for (entry in sub.plugins) {
-                if ((adult || entry.adult != true) && seen.add(entry.id)) counts[entry.id] = (counts[entry.id] ?: 0) + 1
+                if (seen.add(entry.id)) counts[entry.id] = (counts[entry.id] ?: 0) + 1
             }
         }
         counts
@@ -264,6 +271,7 @@ fun PluginsScreen(onBack: () -> Unit) {
                 key(activeSub.url) {
                     SubscriptionDetailContent(
                         sub = activeSub,
+                        updatable = pending.getValue(activeSub.url),
                         adult = adult, enableCMS = ia.settings.enableCMS, busy = busy,
                         installedById = installedById, subPresenceCount = subPresenceCount, store = store, cms = cms,
                         search = subDetailSearch, onSearchChange = { subDetailSearch = it },
@@ -291,7 +299,7 @@ fun PluginsScreen(onBack: () -> Unit) {
                         onDetails = { detailsId = it }, onUpdate = { updateId = it }, onAdd = { dialog = "add" },
                         runTask = ::run,
                     )
-                    tab == PluginTab.Subscriptions -> SubscriptionList(catalog, subscriptions, installedById, adult, busy,
+                    tab == PluginTab.Subscriptions -> SubscriptionList(catalog, subscriptions, installedById, pending, busy,
                         onAdd = { dialog = "sub" }, onRemoveFailed = { dialog = "failed" },
                         onOpen = { sub, hasUpdates ->
                             focus.clearFocus()

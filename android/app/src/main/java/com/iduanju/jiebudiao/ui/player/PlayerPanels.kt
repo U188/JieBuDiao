@@ -68,7 +68,7 @@ import com.iduanju.jiebudiao.ui.components.OptionChip
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.detail.EpisodeGroups
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
@@ -174,7 +174,7 @@ internal fun BoxScope.PanelHost(
 
 private fun panelName(p: PlayerPanel?): String = when (p) {
     PlayerPanel.Episodes -> "选集"; PlayerPanel.Speed -> "播放倍速"; PlayerPanel.Quality -> "画质与线路"; PlayerPanel.Tracks -> "音轨与字幕"; PlayerPanel.Gestures -> "手势说明"
-    PlayerPanel.More -> "更多设置"; PlayerPanel.Danmaku -> "弹幕设置"; PlayerPanel.Channels -> "频道"; PlayerPanel.Guide -> "节目单"; null -> ""
+    PlayerPanel.More -> "播放设置"; PlayerPanel.Danmaku -> "弹幕设置"; PlayerPanel.Channels -> "频道"; PlayerPanel.Guide -> "节目单"; null -> ""
 }
 
 @Composable
@@ -286,7 +286,7 @@ private fun ChipScroller(modifier: Modifier, content: @Composable RowScope.() ->
 /** Rewritten precision speed panel (matches iOS SpeedPopover): live readout + −/calibrated slider/+ + one-row presets. */
 @Composable
 private fun SpeedPanel(session: PlayerSession, close: () -> Unit) {
-    val pc = IdjDarkColors
+    val pc = mediaColors
     val haptics = com.iduanju.jiebudiao.ui.components.rememberHaptics()
     val allSteps = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f) }
     if (session.shuttle) {
@@ -529,14 +529,14 @@ private fun MorePanel(session: PlayerSession, ui: PlayerUi, enhance: EnhanceStat
         }
         Spacer(Modifier.height(12.dp))
     }
-    OptionRow("画面比例", listOf("适应" to false, "铺满" to true), ui.fill) {
+    session.OptionRow("画面比例", listOf("适应" to false, "铺满" to true), ui.fill) {
         ui.applyFill(it)
         session.hint = if (it) "画面：铺满裁剪" else "画面：完整适应"
     }
-    OptionRow("AI 超分辨率 (EWA-Lanczos4)", listOf("关闭" to 0, "标准" to 1, "强效" to 2), enhance.level) { enhance.applyLevel(it) }
-    if (session.nativeHdr) OptionRow("SDR 转 HDR (逆色调映射) · 当前片源已是原生 ${session.tags.range}", listOf("原生 ${session.tags.range}" to true), true, enabled = false) { }
-    else OptionRow("SDR 转 HDR (逆色调映射)", listOf("关闭" to false, "开启" to true), enhance.sdrToHdr) { enhance.applyHdr(it) }
-    OptionRow("定时关闭", listOf("关" to 0, "本集完" to -1, "15分" to 15, "30分" to 30, "60分" to 60).filter { !(session.channelList && it.second == -1) }, session.sleepMode) { session.setSleep(it) }
+    session.OptionRow("AI 超分辨率 (EWA-Lanczos4)", listOf("关闭" to 0, "标准" to 1, "强效" to 2), enhance.level) { enhance.applyLevel(it) }
+    if (session.nativeHdr) session.OptionRow("SDR 转 HDR (逆色调映射) · 当前片源已是原生 ${session.tags.range}", listOf("原生 ${session.tags.range}" to true), true, enabled = false) { }
+    else session.OptionRow("SDR 转 HDR (逆色调映射)", listOf("关闭" to false, "开启" to true), enhance.sdrToHdr) { enhance.applyHdr(it) }
+    session.OptionRow("定时关闭", listOf("关" to 0, "本集完" to -1, "15分" to 15, "30分" to 30, "60分" to 60).filter { !(session.channelList && it.second == -1) }, session.sleepMode) { session.setSleep(it) }
     if (session.shuttle) {
         SettingSwitch("自动连播", session.autoNext) { session.applyAutoNext(it) }
         if (nextDrama.capable) SettingSwitch("播完连刷推荐", nextDrama.enabled) { nextDrama.applyEnabled(it) }
@@ -547,8 +547,8 @@ private fun MorePanel(session: PlayerSession, ui: PlayerUi, enhance: EnhanceStat
         SettingLink("手势说明") { ui.subPanel(PlayerPanel.Gestures) }
         return
     }
-    if (!session.queued && !session.channelList) OptionRow("自动连播", listOf("开启" to true, "关闭" to false), session.autoNext) { session.applyAutoNext(it) }
-    if (nextDrama.capable) OptionRow("播完连刷推荐 (最后一集播完自动续播下一部)", listOf("开启" to true, "关闭" to false), nextDrama.enabled) { nextDrama.applyEnabled(it) }
+    if (!session.queued && !session.channelList) session.OptionRow("自动连播", listOf("开启" to true, "关闭" to false), session.autoNext) { session.applyAutoNext(it) }
+    if (nextDrama.capable) session.OptionRow("播完连刷推荐 (最后一集播完自动续播下一部)", listOf("开启" to true, "关闭" to false), nextDrama.enabled) { nextDrama.applyEnabled(it) }
     Text("快捷操作", color = Color.White.copy(0.60f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(6.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -584,7 +584,7 @@ private fun SettingSwitch(title: String, checked: Boolean, onChange: (Boolean) -
 
 @Composable
 private fun QuickPill(title: String, icon: ImageVector, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val pc = IdjDarkColors
+    val pc = mediaColors
     val shape = RoundedCornerShape(10.dp)
     Row(modifier.clip(shape).background(if (active) pc.accent.copy(0.18f) else Color.White.copy(0.08f))
         .border(0.8.dp, if (active) pc.accent.copy(0.55f) else Color.White.copy(0.12f), shape)
@@ -597,11 +597,11 @@ private fun QuickPill(title: String, icon: ImageVector, active: Boolean, modifie
 }
 
 @Composable
-private fun <T> OptionRow(label: String, options: List<Pair<String, T>>, selected: T, enabled: Boolean = true, onSelect: (T) -> Unit) {
+private fun <T> PlayerSession.OptionRow(label: String, options: List<Pair<String, T>>, selected: T, enabled: Boolean = true, onSelect: (T) -> Unit) {
     Text(label, color = IdjThemeColors.text.copy(if (enabled) 0.60f else 0.38f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(6.dp))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).graphicsLayer { alpha = if (enabled) 1f else 0.45f }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (title, value) -> OptionChip(title, value == selected, onMedia = IdjThemeColors == IdjDarkColors, enabled = enabled || value == selected) { if (enabled && value != selected) onSelect(value) } }
+        options.forEach { (title, value) -> OptionChip(title, value == selected, onMedia = !shuttle, enabled = enabled || value == selected) { if (enabled && value != selected) onSelect(value) } }
     }
     Spacer(Modifier.height(11.dp))
 }

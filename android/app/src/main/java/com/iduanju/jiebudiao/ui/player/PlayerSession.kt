@@ -29,6 +29,7 @@ import com.iduanju.jiebudiao.core.hongguo.HGPlayLine
 import com.iduanju.jiebudiao.core.hongguo.HGSeriesDetail
 import com.iduanju.jiebudiao.core.hongguo.HGStream
 import com.iduanju.jiebudiao.core.live.LiveDanmaku
+import com.iduanju.jiebudiao.core.plugin.PluginVideo
 import com.iduanju.jiebudiao.core.tvbox.Programme
 import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.music.AppAudioArbiter
@@ -373,6 +374,7 @@ class PlayerSession internal constructor(
         private set
     /** Playing the live signal: no time line, speed or seeking. */
     val live: Boolean get() = channelList && replay == null
+    private val pluginLive: Boolean get() = live && PluginVideo.isPlugin(seriesId)
     val hasPrev: Boolean get() = if (channelList) episodes.size > 1 else epIndex > 0
     val hasNext: Boolean get() = if (channelList) episodes.size > 1 else epIndex >= 0 && epIndex + 1 < episodes.size
     /** Official 红果 comments, or the address a TVBox source delivered with the stream. */
@@ -495,6 +497,7 @@ class PlayerSession internal constructor(
     private var autoSwitches = 0
     private val triedStreams = HashSet<RecoveryIdentity>()
     private val sportsIdentity = com.iduanju.jiebudiao.data.Catalog.parseSportsSeries(seriesId)
+    private val useVidCache: Boolean get() = !channelList && sportsIdentity == null && !(tvPlayback && multiLine)
     private val triedLines = HashSet<Int>()
     private var refreshed = false
     private var resniffed = false
@@ -936,7 +939,7 @@ class PlayerSession internal constructor(
 
     /** Startup-log source label: the plugin id for plugin episodes, else the source category. Never an address. */
     private fun startupPluginLabel(vid: String): String =
-        com.iduanju.jiebudiao.core.plugin.PluginVideo.pluginId(vid) ?: when {
+        PluginVideo.pluginId(vid) ?: when {
             com.iduanju.jiebudiao.data.Catalog.isDirectVideo(vid) -> "direct"
             com.iduanju.jiebudiao.data.Catalog.isTVBox(vid) || com.iduanju.jiebudiao.data.Catalog.isLive(vid) -> "tvbox"
             com.iduanju.jiebudiao.data.Catalog.isCMS(vid) -> "cms"
@@ -984,8 +987,9 @@ class PlayerSession internal constructor(
             try {
                 if (fixture) { playFixture(); return@launch }
                 val prefer = if (channelList) null else lib.preferredQuality(seriesId)
-                val useVidCache = !tvPlayback || !multiLine // Ready/prepared entries are keyed only by video ID.
-                val quick = if (useVidCache && forced == null && !forceResolve && !forceSniff && !channelList)
+                val refresh = forceResolve || sportsIdentity != null || (forced == null && pluginLive)
+                val usePrepared = useVidCache && forced == null && !refresh && !forceSniff
+                val quick = if (usePrepared)
                     EpisodeCache.peek(ep.vid)?.takeIf { prefer == null || it.quality == prefer } else null
                 if (quick != null) {
                     // Opened is not ready: only a finished head download (or a complete local file) earns `ready`.
@@ -1005,18 +1009,15 @@ class PlayerSession internal constructor(
                 // resolveMs counts from here, so waiting on a prepared episode is part of it.
                 val resolveStart = StartupLog.now()
                 // Episode 1 of a 播完连刷推荐 drama is usually already prepared; fall back to a fresh resolve on any failure.
-                val prepared = if (useVidCache && forced == null && !forceResolve && !channelList) PlayerNextDrama.takePrepared(ep.vid)?.let { pre ->
+                val prepared = if (usePrepared) PlayerNextDrama.takePrepared(ep.vid)?.let { pre ->
                     try { pre.await() } catch (e: Exception) { currentCoroutineContext().ensureActive(); null }
                 } else null
                 val program = replay
-                reused = prepared != null || !forceResolve && EpisodeCache.peekResolved(ep) != null
-                val resolvedHit = EpisodeCache.peekResolved(ep)
+                val resolvedHit = if (refresh || program != null) null else EpisodeCache.peekResolved(ep)
+                reused = prepared != null || resolvedHit != null
                 trace.cache = when { prepared != null -> "prepared"; resolvedHit != null -> "resolved"; else -> "cold" }
-                // A previous visit may still have a deferred resolve for this vid (A → B → A).
-                val freshLiveRoom = live && switching && liveDanmaku == null &&
-                    com.iduanju.jiebudiao.core.plugin.PluginVideo.isPlugin(seriesId)
                 val r = if (program != null) withContext(Dispatchers.IO) { IdjApp.instance.tvbox.catchup(ep, program) } ?: throw IllegalStateException("这个频道不支持回看")
-                    else resolvedHit?.takeIf { prepared != null && !forceResolve } ?: EpisodeCache.resolve(ep, forceResolve || freshLiveRoom || sportsIdentity != null).await()
+                    else resolvedHit ?: EpisodeCache.resolve(ep, refresh).await()
                 currentCoroutineContext().ensureActive()
                 liveDanmaku = if (live && current === this@PlayerSession && !released) r.liveDanmaku else null
                 trace.resolveMs = StartupLog.now() - resolveStart
@@ -1027,7 +1028,7 @@ class PlayerSession internal constructor(
                     ForcedStreamPolicy.select(
                         r.streams, forced, triedStreams, ep.vid, lineIndex,
                         allowTriedIdentity = allowTriedForcedIdentity,
-                        allowFreshUrlForSameId = allowFreshForcedUrl,
+                        allowFreshUrlForSameId = allowFreshForcedUrl || pluginLive,
                     )
                         ?: throw IllegalStateException("指定流已不可用")
                 } else {
@@ -1043,7 +1044,7 @@ class PlayerSession internal constructor(
                 if (trace.sniffMs == null) trace.sniffMs = p.sniffMs ?: -1L
                 if (trace.plMs == null) trace.plMs = p.plMs ?: if (p.kind == MediaKind.Hls || p.hls) -1L else null
                 trace.sniffed = p.sniffed; trace.kind = startupKindLabel(p)
-                if (!channelList && useVidCache) EpisodeCache.remember(ep.vid, p)
+                if (useVidCache) EpisodeCache.remember(ep.vid, p)
                 play(ep, p, startAt)
             } catch (e: CancellationException) {
                 throw e
@@ -1194,7 +1195,7 @@ class PlayerSession internal constructor(
      */
     private fun prefetch(ep: HGEpisode) {
         // resolving a TVBox episode may open a hidden page or run scripts: not while another one plays
-        if (channelList || queued || fixture || (tvPlayback && multiLine) || com.iduanju.jiebudiao.data.Catalog.isTVBox(seriesId) || !IdjApp.instance.settings.prefetchEnabled) return
+        if (!useVidCache || queued || fixture || com.iduanju.jiebudiao.data.Catalog.isTVBox(seriesId) || !IdjApp.instance.settings.prefetchEnabled) return
         val index = epIndex
         prefetchJob = scope.launch {
             delay(3_000)
@@ -1328,12 +1329,11 @@ class PlayerSession internal constructor(
         }
     }
 
-    /** Live only: the same address again, at the live edge. */
     private fun reconnect() {
         if (liveRetries >= 3) { fail("信号源暂时不可用"); return }
         liveRetries++
         hint = "正在重新连接…"
-        load(null, forced = stream, allowTriedForcedIdentity = true)
+        load(null, forced = stream, forceResolve = pluginLive, allowTriedForcedIdentity = true)
     }
 
     /** Next quality of this line, then the next line; at most three automatic switches per episode. */
@@ -1808,7 +1808,7 @@ class PlayerSession internal constructor(
             return
         }
         lib.record(WatchProgress(seriesId, d.title, d.cover, epIndex, ep.ep, pos / 1000.0, dur / 1000.0, now))
-        val pluginEp = com.iduanju.jiebudiao.core.plugin.PluginVideo.parseEp(ep.vid)
+        val pluginEp = PluginVideo.parseEp(ep.vid)
         if (pluginEp != null && pos > 0L) {
             val (pid, rawSid, rawEid) = pluginEp
             if (!force) IdjApp.instance.pluginAccounts.reportProgressAsync(pid, rawSid, rawEid, ep.ep, pos, dur, watchedMs[0].coerceAtLeast(1500L), force = false)

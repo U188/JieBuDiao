@@ -33,11 +33,11 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalSkin
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val filmInk = Color(0xFF243641)
-private val filmEdge = Color(0xFFF69C71)
 
 @Composable
 internal fun HistoryFilmstrip(
@@ -49,6 +49,7 @@ internal fun HistoryFilmstrip(
     onJump: (Int) -> Unit,
 ) {
     val film = rememberLazyListState()
+    val filmEdge = LocalSkin.current.branch(true).historyFrame
     val haptics = rememberHaptics()
     val reduced = LocalReduceMotion.current
     var preview by remember(days) { mutableIntStateOf(-1) }

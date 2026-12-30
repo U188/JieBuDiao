@@ -122,6 +122,7 @@ private fun BookDetails(book: Audiobook, source: String, directory: AudiobookDir
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassTextButton(if (favorite) "已收藏" else "加入收藏", Modifier.testTag("audiobookFavorite"),
+                color = if (favorite) colors.favorite else colors.accent,
                 icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) { store.toggleFavorite(book) }
             if (!missing && directory.chapters.isNotEmpty()) {
                 AudiobookListen(book, progress, Modifier.weight(1f), compact = layout.narrow, directory = directory)

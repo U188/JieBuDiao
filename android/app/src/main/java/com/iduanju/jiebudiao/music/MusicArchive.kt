@@ -64,7 +64,7 @@ internal fun ArchiveTab(
                     val device = song.track.libraryDevice
                     when {
                         song.track.libraryLocal && files?.error != null -> files.retry()
-                        song.track.source.isNAS && store.nasConfigs.none { it.id == device && it.enabled } -> go(MusicSourcePage.NAS.route)
+                        song.track.source.isNAS && store.nasConfigs.none { it.id == device && it.enabled } -> go(MusicRoutes.NAS)
                         song.track.source.isNAS && store.nasSyncs[device] == NasSync.Reading -> GlassToast.show("正在同步歌曲…")
                         song.track.source.isNAS && network.connected -> scope.launch {
                             store.syncLibraryNas(device)
@@ -74,7 +74,7 @@ internal fun ArchiveTab(
                                 else -> Unit
                             }
                         }
-                        song.blocked == "音源不可用" -> go(MusicSourcePage.Accounts.route)
+                        song.blocked == "音源不可用" -> go(MusicRoutes.ACCOUNTS)
                         else -> GlassToast.show(song.blocked ?: "暂时无法播放")
                     }
                 }

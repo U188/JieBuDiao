@@ -292,9 +292,9 @@ internal fun SportsDuel(match: SportsMatch, ticket: Boolean, info: String, actio
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 @Composable fun Phase() {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (match.isLive) Spacer(Modifier.size(7.dp).background(IdjThemeColors.liveDot, RoundedCornerShape(4.dp)))
+                        if (match.isLive) Spacer(Modifier.size(7.dp).background(SportsIndicator, RoundedCornerShape(4.dp)))
                         Text(match.phaseText, style = TimeStyle, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                            color = if (match.isLive) IdjThemeColors.danger else Sand)
+                            color = if (match.isLive) SportsDetail else Sand)
                     }
                 }
                 if (ticket) Phase()

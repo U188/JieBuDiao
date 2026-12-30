@@ -58,7 +58,7 @@ import com.iduanju.jiebudiao.ui.components.PlainIconButton
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.components.GlassBackdropState
 import com.iduanju.jiebudiao.ui.components.pressClick
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -105,17 +105,17 @@ private fun clockOf(ms: Long): String = SimpleDateFormat("HH:mm", Locale.getDefa
 
 @Composable
 internal fun LiveBadge(modifier: Modifier = Modifier) {
-    Row(modifier.clip(RoundedCornerShape(6.dp)).background(IdjDarkColors.danger.copy(0.22f)).padding(horizontal = 7.dp, vertical = 2.dp),
+    Row(modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.danger.copy(0.22f)).padding(horizontal = 7.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(IdjDarkColors.danger))
+        Box(Modifier.size(6.dp).clip(CircleShape).background(mediaColors.danger))
         Text("LIVE", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
     }
 }
 
 @Composable
 private fun ReplayBadge() {
-    Text("回看", color = IdjDarkColors.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(IdjDarkColors.accent.copy(0.20f)).padding(horizontal = 7.dp, vertical = 2.dp))
+    Text("回看", color = mediaColors.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.accent.copy(0.20f)).padding(horizontal = 7.dp, vertical = 2.dp))
 }
 
 /** Channel name + LIVE · 线路 · 分组, in the top bar. */
@@ -210,7 +210,7 @@ internal fun ReplayControls(session: PlayerSession, ui: PlayerUi, dims: PlayerDi
 /** 节目单: one day at a time; finished programmes replay when the channel has catch-up. */
 @Composable
 internal fun GuidePanel(session: PlayerSession, modifier: Modifier, close: () -> Unit) {
-    val pc = IdjDarkColors
+    val pc = mediaColors
     val ep = session.episode
     val meta = remember(ep?.media) { ep?.let { ChannelMeta.of(it) } }
     var day by remember(ep?.vid) { mutableIntStateOf(0) }
@@ -296,7 +296,7 @@ internal fun PlayerSession.toggleLiveFavorite(channel: HGEpisode) {
 /** Groups · search · favourites · channels. Filtering runs only when the query, group or list changes. */
 @Composable
 internal fun ChannelList(session: PlayerSession, modifier: Modifier, onPick: (Int) -> Unit) {
-    val pc = IdjDarkColors
+    val pc = mediaColors
     val channels = session.episodes
     val groups = remember(channels) { listOf(ALL, FAV) + channels.mapNotNull { it.page?.takeIf { p -> p.isNotBlank() } }.distinct() }
     var group by remember(channels) { mutableStateOf(session.episode?.page?.takeIf { it.isNotBlank() } ?: ALL) }
@@ -343,7 +343,7 @@ private const val FAV = "\u0000收藏"
 
 @Composable
 private fun ChannelRow(ep: HGEpisode, number: Int, current: Boolean, starred: Boolean, onStar: () -> Unit, onClick: () -> Unit) {
-    val pc = IdjDarkColors
+    val pc = mediaColors
     val meta = remember(ep.media) { ChannelMeta.of(ep) }
     val ctx = LocalContext.current
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (current) pc.accentSoft else Color.Transparent)

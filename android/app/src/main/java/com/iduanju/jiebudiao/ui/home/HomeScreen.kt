@@ -122,6 +122,8 @@ import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
@@ -350,7 +352,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
     val allManageable by remember { derivedStateOf { allManageableHomePages() } }
-    val topEntries by remember { derivedStateOf { homeTopBarEntries(allManageable) } }
+    val topEntries by remember { derivedStateOf { homeTopBarEntries(allManageable).shortDramaFirst() } }
     val pages by remember { derivedStateOf { homePages(topEntries) } }
     val pager = rememberPagerState { pages.size }
     val reduced = LocalReduceMotion.current
@@ -519,24 +521,20 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             HomeSearchJump.scope = scope
             onSearch()
         }
-        val continueFolderSelection: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
-            if (members.any { it.key == current.key }) {
-                editingFolder = f
-            } else {
-                val targetKey = f.lastActiveKey
-                val targetPage = members.firstOrNull { it.key == targetKey } ?: members.firstOrNull()
-                if (targetPage != null) {
-                    settings.setFolderLastActive(f.id, targetPage.key)
-                    val updated = homePages()
-                    val idx = updated.indexOfFirst { it.key == targetPage.key }
-                    if (idx >= 0) jumpToPage(idx)
-                }
+        fun selectFolder(entry: HomeTopEntry.Folder) {
+            val folder = entry.folder
+            val unlocking = folder.requiresUnlock
+            val target = entry.members.firstOrNull { it.key == folder.lastActiveKey } ?: entry.members.firstOrNull() ?: return
+            withFolderAuth(folder) {
+                val index = pages.indexOfFirst { it.key == target.key }
+                if (index < 0) return@withFolderAuth
+                settings.setFolderLastActive(folder.id, target.key)
+                if (unlocking) {
+                    homeToast = "已解锁「${folder.name}」文件夹"
+                    tabScrollJob?.cancel()
+                    pager.requestScrollToPage(index)
+                } else jumpToPage(index)
             }
-        }
-        val selectFolderAction: (com.iduanju.jiebudiao.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
-            if (f.locked && f.id !in settings.unlockedFolderIds) {
-                withFolderAuth(f) { homeToast = "已解锁「${f.name}」文件夹"; continueFolderSelection(f, members) }
-            } else continueFolderSelection(f, members)
         }
         val selectGroupAction: (HomeTopEntry.Group) -> Unit = { g ->
             if (g.members.none { it.key == current.key }) {
@@ -614,7 +612,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     currentKey = current.key,
                     onDismiss = { HomeChannelSheetOpen.value = false },
                     onPick = { page ->
-                        val index = homePages().indexOfFirst { it.key == page.key }
+                        val index = pages.indexOfFirst { it.key == page.key }
                         if (index >= 0) {
                             HomeChannelSheetOpen.value = false
                             jumpToPage(index)
@@ -693,16 +691,20 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 }
                 CompositionLocalProvider(LocalFeedScroll provides report, LocalHeaderVisibility provides headerVisibility, LocalHomeSourceRowVisible provides hasSourceRow) {
                     when (val target = page.target) {
-                        "empty-plugins" -> HomePluginsEmptyPage()
-                        is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
-                        is PluginStore.Installed -> if (target.type == "live") {
-                            PluginFeedPage(target, onOpenDetail, onPlayLive = onPlay)
-                        } else PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
-                        HomeSource.huangguo -> com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpenDetail)
-                        HomeSource.manga -> com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga)
+                        HomeSource.manga -> ProvideColors(homeSkin.novel) { com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga) }
                         HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })
-                        HomeSource.ai -> AiPage(onOpenDetail)
-                        else -> FeedPage(target as HomeSource, onOpenDetail)
+                        else -> ProvideColors(homeSkin.video) {
+                            when (target) {
+                                "empty-plugins" -> HomePluginsEmptyPage()
+                                is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
+                                is PluginStore.Installed -> if (target.type == "live") {
+                                    PluginFeedPage(target, onOpenDetail, onPlayLive = onPlay)
+                                } else PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
+                                HomeSource.huangguo -> com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpenDetail)
+                                HomeSource.ai -> AiPage(onOpenDetail)
+                                else -> FeedPage(target as HomeSource, onOpenDetail)
+                            }
+                        }
                     }
                 }
             }
@@ -713,7 +715,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     val index = pages.indexOfFirst { it.key == entry.token }
                     if (index >= 0) jumpToPage(index)
                 }
-                is HomeTopEntry.Folder -> selectFolderAction(entry.folder, entry.members)
+                is HomeTopEntry.Folder -> selectFolder(entry)
                 is HomeTopEntry.Group -> selectGroupAction(entry)
             }
         }

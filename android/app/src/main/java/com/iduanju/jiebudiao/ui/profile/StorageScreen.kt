@@ -103,7 +103,7 @@ internal fun StorageScreen(onBack: () -> Unit) {
     ProfileSettingsPage("存储与诊断", onBack) {
         val colors = IdjThemeColors
         Spacer(Modifier.height(8.dp))
-        Column(Modifier.fillMaxWidth().profileLayer(hero = true).background(colors.surface).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().profileLayer(hero = true).profileCover().padding(horizontal = 16.dp, vertical = 4.dp)) {
             val parts = usage
             when {
                 failed -> LinkRow("统计缓存失败，点击重试", ProfileIcons.reset) { failed = false }

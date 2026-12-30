@@ -16,10 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.withFrameNanos
@@ -39,11 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
-import com.iduanju.jiebudiao.ui.theme.materialScheme
 import com.iduanju.jiebudiao.ui.components.DesignTokens
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import coil.compose.AsyncImage
@@ -55,36 +50,6 @@ internal object MusicType {
     val cover = IdjType.workTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     val credit = IdjType.action.copy(fontSize = 13.sp, lineHeight = 18.sp)
     val body = IdjType.body.copy(lineHeight = 22.sp)
-}
-
-private val MusicMistColors = IdjColors(
-    dark = false,
-    bg = Color(0xFFF2F5F7), surface = Color(0xFFFCFDFE), elevated = Color.White,
-    text = Color(0xFF1E2B34), secondary = Color(0xFF596975), tertiary = Color(0xFF61727E),
-    accent = Color(0xFF356785), onAccent = Color.White, ornamentGold = Color(0xFF8AA9BE),
-    selectionFill = Color(0xFFE2EBF1), hairline = Color(0xFFDFE6EB), placeholder = Color(0xFFE4EBEF),
-    success = Color(0xFF306A59), warning = Color(0xFF875F1C), danger = Color(0xFFAC404A),
-    liveDot = Color(0xFFD85C52), favorite = Color(0xFF356785),
-)
-
-internal val MusicSlateColors = IdjColors(
-    dark = true,
-    bg = Color(0xFF161D24), surface = Color(0xFF202A33), elevated = Color(0xFF293642),
-    text = Color(0xFFE3EAF0), secondary = Color(0xFFAABAC7), tertiary = Color(0xFF9BAFBE),
-    accent = Color(0xFF99C6E0), onAccent = Color(0xFF112634), ornamentGold = Color(0xFF7096AE),
-    selectionFill = Color(0xFF2A3C4B), hairline = Color(0xFF303E4B), placeholder = Color(0xFF2A3641),
-    success = Color(0xFF8FCEB5), warning = Color(0xFFE9B975), danger = Color(0xFFFFA1A5),
-    liveDot = Color(0xFFFF8A7B), favorite = Color(0xFF99C6E0),
-)
-
-internal val musicColors: IdjColors @Composable get() = if (IdjThemeColors.dark) MusicSlateColors else MusicMistColors
-
-@Composable
-internal fun MusicTheme(content: @Composable () -> Unit) {
-    val colors = musicColors
-    CompositionLocalProvider(LocalIdjColors provides colors) {
-        MaterialTheme(colorScheme = remember(colors) { colors.materialScheme() }, content = content)
-    }
 }
 
 object YMColors {

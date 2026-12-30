@@ -32,6 +32,7 @@ import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.components.GlassMenuItem
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 private enum class OutputSheet { Quality, Chain, Device }
 
@@ -59,7 +60,7 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
         if (sheet != null) dismiss() else onBack()
     }
     Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
-        M5Navigation("音质与输出", pad, onBack)
+        M5Navigation(M5Page.Output.title, pad, onBack)
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom + 12.dp)) {
             if (track != null && report != null) item("playing") {
@@ -78,8 +79,14 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
                 HorizontalDivider(color = colors.hairline)
             }
             item("quality") {
-                OutputRow(Icons.Outlined.Tune, "首选音质", null, quality.label) { sheet = OutputSheet.Quality }
-                HorizontalDivider(color = colors.hairline)
+                val choose = { sheet = OutputSheet.Quality }
+                if (homeSkin.musicToned) {
+                    PlaybackLink("首选音质", Icons.Outlined.Tune, quality.label,
+                        Modifier.fillMaxWidth().padding(top = 14.dp).m5Cover(), onClick = choose)
+                } else {
+                    OutputRow(Icons.Outlined.Tune, "首选音质", null, quality.label, choose)
+                    HorizontalDivider(color = colors.hairline)
+                }
             }
             if (notice != null) item("notice") {
                 Text(notice, Modifier.fillMaxWidth().padding(top = 16.dp).background(colors.selectionFill, RoundedCornerShape(12.dp))
@@ -189,7 +196,8 @@ private fun PlaybackChain(quality: MusicAudioQuality, report: MusicM5Playback, e
     Row(Modifier.fillMaxWidth().padding(vertical = 11.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         OutputSummary("所选音质", quality.label, Modifier.weight(2f))
         Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.padding(horizontal = 6.dp).size(17.dp), tint = colors.accent)
-        OutputSummary(if (report.playing) "本次输出" else "暂停前输出", report.output ?: "未回报", Modifier.weight(3f))
+        OutputSummary(if (report.playing) "本次输出" else "暂停前输出", report.output ?: "未回报", Modifier.weight(3f),
+            measured = report.output != null && homeSkin.musicToned)
     }
     val steps = buildList {
         report.input?.let { add(Triple("音源返回", "输入格式", it)) }
@@ -219,10 +227,11 @@ private fun PlaybackChain(quality: MusicAudioQuality, report: MusicM5Playback, e
 }
 
 @Composable
-private fun OutputSummary(label: String, value: String, modifier: Modifier) {
-    Column(modifier.fillMaxHeight().background(IdjThemeColors.selectionFill, RoundedCornerShape(10.dp)).padding(9.dp),
+private fun OutputSummary(label: String, value: String, modifier: Modifier, measured: Boolean = false) {
+    val colors = IdjThemeColors
+    Column(modifier.fillMaxHeight().background(if (measured) colors.accent else colors.selectionFill, RoundedCornerShape(10.dp)).padding(9.dp),
         verticalArrangement = Arrangement.Center) {
-        Text(label, style = IdjType.meta, color = IdjThemeColors.secondary)
-        Text(value, style = IdjType.action, color = IdjThemeColors.accent, fontWeight = FontWeight.Bold)
+        Text(label, style = IdjType.meta, color = if (measured) colors.onAccent else colors.secondary)
+        Text(value, style = IdjType.action, color = if (measured) colors.onAccent else colors.accent, fontWeight = FontWeight.Bold)
     }
 }

@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.DesignTokens
 import com.iduanju.jiebudiao.ui.components.glassSurface
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -363,7 +363,7 @@ private fun SeekPreviewCard(frame: ImageBitmap?, coverUrl: String, imgW: android
         val tnum = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
         Text("${fmtPreview(targetMs)} / ${fmtPreview(durMs)}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, softWrap = false, style = tnum)
-        Text(fmtDelta(deltaMs), color = if (deltaMs >= 0) IdjDarkColors.accent else Color.White.copy(0.72f), fontSize = 11.sp,
+        Text(fmtDelta(deltaMs), color = if (deltaMs >= 0) mediaColors.accent else Color.White.copy(0.72f), fontSize = 11.sp,
             fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, style = tnum)
     }
 }

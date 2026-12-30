@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.iduanju.jiebudiao.ui.theme.bundledSkins
 
 data class HomeFolder(
     val id: String,
@@ -19,6 +20,26 @@ data class HomeFolder(
 /** Public hygiene: optional player device override "did,iid" — never hard-coded. */
 class SettingsStore(ctx: Context) {
     private val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
+
+    var skinId by mutableStateOf(readSkinId())
+        private set
+
+    private fun readSkinId(): String {
+        val stored = try { sp.getString(KEY_SKIN_ID, null) } catch (_: ClassCastException) { "" }
+        val resolved = bundledSkins.resolve(stored).id
+        if (stored != null && stored != resolved) {
+            android.util.Log.w("SettingsStore", "皮肤 ID 无效，已恢复原版")
+            sp.edit().putString(KEY_SKIN_ID, resolved).apply()
+        }
+        return resolved
+    }
+
+    fun selectSkin(id: String) {
+        val resolved = bundledSkins.resolve(id).id
+        if (skinId == resolved) return
+        sp.edit().putString(KEY_SKIN_ID, resolved).apply()
+        skinId = resolved
+    }
 
     var showMangaTab by mutableStateOf(sp.getBoolean("stv.home.showManga", true))
         private set
@@ -126,6 +147,7 @@ class SettingsStore(ctx: Context) {
     }
 
     fun reloadFromPrefs() {
+        skinId = readSkinId()
         showMangaTab = sp.getBoolean("stv.home.showManga", true)
         showNovelTab = sp.getBoolean("stv.home.showNovel", true)
         showMusicTab = sp.getBoolean("stv.home.showMusic", true)
@@ -390,8 +412,10 @@ class SettingsStore(ctx: Context) {
         if (unlockedFolderIds.isNotEmpty()) unlockedFolderIds = emptySet()
     }
 
-    fun pinTopBarToken(token: String, visibleTokens: List<String>) {
-        val next = listOf(token) + visibleTokens.filterNot { it == token }
+    fun pinTopBarToken(token: String, visibleTokens: List<String>, position: Int) {
+        val next = visibleTokens.toMutableList()
+        next.remove(token)
+        next.add(position, token)
         if (!token.startsWith("folder:")) setHomeHidden(token, false)
         updateHomeOrder(next)
     }
@@ -461,6 +485,7 @@ class SettingsStore(ctx: Context) {
     }
 
     companion object {
+        internal const val KEY_SKIN_ID = "appearance_skin_id"
         private const val KEY_HOME_ORDER = "stv.home.sourceOrder"
         private const val KEY_HOME_HIDDEN = "stv.home.hiddenSources"
         private const val KEY_HOME_FOLDERS = "stv.home.folders"

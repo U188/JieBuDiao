@@ -45,6 +45,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.ensureActive
 
@@ -104,7 +105,7 @@ internal fun DiscoverTab(
                     if (source == null) item("install") {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             EmptyState("添加音乐音源", note = "安装音乐插件，或连接个人 NAS", actionText = "管理插件") { go("plugins") }
-                            TextButton({ go(MusicSourcePage.NAS.route) }) { Text("连接个人 NAS") }
+                            TextButton({ go(MusicRoutes.NAS) }) { Text("连接个人 NAS") }
                         }
                     }
                     val loading = session.loading && !quick && chart == null && sheets.isEmpty()
@@ -133,8 +134,8 @@ internal fun DiscoverTab(
                             batch.chunked(columns).forEachIndexed { rowIndex, row ->
                                 if (rowIndex > 0) Spacer(Modifier.height(20.dp))
                                 Row(Modifier.fillMaxWidth()) {
-                                    row.forEach { scene ->
-                                        MoodButton(scene, scene == mood, spread.narrow, Modifier.weight(1f)) { mood = scene }
+                                    row.forEachIndexed { index, scene ->
+                                        MoodButton(scene, index, scene == mood, spread.narrow, Modifier.weight(1f)) { mood = scene }
                                     }
                                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
@@ -143,7 +144,7 @@ internal fun DiscoverTab(
                     }
                     if (source?.isNas == true) {
                         if (local.isEmpty()) item("sync") {
-                            EmptyState("尚未同步歌曲", actionText = "前往 NAS 设置") { go(MusicSourcePage.NAS.route) }
+                            EmptyState("尚未同步歌曲", actionText = "前往 NAS 设置") { go(MusicRoutes.NAS) }
                         } else {
                             item("nas") {
                                 Spacer(Modifier.height(spread.sectionGap))
@@ -280,8 +281,13 @@ internal fun RecommendedPlaylists(model: MusicHomeViewModel, sourceId: String, o
 }
 
 @Composable
-private fun MoodButton(scene: MusicMood, loading: Boolean, narrow: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun MoodButton(scene: MusicMood, index: Int, loading: Boolean, narrow: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = IdjThemeColors
+    val tint = when (index % 3) {
+        0 -> homeSkin.channelStart
+        2 -> homeSkin.channel
+        else -> colors.accent
+    }
     val icon = when (scene.id) {
         "focus" -> Icons.Filled.Headphones
         "emo", "sleep" -> Icons.Filled.Bedtime
@@ -300,7 +306,7 @@ private fun MoodButton(scene: MusicMood, loading: Boolean, narrow: Boolean, modi
         Box(Modifier.size(if (narrow) 38.dp else 43.dp).spreadShadow(CircleShape).background(colors.surface, CircleShape),
             contentAlignment = Alignment.Center) {
             if (loading) GlassSpinner(size = 19.dp, color = colors.accent)
-            else Icon(icon, null, Modifier.size(21.dp), tint = colors.accent)
+            else Icon(icon, null, Modifier.size(21.dp), tint = tint)
         }
         Text(scene.title, style = IdjType.category.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.text, textAlign = TextAlign.Center,
             maxLines = 2, overflow = TextOverflow.Ellipsis)

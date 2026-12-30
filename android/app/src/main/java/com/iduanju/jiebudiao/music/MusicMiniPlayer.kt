@@ -34,7 +34,8 @@ import com.iduanju.jiebudiao.ui.DockHeight
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
+import com.iduanju.jiebudiao.ui.theme.LocalSkin
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -135,7 +136,7 @@ internal fun SystemMusicVolumeControl() {
 fun ReaderMusicMiniBar(modifier: Modifier = Modifier) {
     val player = IdjApp.instance.musicPlayer
     if (player.currentTrack == null || player.miniBarDismissed) return
-    CompositionLocalProvider(LocalIdjColors provides MusicSlateColors) {
+    ProvideColors(LocalSkin.current.branch(true).base) {
         BoxWithConstraints(modifier) {
             MusicMiniPlayerBar(Modifier.fillMaxWidth().height(DockHeight), remember { mutableFloatStateOf(0f) },
                 maxWidth, 0.dp, reader = true)

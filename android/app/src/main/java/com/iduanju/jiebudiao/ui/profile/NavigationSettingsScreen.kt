@@ -25,6 +25,8 @@ import com.iduanju.jiebudiao.ui.DockNavigation
 import com.iduanju.jiebudiao.ui.DockTabs
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.tv.TvModePrefs
 import kotlin.math.roundToInt
 
@@ -34,7 +36,9 @@ internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) 
     val settings = app.settings
     var tab by rememberSaveable { mutableIntStateOf(0) }
     ProfileSettingsPage("界面与导航", onBack, tab, top = {
-        NavigationPreview(dock)
+        if (tab == 0) ProfileScene {
+            ProvideColors(homeSkin.base) { NavigationPreview(dock, Modifier.align(Alignment.BottomCenter).padding(10.dp)) }
+        }
         ProfileTabs(listOf("导航入口", "界面外观"), tab) { tab = it }
     }) {
         if (tab == 0) {
@@ -57,23 +61,24 @@ internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) 
             }
             ProfileSection("视频首页")
             ProfileCard { SwitchRow("漫画入口", ProfileIcons.manga, null, settings.showMangaTab, settings::updateShowMangaTab) }
-        } else AppearanceSettings()
+        } else {
+            ProvideColors(homeSkin.base) { SkinPicker(dock, settings::selectSkin) }
+            AppearanceSettings()
+        }
     }
 }
 
 @Composable
-private fun NavigationPreview(dock: DockNavigation) {
+internal fun NavigationPreview(dock: DockNavigation, modifier: Modifier = Modifier, selected: Int = dock.host.lastIndex) {
     val colors = IdjThemeColors
     val width = dock.widthFor(LocalLayoutMetrics.current.widthDp.dp)
-    ProfileScene {
-        BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(10.dp), contentAlignment = Alignment.Center) {
-            val ratio = (maxWidth / width).coerceAtMost(1f)
-            DockTabs(dock, dock.host.lastIndex, onSelect = null,
-                modifier = Modifier.size(width * ratio, DockHeight * ratio).requiredSize(width, DockHeight).scale(ratio)
-                    .chromeSurface(colors).clearAndSetSemantics {
-                        contentDescription = "底栏预览：${dock.host.joinToString("、") { it.first }}"
-                    })
-        }
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val ratio = (maxWidth / width).coerceAtMost(1f)
+        DockTabs(dock, selected, onSelect = null,
+            modifier = Modifier.size(width * ratio, DockHeight * ratio).requiredSize(width, DockHeight).scale(ratio)
+                .chromeSurface(colors).clearAndSetSemantics {
+                    contentDescription = "底栏预览：${dock.host.joinToString("、") { it.first }}"
+                })
     }
 }
 

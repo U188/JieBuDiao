@@ -632,7 +632,7 @@ class MusicStore(private val ctx: Context) {
         private set
     var nasConfigs by mutableStateOf<List<MusicNASConfig>>(emptyList())
         private set
-    var syncMeta: MusicSyncMeta = MusicSyncMeta()
+    var syncMeta by mutableStateOf(MusicSyncMeta())
         private set
     var settings by mutableStateOf(MusicSettings())
         private set

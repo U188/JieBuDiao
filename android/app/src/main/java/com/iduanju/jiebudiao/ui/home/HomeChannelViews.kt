@@ -96,6 +96,22 @@ internal fun ChannelMasthead(
     var menuToken by menu.optionsToken
     var subFolderExpanded by remember(menuToken) { mutableStateOf(false) }
 
+    @Composable
+    fun PinAction(entry: HomeTopEntry) {
+        val position = entries.firstMovableIndex
+        if (visibleTokens.indexOf(entry.token) <= position) return
+        DropdownMenuItem(
+            text = { Text(entries.pinActionTitle) },
+            leadingIcon = { Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(18.dp)) },
+            onClick = {
+                menuToken = null
+                if (entry is HomeTopEntry.Group) settings.setHomeHiddenBatch(entry.members.map { it.key }, false)
+                settings.pinTopBarToken(entry.token, visibleTokens, position)
+                onToast(if (position == 0) "已置顶「${entry.title}」" else "已将「${entry.title}」移到第二位")
+            },
+        )
+    }
+
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -120,16 +136,8 @@ internal fun ChannelMasthead(
                             expanded = menuToken == entry.token,
                             onDismissRequest = { menuToken = null },
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("置顶到最前") },
-                                leadingIcon = { Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    menuToken = null
-                                    settings.pinTopBarToken(entry.token, visibleTokens)
-                                    onToast("已置顶「${entry.page.label}」")
-                                },
-                            )
                             if (entry.page.canHideFromHome) {
+                                PinAction(entry)
                                 DropdownMenuItem(
                                     text = { Text(if (subFolderExpanded) "加入文件夹 ▾" else "加入文件夹 ▸") },
                                     leadingIcon = { Icon(Icons.Outlined.Folder, null, tint = colors.accent, modifier = Modifier.size(18.dp)) },
@@ -209,6 +217,8 @@ internal fun ChannelMasthead(
                                         )
                                     }
                                 }
+                            } else {
+                                DropdownMenuItem(text = { Text("管理频道") }, onClick = { menuToken = null; onOpenChannelSheet() })
                             }
                         }
                         is HomeTopEntry.Folder -> DropdownMenu(
@@ -248,15 +258,7 @@ internal fun ChannelMasthead(
                                     if (entry.folder.locked) onFolderSensitive(entry.folder, action) else onFolderEnableLock(entry.folder, action)
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text("置顶此文件夹") },
-                                leadingIcon = { Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    menuToken = null
-                                    settings.pinTopBarToken(entry.token, visibleTokens)
-                                    onToast("已置顶「${entry.folder.name}」")
-                                },
-                            )
+                            PinAction(entry)
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("解散文件夹", color = colors.danger) },
@@ -277,20 +279,7 @@ internal fun ChannelMasthead(
                                 leadingIcon = { Icon(Icons.Filled.Search, null, tint = colors.accent, modifier = Modifier.size(18.dp)) },
                                 onClick = { menuToken = null; onSearchFolder(entry.token) },
                             )
-                            DropdownMenuItem(
-                                text = { Text("置顶此大类") },
-                                leadingIcon = { Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    menuToken = null
-                                    entries.forEach { e ->
-                                        if (e is HomeTopEntry.Group && e.group == entry.group) {
-                                            settings.setHomeHiddenBatch(e.members.map { it.key }, false)
-                                        }
-                                    }
-                                    settings.pinTopBarToken(entry.token, visibleTokens)
-                                    onToast("已置顶「${entry.group.label}」")
-                                },
-                            )
+                            PinAction(entry)
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("整组停用片源", color = colors.danger) },

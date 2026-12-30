@@ -117,7 +117,7 @@ internal fun DiscoverSourcePicker(
         if (selected == null) {
             val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
             GlassMenuItem("添加音乐插件", icon = Icons.Filled.Add) { expanded = false; go("plugins") }
-            GlassMenuItem("连接个人 NAS", icon = Icons.Filled.Storage) { expanded = false; go(MusicSourcePage.NAS.route) }
+            GlassMenuItem("连接个人 NAS", icon = Icons.Filled.Storage) { expanded = false; go(MusicRoutes.NAS) }
         } else {
             MusicSourceRack(sources, selected, onSelect = {
                 expanded = false

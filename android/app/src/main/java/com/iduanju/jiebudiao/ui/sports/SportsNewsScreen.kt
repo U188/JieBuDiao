@@ -46,7 +46,7 @@ private fun articleSource(pluginId: String): PluginStore.Installed? {
 
 @Composable
 private fun ArticleCover(url: String, modifier: Modifier, radius: Int = 11, onError: () -> Unit) {
-    val shade = Color(0xFF1B3443)
+    val shade = SportsShadow
     AsyncImage(url, null, modifier.shadow(if (radius > 12) 8.dp else 3.dp, RoundedCornerShape(radius.dp),
         ambientColor = shade, spotColor = shade), contentScale = ContentScale.Crop, onError = { onError() })
 }

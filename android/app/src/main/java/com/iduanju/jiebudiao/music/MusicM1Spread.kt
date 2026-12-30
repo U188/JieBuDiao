@@ -43,6 +43,7 @@ import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.launch
 
 internal data class MusicM1SpreadLayout(val page: Dp, val height: Dp) {
@@ -67,9 +68,16 @@ internal fun Modifier.spreadShadow(shape: Shape, offset: Dp = 3.dp, radius: Dp =
 @Composable
 internal fun Modifier.spreadSurface(radius: Dp): Modifier {
     val colors = IdjThemeColors
+    val skin = homeSkin
     val shape = RoundedCornerShape(radius)
     return spreadShadow(shape, 6.dp, 18.dp, .13f)
-        .background(Brush.linearGradient(listOf(colors.surface, colors.selectionFill.copy(.45f))), shape)
+        .background(skin.sleeve, shape)
+        .drawWithCache {
+            val glow = Brush.radialGradient(listOf(skin.blush, skin.blush.copy(alpha = 0f)),
+                center = Offset(size.width * .92f, 0f), radius = size.width * .72f)
+            val corner = androidx.compose.ui.geometry.CornerRadius(radius.toPx())
+            onDrawBehind { if (skin.blush.alpha > 0f) drawRoundRect(glow, cornerRadius = corner) }
+        }
         .border(1.dp, Color.White.copy(if (colors.dark) .08f else .65f), shape)
 }
 
@@ -202,16 +210,16 @@ private fun SpreadControls(track: MusicTrack, queue: List<MusicTrack>, layout: M
         else Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(26.dp), tint = colors.onAccent)
     }
     Spacer(Modifier.width(if (layout.narrow) 4.dp else 10.dp))
-    MusicM1FavoriteButton(track, cover = true)
+    MusicM1FavoriteButton(track, cover = true, inactiveColor = homeSkin.petal)
 }
 
 @Composable
-internal fun MusicM1FavoriteButton(track: MusicTrack, cover: Boolean = false) {
+internal fun MusicM1FavoriteButton(track: MusicTrack, cover: Boolean = false, inactiveColor: Color = IdjThemeColors.secondary) {
     val store = IdjApp.instance.musicStore
     val favorite = store.isFavorite(track)
     val colors = IdjThemeColors
     AudioFavoriteButton(favorite, (if (favorite) "取消喜欢" else "喜欢") + track.title,
-        activeColor = if (cover) colors.accent else colors.favorite, iconSize = if (cover) 23.dp else 21.dp) {
+        activeColor = colors.favorite, inactiveColor = inactiveColor, iconSize = if (cover) 23.dp else 21.dp) {
         store.toggleFavorite(track)
     }
 }

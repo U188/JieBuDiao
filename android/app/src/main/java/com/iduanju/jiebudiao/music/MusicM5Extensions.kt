@@ -25,6 +25,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
@@ -65,7 +66,7 @@ private fun MusicFreePage(
                         Text("$enabled 个已启用", style = MusicType.section, color = IdjThemeColors.text)
                         M5Note("$usable 个可用于浏览")
                     }
-                    M5Action(if (vm.importing) "导入中" else "导入", !vm.busy) { vm.adding.value = true }
+                    M5PrimaryAction(if (vm.importing) "导入中" else "导入", !vm.busy) { vm.adding.value = true }
                 }
                 vm.importResult?.let { M5Note(it) }
             }
@@ -146,7 +147,7 @@ private fun LxPage(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 }
                 val names = queue.map { it.name }
                 val sequence = if (prefer) names + "原音源" else listOf("原音源") + names
-                Badges(sequence.mapIndexed { index, name -> "${index + 1}  $name" })
+                Badges(sequence.mapIndexed { index, name -> "${index + 1}  $name" }, highlightFirst = homeSkin.musicToned)
                 M5Note(when {
                     queue.isEmpty() -> "没有匹配的已启用解析源"
                     prefer -> "先尝试匹配的洛雪源，再尝试原音源。"
@@ -156,11 +157,14 @@ private fun LxPage(list: LazyListState, padding: PaddingValues, vm: MusicSetting
             }
         }
         item("import") {
-            M5Heading(if (sources.isEmpty()) "添加播放解析源" else "解析源 · ${sources.count { it.enabled }} 个启用") {
-                M5Action(if (vm.importing) "导入中" else "导入音源", !vm.busy) { vm.adding.value = true }
+            val header: @Composable () -> Unit = {
+                M5Heading(if (sources.isEmpty()) "添加播放解析源" else "解析源 · ${sources.count { it.enabled }} 个启用") {
+                    M5PrimaryAction(if (vm.importing) "导入中" else "导入音源", !vm.busy) { vm.adding.value = true }
+                }
+                if (sources.isEmpty()) M5Note("支持洛雪 .js 解析源，不会替换发现或搜索的曲库。")
+                vm.importResult?.let { M5Note(it) }
             }
-            if (sources.isEmpty()) M5Note("支持洛雪 .js 解析源，不会替换发现或搜索的曲库。")
-            vm.importResult?.let { M5Note(it) }
+            if (sources.isEmpty() && homeSkin.musicToned) M5Card(featured = true) { header() } else header()
         }
         itemsIndexed(sources, key = { _, source -> source.id }) { index, source ->
             val order = queue.indexOfFirst { it.id == source.id }
@@ -192,11 +196,13 @@ private fun LxPage(list: LazyListState, padding: PaddingValues, vm: MusicSetting
 }
 
 @Composable
-private fun Badges(labels: List<String>) {
+private fun Badges(labels: List<String>, highlightFirst: Boolean = false) {
+    val colors = IdjThemeColors
     if (labels.isNotEmpty()) M5Actions {
-        labels.forEach { label ->
-            Text(label, Modifier.background(IdjThemeColors.selectionFill, RoundedCornerShape(7.dp)).padding(7.dp, 4.dp),
-                color = IdjThemeColors.accent, style = IdjType.meta)
+        labels.forEachIndexed { index, label ->
+            val first = highlightFirst && index == 0
+            Text(label, Modifier.background(if (first) colors.accent else colors.selectionFill, RoundedCornerShape(7.dp)).padding(7.dp, 4.dp),
+                color = if (first) colors.onAccent else colors.accent, style = IdjType.meta)
         }
     }
 }

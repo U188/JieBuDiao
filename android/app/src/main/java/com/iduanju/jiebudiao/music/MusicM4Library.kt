@@ -35,6 +35,7 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,12 +98,12 @@ internal fun MusicM4LibraryTab(
                     actionText = files.action, onAction = files.retry)
                 results == null -> LoadingState(text = "正在读取曲库…")
                 else -> MusicM4TrackList(listState, bottom, state, results, network, onSaveFavorites,
-                    onDiscover = onDiscover, onNas = { go(MusicSourcePage.NAS.route) },
+                    onDiscover = onDiscover, onNas = { go(MusicRoutes.NAS) },
                     onRecover = { song ->
                         when {
                             song.track.libraryLocal && files?.error != null -> files.retry()
-                            song.track.source.isNAS -> go(MusicSourcePage.NAS.route)
-                            song.blocked == "音源不可用" -> go(MusicSourcePage.Accounts.route)
+                            song.track.source.isNAS -> go(MusicRoutes.NAS)
+                            song.blocked == "音源不可用" -> go(MusicRoutes.ACCOUNTS)
                             else -> GlassToast.show(song.blocked.orEmpty())
                         }
                     })
@@ -139,7 +140,7 @@ private fun LibraryHeader(
             val active = item == tab
             Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .selectable(active, role = Role.Tab) { onTab(item) }, contentAlignment = Alignment.Center) {
-                Text(item.label, color = if (active) colors.text else colors.secondary,
+                Text(item.label, color = if (!active) colors.secondary else if (homeSkin.musicToned) colors.accent else colors.text,
                     style = IdjType.category.copy(fontSize = if (compact) 14.sp else 16.sp),
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                 if (active) Spacer(Modifier.align(Alignment.BottomCenter).size(22.dp, 3.dp).background(colors.accent, CircleShape))
@@ -270,7 +271,7 @@ private fun LibraryPlaylists(
                             else -> "登录同步"
                         }, !syncing) {
                             when {
-                                !loggedIn -> go(MusicSourcePage.Accounts.route)
+                                !loggedIn -> go(MusicRoutes.ACCOUNTS)
                                 !network.online -> GlassToast.show("当前离线，已保留上次同步的歌单")
                                 else -> scope.launch {
                                     val count = store.syncCloudPlaylists()

@@ -176,7 +176,7 @@ internal fun MusicM4TrackList(
             if (!network.online && (tab == LibraryTabKind.Recent || tab == LibraryTabKind.Liked)) {
                 item("offline") { LibraryOffline() }
             }
-            if (results.slices.size > 1) item("tape") {
+            if (results.slices.isNotEmpty()) item("tape") {
                 MusicM4Tape(results.slices, page.day) { state.refine(list, day = it) }
             }
             if (tab == LibraryTabKind.Nas && store.nasConfigs.isNotEmpty()) item("nas") {

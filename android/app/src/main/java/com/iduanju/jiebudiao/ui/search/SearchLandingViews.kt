@@ -78,6 +78,8 @@ import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.home.HomePosterCard
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.SharedOverlay
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 internal fun GroupedSearchPosterCard(
@@ -105,7 +107,7 @@ internal fun GroupedSearchPosterCard(
                 Row(
                     Modifier.align(Alignment.TopStart).padding(6.dp)
                         .clip(CircleShape)
-                        .background(if (isMulti) c.accent else Color.Black.copy(0.60f))
+                        .background(if (isMulti) homeSkin.signal else Color.Black.copy(0.60f))
                         .padding(horizontal = 6.dp, vertical = 2.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -161,25 +163,27 @@ private fun TicketRow(
 ) {
     val colors = IdjThemeColors
     val stubWidth = if (LocalLayoutMetrics.current.widthDp < 336) 54.dp else 66.dp
+    val ink = if (sourceCount > 1) homeSkin.signal else colors.accent
+    val fill = if (sourceCount > 1) homeSkin.ticketStub else colors.selectionFill.copy(alpha = .6f)
     Box(Modifier.fillMaxWidth().pressClick(.98f, onClick = onClick)
         .clip(RoundedCornerShape(16.dp)).background(colors.surface)) {
         Row(Modifier.fillMaxWidth().padding(end = stubWidth).padding(10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
             content = content)
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
-            Column(Modifier.width(stubWidth).fillMaxHeight().background(colors.selectionFill.copy(alpha = .6f))
+            Column(Modifier.width(stubWidth).fillMaxHeight().background(fill)
                 .drawBehind {
                     val notch = 8.dp.toPx()
-                    drawLine(colors.accent.copy(alpha = .4f), Offset(0f, notch), Offset(0f, size.height - notch),
+                    drawLine(ink.copy(alpha = .4f), Offset(0f, notch), Offset(0f, size.height - notch),
                         1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
                     drawCircle(colors.bg, notch, Offset.Zero)
                     drawCircle(colors.bg, notch, Offset(0f, size.height))
                 }, horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                if (stubIcon != null) Icon(stubIcon, null, Modifier.size(18.dp), tint = colors.accent)
-                else Text("$sourceCount", color = colors.accent, fontFamily = FontFamily.Serif,
+                if (stubIcon != null) Icon(stubIcon, null, Modifier.size(18.dp), tint = ink)
+                else Text("$sourceCount", color = ink, fontFamily = FontFamily.Serif,
                     fontStyle = FontStyle.Italic, fontWeight = FontWeight.Bold, fontSize = 26.sp)
-                Text(stubLabel, color = colors.accent, style = IdjType.meta, fontWeight = FontWeight.SemiBold)
+                Text(stubLabel, color = ink, style = IdjType.meta, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -281,8 +285,9 @@ internal fun SearchLandingContent(
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(title, Modifier.weight(1f), color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (row == 0 && index < 2) {
-                                    val tint = if (index == 0) searchMarker else c.accent
-                                    Text(if (index == 0) "热" else "荐", Modifier.background(tint.copy(alpha = .12f), RoundedCornerShape(5.dp))
+                                    val tint = if (index == 0) homeSkin.markerInk else c.accent
+                                    val fill = if (index == 0) homeSkin.hotLabelFill else tint.copy(alpha = .12f)
+                                    Text(if (index == 0) "热" else "荐", Modifier.background(fill, RoundedCornerShape(5.dp))
                                         .padding(horizontal = 4.dp, vertical = 1.dp), color = tint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Icon(Icons.Filled.Search, null, Modifier.size(14.dp), tint = c.secondary)
@@ -390,12 +395,12 @@ internal fun SearchSourcePickerDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val c = IdjThemeColors
     var pickerFilter by remember { mutableStateOf("") }
     val filteredPicker = remember(sources, pickerFilter) {
         sources.filter { (id, name) -> AndroidPinyinMatcher.matches(name, id, pickerFilter) }
     }
     GlassBottomSheet(onDismiss, title = "指定片源搜索", doneText = "关闭") {
+        val c = IdjThemeColors
         Text("支持中文或拼音首字母。星标片源优先参与全站搜索。", color = c.secondary, style = IdjType.meta)
         Spacer(Modifier.height(10.dp))
         GlassTextField(pickerFilter, { pickerFilter = it }, placeholder = "输入片源名或拼音首字母…")
@@ -737,7 +742,7 @@ internal fun SearchTopBarRow(
                                 val origin = remember { TransformOrigin(0f, 0f) }
                                 androidx.compose.animation.AnimatedVisibility(visibleState = menuShown,
                                     enter = Motion.cornerEnter(origin, reduceMotion), exit = Motion.cornerExit(origin, reduceMotion)) {
-                                    SearchScopeMenuPanel(scopeSections, onScopePick)
+                                    SharedOverlay { SearchScopeMenuPanel(scopeSections, onScopePick) }
                                 }
                             }
                         }

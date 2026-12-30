@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.*
 import com.iduanju.jiebudiao.core.novel.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjColors
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
+import com.iduanju.jiebudiao.ui.theme.LocalSkin
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.*
@@ -36,16 +36,23 @@ import kotlinx.coroutines.*
 private val Digits=TextStyle(fontFeatureSettings="tnum")
 
 /** The app palette on the reading theme's paper, so every shared control inside the reader follows it. */
-@Composable internal fun readerColors(theme:Int):IdjColors=remember(theme){
-    val p=ReaderPalette.of(theme);val ink=Color(p.ink);val secondary=Color(p.secondary);val track=Color(p.track)
-    val accent = if (theme == 3) Color(0xFF99C6E0) else Color(0xFF356785)
-    IdjDarkColors.copy(
-        dark=theme==3,bg=Color(p.bg),surface=Color(p.panel),elevated=track,text=ink,secondary=secondary,tertiary=secondary.copy(alpha=.65f),
-        accent=accent,accentSoft=accent.copy(alpha=.12f),accentLine=accent.copy(alpha=.6f),onAccent=if(theme==3)Color(0xFF112634) else Color.White,
-        glass=track.copy(alpha=.75f),glassBorder=secondary.copy(alpha=.2f),hairline=secondary.copy(alpha=.15f),
-        card=Color(p.bg).copy(alpha=.7f),cardBorder=secondary.copy(alpha=.12f),thumb=Color(p.thumb),sheet=Color(p.panel),
-        danger=if(theme==3)Color(0xFFFF6B6B) else Color(0xFFB34747),
-    )
+@Composable internal fun readerColors(theme: Int): IdjColors {
+    val skin = LocalSkin.current
+    return remember(theme, skin) {
+        val paper = ReaderPalette.of(theme)
+        val secondary = Color(paper.secondary)
+        val track = Color(paper.track)
+        val controls = skin.branch(theme == 3).novel
+        controls.copy(
+            bg = Color(paper.bg), surface = Color(paper.panel), elevated = track, overlayColors = null,
+            text = Color(paper.ink), secondary = secondary, tertiary = secondary.copy(alpha = .65f),
+            accentSoft = controls.accent.copy(alpha = .12f), accentLine = controls.accent.copy(alpha = .6f),
+            glass = track.copy(alpha = .75f), glassBorder = secondary.copy(alpha = .2f), hairline = secondary.copy(alpha = .15f),
+            card = Color(paper.bg).copy(alpha = .7f), cardBorder = secondary.copy(alpha = .12f),
+            thumb = Color(paper.thumb), sheet = Color(paper.panel),
+            danger = if (controls.dark) Color(0xFFFF6B6B) else Color(0xFFB34747),
+        )
+    }
 }
 
 @Composable internal fun ReaderInfoPanel(title:String,author:String,cover:String,chapters:Int,source:String,addedAt:Long,timeMs:Long,s:ReaderSettings){

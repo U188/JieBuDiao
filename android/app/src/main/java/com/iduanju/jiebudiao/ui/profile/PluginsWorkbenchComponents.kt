@@ -27,16 +27,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.core.cms.MacCMS
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.data.CMSStore
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.CheckRow
+import com.iduanju.jiebudiao.ui.components.DSStatus
 import com.iduanju.jiebudiao.ui.components.GlassButton
 import com.iduanju.jiebudiao.ui.components.GlassConfirm
 import com.iduanju.jiebudiao.ui.components.GlassSearchField
 import com.iduanju.jiebudiao.ui.components.GlassTextField
 import com.iduanju.jiebudiao.ui.components.Hairline
 import com.iduanju.jiebudiao.ui.components.PillButton
+import com.iduanju.jiebudiao.ui.components.StatusTone
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -44,6 +47,7 @@ import com.iduanju.jiebudiao.ui.theme.IdjType
 @Composable
 internal fun SubscriptionDetailContent(
     sub: PluginSubscription,
+    updatable: Set<PluginSubscription.Entry>,
     adult: Boolean,
     enableCMS: Boolean,
     busy: Boolean,
@@ -62,18 +66,10 @@ internal fun SubscriptionDetailContent(
 ) {
     val c = IdjThemeColors
     val scroll = rememberLazyListState()
-    val page = remember(sub.url, search, selectedType, selectedState) { PluginPage(scroll = scroll) }
-    val sitePage = remember(sub.url) { PluginPage() }
-    val subVisiblePlugins = remember(sub.plugins, adult) { if (adult) sub.plugins else sub.plugins.filterNot { it.adult == true } }
+    val subVisiblePlugins = sub.plugins
     val subTypes = remember(subVisiblePlugins) {
-        subVisiblePlugins.map { bucketKeyFor(it.type ?: "other") }.distinct()
-            .sortedBy { BUCKET_ORDER.indexOf(it).let { idx -> if (idx < 0) 99 else idx } }
-    }
-    val updatable = remember(subVisiblePlugins, installedById) {
-        subVisiblePlugins.filterTo(HashSet()) { entry ->
-            val installed = installedById[entry.id]
-            installed != null && entry.isUpdate(installed.version, installed.entryHash)
-        }
+        val types = subVisiblePlugins.mapTo(mutableSetOf()) { bucketKeyFor(it.type.orEmpty()) }
+        BUCKET_ORDER.filter { it in types }
     }
     val query = search.trim()
     val filteredEntries = remember(subVisiblePlugins, installedById, updatable, query, selectedType, selectedState) {
@@ -88,14 +84,8 @@ internal fun SubscriptionDetailContent(
         }
     }
     val displayEntries = remember(filteredEntries) {
-        val bucketOf: (PluginSubscription.Entry) -> String = { bucketKeyFor(it.type.orEmpty()) }
-        filteredEntries
-            .groupBy(bucketOf)
-            .toSortedMap(compareBy { key ->
-                BUCKET_ORDER.indexOf(key).let { index -> if (index < 0) Int.MAX_VALUE else index }
-            })
-            .values
-            .flatMap { entries -> entries.sortedByDescending { it.recommended } }
+        filteredEntries.sortedWith(compareByDescending<PluginSubscription.Entry> { it.recommended }
+            .thenBy { entry -> BUCKET_ORDER.indexOf(bucketKeyFor(entry.type.orEmpty())) })
     }
     val actionableFiltered = remember(filteredEntries, installedById, updatable) {
         filteredEntries.filter { it.id !in installedById || it in updatable }
@@ -105,6 +95,8 @@ internal fun SubscriptionDetailContent(
     val subVisibleCms = remember(sub.cms, enableCMS, adult) {
         if (enableCMS) sub.cms.filter { it.adult != true || adult }.distinctBy { it.api } else emptyList()
     }
+    val sites = cms.sites.toList()
+    val siteApis = remember(sites) { sites.mapTo(mutableSetOf()) { it.api } }
     LaunchedEffect(selectedState, subUpdatableCount) {
         if (selectedState == "updatable" && subUpdatableCount == 0) onStateChange("all")
     }
@@ -114,12 +106,12 @@ internal fun SubscriptionDetailContent(
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        state = page.scroll,
+        state = scroll,
         contentPadding = PaddingValues(top = 10.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item("sub_header") {
-            Column(Modifier.fillMaxWidth().clipProfilePanel().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().profileLayer(hero = true).profileCover().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(sub.url, color = c.secondary, style = IdjType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 sub.error?.takeIf { it.isNotBlank() }?.let { errText ->
                     Text("同步失败：$errText", color = c.danger, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -160,7 +152,6 @@ internal fun SubscriptionDetailContent(
                     if (subUpdatableCount > 0) put("updatable", "可更新 $subUpdatableCount")
                     put("installed", "已安装 $subInstalledCount")
                 }, selectedState, onStateChange)
-                if (displayEntries.size > PluginPageSize) PluginPager(page, "订阅插件", displayEntries.size)
             }
         }
 
@@ -176,7 +167,7 @@ internal fun SubscriptionDetailContent(
                 ) { onSearchChange(""); onTypeChange("all"); onStateChange("all") }
             }
         } else {
-            itemsIndexed(displayEntries.pluginPage(page.number), key = { index, entry -> "sube_${index}_${entry.id}" }) { _, e ->
+            itemsIndexed(displayEntries, key = { index, entry -> "sube_${index}_${entry.id}" }) { _, e ->
                 val inst = installedById[e.id]
                 val newer = e in updatable
                 val dupCount = subPresenceCount[e.id] ?: 1
@@ -213,9 +204,9 @@ internal fun SubscriptionDetailContent(
             item("sub_cms_hdr") {
                 ProfileSection("附带采集站")
             }
-            if (subVisibleCms.size > PluginPageSize) item("sub_cms_pages") { PluginPager(sitePage, "采集站", subVisibleCms.size) }
-            items(subVisibleCms.pluginPage(sitePage.number), key = { "subc_${it.api}" }) { e ->
-                val added = cms.sites.any { st -> runCatching { com.iduanju.jiebudiao.core.cms.MacCMS.normalize(e.api) == st.api }.getOrDefault(false) }
+            items(subVisibleCms, key = { "subc_${it.api}" }) { e ->
+                val normalized = remember(e.api) { runCatching { MacCMS.normalize(e.api) }.getOrNull() }
+                val added = normalized != null && normalized in siteApis
                 ProfileCard {
                     EntryRow(
                         title = e.name,
@@ -257,8 +248,11 @@ private fun EntryRow(title: String, tags: List<String>, action: String?, sub: St
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = c.text, style = profileRowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val detail = (tags + listOfNotNull(if (recommended) "推荐" else null, sub?.takeIf { it.isNotBlank() })).joinToString(" · ")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f, fill = false), color = c.text, style = profileRowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (recommended) DSStatus("推荐", StatusTone.SolidAccent)
+            }
+            val detail = (tags + listOfNotNull(sub?.takeIf { it.isNotBlank() })).joinToString(" · ")
             if (detail.isNotEmpty()) Text(detail, color = c.secondary, style = profileSubtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (action != null) TextAction(action, enabled = !busy, onClick = onAction)

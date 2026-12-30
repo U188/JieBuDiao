@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 2,
+  "defaultId": "palette",
+  "definitions": [
+    {
+      "id": "original",
+      "version": 6,
+      "name": "原版",
+      "description": "保留现有页面的配色，沿用雾蓝选中态。",
+      "assets": { "profileArtSaturation": 0.45 },
+      "light": {
+        "bg": "#f2f5f7", "surface": "#fcfdfe", "surfaceSelected": "#e2ebf1",
+        "text": "#1e2b34", "secondary": "#596975", "tertiary": "#61727e",
+        "accent": "#356785", "onAccent": "#ffffff", "hairline": "#dfe6eb",
+        "tabbar": "rgba(252,253,254,.96)",
+        "elevated": "#ffffff", "placeholder": "#e4ebef",
+        "contentAccents": {
+          "sports": { "detail": "#b53d38", "indicator": "#ed655c", "field": "#102439", "fieldMid": "#172e47", "fieldEnd": "#152a42" }
+        },
+        "scopes": {
+          "videoDetail": { "pencil": "#c66b46", "stamp": "#aa4e33" },
+          "musicPlayer": { "favorite": "#bc4355" },
+          "musicDaily": { "start": "#548095", "end": "#223f56", "label": "#356785" },
+          "shuttle": { "tick": "#c66b46", "active": "#a4dcff", "progress": "#d6eeff" },
+          "legacy": {
+            "bg": "#f8f3ea", "surface": "#fffaf3", "surfaceSelected": "#ebd3ac",
+            "text": "#211d17", "secondary": "#70665a", "tertiary": "#776a57",
+            "accent": "#89642e", "onAccent": "#fffaf3", "hairline": "#e8ddcd",
+            "tabbar": "rgba(255,250,243,.96)", "elevated": "#fffdf8", "placeholder": "#ece4d8"
+          }
+        }
+      },
+      "dark": {
+        "bg": "#161d24", "surface": "#202a33", "surfaceSelected": "#2a3c4b",
+        "text": "#e3eaf0", "secondary": "#aabac7", "tertiary": "#9bafbe",
+        "accent": "#99c6e0", "onAccent": "#112634", "hairline": "#303e4b",
+        "tabbar": "rgba(22,29,36,.96)",
+        "elevated": "#293642", "placeholder": "#2a3641",
+        "contentAccents": {
+          "sports": { "detail": "#ff9790", "indicator": "#ed655c", "field": "#102439", "fieldMid": "#172e47", "fieldEnd": "#152a42" }
+        },
+        "scopes": {
+          "videoDetail": { "pencil": "#ec946e", "stamp": "#f19a77" },
+          "musicPlayer": { "favorite": "#ffa1ad" },
+          "musicDaily": { "start": "#548095", "end": "#223f56", "label": "#356785" },
+          "shuttle": { "tick": "#c66b46", "active": "#a4dcff", "progress": "#d6eeff" },
+          "history": { "frame": "#f69c71" },
+          "legacy": {
+            "bg": "#14120f", "surface": "#211e19", "surfaceSelected": "#58442d",
+            "text": "#f3ebdd", "secondary": "#b6a995", "tertiary": "#a69785",
+            "accent": "#d9b98c", "onAccent": "#211d17", "hairline": "#39332a",
+            "tabbar": "rgba(20,18,15,.96)", "elevated": "#2b261f", "placeholder": "#302a22"
+          }
+        }
+      }
+    },
+    {
+      "id": "palette",
+      "version": 5,
+      "name": "拾色版",
+      "description": "唱片用柔紫，曲库用松绿，续听用暖杏。",
+      "badge": "推荐预览",
+      "assets": { "profileArtSaturation": 0.8 },
+      "light": {
+        "bg": "#f2f5f7", "surface": "#fcfdfe", "surfaceSelected": "#e2ebf1",
+        "text": "#1e2b34", "secondary": "#596975", "tertiary": "#61727e",
+        "accent": "#356785", "onAccent": "#ffffff", "hairline": "#dfe6eb",
+        "tabbar": "rgba(252,253,254,.94)",
+        "contentAccents": {
+          "video": { "primary": "#376782", "detail": "#af503c", "hero": "#dbeaf1", "hero2": "#edf3f5", "marker": "#d07959" },
+          "music": {
+            "primary": "#785695", "detail": "#b65c72", "wash": "#ece5f4", "blush": "#f7e0e4", "channel": "#51998b",
+            "library": "#28695d", "tapeMarker": "#ffd29a", "search": "#94465c", "settings": "#446478",
+            "effects": "#934e2c", "sleep": "#515888"
+          },
+          "novel": { "primary": "#436e58", "detail": "#824328", "selected": "#ddebe0", "sage": "#d5e5d8", "tab": "#f3d5b8" },
+          "audio": { "primary": "#a5532f", "detail": "#266d63", "selected": "#f5e6d9", "apricot": "#f5d0a5", "teal": "#c9e6dc" },
+          "sports": {
+            "primary": "#216f64", "detail": "#ab4b2c", "tint": "#dbede9", "liveSurface": "#fbe6da", "indicator": "#ff8665",
+            "field": "#19423e", "fieldMid": "#133035", "fieldEnd": "#215b57", "action": "#ffc69b", "actionInk": "#4b291c", "phase": "#ffe1c9"
+          },
+          "mine": {
+            "primary": "#32776c", "detail": "#a9543f", "iris": "#7464a5", "slate": "#466f94",
+            "sea": "#e6f6f0", "foam": "#a9d5c9", "shell": "#fff3e9", "peach": "#f4c9b4",
+            "spotInk": "#193f39", "spotDetail": "#335c54", "favoriteInk": "#5c332b", "favoriteDetail": "#794c40"
+          }
+        }
+      },
+      "dark": {
+        "bg": "#161d24", "surface": "#202a33", "surfaceSelected": "#2a3c4b",
+        "text": "#e3eaf0", "secondary": "#aabac7", "tertiary": "#9bafbe",
+        "accent": "#99c6e0", "onAccent": "#19303d", "hairline": "#303e4b",
+        "tabbar": "rgba(32,42,51,.94)",
+        "contentAccents": {
+          "video": { "primary": "#99c6e0", "detail": "#ffb092", "hero2": "#21323d" },
+          "music": {
+            "primary": "#d3b1eb", "detail": "#f5aabd", "wash": "#39314a", "blush": "#4a2d3f", "channel": "#8fcabc",
+            "library": "#91d2bf", "tapeMarker": "#f5c58d", "search": "#f0acbb", "settings": "#a6c6d7",
+            "effects": "#f4b48c", "sleep": "#b6c2f4"
+          },
+          "novel": { "primary": "#a3cfad", "detail": "#f2bea0", "selected": "#304739", "sage": "#304839", "tab": "#5a4238" },
+          "audio": { "primary": "#f1b57e", "detail": "#9bd5c4", "selected": "#49372e", "apricot": "#65402d", "teal": "#2e554d" },
+          "sports": {
+            "primary": "#89d5c6", "detail": "#ffbc92", "tint": "#274941", "liveSurface": "#533728", "indicator": "#ff986f",
+            "field": "#143733", "fieldMid": "#102b30", "fieldEnd": "#194c49", "action": "#ffc69b", "actionInk": "#4b291c", "phase": "#ffe1c9"
+          },
+          "mine": {
+            "primary": "#8fd5c2", "detail": "#f5ad93", "iris": "#c7b7ef", "slate": "#a0c6ea",
+            "sea": "#243d3c", "foam": "#32695f", "shell": "#3e302f", "peach": "#774d40",
+            "spotInk": "#e1f9f3", "spotDetail": "#c0e4d9", "favoriteInk": "#ffede5", "favoriteDetail": "#f4c5b1"
+          }
+        }
+      }
+    }
+  ]
+}

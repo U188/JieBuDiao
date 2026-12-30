@@ -25,6 +25,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.music.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp) {
@@ -59,7 +60,8 @@ private fun ChapterProgress(player: AudiobookPlayerController, scrub: MutableSta
     val chapter = player.chapterId
     val durationMs = player.durationMs
     AudioScrubber({ player.positionMs / 1000.0 }, durationMs / 1000.0, scrub,
-        enabled = player.canSeek && player.showPlayer != mini, miniControls = miniControls, format = ::listeningTime) { seconds ->
+        enabled = player.canSeek && player.showPlayer != mini, miniControls = miniControls, format = ::listeningTime,
+        active = if (mini) IdjThemeColors.accent else homeSkin.audioDetail) { seconds ->
         if (!player.canSeek || player.showPlayer == mini || player.chapterId != chapter || player.book?.key != bookKey ||
             player.durationMs != durationMs) return@AudioScrubber false
         player.seek((seconds * 1000).toLong())
@@ -74,7 +76,7 @@ fun AudiobookPlayerOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
     val book = player.book
     val mediaKey = book?.let { "audiobook-${it.key}" }
     val dismiss = { player.showPlayer = false }
-    AudioPlayerOverlay(player.showPlayer && book != null, mediaKey, dismiss, onDismissDragProgress) {
+    AudioPlayerOverlay(player.showPlayer && book != null, mediaKey, dismiss, onDismissDragProgress, homeSkin.audio) {
         if (book == null || mediaKey == null) return@AudioPlayerOverlay
         val colors = IdjThemeColors
         val wide = LocalLayoutMetrics.current.widthDp >= 720

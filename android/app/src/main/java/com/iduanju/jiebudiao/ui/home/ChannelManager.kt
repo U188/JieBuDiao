@@ -98,6 +98,7 @@ internal fun ChannelSheet(
         }
     }
     val top = remember(entries) { entries.filterNot { it is HomeTopEntry.Source && !it.page.canHideFromHome } }
+    val firstMovable = top.firstMovableIndex
     val placed = remember(top) { top.flatMap { it.pages }.mapTo(mutableSetOf()) { it.key } }
     val hidden = remember(allItems, placed, settings.homeHidden) {
         allItems.filter { it.key !in placed && settings.isHiddenOnHome(it.key) }
@@ -135,8 +136,11 @@ internal fun ChannelSheet(
         val visible = list.layoutInfo.visibleItemsInfo
         val item = visible.find { it.key == token } ?: return
         if (item.index != index + 1) return
+        if (firstMovable > 0) visible.find { it.index == firstMovable }?.let { fixed ->
+            dragTop = maxOf(dragTop, (fixed.offset + fixed.size).toFloat())
+        }
         val target = visible.firstOrNull { other ->
-            other.index in 1..order.size && when (other.index - item.index) {
+            other.index in (firstMovable + 1)..order.size && when (other.index - item.index) {
                 -1 -> dragTop < other.offset + other.size / 2f
                 1 -> dragTop + item.size > other.offset + other.size / 2f
                 else -> false
@@ -208,7 +212,8 @@ internal fun ChannelSheet(
                 val head = if (lifted || order.first().token == token) 20.dp else 0.dp
                 val foot = if (lifted || order.last().token == token) 20.dp else 0.dp
                 val shape = RoundedCornerShape(topStart = head, topEnd = head, bottomStart = foot, bottomEnd = foot)
-                val drag = if (searching || order.size < 2) null else Modifier.pointerInput(token, filtered) {
+                val fixed = firstMovable > 0 && token == order.first().token
+                val drag = if (searching || fixed || order.size - firstMovable < 2) null else Modifier.pointerInput(token, filtered) {
                     detectVerticalDragGestures(
                         onDragStart = {
                             dragTop = list.layoutInfo.visibleItemsInfo.first { it.key == token }.offset.toFloat()
@@ -257,7 +262,7 @@ internal fun ChannelSheet(
                                 verticalAlignment = Alignment.CenterVertically) {
                                 ChannelLabel(name, page.key == currentKey, nested = true)
                             }
-                            PlainIconButton(Icons.Rounded.MoreHoriz, "${name}的操作", tint = colors.secondary) {
+                            PlainIconButton(Icons.Outlined.Edit, "管理片源：$name", tint = colors.secondary) {
                                 selection = ChannelSelection(HomeTopEntry.Source(page), entry)
                             }
                         }
@@ -319,7 +324,7 @@ private fun ChannelRow(
                     Modifier.size(19.dp), tint = colors.secondary)
             }
         }
-        PlainIconButton(Icons.Rounded.MoreHoriz, "${title}的操作", tint = colors.secondary, onClick = onMenu)
+        PlainIconButton(Icons.Outlined.Edit, "管理频道：$title", tint = colors.secondary, onClick = onMenu)
         if (drag != null) PlainIconButton(Icons.Rounded.DragIndicator, "拖动排序 $title", drag, tint = colors.tertiary, onClick = onSort)
     }
 }

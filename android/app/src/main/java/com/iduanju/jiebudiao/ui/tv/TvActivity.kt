@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.theme.IdjTheme
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.bundledSkins
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -49,7 +50,7 @@ class TvActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         TvDebugBridge.install()
         setContent {
-            IdjTheme(dark = true) {
+            IdjTheme(dark = true, skinId = bundledSkins.original.id) {
                 Surface(Modifier.fillMaxSize(), color = IdjThemeColors.bg) { TvRoot() }
             }
         }

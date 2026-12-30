@@ -7,8 +7,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -60,7 +60,7 @@ internal fun LiveFavoriteRow(
             }
         }
         Box {
-            PlainIconButton(Icons.Rounded.MoreHoriz, "收藏操作", tint = colors.secondary) { menu = true }
+            PlainIconButton(Icons.Rounded.ExpandMore, "展开收藏操作", tint = colors.secondary) { menu = true }
             FavoriteActions(menu, { menu = false }, { onOpen(room, true) },
                 if (room.channel == null) ({ onOpen(room, false) }) else null, onRemove, room.playLabel)
         }
