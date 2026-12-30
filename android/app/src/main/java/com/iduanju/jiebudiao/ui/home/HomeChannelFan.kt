@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
@@ -15,35 +14,49 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
-import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.components.pressLongClick
 import com.iduanju.jiebudiao.ui.components.rememberHaptics
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import kotlin.math.abs
-import kotlin.math.asin
-import kotlin.math.sqrt
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.sin
 
 internal val HomeTopEntry.title: String
     get() = when (this) {
@@ -61,46 +74,128 @@ internal class ChannelMenuState {
     val titleWidth = mutableIntStateOf(0)
 }
 
-private const val FanEnd = .99f
-private const val InnerFanScale = .336f
-private const val FanLabelStartScale = .58f
-private const val FanLabelEndScale = .84f
-private class FanArc(val radius: Offset, val points: List<Offset>) {
-    val endAngle = Math.toDegrees(asin(FanEnd.toDouble())).toFloat()
+private enum class ChannelMark(val icon: ImageVector, val ink: Color, val tint: Color) {
+    Live(Icons.Outlined.Sensors, Color(0xFF256C78), Color(0xFF85D2CD)),
+    Cinema(Icons.Outlined.DesktopWindows, Color(0xFF355D96), Color(0xFF91BBF0)),
+    Film(Icons.Outlined.Theaters, Color(0xFF986235), Color(0xFFEDBB84)),
+    Anime(Icons.Outlined.Pets, Color(0xFFA45F62), Color(0xFFF2A499)),
+    Series(Icons.Outlined.LiveTv, Color(0xFF52689A), Color(0xFFA7C3F3)),
+    Variety(Icons.Outlined.MicNone, Color(0xFF79649E), Color(0xFFC7AAE9)),
+    Documentary(Icons.Outlined.Videocam, Color(0xFF3C786F), Color(0xFF92CEBD)),
+    Sports(Icons.Outlined.EmojiEvents, Color(0xFF9A6922), Color(0xFFF5C579)),
+    Comic(Icons.Outlined.Dashboard, Color(0xFF966278), Color(0xFFDFA8BE)),
+    Book(Icons.AutoMirrored.Outlined.MenuBook, Color(0xFF406C91), Color(0xFF90C4E4)),
+    Folder(Icons.Outlined.Folder, Color(0xFF52689A), Color(0xFFA7C3F3)),
+    Other(Icons.Outlined.Circle, Color(0xFF526778), Color(0xFFAFC1CD)),
 }
 
-private fun fanArcs(count: Int, anchor: Offset, area: Size, cell: Size): List<FanArc> {
-    val radiusX = minOf(area.width - anchor.x - cell.width / 2, cell.width * (.85f + count * .45f))
-    val firstY = -anchor.y + cell.height / 2
-    val radiusY = minOf(area.height - anchor.y - cell.height / 2,
-        firstY + cell.height * (count - 1).coerceIn(1, 5) * 1.12f)
-    fun fits(point: Offset, other: Offset) =
-        abs(point.x - other.x) >= cell.width || abs(point.y - other.y) >= cell.height
+private fun HomeTopEntry.channelMark(): ChannelMark {
+    val type = when (this) {
+        is HomeTopEntry.Folder -> return ChannelMark.Folder
+        is HomeTopEntry.Group -> group
+        is HomeTopEntry.Source -> HomeTypeGroup.ofPage(page)
+    }
+    val name = if (this is HomeTopEntry.Source) page.rawLabel else title
+    return when {
+        type == HomeTypeGroup.LIVE || "直播" in name -> ChannelMark.Live
+        "4K" in name.uppercase() -> ChannelMark.Cinema
+        "动漫" in name || "动画" in name -> ChannelMark.Anime
+        type == HomeTypeGroup.COMIC || "漫画" in name -> ChannelMark.Comic
+        "小说" in name || "学习" in name || "课" in name -> ChannelMark.Book
+        "体育" in name || "赛事" in name -> ChannelMark.Sports
+        "纪录" in name -> ChannelMark.Documentary
+        "综艺" in name -> ChannelMark.Variety
+        "剧集" in name || "电视" in name -> ChannelMark.Series
+        type != null || "影" in name || "剧" in name -> ChannelMark.Film
+        else -> ChannelMark.Other
+    }
+}
 
-    fun arc(radius: Offset, limit: Int, occupied: List<Offset>): FanArc {
-        val first = firstY / radius.y
-        for (slots in limit downTo 1) {
-            val points = List(slots) { index ->
-                val fraction = if (slots == 1) maxOf(.7f, first)
-                    else first + (FanEnd - first).coerceAtLeast(0f) * index / (slots - 1)
-                anchor + Offset(radius.x * sqrt((1f - fraction * fraction).coerceAtLeast(0f)), radius.y * fraction)
-            }
-            if (points.indices.all { index ->
-                    val point = points[index]
-                    (0 until index).all { fits(point, points[it]) } && occupied.all { fits(point, it) }
-                }) {
-                return FanArc(radius, points)
+private class Flight(val delta: Offset, val delay: Float) {
+    fun travel(progress: Float) = ((progress - delay) / (1f - delay)).coerceIn(0f, 1f)
+
+    fun distance(travel: Float, opening: Boolean): Float {
+        if (!opening) return travel * travel * (3f - 2f * travel)
+        val angle = travel * 7.1f
+        return 1f - (cos(angle) + .855f * sin(angle)) * exp(-.855f * angle) * (1f - travel * travel * travel * travel)
+    }
+}
+
+private class ChannelTrack(points: List<Offset>, start: Offset, unit: Float) {
+    val stars = mutableListOf<Offset>()
+    private val path = Path().apply {
+        val first = points.first()
+        moveTo(start.x, start.y)
+        cubicTo(start.x + 28 * unit, start.y + 26 * unit, first.x, first.y - 36 * unit, first.x, first.y)
+        for (index in 1..points.lastIndex) {
+            val from = points[index - 1]
+            val to = points[index]
+            val before = points.getOrNull(index - 2) ?: from - Offset(0f, 44 * unit)
+            val after = points.getOrNull(index + 1) ?: to - Offset(64 * unit, 0f)
+            val control1 = from + (to - before) / 6f
+            val control2 = to - (after - from) / 6f
+            cubicTo(control1.x, control1.y, control2.x, control2.y, to.x, to.y)
+            if (index == 1 || index == points.lastIndex) stars += (from + to + (control1 + control2) * 3f) / 8f
+        }
+    }
+    private val measure = PathMeasure().apply { setPath(path, false) }
+    private val partial = Path()
+
+    fun segment(progress: Float): Path {
+        if (progress >= 1f) return path
+        partial.reset()
+        measure.getSegment(0f, measure.length * progress, partial, true)
+        return partial
+    }
+}
+
+private fun Modifier.channelTracks(
+    rings: List<List<Offset>>, flights: List<Flight>, origin: Offset, titleWidth: Dp,
+    dark: Boolean, reduced: Boolean, menu: ChannelMenuState, progress: State<Float>,
+) = drawWithCache {
+    val unit = 1.dp.toPx()
+    val tracks = rings.filter { it.isNotEmpty() }.mapIndexed { layer, ring ->
+        val start = origin + Offset(titleWidth.toPx() / 2 - (16 - layer * 5) * unit, (17 - layer * 3) * unit)
+        ChannelTrack(ring, start, unit)
+    }
+    val starts = flights.map { 1f / hypot(it.delta.x / (titleWidth.toPx() / 2 + 6 * unit), it.delta.y / (30 * unit)) }
+    val dash = PathEffect.dashPathEffect(floatArrayOf(4 * unit, 4 * unit))
+    val gold = if (dark) Color(0xFFE4BC7A) else Color(0xFFC19856)
+    val glow = Stroke(22 * unit)
+    val line = Stroke(1.25f * unit)
+    val echo = Stroke(.7f * unit)
+    val star = Path().apply {
+        moveTo(0f, -5 * unit)
+        quadraticTo(.5f * unit, -.5f * unit, 4.5f * unit, 0f)
+        quadraticTo(.5f * unit, .5f * unit, 0f, 5 * unit)
+        quadraticTo(-.5f * unit, .5f * unit, -4.5f * unit, 0f)
+        quadraticTo(-.5f * unit, -.5f * unit, 0f, -5 * unit)
+    }
+    onDrawBehind {
+        val value = progress.value.coerceIn(0f, 1f)
+        val grow = if (reduced) 1f else ((value - .04f) / .93f).coerceIn(0f, 1f)
+        val alpha = if (reduced) value else (value * 3).coerceAtMost(1f)
+        if (!reduced && menu.expanded && value < .95f) {
+            flights.forEachIndexed { index, flight ->
+                val travel = flight.travel(value)
+                val amount = flight.distance(travel, true)
+                val start = starts[index]
+                if (amount > start && travel < .9f) {
+                    val trail = minOf(1f, (amount - start) * 5, (.9f - travel) * 2.8f)
+                    drawLine(gold, origin + flight.delta * start, origin + flight.delta * amount,
+                        strokeWidth = unit, pathEffect = dash, alpha = .35f * trail)
+                }
             }
         }
-        return FanArc(radius, emptyList())
+        for (track in tracks) {
+            val segment = track.segment(grow)
+            drawPath(segment, Color.White, alpha * if (dark) .035f else .2f, style = glow)
+            drawPath(segment, gold, alpha * .65f, style = line)
+            translate(3.2f * unit, 1.2f * unit) { drawPath(segment, gold, alpha * .36f, style = echo) }
+            val sparkle = ((grow - .8f) * 5).coerceIn(0f, 1f)
+            for (point in track.stars) translate(point.x, point.y) { drawPath(star, gold, alpha * sparkle) }
+        }
     }
-
-    val outer = arc(Offset(radiusX, radiusY), minOf(count, 8), emptyList())
-    val rest = count - outer.points.size
-    val innerRadius = Offset(radiusX - cell.width * 1.16f, radiusY - cell.height * 1.4f) * InnerFanScale
-    if (rest == 0 || innerRadius.x <= 0f || innerRadius.y < firstY) return listOf(outer)
-    val inner = arc(innerRadius, minOf(rest, 5), outer.points)
-    return if (inner.points.isEmpty()) listOf(outer) else listOf(inner, outer)
 }
 
 @Composable
@@ -127,104 +222,123 @@ internal fun HomeChannelFan(
         val reduced = LocalReduceMotion.current
         val haptics = rememberHaptics()
         val progress = transition.animateFloat(transitionSpec = {
-            tween(if (reduced) 90 else if (targetState == EnterExitState.Visible) 325 else 230, easing = LinearEasing)
-        }, label = "channelFan") { if (it == EnterExitState.Visible) 1f else 0f }
+            tween(if (reduced) 110 else if (targetState == EnterExitState.Visible) 450 else 250, easing = LinearEasing)
+        }, label = "channelOrbit") { if (it == EnterExitState.Visible) 1f else 0f }
         val density = LocalDensity.current
-        val origin = remember(density, titleInset, menu.titleWidth.intValue) {
-            with(density) { Offset(titleInset.toPx() + menu.titleWidth.intValue / 2f, 28.dp.toPx()) }
+        val titleWidth = with(density) { menu.titleWidth.intValue.toDp() }
+        val titles = choices.map { it.title }
+        val measurer = rememberTextMeasurer()
+        val labelWidth = remember(titles, measurer, density) {
+            val style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            val pixels = titles.maxOfOrNull { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width } ?: 0
+            with(density) { pixels.toDp().value }
         }
-        val cellHeight = with(density) { maxOf(54.dp, 22.sp.toDp() + 24.dp) }
-        val top = 64.dp
-        val edge = 10.dp
+        fun options(entry: HomeTopEntry) {
+            if (!menu.expanded) return
+            haptics.longPress()
+            menu.expanded = false
+            menu.optionsToken.value = entry.token
+        }
         BoxWithConstraints(
             Modifier.fillMaxSize().semantics { paneTitle = "切换频道" }
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "收起频道") {
                     menu.expanded = false
-                }.padding(horizontal = edge).padding(top = top),
+                }.drawWithCache {
+                    val mask = Brush.verticalGradient(
+                        0f to colors.bg.copy(alpha = .98f), .4f to colors.bg.copy(alpha = .87f),
+                        .8f to colors.bg.copy(alpha = .8f), 1f to colors.bg.copy(alpha = .94f),
+                    )
+                    val top = 56.dp.toPx()
+                    onDrawBehind {
+                        drawRect(mask, Offset(0f, top), Size(size.width, (size.height - top).coerceAtLeast(0f)),
+                            alpha = (progress.value * 1.7f).coerceIn(0f, 1f))
+                    }
+                }.padding(bottom = rootBottomInset()),
         ) {
-            val width = minOf(maxWidth, 450.dp)
-            val cellWidth = (width * .3f).coerceIn(84.dp, 116.dp)
-            val space = (maxHeight - rootBottomInset()).coerceAtLeast(cellHeight)
-            val anchor = origin - with(density) { Offset(edge.toPx(), top.toPx()) }
-            val arcs = remember(choices.size, anchor, width, space, density) {
-                with(density) {
-                    val cell = Size(cellWidth.toPx(), cellHeight.toPx())
-                    val full = fanArcs(choices.size, anchor, Size(width.toPx(), space.toPx()), cell)
-                    if (full.sumOf { it.points.size } == choices.size) full else {
-                        val available = (space - 48.dp).coerceAtLeast(cellHeight)
-                        fanArcs(choices.size, anchor, Size(width.toPx(), available.toPx()), cell)
+            val width = minOf(maxWidth, 600.dp)
+            val layout = remember(choices.size, width, maxHeight, labelWidth, density) {
+                channelOrbitLayout(choices.size, width.value, maxHeight.value, labelWidth, with(density) { 22.sp.toDp().value })
+            }
+            val overflow = layout.contentHeight.dp > maxHeight
+            val reserved = if (overflow) 56.dp else 0.dp
+            val scroll = rememberScrollState()
+            val origin = with(density) { Offset((titleInset + titleWidth / 2).toPx(), (28.dp - reserved).toPx()) }
+            val rings = remember(layout, density, reserved) {
+                layout.rings.map { ring -> ring.map { Offset(it.x * density.density, (it.y - reserved.value) * density.density) } }
+            }
+            val flights = remember(rings, origin) {
+                rings.flatMapIndexed { layer, ring ->
+                    ring.mapIndexed { index, point ->
+                        val delay = layer * 42f + index * minOf(27f, 55f / ring.lastIndex.coerceAtLeast(1))
+                        Flight(point - origin, delay / 450f)
                     }
                 }
             }
-            val points = remember(arcs) { arcs.flatMap { it.points } }
-            var page by remember(arcs) { mutableIntStateOf(0) }
-            val pages = (choices.size + points.size - 1) / points.size
-            Spacer(Modifier.matchParentSize().drawBehind {
-                val opacity = (progress.value * 2f).coerceAtMost(1f)
-                val margin = edge.toPx()
-                drawRect(
-                    Brush.verticalGradient(0f to colors.bg.copy(alpha = .97f), .65f to colors.bg.copy(alpha = .91f),
-                        1f to colors.bg.copy(alpha = .64f)),
-                    topLeft = Offset(-margin, -8.dp.toPx()),
-                    size = Size(size.width + 2 * margin, size.height + 8.dp.toPx()), alpha = opacity,
-                )
-                for (arc in arcs) {
-                    if (arc.points.size < 2) continue
-                    val start = Math.toDegrees(asin(((arc.points.first().y - anchor.y) / arc.radius.y).toDouble())).toFloat()
-                    val reveal = if (reduced) 1f else FastOutSlowInEasing.transform(progress.value)
-                    val radius = arc.radius * reveal
-                    drawArc(colors.accentWarm.copy(alpha = .32f), start, arc.endAngle - start, false,
-                        anchor - radius, Size(2 * radius.x, 2 * radius.y),
-                        alpha = reveal, style = Stroke(1.dp.toPx()))
-                }
-            })
-            choices.drop(page * points.size).take(points.size).forEachIndexed { index, entry ->
-                key(entry.token) {
-                    val point = points[index]
-                    val returning = pending?.token == entry.token
-                    val stagger = .3f * index / points.size
-                    val travel = if (returning) progress.value else ((progress.value - stagger) / .7f).coerceIn(0f, 1f)
-                    val amount = if (reduced) 1f else FastOutSlowInEasing.transform(travel)
-                    val labelScale = FanLabelStartScale + (FanLabelEndScale - FanLabelStartScale) * amount
-                    Box(
-                        Modifier.width(cellWidth - 6.dp).height(cellHeight - 6.dp)
+            val maxX = with(density) { width.toPx() }
+            val maxY = with(density) { (layout.contentHeight.dp - reserved).toPx() }
+            val scrolling = if (overflow) Modifier.verticalScroll(scroll) else Modifier
+            Box(Modifier.fillMaxWidth().padding(top = reserved).then(scrolling).height(layout.contentHeight.dp - reserved)) {
+                Spacer(Modifier.matchParentSize().channelTracks(rings, flights, origin, titleWidth, colors.dark, reduced, menu, progress))
+                choices.forEachIndexed { index, entry ->
+                    key(entry.token) {
+                        val flight = flights[index]
+                        val returning = pending?.token == entry.token
+                        val mark = remember(entry) { entry.channelMark() }
+                        val motion = Modifier.size(layout.pillWidth.dp, layout.pillHeight.dp)
                             .zIndex(if (returning) 1f else 0f)
                             .graphicsLayer {
-                                alpha = when {
-                                    reduced -> progress.value
-                                    returning -> (amount * 12).coerceAtMost(1f)
-                                    else -> (amount * 2).coerceAtMost(1f)
+                                val value = progress.value.coerceIn(0f, 1f)
+                                val travel = flight.travel(value)
+                                val amount = when {
+                                    reduced -> 1f
+                                    returning -> 1f - (1f - value) * (1f - value)
+                                    else -> flight.distance(travel, menu.expanded)
                                 }
-                                translationX = anchor.x + (point.x - anchor.x) * amount - size.width / 2
-                                translationY = anchor.y + (point.y - anchor.y) * amount - size.height / 2
-                            }.pressLongClick(label = entry.title, longLabel = "频道选项", onLongClick = {
-                                if (!menu.expanded) return@pressLongClick
-                                haptics.longPress()
-                                menu.expanded = false
-                                menu.optionsToken.value = entry.token
-                            }) {
+                                alpha = when {
+                                    reduced -> value
+                                    returning -> (value * 8).coerceAtMost(1f)
+                                    else -> (travel * if (menu.expanded) 5f else 2f).coerceAtMost(1f)
+                                }
+                                scaleX = .6f + .4f * amount
+                                scaleY = scaleX
+                                val center = origin + flight.delta * amount
+                                val offset = if (overflow) scroll.value * (1f - amount) else 0f
+                                translationX = minOf(center.x, maxX - size.width * scaleX / 2) - size.width / 2
+                                translationY = minOf(center.y + offset, maxY - size.height * scaleY / 2) - size.height / 2
+                            }.pressLongClick(label = titles[index], longLabel = "频道选项", onLongClick = { options(entry) }) {
                                 if (!menu.expanded) return@pressLongClick
                                 haptics.select()
                                 pending = entry
                                 menu.expanded = false
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(entry.title, Modifier.graphicsLayer {
-                            scaleX = labelScale
-                            scaleY = labelScale
-                        }.shadow(4.dp, CircleShape).background(colors.card, CircleShape)
-                            .border(.8.dp, colors.cardBorder, CircleShape).padding(horizontal = 10.dp, vertical = 8.dp),
-                            color = colors.text, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        ChannelPill(titles[index], mark, layout.compact, motion)
                     }
                 }
             }
-            if (pages > 1) {
-                val bottom = with(density) { (anchor.y + arcs.last().radius.y).toDp() + cellHeight / 2 }
-                Text("下一页  ${page + 1} / $pages", Modifier.align(Alignment.TopCenter).offset(y = bottom)
-                    .pressClick { page = (page + 1) % pages }.padding(14.dp), color = colors.accent, fontSize = 14.sp)
-            }
+            Spacer(Modifier.offset(x = titleInset).size(titleWidth, 56.dp).pressLongClick(
+                label = active.title, longLabel = "频道选项", onLongClick = { options(active) },
+            ) { menu.expanded = false })
         }
+    }
+}
+
+@Composable
+private fun ChannelPill(title: String, mark: ChannelMark, compact: Boolean, modifier: Modifier) {
+    val colors = IdjThemeColors
+    val shadow = Color(0xFF38556C)
+    Row(
+        modifier.shadow(7.dp, CircleShape, ambientColor = shadow, spotColor = shadow)
+            .background(Brush.verticalGradient(listOf(colors.card, if (colors.dark) colors.elevated else Color(0xFFF8FBFE))), CircleShape)
+            .border(.8.dp, if (colors.dark) colors.cardBorder else Color.White, CircleShape)
+            .padding(horizontal = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(if (compact) 23.dp else 27.dp).background(mark.tint.copy(alpha = if (colors.dark) .18f else .3f), CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(mark.icon, null, Modifier.size(17.dp), tint = if (colors.dark) mark.tint else mark.ink)
+        }
+        Text(title, color = colors.text, fontSize = if (compact) 14.sp else 15.sp,
+            lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
