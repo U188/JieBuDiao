@@ -124,7 +124,8 @@ internal fun NovelShelf(
             state.managing = true
         }
         val actions = entries.isNotEmpty() || cloud.isNotEmpty() || loading || loadFailed
-        val stacked = actions && available + 6.dp < 144.dp + 62.dp + 56.dp * scale
+        val tabsWidth = 112.dp * scale + maxOf(48.dp, 34.dp * scale) + if (compact) 14.dp else 22.dp
+        val stacked = actions && available + 6.dp < 144.dp + tabsWidth
         val toolbar: @Composable () -> Unit = {
             if (actions) PlainIconButton(Icons.Rounded.Search, "搜书", onClick = onSearch)
             PlainIconButton(BooksIcon, "管理书源", onClick = onSources)
@@ -141,8 +142,9 @@ internal fun NovelShelf(
                     }
                     GlassTextButton("完成", fontSize = 14.sp, onClick = ::finish)
                 } else {
-                    UnderlineTabs(listOf(true, false), true, { if (it) "书架" else "发现" }, small = compact,
-                        onSelect = { if (it) state.list.requestScrollToItem(0) else onRank() }, masthead = true)
+                    UnderlineTabs(listOf(true, false), true, { if (it) "我的书架" else "发现" }, small = compact,
+                        onSelect = { if (it) state.list.requestScrollToItem(0) else onRank() },
+                        masthead = true, mastheadIndicator = false)
                     Spacer(Modifier.weight(1f))
                     if (!stacked) toolbar()
                 }

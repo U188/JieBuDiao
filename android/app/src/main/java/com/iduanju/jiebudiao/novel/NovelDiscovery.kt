@@ -120,8 +120,8 @@ internal fun NovelDiscovery(
             val actionsWidth = 6.dp + (if (source != null) 48.dp else 0.dp) + (if (state.category != null) 48.dp else 0.dp)
             val tabsWidth = (maxWidth - actionsWidth).coerceAtLeast(0.dp)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                UnderlineTabs(listOf(true, false), false, { if (it) "书架" else "发现" }, small = small,
-                    onSelect = { if (it) onShelf() else state.anchor = 0 }, masthead = true,
+                UnderlineTabs(listOf(true, false), false, { if (it) "我的书架" else "发现" }, small = small,
+                    onSelect = { if (it) onShelf() else state.anchor = 0 }, masthead = true, mastheadIndicator = false,
                     modifier = Modifier.widthIn(max = tabsWidth))
                 Spacer(Modifier.width(6.dp))
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
