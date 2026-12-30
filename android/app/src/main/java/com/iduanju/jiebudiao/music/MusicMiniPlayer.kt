@@ -20,7 +20,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
@@ -53,34 +52,30 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
     if (player.miniBarDismissed) return
     val mediaKey = "music-${track.id}"
     val scrub = remember(mediaKey, player.playRequestId) { mutableStateOf<AudioScrub?>(null) }
-    val compact by remember(collapse) { derivedStateOf { collapse.value > .5f } }
-    val withProgress = !compact && player.miniBarHeight > DockHeight
-    val available = width - (if (compact) shift else 0.dp) - (if (withProgress) 0.dp else 48.dp)
-    val previous = !reader && !compact && available >= 280.dp
-    val next = available >= 208.dp
     val secondary = listOf(track.artist, track.sourceDisplayLabel).filter(String::isNotBlank).joinToString(" · ")
     val showLyric = with(LocalDensity.current) {
         MusicType.cover.lineHeight.roundToPx() + MiniLyricHeight.roundToPx() <= CompactDockHeight.roundToPx()
     }
     AudioMiniPlayerBar(mediaKey, track.title, track.coverURL, { player.showFullPlayer = true }, player::dismissMiniBar, modifier,
-        tag = "musicMini", subtitle = {
+        collapse, width, shift, tag = "musicMini", subtitle = {
             if (showLyric) key(track.id) {
                 val preview = scrub.value
                 if (preview == null) MiniLyric(player, secondary)
-                else Text(if (preview.cancelled) "取消定位" else "${fmtSec(preview.seconds)} / ${fmtSec(player.duration)}",
-                    style = MusicType.credit, color = IdjThemeColors.accent, maxLines = 1)
+                else MiniScrubPreview(preview, player.duration)
             }
-        }, actions = {
+        }, actions = { previous, next ->
             MiniTransport(mediaKey, "musicMini", player.isPlaying, player.isLoading, player::togglePlayPause,
-                onPrevious = if (previous) ({ player.previousTrack() }) else null,
+                onPrevious = if (previous && !reader) ({ player.previousTrack() }) else null,
                 onNext = if (next) ({ player.nextTrack() }) else null)
-            if (!withProgress && !compact && available >= 328.dp) SystemMusicVolumeControl()
-        }, progress = if (!withProgress) null else ({
-            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                SystemMusicVolumeControl()
-                MusicM2Progress(player, track, false, scrub, Modifier.weight(1f), mini = true)
-            }
+        }, progress = if (player.miniBarHeight <= DockHeight) null else ({
+            MusicM2Progress(player, track, false, scrub, mini = true)
         }))
+}
+
+@Composable
+internal fun MiniScrubPreview(preview: AudioScrub, duration: Double, format: (Double) -> String = ::fmtSec) {
+    Text(if (preview.cancelled) "取消定位" else "${format(preview.seconds)} / ${format(duration)}",
+        style = MusicType.credit, color = IdjThemeColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -106,7 +101,7 @@ private fun MiniLyric(player: MusicPlayerController, fallback: String) {
 }
 
 @Composable
-private fun SystemMusicVolumeControl() {
+internal fun SystemMusicVolumeControl() {
     val context = LocalContext.current.applicationContext
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     var expanded by remember { mutableStateOf(false) }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +42,30 @@ internal fun audioTime(ms: Long): String {
 }
 
 internal fun audioError(e: Exception) = (e as? PluginException)?.friendly ?: e.message ?: "加载失败，请重试"
+
+internal suspend fun LazyListState.locateAudiobookChapter(
+    chapters: List<AudiobookChapter>, target: String?, immediate: Boolean, headerCount: Int = 0,
+): Boolean {
+    val index = chapters.indexOfFirst { it.id == target }
+    if (index < 0) return false
+    if (immediate) requestScrollToItem(index + headerCount) else animateScrollToItem(index + headerCount)
+    return true
+}
+
+@Composable
+internal fun AudiobookChapterRow(chapter: AudiobookChapter, active: Boolean, heard: Boolean, onPlay: () -> Unit) {
+    val colors = IdjThemeColors
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.card)
+        .clickable(onClick = onPlay).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(chapter.title, color = when { active -> colors.accent; heard -> colors.secondary; else -> colors.text })
+            if (chapter.durationMs > 0 || chapter.isVip) Text(listOfNotNull(if (chapter.durationMs > 0) audioTime(chapter.durationMs) else null,
+                if (chapter.isVip) "付费章节" else null).joinToString(" · "), color = colors.tertiary, fontSize = 12.sp)
+        }
+        if (heard) Icon(Icons.Default.CheckCircle, "已听完", tint = colors.secondary, modifier = Modifier.padding(end = 8.dp))
+        Icon(if (active) Icons.Default.GraphicEq else Icons.Default.PlayArrow, "播放章节", tint = colors.accent)
+    }
+}
 
 @Composable
 internal fun AudioCover(book: Audiobook, modifier: Modifier) {
@@ -110,10 +135,10 @@ fun AudiobookDetailScreen(
                     ?: directory.chapters.firstOrNull()?.id
                 while (target != null && directory.hasMore && directory.chapters.none { it.id == target }) loadPage()
                 val chapters = if (descending) directory.chapters.asReversed() else directory.chapters
-                val index = chapters.indexOfFirst { it.id == target }
-                if (index < 0 && target != null) error = "上次章节已不在当前目录中"
-                val item = if (index < 0) chapters.size + 1 else index + 1
-                if (immediate || index < 0) list.requestScrollToItem(item) else list.animateScrollToItem(item)
+                if (!list.locateAudiobookChapter(chapters, target, immediate, headerCount = 1)) {
+                    if (target != null) error = "上次章节已不在当前目录中"
+                    list.requestScrollToItem(chapters.size + 1)
+                }
                 pendingDirectory = false
             } catch (failure: CancellationException) { throw failure }
             catch (failure: Exception) {
@@ -167,17 +192,7 @@ fun AudiobookDetailScreen(
             }
             items(shown, key = { "chapter:${it.id}" }) { ch ->
                 val active = player.book?.pluginId == pluginId && player.book?.id == bookId && player.chapterId == ch.id
-                val heard = ch.id in listened
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(IdjThemeColors.card)
-                    .clickable { book?.let { player.start(it, ch, directory) } }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(ch.title, color = when { active -> IdjThemeColors.accent; heard -> IdjThemeColors.secondary; else -> IdjThemeColors.text })
-                        if (ch.durationMs > 0 || ch.isVip) Text(listOfNotNull(if (ch.durationMs > 0) audioTime(ch.durationMs) else null,
-                            if (ch.isVip) "付费章节" else null).joinToString(" · "), color = IdjThemeColors.tertiary, fontSize = 12.sp)
-                    }
-                    if (heard) Icon(Icons.Default.CheckCircle, "已听完", tint = IdjThemeColors.secondary, modifier = Modifier.padding(end = 8.dp))
-                    Icon(if (active) Icons.Default.GraphicEq else Icons.Default.PlayArrow, "播放章节", tint = IdjThemeColors.accent)
-                }
+                AudiobookChapterRow(ch, active, ch.id in listened) { book?.let { player.start(it, ch, directory) } }
             }
             if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             error?.let { message -> item {

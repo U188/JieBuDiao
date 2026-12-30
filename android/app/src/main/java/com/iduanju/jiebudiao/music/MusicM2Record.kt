@@ -143,7 +143,7 @@ internal fun MusicM2Sleeve(
                     })
                 }
             }
-            MusicM2Readout(player, scrub)
+            AudioScrubReadout(scrub) { player.currentTime }
         }
         RecordCaption(player, track, scrub, failed, peek?.caption, onLyrics)
     }

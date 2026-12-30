@@ -3,6 +3,7 @@ package com.iduanju.jiebudiao.ui
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.iduanju.jiebudiao.music.AppAudioArbiter
 import com.iduanju.jiebudiao.music.LocalMusicM2Continuity
 import com.iduanju.jiebudiao.music.MusicDestination
 import com.iduanju.jiebudiao.music.MusicM2Continuity
@@ -171,9 +172,9 @@ fun RootScreen(initialRoute: String? = null) {
     DisposableEffect(lifecycleOwner, webdav) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_START) {
-                com.iduanju.jiebudiao.music.AppAudioArbiter.appInForeground = true
+                AppAudioArbiter.appInForeground = true
             } else if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                com.iduanju.jiebudiao.music.AppAudioArbiter.appInForeground = false
+                AppAudioArbiter.appInForeground = false
                 rootScope.launch { webdav.autoSyncIfNeeded() }
             }
         }
@@ -325,19 +326,18 @@ fun RootScreen(initialRoute: String? = null) {
                     ((route == "home" || route == "novel") && novelImmersive) ||
                     Routes.isPlayer(route) ||
                     (!metrics.useRail && ime)
-                val showAudioMiniBar = !blocked && audiobookPlayer.visible && !musicPlayer.isPlaying &&
-                    com.iduanju.jiebudiao.music.AppAudioArbiter.activeOwner !in setOf(
-                        com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.VIDEO,
-                        com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_TTS,
-                        com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_AUDIO,
-                    )
-                val showGlobalMiniBar = !blocked && !showAudioMiniBar && musicPlayer.shouldShowGlobalMiniBar
+                val audiobookBar = audiobookPlayer.visible && when (AppAudioArbiter.activeOwner) {
+                    AppAudioArbiter.Owner.AUDIOBOOK -> true
+                    AppAudioArbiter.Owner.NONE -> !musicPlayer.isPlaying
+                    else -> false
+                }
+                val showMiniBar = !blocked && (audiobookBar || musicPlayer.shouldShowGlobalMiniBar)
                 val dock = showChromeNav && !metrics.useRail && !blocked
-                val canCollapse = dock && showGlobalMiniBar
+                val canCollapse = dock && showMiniBar
                 val scroll = remember(back, music?.destination, canCollapse, metrics, density) {
                     DockScroll(canCollapse, density.density)
                 }
-                val chrome = rememberBottomChrome(dock, showGlobalMiniBar, showAudioMiniBar, metrics.useRail, scroll)
+                val chrome = rememberBottomChrome(dock, showMiniBar, audiobookBar, metrics.useRail, scroll)
                 val bottomInset = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + chrome.occupied + 12.dp
                 val selectDock: (Int) -> Unit = select@{ index ->
                     if (nav.currentBackStackEntry !== back || index !in navigation.items.indices) return@select

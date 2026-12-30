@@ -7,8 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
@@ -16,36 +15,60 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.music.*
 import com.iduanju.jiebudiao.ui.components.*
-import com.iduanju.jiebudiao.ui.theme.IdjColors
-import com.iduanju.jiebudiao.ui.theme.IdjDarkColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.launch
 
 @Composable
-fun AudiobookMiniPlayer(modifier: Modifier = Modifier) {
+internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp, titleHeight: Dp) {
     val player = IdjApp.instance.audiobookPlayer
     val book = player.book ?: return
     if (player.dismissed) return
     val key = "audiobook-${book.key}"
-    val compact = LocalLayoutMetrics.current.widthDp < 360
-    AudioMiniPlayerBar(key, book.title, book.cover, { player.showPlayer = true }, player::stop, modifier, "audiobookMini",
+    val scrub = remember(key, player.chapterId, player.durationMs) { mutableStateOf<AudioScrub?>(null) }
+    AudioMiniPlayerBar(key, book.title, book.cover, { player.showPlayer = true }, player::stop, modifier,
+        collapse, width, shift, "audiobookMini", dismissLabel = "停止收听", titleHeight = titleHeight,
         subtitle = {
-            Text(player.error ?: player.chapter?.title ?: "正在加载…", fontSize = 12.sp, lineHeight = 17.sp,
-                color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }, actions = {
+            val preview = scrub.value
+            if (preview != null) MiniScrubPreview(preview, player.durationMs / 1000.0, ::listeningTime)
+            else Text(player.error ?: player.chapter?.title ?: "正在加载…", fontSize = 12.sp, lineHeight = 17.sp,
+                color = IdjThemeColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }, actions = { previous, next ->
             MiniTransport(key, "audiobookMini", player.playing, player.loading, player::toggle,
-                if (compact) null else player::previous, player::next, player.hasPrevious, player.hasNext, "上一章", "下一章",
+                if (previous) player::previous else null, if (next) player::next else null,
+                player.hasPrevious, player.hasNext, "上一章", "下一章",
                 canCancelLoading = true)
-        })
+        }, progress = if (!player.canSeek) null else ({ ChapterProgress(player, scrub, mini = true) }))
+}
+
+private enum class ListeningSheet { Chapters, Speed, Sleep }
+
+private fun listeningTime(seconds: Double) = audioTime(seconds.toLong() * 1000L)
+
+@Composable
+private fun ChapterProgress(player: AudiobookPlayerController, scrub: MutableState<AudioScrub?>, mini: Boolean = false) {
+    val bookKey = player.book?.key
+    val chapter = player.chapterId
+    val durationMs = player.durationMs
+    AudioScrubber({ player.positionMs / 1000.0 }, durationMs / 1000.0, scrub,
+        enabled = player.canSeek && player.showPlayer != mini, inline = mini, format = ::listeningTime) { seconds ->
+        if (!player.canSeek || player.showPlayer == mini || player.chapterId != chapter || player.book?.key != bookKey ||
+            player.durationMs != durationMs) return@AudioScrubber false
+        player.seek((seconds * 1000).toLong())
+        true
+    }
 }
 
 @Composable
@@ -53,92 +76,86 @@ fun AudiobookPlayerOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
     val app = IdjApp.instance
     val player = app.audiobookPlayer
     val book = player.book
-    var chapterMenu by remember(book?.key) { mutableStateOf(false) }
-    var speedMenu by remember(book?.key) { mutableStateOf(false) }
-    var timerMenu by remember(book?.key) { mutableStateOf(false) }
-    val wide = LocalLayoutMetrics.current.widthDp >= 720
-    AudioPlayerSurface(player.showPlayer && book != null, book?.let { "audiobook-${it.key}" },
-        { player.showPlayer = false }, onDismissDragProgress) {
-        if (book == null) return@AudioPlayerSurface
-        val key = "audiobook-${book.key}"
-        YMDreamField(book.cover, player.playing, dimForLyrics = false)
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)
-            .testTag("audiobookPlayer")) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { player.showPlayer = false }) { Icon(Icons.Default.KeyboardArrowDown, "收起", tint = Color.White) }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(app.plugins.audiobookPlugins().firstOrNull { it.id == book.pluginId }?.name ?: "听书", color = IdjThemeColors.ornamentGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("${player.currentIndex + 1} / ${player.directory.chapters.size}${if (player.directory.hasMore) "+" else ""} 章", color = Color.White.copy(alpha = .72f), fontSize = 11.sp)
-                }
-                IconButton(onClick = { chapterMenu = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "章节目录", tint = Color.White) }
-                IconButton(onClick = player::stop) { Icon(Icons.Default.Close, "停止收听", tint = Color.White.copy(alpha = .78f)) }
+    val mediaKey = book?.let { "audiobook-${it.key}" }
+    val dismiss = { player.showPlayer = false }
+    AudioPlayerOverlay(player.showPlayer && book != null, mediaKey, dismiss, onDismissDragProgress) {
+        if (book == null || mediaKey == null) return@AudioPlayerOverlay
+        val colors = IdjThemeColors
+        val wide = LocalLayoutMetrics.current.widthDp >= 720
+        val canSeek = player.showPlayer && player.canSeek
+        val scrub = remember(mediaKey, player.chapterId, player.durationMs, canSeek) { mutableStateOf<AudioScrub?>(null) }
+        var sheet by remember(mediaKey) { mutableStateOf<ListeningSheet?>(null) }
+        val close = { sheet = null }
+        val chapters = { sheet = ListeningSheet.Chapters }
+        AudioNowPlaying(book.cover, dismiss, Modifier.testTag("audiobookPlayer"), header = {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                val source = app.plugins.audiobookPlugins().firstOrNull { it.id == book.pluginId }?.name
+                val credit = listOfNotNull(book.narratorCredit().takeIf { it.isNotBlank() }, source).joinToString(" · ")
+                Text(credit.ifBlank { "听书" }, style = MusicType.credit, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (player.currentIndex >= 0) Text("${player.currentIndex + 1} / ${player.directory.chapters.size}${if (player.directory.hasMore) "+" else ""} 章",
+                    color = colors.secondary, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1)
             }
-            if (wide) {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(.46f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-                        YMVinylTurntable(book.cover, player.playing, size = 270.dp, coverModifier = Modifier.continuitySharedElement("$key-cover"))
-                        AudiobookTransport(player, key, { speedMenu = true }, { timerMenu = true })
-                    }
-                    AudiobookChapters(player, Modifier.weight(.54f).fillMaxHeight(), colors = IdjDarkColors)
-                }
-            } else {
-                Box(Modifier.weight(1f).fillMaxWidth().clickable { chapterMenu = true }, contentAlignment = Alignment.Center) {
-                    BoxWithConstraints {
-                        val size = minOf(248.dp, maxWidth, maxHeight).coerceAtLeast(1.dp)
-                        YMDoodleCoverHalo(book.cover, player.playing, size = size, coverModifier = Modifier.testTag("audiobookPlayerCover").continuitySharedElement("$key-cover"))
-                    }
-                }
-                AudiobookTransport(player, key, { speedMenu = true }, { timerMenu = true })
+            if (!wide) IconButton(onClick = chapters) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "章节目录", tint = colors.text) }
+            IconButton(onClick = player::stop) { Icon(Icons.Default.Close, "停止收听", tint = colors.secondary) }
+        }, page = { modifier, _ ->
+            val open = if (wide) Modifier else Modifier.clickable(onClickLabel = "章节目录", onClick = chapters)
+            BoxWithConstraints(modifier.then(open).padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                val width = minOf(248.dp, maxWidth, maxHeight * .73f)
+                if (width > 0.dp) AudiobookJacket(book, Modifier.width(width).testTag("audiobookPlayerCover")
+                    .continuitySharedElement("$mediaKey-cover"), featured = true)
+                AudioScrubReadout(scrub, ::listeningTime) { player.positionMs / 1000.0 }
+            }
+        }, sidePanel = if (wide) ({ modifier -> AudiobookChapters(player, modifier) }) else null) { compact, height ->
+            AudioPlayerTitle(mediaKey, book.title, compact)
+            Text(player.chapter?.title ?: "正在加载章节…", Modifier.padding(top = 6.dp), style = MusicType.credit,
+                color = colors.secondary, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            player.error?.let { Text(it, color = colors.danger, style = MusicType.credit, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            ChapterProgress(player, scrub)
+            AudioTransport(mediaKey, compact, height, player.playing, player.loading, player::toggle, player::previous, player::next,
+                player.hasPrevious && !player.loading, player.hasNext && !player.loading, "上一章", "下一章",
+                failed = player.error != null, canCancelLoading = true,
+                leading = { ChapterSkip(player, forward = false, enabled = canSeek) },
+                trailing = { ChapterSkip(player, forward = true, enabled = canSeek) })
+            AudioPlayerTools {
+                PlayerTool(Icons.Default.Speed, "${app.audiobookStore.speed}× 倍速") { sheet = ListeningSheet.Speed }
+                val remaining = if (player.sleepPresetMinutes == 0) "本章结束" else player.sleepRemainingSec?.let { fmtSec(it.toDouble()) }
+                SleepTool(remaining) { sheet = ListeningSheet.Sleep }
             }
         }
-        if (chapterMenu) GlassBottomSheet({ chapterMenu = false }, title = "章节目录") {
-            AudiobookChapters(player, Modifier.fillMaxWidth().heightIn(max = 440.dp)) { chapterMenu = false }
-        }
-        if (speedMenu) AlertDialog(onDismissRequest = { speedMenu = false }, containerColor = Color(0xFF141418),
-            title = { Text("播放倍速", color = Color.White) }, text = {
-                Column { listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { speed ->
-                    TextButton(onClick = { player.setSpeed(speed); speedMenu = false }, modifier = Modifier.fillMaxWidth()) {
-                        Text("${speed}×", color = if (app.audiobookStore.speed == speed) IdjThemeColors.ornamentGold else Color.White)
+        when (sheet) {
+            ListeningSheet.Chapters -> PlayerBottomSheet("章节目录", close, scroll = false) {
+                AudiobookChapters(player, Modifier.fillMaxWidth().heightIn(max = 440.dp), close)
+            }
+            ListeningSheet.Speed -> PlayerBottomSheet("播放倍速", close) {
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f).forEach { speed ->
+                        M5Choice("${speed}×", null, app.audiobookStore.speed == speed) { player.setSpeed(speed); close() }
                     }
-                } }
-            }, confirmButton = { TextButton(onClick = { speedMenu = false }) { Text("关闭") } })
-        if (timerMenu) AlertDialog(onDismissRequest = { timerMenu = false }, containerColor = Color(0xFF141418),
-            title = { Text("睡眠定时", color = Color.White) }, text = {
-                Column { listOf(null to "关闭定时", 0 to "播完本章", 15 to "15 分钟", 30 to "30 分钟", 60 to "60 分钟", 90 to "90 分钟").forEach { (minutes, label) ->
-                    TextButton(onClick = { player.setSleep(minutes); timerMenu = false }, modifier = Modifier.fillMaxWidth()) { Text(label, color = Color.White) }
-                } }
-            }, confirmButton = { TextButton(onClick = { timerMenu = false }) { Text("关闭") } })
+                }
+            }
+            ListeningSheet.Sleep -> PlayerBottomSheet("睡眠定时", close) {
+                val active = player.sleepPresetMinutes
+                fun set(minutes: Int?) { player.setSleep(minutes); close() }
+                val left = player.sleepRemainingSec
+                if (active != null && active > 0 && left != null) SleepHorizon(left, 1f - left / (active * 60f), "剩余时间")
+                M5Choice("播完本章", null, active == 0) { set(0) }
+                AudioSleepTimer(active, listOf(15, 30, 60, 90), active, ::set, { set(null) })
+            }
+            null -> Unit
+        }
     }
 }
 
 @Composable
-private fun AudiobookTransport(player: AudiobookPlayerController, key: String, onSpeed: () -> Unit, onTimer: () -> Unit) {
-    val book = player.book ?: return
-    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(book.title, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.continuitySharedElement("$key-title"))
-        Text(player.chapter?.title ?: "正在加载章节…", fontSize = 13.5.sp, color = Color.White.copy(alpha = .82f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        player.error?.let { message -> TextButton(onClick = player::resume) { Text("$message · 重试", color = IdjThemeColors.ornamentGold) } }
-        val chapter = player.chapterId
-        val duration = player.durationMs.coerceAtLeast(0) / 1000.0
-        val scrub = remember(key, chapter, duration) { mutableStateOf<AudioScrub?>(null) }
-        AudioScrubber({ player.positionMs / 1000.0 }, duration, scrub, enabled = !player.loading,
-            active = IdjThemeColors.ornamentGold, inactive = Color.White.copy(alpha = .22f), timeColor = Color.White.copy(alpha = .65f),
-            format = { seconds ->
-                val total = seconds.toLong()
-                if (total >= 3600) "%d:%02d:%02d".format(total / 3600, total / 60 % 60, total % 60) else fmtSec(seconds)
-            }) { seconds ->
-            if (player.loading || player.chapterId != chapter || player.book?.key != book.key) return@AudioScrubber false
-            player.seek((seconds * 1000).toLong())
-            true
-        }
-        AudioTransport(key, player.playing, player.loading, player::toggle, player::previous, player::next,
-            player.hasPrevious && !player.loading, player.hasNext && !player.loading, "上一章", "下一章", canCancelLoading = true,
-            leading = { IconButton(onClick = { player.seek(player.positionMs - 15_000) }, enabled = !player.loading) { Icon(Icons.Default.Replay10, "后退 15 秒", tint = Color.White) } },
-            trailing = { IconButton(onClick = { player.seek(player.positionMs + 15_000) }, enabled = !player.loading) { Icon(Icons.Default.Forward10, "前进 15 秒", tint = Color.White) } })
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = onSpeed) { Text("${IdjApp.instance.audiobookStore.speed}× 倍速", color = IdjThemeColors.ornamentGold) }
-            TextButton(onClick = onTimer) { Icon(Icons.Default.Bedtime, null, Modifier.size(18.dp), tint = IdjThemeColors.ornamentGold); Text(player.sleepLabel, color = IdjThemeColors.ornamentGold) }
+private fun ChapterSkip(player: AudiobookPlayerController, forward: Boolean, enabled: Boolean) {
+    val seconds = AudiobookSkipMs / 1000
+    val label = (if (forward) "前进" else "后退") + " $seconds 秒"
+    val ink = if (enabled) IdjThemeColors.text else IdjThemeColors.disabled
+    IconButton(onClick = { player.seek(player.positionMs + if (forward) AudiobookSkipMs else -AudiobookSkipMs) }, enabled = enabled) {
+        Box(Modifier.clearAndSetSemantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Replay, null, Modifier.size(36.dp).graphicsLayer { scaleX = if (forward) -1f else 1f }, tint = ink)
+            val size = with(LocalDensity.current) { 11.dp.toSp() }
+            Text("$seconds", Modifier.offset(y = 2.dp), color = ink, fontWeight = FontWeight.Bold, fontSize = size, lineHeight = size)
         }
     }
 }
@@ -147,10 +164,10 @@ private fun AudiobookTransport(player: AudiobookPlayerController, key: String, o
 private fun AudiobookChapters(
     player: AudiobookPlayerController,
     modifier: Modifier,
-    colors: IdjColors = IdjThemeColors,
     onSelected: () -> Unit = {},
 ) {
     val book = player.book ?: return
+    val colors = IdjThemeColors
     val actionColors = ButtonDefaults.textButtonColors(
         contentColor = colors.accent,
         disabledContentColor = colors.secondary.copy(alpha = .38f),
@@ -164,23 +181,22 @@ private fun AudiobookChapters(
     val listened = IdjApp.instance.audiobookStore.listenedChapters(book)
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(book.key, descending) {
-        val index = chapters.indexOfFirst { it.id == player.chapterId }
-        if (index >= 0) list.scrollToItem(index)
+    LaunchedEffect(book.key, descending, player.chapterId, player.currentIndex >= 0) {
+        list.locateAudiobookChapter(chapters, player.chapterId, immediate = true)
     }
     Column(modifier) {
         Text("已听 ${listened.size} / ${if (player.directory.hasMore) book.chapterCount.takeIf { it > 0 }?.toString() ?: "${chapters.size}+" else chapters.size.toString()} 章", color = colors.secondary)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = { descending = !descending }, colors = actionColors) { Text(if (descending) "倒序" else "正序") }
-            TextButton(onClick = { scope.launch { chapters.indexOfFirst { it.id == player.chapterId }.takeIf { it >= 0 }?.let { list.animateScrollToItem(it) } } }, colors = actionColors) { Text("定位当前章") }
+            TextButton(enabled = player.currentIndex >= 0, colors = actionColors, onClick = {
+                scope.launch { list.locateAudiobookChapter(chapters, player.chapterId, immediate = false) }
+            }) { Text("定位当前章") }
         }
-        LazyColumn(state = list, modifier = Modifier.weight(1f)) {
+        LazyColumn(state = list, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(chapters, key = { it.id }) { ch ->
-                val heard = ch.id in listened
-                Row(Modifier.fillMaxWidth().clickable { player.start(book, ch, player.directory); onSelected() }.padding(vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(ch.title, color = when { ch.id == player.chapterId -> colors.accent; heard -> colors.secondary; else -> colors.text }, modifier = Modifier.weight(1f))
-                    if (heard) Icon(Icons.Default.CheckCircle, "已听完", tint = colors.secondary, modifier = Modifier.padding(start = 8.dp))
+                AudiobookChapterRow(ch, ch.id == player.chapterId, ch.id in listened) {
+                    player.start(book, ch, player.directory)
+                    onSelected()
                 }
             }
             if (player.directory.hasMore) item {

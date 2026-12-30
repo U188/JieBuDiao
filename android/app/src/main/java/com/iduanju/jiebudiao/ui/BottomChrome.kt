@@ -125,18 +125,17 @@ private val BarGap = 4.dp
 
 internal data class BottomChromeMetrics(
     val dock: Boolean,
-    val music: Boolean,
-    val audio: Boolean,
+    val showMiniBar: Boolean,
+    val audiobook: Boolean,
     val rail: Boolean,
     val compactHeight: Dp,
     val useCompactInset: Boolean,
-    val musicHeight: Dp,
+    val barHeight: Dp,
 ) {
     val margin = if (rail) 16.dp else 6.dp
     val travel = if (dock) DockHeight + BarGap else 0.dp
     val height = when {
-        audio -> travel + compactHeight
-        music -> travel + musicHeight
+        showMiniBar -> travel + barHeight
         dock -> DockHeight
         else -> 0.dp
     }
@@ -144,10 +143,15 @@ internal data class BottomChromeMetrics(
 }
 
 @Composable
-internal fun rememberBottomChrome(dock: Boolean, music: Boolean, audio: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
-    val compactHeight = if (audio) maxOf(CompactDockHeight, (37 * LocalDensity.current.fontScale).dp + 10.dp) else CompactDockHeight
-    return BottomChromeMetrics(dock, music, audio, rail, compactHeight, music && scroll.useCompactInset,
-        if (music) IdjApp.instance.musicPlayer.miniBarHeight else DockHeight)
+internal fun rememberBottomChrome(dock: Boolean, showMiniBar: Boolean, audiobook: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
+    val compactHeight = if (audiobook) maxOf(CompactDockHeight, (37 * LocalDensity.current.fontScale).dp + 10.dp) else CompactDockHeight
+    val barHeight = when {
+        !showMiniBar -> DockHeight
+        !audiobook -> IdjApp.instance.musicPlayer.miniBarHeight
+        IdjApp.instance.audiobookPlayer.canSeek -> compactHeight + CompactDockHeight
+        else -> maxOf(compactHeight, DockHeight)
+    }
+    return BottomChromeMetrics(dock, showMiniBar, audiobook, rail, compactHeight, showMiniBar && scroll.useCompactInset, barHeight)
 }
 
 internal typealias DockItem = Pair<String, @Composable (Boolean) -> Unit>
@@ -176,7 +180,7 @@ internal fun BottomChrome(
     modifier: Modifier = Modifier,
 ) {
     val reduced = LocalReduceMotion.current
-    val progress = key(metrics.dock && metrics.music) {
+    val progress = key(metrics.dock && metrics.showMiniBar) {
         animateFloatAsState(if (metrics.dock && scroll.compact) 1f else 0f,
             if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 530f, visibilityThreshold = .001f),
             label = "dockCollapse", finishedListener = { scroll.useCompactInset = scroll.compact && it == 1f })
@@ -236,15 +240,10 @@ internal fun BottomChrome(
             }
             val enter = fadeIn(tween(if (reduced) Motion.REDUCED_FADE else Motion.SHORT))
             val exit = Motion.outgoingFade(Motion.EXPAND_FULL, reduced)
-            AnimatedVisibility(metrics.audio, Modifier.padding(bottom = metrics.travel), enter, exit) {
-                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                    AudiobookMiniPlayer(Modifier.width(barWidth).height(metrics.compactHeight))
-                }
-            }
-            AnimatedVisibility(metrics.music, Modifier.align(Alignment.BottomEnd), enter, exit) {
+            AnimatedVisibility(metrics.showMiniBar, Modifier.align(Alignment.BottomEnd), enter, exit) {
                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                     val shift = metrics.compactHeight + BarGap
-                    val bar = Modifier.fillMaxWidth().height(metrics.musicHeight)
+                    val bar = Modifier.fillMaxWidth().height(metrics.barHeight)
                         .offset { IntOffset(0, -(metrics.travel.toPx() * (1f - progress.value)).roundToInt()) }
                         .layout { measurable, constraints ->
                             val amount = progress.value
@@ -256,7 +255,11 @@ internal fun BottomChrome(
                             ))
                             layout(widthPx, heightPx) { player.place(widthPx - player.width, heightPx - player.height) }
                         }.then(expand)
-                    MusicMiniPlayerBar(bar, progress, barWidth, shift)
+                    if (metrics.audiobook) {
+                        AudiobookMiniPlayer(bar, progress, barWidth, shift, metrics.compactHeight)
+                    } else {
+                        MusicMiniPlayerBar(bar, progress, barWidth, shift)
+                    }
                 }
             }
         }

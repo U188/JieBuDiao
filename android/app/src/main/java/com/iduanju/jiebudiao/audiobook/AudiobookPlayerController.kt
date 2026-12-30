@@ -26,6 +26,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+internal const val AudiobookSkipMs = 15_000L
+
 /** Process-owned spoken-audio session; neither navigation nor screen-off destroys its queue. */
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudiobookPlayerController(private val context: Context, private val store: AudiobookStore) {
@@ -46,9 +48,9 @@ class AudiobookPlayerController(private val context: Context, private val store:
     var durationMs by mutableLongStateOf(0); private set
     var showPlayer by mutableStateOf(false)
     var dismissed by mutableStateOf(false); private set
-    var sleepLabel by mutableStateOf("定时"); private set
+    var sleepPresetMinutes by mutableStateOf<Int?>(null); private set
+    var sleepRemainingSec by mutableStateOf<Int?>(null); private set
     private var sleepAt: Long? = null
-    private var stopAfterChapter = false
     private var loadedChapterId: String? = null
     private var completed = false
     private var retryCount = 0
@@ -65,6 +67,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
     val hasNext: Boolean get() = currentIndex >= 0 && (currentIndex < directory.chapters.lastIndex || directory.hasMore)
     val hasPrevious: Boolean get() = currentIndex > 0
     val visible: Boolean get() = book != null && !dismissed
+    internal val canSeek: Boolean get() = visible && !loading && error == null && durationMs > 0 && loadedChapterId == chapterId && chapterId != null
     private val ownsAudio: Boolean get() = AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.AUDIOBOOK
     private val sourceAvailable by derivedStateOf {
         val source = book?.pluginId
@@ -107,7 +110,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK)
-            .setSeekBackIncrementMs(15_000).setSeekForwardIncrementMs(15_000).build()
+            .setSeekBackIncrementMs(AudiobookSkipMs).setSeekForwardIncrementMs(AudiobookSkipMs).build()
         exo = p
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -152,7 +155,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
                     completed = true
                     book?.let { b -> chapterId?.let { store.markListened(b, it) } }
                     saveProgress()
-                    if (stopAfterChapter) {
+                    if (sleepPresetMinutes == 0) {
                         setSleep(null)
                         pause()
                     } else if (hasNext) next() else pause()
@@ -221,7 +224,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
     internal fun start(record: AudiobookProgress, rewind: Boolean): Long {
         val live = isCurrent(record) && loadedChapterId == record.chapterId
         val position = if (live) exo?.currentPosition ?: positionMs else record.positionMs
-        val startAt = if (rewind) (position - 15_000L).coerceAtLeast(0L) else position.coerceAtLeast(0L)
+        val startAt = if (rewind) (position - AudiobookSkipMs).coerceAtLeast(0L) else position.coerceAtLeast(0L)
         if (rewind && live && playing && durationMs > 0) {
             seek(startAt)
         } else {
@@ -418,9 +421,9 @@ class AudiobookPlayerController(private val context: Context, private val store:
 
     /** null cancels, 0 means end of current chapter, otherwise minutes on a monotonic clock. */
     fun setSleep(minutes: Int?) {
-        stopAfterChapter = minutes == 0
-        sleepAt = minutes?.takeIf { it > 0 }?.let { SystemClock.elapsedRealtime() + it * 60_000L }
-        sleepLabel = when (minutes) { null -> "定时"; 0 -> "本章结束"; else -> "$minutes 分钟" }
+        sleepPresetMinutes = minutes
+        sleepRemainingSec = minutes?.takeIf { it > 0 }?.times(60)
+        sleepAt = sleepRemainingSec?.let { SystemClock.elapsedRealtime() + it * 1000L }
         if (minutes != null) startTicker()
     }
 
@@ -443,7 +446,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
                 sleepAt?.let { deadline ->
                     val remaining = deadline - SystemClock.elapsedRealtime()
                     if (remaining <= 0) { pause(); setSleep(null) }
-                    else sleepLabel = "${(remaining + 59_999) / 60_000} 分钟"
+                    else sleepRemainingSec = ((remaining + 999) / 1000).toInt()
                 }
                 if (!playing && !loading && sleepAt == null) break
                 delay(500)

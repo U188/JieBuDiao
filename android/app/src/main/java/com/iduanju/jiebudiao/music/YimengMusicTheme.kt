@@ -167,31 +167,6 @@ fun YMCoverImage(
 }
 
 @Composable
-fun YMDreamField(
-    coverURL: String,
-    isPlaying: Boolean,
-    dimForLyrics: Boolean = false,
-    modifier: Modifier = Modifier,
-) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val loader = androidx.compose.runtime.remember(ctx) { DirectMusicCoil.get(ctx) }
-    val intensity = animateFloatAsState(if (isPlaying) .26f else .16f, tween(380), label = "coverLight")
-    val dimAlpha by animateFloatAsState(
-        targetValue = if (dimForLyrics) 0.56f else 0f,
-        animationSpec = tween(180),
-        label = "dreamDim",
-    )
-    val colors = IdjThemeColors
-    Box(modifier.fillMaxSize().background(colors.mediaBase)) {
-        Crossfade(coverURL, Modifier.fillMaxSize().graphicsLayer { alpha = intensity.value }, tween(420), label = "coverLightChange") { url ->
-            if (url.isNotBlank()) AsyncImage(model = url, imageLoader = loader, contentDescription = null,
-                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
-        Box(Modifier.fillMaxSize().background(colors.mediaScrim()).background(colors.mediaBase.copy(alpha = dimAlpha)))
-    }
-}
-
-@Composable
 fun YMVinylTurntable(coverURL: String, isPlaying: Boolean, size: Dp = 280.dp, coverModifier: Modifier = Modifier, spinGrooves: Boolean = false) {
     val colors = IdjThemeColors
     val reduced = LocalReduceMotion.current

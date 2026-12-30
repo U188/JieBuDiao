@@ -58,16 +58,38 @@ internal val MusicPlayMode.m2Icon: ImageVector
 
 @Composable
 internal fun NowPlayingContent(player: MusicPlayerController, store: MusicStore, track: MusicTrack, open: (PlayerSheet) -> Unit) {
-    val colors = IdjThemeColors
-    val reduced = LocalReduceMotion.current
     var lyrics by rememberSaveable { mutableStateOf(false) }
     var translated by rememberSaveable { mutableStateOf(true) }
     var romanized by rememberSaveable { mutableStateOf(false) }
     val scrub = remember(track.id, player.playRequestId, player.showFullPlayer) { mutableStateOf<AudioScrub?>(null) }
     val browsing = remember(track.id, player.playRequestId, lyrics) { mutableStateOf(false) }
     val failed = player.musicM2Failed(track)
-    val fade = if (reduced) Motion.REDUCED_FADE else 250
-    Crossfade(track.coverURL, Modifier.fillMaxSize(), tween(fade), label = "playingBackdrop") { cover ->
+    val fade = if (LocalReduceMotion.current) Motion.REDUCED_FADE else 250
+    AudioNowPlaying(track.coverURL, { player.showFullPlayer = false }, header = {
+        PlayerHeader(player, lyrics, { lyrics = it }, { open(PlayerSheet.Effects) })
+    }, page = { modifier, compact ->
+        Crossfade(lyrics, modifier, tween(fade), label = "playingPage") { showLyrics ->
+            if (showLyrics) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                MusicM2Lyrics(player, track, failed, browsing, translated, romanized, { translated = !translated }, { romanized = !romanized },
+                    onCover = { lyrics = false })
+                AudioScrubReadout(scrub) { player.currentTime }
+            } else MusicM2Sleeve(player, track, scrub, failed, compact, visible = !lyrics) { lyrics = true }
+        }
+    }) { compact, height ->
+        NowPlayingMetaAndTransport(track, player, store, compact, height, failed, scrub, open,
+            browsing, if (lyrics) ({ lyrics = false }) else null)
+    }
+}
+
+@Composable
+internal fun AudioNowPlaying(
+    coverURL: String, onDismiss: () -> Unit, modifier: Modifier = Modifier,
+    header: @Composable RowScope.() -> Unit, page: @Composable (Modifier, Boolean) -> Unit,
+    sidePanel: (@Composable (Modifier) -> Unit)? = null, controls: @Composable (Boolean, Dp) -> Unit,
+) {
+    val colors = IdjThemeColors
+    val fade = if (LocalReduceMotion.current) Motion.REDUCED_FADE else 250
+    Crossfade(coverURL, Modifier.fillMaxSize(), tween(fade), label = "playingBackdrop") { cover ->
         if (cover.isNotBlank()) BlurredCover(cover, Modifier.fillMaxSize(), alpha = .24f)
     }
     Spacer(Modifier.fillMaxSize().drawWithCache {
@@ -75,8 +97,8 @@ internal fun NowPlayingContent(player: MusicPlayerController, store: MusicStore,
             center = Offset(size.width * .4f, size.height * .35f), radius = minOf(size.width * .8f, size.height * .55f))
         onDrawBehind { drawRect(glow) }
     })
-    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().displayCutoutPadding()) {
-        val wide = maxWidth >= 720.dp || (maxWidth >= 560.dp && maxHeight < 520.dp)
+    BoxWithConstraints(modifier.fillMaxSize().systemBarsPadding().displayCutoutPadding()) {
+        val wide = sidePanel != null || maxWidth >= 720.dp || (maxWidth >= 560.dp && maxHeight < 520.dp)
         val fontScale = LocalDensity.current.fontScale
         val compact = maxHeight < 580.dp || maxHeight < 500.dp * fontScale
         val inset = when {
@@ -87,61 +109,61 @@ internal fun NowPlayingContent(player: MusicPlayerController, store: MusicStore,
         val height = maxHeight
         val minHeight = (if (wide) 352.dp else 510.dp) + 90.dp * (fontScale - 1f).coerceAtLeast(0f)
         val scroll = if (height < minHeight) Modifier.verticalScroll(rememberScrollState()).height(minHeight) else Modifier
-        val page: @Composable (Modifier) -> Unit = { modifier ->
-            Crossfade(lyrics, modifier, tween(fade), label = "playingPage") { showLyrics ->
-                if (showLyrics) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    MusicM2Lyrics(player, track, failed, browsing, translated, romanized, { translated = !translated }, { romanized = !romanized },
-                        onCover = { lyrics = false })
-                    MusicM2Readout(player, scrub)
-                } else MusicM2Sleeve(player, track, scrub, failed, compact, visible = !lyrics) { lyrics = true }
-            }
-        }
-        val controls: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier) {
-                NowPlayingMetaAndTransport(track, player, store, compact, height, failed, scrub, open,
-                    browsing, if (lyrics) ({ lyrics = false }) else null)
-            }
-        }
         Column(Modifier.fillMaxSize().then(scroll).padding(top = 4.dp, bottom = (height * .017f).coerceIn(6.dp, 18.dp)),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            PlayerHeader(player, lyrics, { lyrics = it }, { open(PlayerSheet.Effects) },
-                Modifier.padding(horizontal = inset - 8.dp).height((height * .08f).coerceIn(48.dp, 68.dp)))
+            Row(Modifier.padding(horizontal = inset - 8.dp).height((height * .08f).coerceIn(48.dp, 68.dp))
+                .widthIn(max = 880.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.KeyboardArrowDown, "收起播放器", Modifier.size(26.dp), tint = colors.text)
+                }
+                header()
+            }
             if (wide) {
                 Row(Modifier.weight(1f).widthIn(max = 880.dp).fillMaxWidth().padding(horizontal = inset),
                     horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    page(Modifier.weight(1f).fillMaxHeight())
-                    controls(Modifier.weight(1.1f))
+                    if (sidePanel == null) {
+                        page(Modifier.weight(1f).fillMaxHeight(), compact)
+                        Column(Modifier.weight(1.1f)) { controls(compact, height) }
+                    } else {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            page(Modifier.fillMaxWidth().height((height * .4f).coerceIn(120.dp, 320.dp)), compact)
+                            controls(compact, height)
+                        }
+                        sidePanel(Modifier.weight(1.1f).fillMaxHeight())
+                    }
                 }
             } else {
-                page(Modifier.weight(1f).fillMaxWidth().padding(horizontal = inset))
-                controls(Modifier.padding(horizontal = inset).widthIn(max = 540.dp).fillMaxWidth())
+                page(Modifier.weight(1f).fillMaxWidth().padding(horizontal = inset), compact)
+                Column(Modifier.padding(horizontal = inset).widthIn(max = 540.dp).fillMaxWidth()) { controls(compact, height) }
             }
         }
     }
 }
 
 @Composable
-private fun PlayerHeader(player: MusicPlayerController, lyrics: Boolean, select: (Boolean) -> Unit, effects: () -> Unit, modifier: Modifier) {
+private fun RowScope.PlayerHeader(player: MusicPlayerController, lyrics: Boolean, select: (Boolean) -> Unit, effects: () -> Unit) {
     val colors = IdjThemeColors
-    Row(modifier.widthIn(max = 880.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { player.showFullPlayer = false }) {
-            Icon(Icons.Filled.KeyboardArrowDown, "收起播放器", Modifier.size(26.dp), tint = colors.text)
-        }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            listOf("封面", "歌词").forEachIndexed { index, title ->
-                val selected = lyrics == (index == 1)
+    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        listOf("封面", "歌词").forEachIndexed { index, title ->
+            val selected = lyrics == (index == 1)
             Box(Modifier.weight(1f, fill = false).sizeIn(minWidth = 60.dp, minHeight = 48.dp)
                 .selectable(selected, role = Role.Tab) { select(index == 1) }, contentAlignment = Alignment.Center) {
-                    Text(title, fontSize = 17.sp, maxLines = 1, color = if (selected) colors.text else colors.secondary,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                    if (selected) Spacer(Modifier.align(Alignment.BottomCenter).size(21.dp, 3.dp).background(colors.accent, CircleShape))
-                }
+                Text(title, fontSize = 17.sp, maxLines = 1, color = if (selected) colors.text else colors.secondary,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                if (selected) Spacer(Modifier.align(Alignment.BottomCenter).size(21.dp, 3.dp).background(colors.accent, CircleShape))
             }
         }
-        IconButton(onClick = effects) {
-            Icon(Icons.Rounded.Tune, "音效与均衡器", tint = if (player.fxStore.settings.on) colors.accent else colors.secondary)
-        }
     }
+    IconButton(onClick = effects) {
+        Icon(Icons.Rounded.Tune, "音效与均衡器", tint = if (player.fxStore.settings.on) colors.accent else colors.secondary)
+    }
+}
+
+@Composable
+internal fun AudioPlayerTitle(mediaKey: String, title: String, compact: Boolean, singleLine: Boolean = false) {
+    Text(title, Modifier.continuitySharedElement("$mediaKey-title"), fontSize = if (compact) 21.sp else 24.sp,
+        lineHeight = if (compact) 28.sp else 32.sp, fontWeight = FontWeight.Bold, color = IdjThemeColors.text,
+        maxLines = if (compact || singleLine) 1 else 2, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -166,9 +188,7 @@ private fun NowPlayingMetaAndTransport(
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(track.title, Modifier.continuitySharedElement("music-${track.id}-title"), fontSize = if (compact) 21.sp else 24.sp,
-                lineHeight = if (compact) 28.sp else 32.sp, fontWeight = FontWeight.Bold, color = colors.text,
-                maxLines = if (compact || onCover != null) 1 else 2, overflow = TextOverflow.Ellipsis)
+            AudioPlayerTitle("music-${track.id}", track.title, compact, singleLine = onCover != null)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (track.primaryArtistName.isNotBlank()) Text(track.primaryArtistName,
                     Modifier.weight(1f, fill = false).clickable {
@@ -203,13 +223,9 @@ private fun NowPlayingMetaAndTransport(
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     MusicM2Progress(player, track, failed, scrub) { browsing.value = false }
-    val playSize = (height * .1f).coerceIn(54.dp, 68.dp)
-    AudioTransport("music-${track.id}", player.isPlaying, player.isLoading,
+    AudioTransport("music-${track.id}", compact, height, player.isPlaying, player.isLoading,
         onToggle = { if (failed) player.play(track) else player.togglePlayPause() },
-        onPrevious = { player.previousTrack() }, onNext = { player.nextTrack() },
-        modifier = Modifier.padding(top = if (compact) 6.dp else (height * .022f).coerceAtMost(24.dp),
-            bottom = if (compact) 12.dp else (height * .03f).coerceAtMost(30.dp)),
-        playSize = playSize, failed = failed, ink = colors.text, fill = colors.accent, onFill = colors.onAccent,
+        onPrevious = { player.previousTrack() }, onNext = { player.nextTrack() }, failed = failed,
         leading = {
             IconButton(onClick = { player.playMode = player.playMode.next }) {
                 Icon(player.playMode.m2Icon, player.playMode.label, tint = colors.text)
@@ -217,33 +233,39 @@ private fun NowPlayingMetaAndTransport(
         }, trailing = {
             IconButton(onClick = { open(PlayerSheet.Queue) }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", tint = colors.text) }
         })
-    HorizontalDivider(color = colors.hairline)
-    PlayerTools(player, failed, open)
+    AudioPlayerTools {
+        val quality = if (player.isLoading || failed) "音质" else player.activeQualityLabel.ifBlank { "音质" }
+        PlayerTool(Icons.Filled.GraphicEq, quality) { open(PlayerSheet.Signal) }
+        PlayerTool(Icons.Filled.SwapHoriz, "换源", enabled = !player.isLoading) { open(PlayerSheet.Sources) }
+        SleepTool(player.sleepRemainingSec?.let { fmtSec(it.toDouble()) }) { open(PlayerSheet.Sleep) }
+    }
 }
 
 @Composable
-private fun PlayerTools(player: MusicPlayerController, failed: Boolean, open: (PlayerSheet) -> Unit) {
+internal fun AudioPlayerTools(content: @Composable RowScope.() -> Unit) {
+    HorizontalDivider(color = IdjThemeColors.hairline)
+    Row(Modifier.fillMaxWidth(), content = content)
+}
+
+@Composable
+internal fun RowScope.SleepTool(remaining: String?, open: () -> Unit) {
+    PlayerTool(Icons.Filled.Bedtime, remaining ?: "定时", active = remaining != null, onClick = open)
+}
+
+@Composable
+internal fun RowScope.PlayerTool(
+    icon: ImageVector, title: String, enabled: Boolean = true, active: Boolean = false, onClick: () -> Unit,
+) {
     val colors = IdjThemeColors
-    val remaining = player.sleepRemainingSec
-    Row(Modifier.fillMaxWidth()) {
-        @Composable
-        fun RowScope.Tool(target: PlayerSheet, icon: ImageVector, title: String) {
-            val enabled = target != PlayerSheet.Sources || !player.isLoading
-            val ink = when {
-                !enabled -> colors.disabled
-                target == PlayerSheet.Sleep && remaining != null -> colors.accent
-                else -> colors.secondary
-            }
-            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button) { open(target) }, verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
-                Icon(icon, null, Modifier.size(18.dp), tint = ink)
-                Text(title, fontSize = 14.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        val quality = if (player.isLoading || failed) "音质" else player.activeQualityLabel.ifBlank { "音质" }
-        Tool(PlayerSheet.Signal, Icons.Filled.GraphicEq, quality)
-        Tool(PlayerSheet.Sources, Icons.Filled.SwapHoriz, "换源")
-        Tool(PlayerSheet.Sleep, Icons.Filled.Bedtime, remaining?.let { fmtSec(it.toDouble()) } ?: "定时")
+    val ink = when {
+        !enabled -> colors.disabled
+        active -> colors.accent
+        else -> colors.secondary
+    }
+    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
+        Icon(icon, null, Modifier.size(18.dp), tint = ink)
+        Text(title, fontSize = 14.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

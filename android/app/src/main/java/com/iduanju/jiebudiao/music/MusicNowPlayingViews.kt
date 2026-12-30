@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.LocalNavigate
@@ -26,13 +25,10 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 internal enum class PlayerSheet { Signal, Effects, Sources, Queue, Sleep }
 
 @Composable
-fun MusicNowPlayingOverlay(
-    onDismissDragProgress: (Float) -> Unit = {},
+internal fun AudioPlayerOverlay(
+    visible: Boolean, mediaKey: String?, onDismiss: () -> Unit, onDismissDragProgress: (Float) -> Unit,
+    content: @Composable () -> Unit,
 ) {
-    val player = IdjApp.instance.musicPlayer
-    val store = IdjApp.instance.musicStore
-    val track = player.currentTrack
-    val visible = player.showFullPlayer && track != null
     val ctx = LocalContext.current
     val dark = musicColors.dark
     DisposableEffect(visible, ctx, dark) {
@@ -60,28 +56,36 @@ fun MusicNowPlayingOverlay(
     }
 
     MusicTheme {
-        AudioPlayerSurface(visible, track?.let { "music-${it.id}" }, { player.showFullPlayer = false }, onDismissDragProgress,
-            modifier = Modifier.fillMaxSize().zIndex(50f), background = IdjThemeColors.bg, dismissDistance = 58.dp) {
-            if (track == null) return@AudioPlayerSurface
-            var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
-            val close = { sheet = null }
-            NowPlayingContent(player, store, track) { sheet = it }
-            when (sheet) {
-                PlayerSheet.Signal -> PlayerSettings(M5Page.Output, close)
-                PlayerSheet.Effects -> PlayerSettings(M5Page.Effects, close)
-                PlayerSheet.Sources -> {
-                    val altsVm: MusicAltsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "music-alts")
-                    val findRoutes = { altsVm.load { MusicProviderHub.findAlternatives(track, store.nasTracks, store.cookieMap()) } }
-                    DisposableEffect(store.loginFingerprint, store.nasRevision) {
-                        findRoutes()
-                        onDispose { altsVm.clear() }
-                    }
-                    NowPlayingAltsDialog(player, track, altsVm.alts, altsVm.loadingAlts, findRoutes, close)
+        AudioPlayerSurface(visible, mediaKey, onDismiss, onDismissDragProgress, content)
+    }
+}
+
+@Composable
+fun MusicNowPlayingOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
+    val player = IdjApp.instance.musicPlayer
+    val store = IdjApp.instance.musicStore
+    val track = player.currentTrack
+    AudioPlayerOverlay(player.showFullPlayer && track != null, track?.let { "music-${it.id}" },
+        { player.showFullPlayer = false }, onDismissDragProgress) {
+        if (track == null) return@AudioPlayerOverlay
+        var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
+        val close = { sheet = null }
+        NowPlayingContent(player, store, track) { sheet = it }
+        when (sheet) {
+            PlayerSheet.Signal -> PlayerSettings(M5Page.Output, close)
+            PlayerSheet.Effects -> PlayerSettings(M5Page.Effects, close)
+            PlayerSheet.Sources -> {
+                val altsVm: MusicAltsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "music-alts")
+                val findRoutes = { altsVm.load { MusicProviderHub.findAlternatives(track, store.nasTracks, store.cookieMap()) } }
+                DisposableEffect(store.loginFingerprint, store.nasRevision) {
+                    findRoutes()
+                    onDispose { altsVm.clear() }
                 }
-                PlayerSheet.Queue -> MusicM2Queue(player, close)
-                PlayerSheet.Sleep -> PlayerSettings(M5Page.Sleep, close)
-                null -> Unit
+                NowPlayingAltsDialog(player, track, altsVm.alts, altsVm.loadingAlts, findRoutes, close)
             }
+            PlayerSheet.Queue -> MusicM2Queue(player, close)
+            PlayerSheet.Sleep -> PlayerSettings(M5Page.Sleep, close)
+            null -> Unit
         }
     }
 }

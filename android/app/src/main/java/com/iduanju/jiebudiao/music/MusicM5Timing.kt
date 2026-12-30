@@ -67,22 +67,14 @@ internal fun M5Sleep(list: LazyListState, padding: PaddingValues) {
             }
         }
         item("duration") {
-            M5Heading(if (active == null) "定时时长" else "重新设定") {
-                M5Action("自定义 · $minutes 分钟") { custom = true }
-            }
-            M5Segments(listOf(15, 30, 45, 60), minutes, { "$it\n分钟" }, ::choose)
-        }
-        item("timerActions") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (active != null) GlassButton("关闭定时", Modifier.weight(1f), ButtonTone.Tinted) {
+            AudioSleepTimer(active, listOf(15, 30, 45, 60), minutes, ::choose,
+                onCancel = {
                     started = false
                     player.setSleepTimer(null)
-                }
-                GlassButton((if (active == null) "开启定时" else "重新计时") + " · $minutes 分钟", Modifier.weight(1.6f)) {
+                }, onCustom = { custom = true }, onConfirm = {
                     started = true
                     player.setSleepTimer(minutes)
-                }
-            }
+                })
         }
         item("fade") {
             M5Note("最后 30 秒淡出")
@@ -107,7 +99,27 @@ internal fun M5Sleep(list: LazyListState, padding: PaddingValues) {
 }
 
 @Composable
-private fun SleepHorizon(seconds: Int, progress: Float, status: String) {
+internal fun AudioSleepTimer(
+    active: Int?, presets: List<Int>, minutes: Int?, onSelect: (Int) -> Unit, onCancel: () -> Unit,
+    onCustom: (() -> Unit)? = null, onConfirm: (() -> Unit)? = null,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        M5Heading(if (active == null) "定时时长" else "重新设定") {
+            if (onCustom != null) M5Action("自定义 · $minutes 分钟", action = onCustom)
+        }
+        M5Segments(presets, minutes, { "$it\n分钟" }, onSelect)
+        if (active != null || onConfirm != null) {
+            Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (active != null) GlassButton("关闭定时", Modifier.weight(1f), ButtonTone.Tinted, onClick = onCancel)
+                if (onConfirm != null) GlassButton((if (active == null) "开启定时" else "重新计时") + " · $minutes 分钟",
+                    Modifier.weight(1.6f), onClick = onConfirm)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SleepHorizon(seconds: Int, progress: Float, status: String) {
     val colors = IdjThemeColors
     val time = remember(seconds) {
         val target = Calendar.getInstance()
@@ -168,7 +180,7 @@ internal fun M5Resume(list: LazyListState, padding: PaddingValues) {
 }
 
 @Composable
-internal fun <Choice> M5Segments(options: List<Choice>, current: Choice, label: (Choice) -> String, select: (Choice) -> Unit) {
+internal fun <Choice> M5Segments(options: List<Choice>, current: Choice?, label: (Choice) -> String, select: (Choice) -> Unit) {
     val colors = IdjThemeColors
     Row(Modifier.fillMaxWidth().selectableGroup().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { option ->
