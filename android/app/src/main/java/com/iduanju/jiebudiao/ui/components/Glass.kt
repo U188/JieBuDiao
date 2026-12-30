@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalSkin
 
 private val PillShape = RoundedCornerShape(percent = 50)
 private val RailShape = RoundedCornerShape(28.dp)
@@ -85,46 +86,6 @@ class SearchDockState(initialQuery: String = "") {
     }
 }
 
-/** Global glass material, switchable live from 我的 → 外观. */
-enum class GlassStyle(val label: String) { LIQUID("液态玻璃"), FROSTED("毛玻璃") }
-
-/** Reactive, SharedPreferences-backed holder for the app-wide [GlassStyle] (default [GlassStyle.LIQUID]). */
-object GlassStylePref {
-    private const val PREFS = "idj"
-    private const val KEY = "ui.glass.style"
-    private const val KEY_STRENGTH = "ui.glass.strength"
-    private val prefs by lazy {
-        runCatching { com.iduanju.jiebudiao.IdjApp.instance.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE) }.getOrNull()
-    }
-
-    var style: GlassStyle by mutableStateOf(
-        prefs?.getString(KEY, null)?.let { n -> GlassStyle.entries.firstOrNull { it.name == n } } ?: GlassStyle.LIQUID,
-    )
-        private set
-
-    fun update(newStyle: GlassStyle) {
-        if (style == newStyle) return
-        style = newStyle
-        prefs?.edit()?.putString(KEY, newStyle.name)?.apply()
-        if (newStyle == GlassStyle.LIQUID && GlassRenderSafety.hardwareBlurDisabled) {
-            GlassRenderSafety.resetSafeMode()
-        }
-    }
-
-    /**
-     * LIQUID 通透度 0..1 (我的 → 外观): 0 = densest tint / most readable, 1 = crystal-clear glass with the strongest lens
-     * refraction. Every LIQUID surface and capsule interpolates continuously from it.
-     */
-    var strength: Float by mutableFloatStateOf(prefs?.getFloat(KEY_STRENGTH, 0.72f)?.coerceIn(0f, 1f) ?: 0.72f)
-        private set
-
-    fun updateStrength(v: Float) {
-        val c = v.coerceIn(0f, 1f)
-        strength = c
-        prefs?.edit()?.putFloat(KEY_STRENGTH, c)?.apply()
-    }
-}
-
 /** Linear blend from the 不透明 end ([low], strength 0) to the 通透 end ([high], strength 1). */
 private fun glassLerp(low: Float, high: Float, s: Float) = low + (high - low) * s
 
@@ -132,12 +93,12 @@ private fun glassLerp(low: Float, high: Float, s: Float) = low + (high - low) * 
 private fun liquidFillScale(s: Float) = 1f + (0.72f - s) * 1.25f
 
 /**
- * The single glass material of the app, driven by [GlassStylePref] and [LiquidGlassEngine].
+ * The single glass material of the app, driven by [LocalSkin] and [LiquidGlassEngine].
  *
- * - [backdrop] != null on API 33+ in [GlassStyle.LIQUID]: real-time AGSL Liquid Glass with
+ * - [backdrop] != null on API 33+ in liquid mode: real-time AGSL Liquid Glass with
  *   1/4-res downsampled blur atlas, adaptive control/panel optics, outward edge refraction,
  *   inward rim bending, and specular rim highlight.
- * - Otherwise (API <= 32, null backdrop, or [GlassStyle.FROSTED]): clean frosted/translucent
+ * - Otherwise (API <= 32, null backdrop, or frosted mode): clean frosted/translucent
  *   surface matching the selected style without crashing.
  */
 @Composable
@@ -158,17 +119,17 @@ fun Modifier.glassSurface(
     activeOverlay = activeOverlay,
     shadow = shadowRadius > 0.dp,
     shadowRadius = shadowRadius,
-    strength = GlassStylePref.strength,
     veil = veil,
     fallbackBase = base,
     fallbackAlpha = fallbackAlpha,
 )
 
+@Composable
 internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): Modifier {
     val base = colors.tabbar
     if (!mini) {
-        val liquid = GlassStylePref.style == GlassStyle.LIQUID
-        val opacity = if (liquid) glassLerp(.99f, .83f, GlassStylePref.strength) else base.alpha
+        val skin = LocalSkin.current
+        val opacity = if (skin.liquidGlass) glassLerp(.99f, .83f, skin.glassStrength) else base.alpha
         val shade = Color(0xFF19364B).copy(alpha = if (colors.dark) .22f else .16f)
         val highlight = Color.White.copy(alpha = if (colors.dark) .72f else 1f)
         val warm = colors.ornamentGold
@@ -222,7 +183,7 @@ fun liquidSheenBrush(dark: Boolean, strong: Boolean = false): Brush = Brush.vert
 )
 
 /**
- * Inner capsule material (chips, option pills, segment thumbs, tab indicators) driven by [GlassStylePref], so the
+ * Inner capsule material (chips, option pills, segment thumbs, tab indicators) driven by [LocalSkin], so the
  * capsules inside a glass surface always match it.
  *
  * - LIQUID: sheer glass fill + specular sheen + 0.8 dp top->bottom specular rim; [selected] adds an accent tint and a
@@ -237,9 +198,9 @@ fun Modifier.glassPill(
     accent: Color = IdjThemeColors.accent,
     neutralSelected: Boolean = false,
 ): Modifier {
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
-    return if (liquid) {
-        val k = liquidFillScale(GlassStylePref.strength)
+    val skin = LocalSkin.current
+    return if (skin.liquidGlass) {
+        val k = liquidFillScale(skin.glassStrength)
         val fill = when {
             selected && neutralSelected -> Color.White.copy(alpha = ((if (dark) 0.17f else 0.70f) * k).coerceAtMost(0.95f))
             selected -> accent.copy(alpha = ((if (dark) 0.24f else 0.16f) * k).coerceAtMost(0.60f))
@@ -337,7 +298,7 @@ fun GlassTabBar(
     onCloseSearch: () -> Unit = {},
 ) {
     val c = IdjThemeColors
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = LocalSkin.current.liquidGlass
     val focusManager = LocalFocusManager.current
     val hasSearch = onSearch != null && searchIcon != null
     val morph by animateFloatAsState(

@@ -14,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
@@ -28,7 +27,6 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.tv.TvModePrefs
-import kotlin.math.roundToInt
 
 @Composable
 internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) {
@@ -63,7 +61,7 @@ internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) 
             ProfileCard { SwitchRow("漫画入口", ProfileIcons.manga, null, settings.showMangaTab, settings::updateShowMangaTab) }
         } else {
             ProvideColors(homeSkin.base) { SkinPicker(dock, settings::selectSkin) }
-            AppearanceSettings()
+            TvModeSwitch()
         }
     }
 }
@@ -83,25 +81,10 @@ internal fun NavigationPreview(dock: DockNavigation, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun AppearanceSettings() {
-    val colors = IdjThemeColors
+private fun TvModeSwitch() {
     val context = LocalContext.current
+    if (remember(context) { TvModePrefs.isTouchNonTvDevice(context) }) return
     var confirmTv by remember { mutableStateOf(false) }
-    ProfileCard(Modifier.padding(top = 24.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("玻璃质感", color = colors.text, style = profileRowTitle)
-            ProfileTabs(GlassStyle.entries.map { it.label }, GlassStylePref.style.ordinal) { GlassStylePref.update(GlassStyle.entries[it]) }
-            if (GlassStylePref.style == GlassStyle.LIQUID) {
-                val strength = GlassStylePref.strength
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("通透度", Modifier.weight(1f), color = colors.text, style = profileRowTitle)
-                    Text("${(strength * 100).roundToInt()}%", color = colors.secondary, style = profileSubtitle)
-                }
-                GlassSlider(strength, GlassStylePref::updateStrength, Modifier.heightIn(min = 48.dp).testTag("profile.glass.strength"),
-                    label = "通透度", valueText = { "${(it * 100).roundToInt()}%" })
-            }
-        }
-    }
     ProfileSection("设备模式")
     ProfileCard {
         LinkRow("切换为电视版", Icons.Outlined.LiveTv, sub = "横屏显示，使用遥控器操作") { confirmTv = true }

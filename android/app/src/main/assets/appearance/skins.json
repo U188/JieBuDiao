@@ -4,9 +4,10 @@
   "definitions": [
     {
       "id": "original",
-      "version": 6,
+      "version": 7,
       "name": "原版",
       "description": "保留现有页面的配色，沿用雾蓝选中态。",
+      "glass": { "liquid": true, "strength": 0.72 },
       "assets": { "profileArtSaturation": 0.45 },
       "light": {
         "bg": "#f2f5f7", "surface": "#fcfdfe", "surfaceSelected": "#e2ebf1",
@@ -56,9 +57,10 @@
     },
     {
       "id": "palette",
-      "version": 5,
+      "version": 6,
       "name": "拾色版",
       "description": "唱片用柔紫，曲库用松绿，续听用暖杏。",
+      "glass": { "liquid": true, "strength": 0.72 },
       "badge": "推荐预览",
       "assets": { "profileArtSaturation": 0.8 },
       "light": {

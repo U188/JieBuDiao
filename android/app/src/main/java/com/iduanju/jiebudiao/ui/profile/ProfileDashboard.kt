@@ -46,7 +46,7 @@ import com.iduanju.jiebudiao.ui.theme.homeSkin
 private enum class ProfileTool(val title: String, val hint: String, val icon: ImageVector, val route: String) {
     Playback("播放与弹幕", "倍速 · 连播 · 缓冲", Icons.Outlined.OndemandVideo, "playback-settings"),
     Filter("内容与过滤", "可见性 · 过滤词", Icons.Outlined.FilterAlt, "content-filter"),
-    Navigation("界面与导航", "底栏 · 外观 · 电视版", Icons.Outlined.Dashboard, "sources"),
+    Navigation("界面与导航", "导航 · 皮肤", Icons.Outlined.Dashboard, "sources"),
     Backup("备份与同步", "WebDAV · 导出", ProfileIcons.cloud, "webdav"),
     Storage("存储与诊断", "缓存 · 运行日志", ProfileIcons.server, "profile-storage"),
     About("关于与更新", "版本 · 开源许可", Icons.Outlined.Info, "profile-about"),

@@ -61,8 +61,7 @@ import kotlin.math.sqrt
  * Uses local padded [RenderNode] recordings, 1/4-resolution downsampled blur atlases,
  * 1/8-resolution ambient glow, adaptive control-vs-panel optics, and specialized AGSL
  * [RuntimeShader]s for real-time edge refraction, rim specular highlights, and selection lenses.
- * Automatically degrades to a clean translucent/frosted surface on API <= 32 or when
- * [GlassStylePref.style] != [GlassStyle.LIQUID].
+ * Automatically degrades to a clean translucent/frosted surface on API <= 32 or in frosted mode.
  */
 
 /** CompositionLocal providing the root screen's [GlassBackdropState] to floating dock/rail overlays. */

@@ -61,12 +61,11 @@ import com.iduanju.jiebudiao.core.live.LiveDanmaku
 import com.iduanju.jiebudiao.core.live.LiveDanmakuBridge
 import com.iduanju.jiebudiao.core.plugin.PluginVideo
 import com.iduanju.jiebudiao.ui.components.DS
-import com.iduanju.jiebudiao.ui.components.GlassStyle
-import com.iduanju.jiebudiao.ui.components.GlassStylePref
 import com.iduanju.jiebudiao.ui.components.glassPill
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalSkin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -937,7 +936,7 @@ fun DanmakuSettingsSheet(
 ) {
     val haptic = LocalHapticFeedback.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = LocalSkin.current.liquidGlass
 
     val areaLevel = DanmakuPrefs.areaLevel
     val opacity = DanmakuPrefs.opacity
@@ -1248,7 +1247,7 @@ private fun DanmakuStepBar(
     pc: IdjColors,
     onSelect: (Int) -> Unit,
 ) {
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = LocalSkin.current.liquidGlass
     val rows = remember(labels) {
         if (labels.size <= 5) listOf(labels.indices.toList())
         else {
@@ -1359,7 +1358,7 @@ private fun DanmakuContinuousSlider(
 
 @Composable
 private fun DanmakuFilterChip(label: String, selected: Boolean, pc: IdjColors, onClick: () -> Unit) {
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = LocalSkin.current.liquidGlass
     Row(
         Modifier
             .then(

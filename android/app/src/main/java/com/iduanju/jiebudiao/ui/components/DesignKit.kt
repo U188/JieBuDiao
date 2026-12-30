@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalSkin
 import coil.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -396,7 +397,7 @@ fun YMTabIcon(glyph: YMTabGlyph, size: Dp = 21.dp, active: Boolean = false, modi
 }
 
 /**
- * Floating dock surface: real-time AGSL Liquid Glass on API 33+ when [GlassStylePref.style] == [GlassStyle.LIQUID]
+ * Floating dock surface: real-time AGSL Liquid Glass on API 33+ when the skin uses liquid glass
  * and a [GlassBackdropState] is available (explicit or via [LocalGlassBackdrop]).
  */
 @Composable
@@ -417,7 +418,6 @@ fun Modifier.ymDockSurface(
             dark = c.dark,
             shadow = shadowElevation > 0.dp,
             shadowRadius = shadowElevation,
-            strength = GlassStylePref.strength,
             veil = 0f,
         )
     }
@@ -703,7 +703,7 @@ private fun scaledHeight(base: Dp): Dp = base * LocalDensity.current.fontScale.c
 @Composable
 fun <T> SegmentedTabs(items: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     val c = IdjThemeColors
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = LocalSkin.current.liquidGlass
     val idx = items.indexOf(selected).coerceAtLeast(0)
     val trackShape = CircleShape
     val thumbShape = CircleShape

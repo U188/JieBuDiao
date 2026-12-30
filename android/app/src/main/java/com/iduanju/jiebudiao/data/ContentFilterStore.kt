@@ -5,33 +5,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.iduanju.jiebudiao.core.huangguo.HuangguoClient
+import com.iduanju.jiebudiao.core.util.Bytes
 import com.iduanju.jiebudiao.core.util.ContentFilter
 
-/**
- * 用户可配置的内容过滤词表（1:1 with iOS `ContentFilterStore`）。
- *
- * 插件、采集站、TVBox、黄果、漫画的结果都由 [ContentFilter] 统一过滤，词表本身随本机保存：
- * 首次启动用 [ContentFilter.defaultCjk] / [ContentFilter.defaultLatin] / [HuangguoClient.defaultNonConsent] 作为种子，
- * 之后以用户在「我的 → 片源管理 → 内容过滤词表」里保存的为准（清空即关闭该组过滤）。改动即时生效，不需要重启。
- */
 class ContentFilterStore(ctx: Context) {
     private val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
 
-    var cjk by mutableStateOf(read(KEY_CJK) ?: ContentFilter.defaultCjk)
+    var cjk by mutableStateOf(read(KEY_CJK))
         private set
-    var latin by mutableStateOf(read(KEY_LATIN) ?: ContentFilter.defaultLatin)
+    var latin by mutableStateOf(read(KEY_LATIN))
         private set
-    var nonConsent by mutableStateOf(read(KEY_NON_CONSENT) ?: HuangguoClient.defaultNonConsent)
+    var nonConsent by mutableStateOf(read(KEY_NON_CONSENT))
         private set
     var updatedAtMs: Long = sp.getLong(KEY_UPDATED_AT, 0L)
         private set
-
-    /** 词表与出厂默认一致（设置页显示「默认」徽标、禁用「恢复默认」）。 */
-    val isDefault: Boolean
-        get() = cjk == ContentFilter.defaultCjk && latin == ContentFilter.defaultLatin && nonConsent == HuangguoClient.defaultNonConsent
-
-    /** 未成年人两组都清空 = 当前不过滤任何结果。 */
-    val minorsFilterOff: Boolean get() = cjk.isEmpty() && latin.isEmpty()
 
     /** 把已保存的词表推入 core 的过滤器；启动时与每次保存后调用。 */
     fun apply() {
@@ -58,23 +45,35 @@ class ContentFilterStore(ctx: Context) {
     }
 
     fun reloadFromPrefs() {
-        cjk = read(KEY_CJK) ?: ContentFilter.defaultCjk
-        latin = read(KEY_LATIN) ?: ContentFilter.defaultLatin
-        nonConsent = read(KEY_NON_CONSENT) ?: HuangguoClient.defaultNonConsent
+        cjk = read(KEY_CJK)
+        latin = read(KEY_LATIN)
+        nonConsent = read(KEY_NON_CONSENT)
         updatedAtMs = sp.getLong(KEY_UPDATED_AT, 0L)
         apply()
     }
 
     fun mergeFromSync(cjk: List<String>, latin: List<String>, nonConsent: List<String>, incTs: Long) {
         if (incTs <= 0L || incTs < updatedAtMs) return
-        save(cjk, latin, nonConsent, stampMs = incTs)
+        save(withoutLegacyDefaults(cjk), withoutLegacyDefaults(latin), withoutLegacyDefaults(nonConsent), stampMs = incTs)
     }
 
-    fun resetToDefaults() = save(ContentFilter.defaultCjk, ContentFilter.defaultLatin, HuangguoClient.defaultNonConsent)
+    private fun read(key: String): List<String> {
+        val raw = sp.getString(key, null) ?: return emptyList()
+        return withoutLegacyDefaults(ContentFilter.parse(raw))
+    }
 
-    private fun read(key: String): List<String>? = sp.getString(key, null)?.let { ContentFilter.parse(it) }
+    private fun withoutLegacyDefaults(words: List<String>): List<String> {
+        if (words.isEmpty()) return words
+        val digest = Bytes.sha256(ContentFilter.encode(words).toByteArray())
+        return if (digest.toHexString() in legacyDefaultDigests) emptyList() else words
+    }
 
     private companion object {
+        val legacyDefaultDigests = setOf(
+            "cdd26c515b639de17f28fedb07d9c3579222761a0f1be2c7841ec2d9be67d441",
+            "931b3ed6ff7f050d4b21933e12af2711ca025e308d99e43245ace443ea255e54",
+            "127e4f412741ad84f9df2335ff2ecb36e22383231eaf96ca0127c3becddc7019",
+        )
         const val KEY_CJK = "stv.contentFilter.cjk"
         const val KEY_LATIN = "stv.contentFilter.latin"
         const val KEY_NON_CONSENT = "stv.contentFilter.nonConsent"

@@ -1,20 +1,6 @@
 package com.iduanju.jiebudiao.core.util
 
-/**
- * Host-side content rule applied to every plugin / 采集站 result (plugins cannot opt out):
- * anything tagged or titled as involving minors is dropped. 1:1 with iOS ContentFilter.
- *
- * The words are user configurable: [defaultCjk] / [defaultLatin] are only the seed the app ships with, and the
- * app module pushes whatever the user saved (我的 → 内容过滤词表) through [update] at launch and on every save.
- */
 object ContentFilter {
-    val defaultCjk = listOf("未成年", "幼女", "幼童", "幼儿", "幼児", "儿童", "兒童", "萝莉", "蘿莉", "ロリ", "ショタ", "正太", "小学生", "小學生",
-        "中学生", "中學生", "初中", "女子中学", "女子小学", "童女", "炼铜", "煉銅", "女高中生", "高中生", "女子校生", "女子高生", "女子中学生", "学生妹", "學生妹", "JK制服")
-    val defaultLatin = listOf("loli", "lolis", "lolicon", "shota", "shotacon", "toddler", "toddlers", "underage", "under age", "preteen", "pre teen",
-        "child", "children", "kid", "kids", "minor", "minors", "jailbait", "elementary school", "middle school", "junior high",
-        "schoolgirl", "schoolgirls", "school girl", "school girls", "schoolboy", "school boy", "jk", "jc", "teen", "teens", "age regression",
-        "high school girl", "highschool girl", "joshikousei", "joshi kousei", "jogakusei", "jogakuin", "joshikou", "joshi chuugakusei", "little girl", "little boy")
-
     private class Rules(val cjk: List<String>, val latin: List<String>) {
         /** null when the latin list is empty: an empty alternation would match every string. */
         val latinRegex: Regex? = if (latin.isEmpty()) null else Regex(
@@ -23,7 +9,7 @@ object ContentFilter {
         )
     }
 
-    @Volatile private var rules = Rules(defaultCjk, defaultLatin)
+    @Volatile private var rules = Rules(emptyList(), emptyList())
 
     val cjk: List<String> get() = rules.cjk
     val latin: List<String> get() = rules.latin
@@ -32,6 +18,7 @@ object ContentFilter {
 
     fun isBlocked(texts: List<String>): Boolean {
         val r = rules
+        if (r.cjk.isEmpty() && r.latinRegex == null) return false
         for (t in texts) {
             if (t.isEmpty()) continue
             val s = t.replace('-', ' ').replace('_', ' ')

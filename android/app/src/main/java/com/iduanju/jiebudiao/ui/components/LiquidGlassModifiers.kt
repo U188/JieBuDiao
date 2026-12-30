@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalSkin
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -616,7 +617,7 @@ private class GlassLensRenderer(density: Float, dark: Boolean) {
 
 /**
  * Renders an AGSL Liquid Glass surface sampling [backdrop] on API 33+ when
- * [GlassStylePref.style] == [GlassStyle.LIQUID]. Automatically falls back to a clean
+ * the skin uses liquid glass. Automatically falls back to a clean
  * translucent or frosted surface on API <= 32, when [backdrop] is null, or in frosted mode.
  */
 fun Modifier.liquidGlass(
@@ -627,15 +628,15 @@ fun Modifier.liquidGlass(
     activeOverlay: Color = Color.Transparent,
     shadow: Boolean = true,
     shadowRadius: Dp = 18.dp,
-    strength: Float? = null,
     veil: Float = 0f,
     fallbackBase: Color = Color.Unspecified,
     fallbackAlpha: Float = 0.90f,
 ): Modifier = composed {
     val c = IdjThemeColors
     val isDark = dark ?: c.dark
-    val effectiveStrength = (strength ?: GlassStylePref.strength).coerceIn(0f, 1f)
-    val isLiquid = GlassStylePref.style == GlassStyle.LIQUID
+    val skin = LocalSkin.current
+    val effectiveStrength = skin.glassStrength
+    val isLiquid = skin.liquidGlass
     val density = LocalDensity.current.density
     val baseColor = when {
         fallbackBase != Color.Unspecified -> fallbackBase
@@ -868,7 +869,7 @@ fun Modifier.glassSelectionLens(
 ): Modifier = composed {
     val c = IdjThemeColors
     val isDark = dark ?: c.dark
-    val isLiquid = GlassStylePref.style == GlassStyle.LIQUID
+    val isLiquid = LocalSkin.current.liquidGlass
     val density = LocalDensity.current.density
     val useLens = isLiquid && backdrop != null && GlassRenderSafety.canUseAgsl
 

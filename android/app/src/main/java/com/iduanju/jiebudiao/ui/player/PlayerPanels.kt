@@ -61,8 +61,6 @@ import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
 import com.iduanju.jiebudiao.ui.components.DS
 import com.iduanju.jiebudiao.ui.components.EpisodeCell
 import com.iduanju.jiebudiao.ui.components.EpisodeNames
-import com.iduanju.jiebudiao.ui.components.GlassStyle
-import com.iduanju.jiebudiao.ui.components.GlassStylePref
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.OptionChip
 import com.iduanju.jiebudiao.ui.components.glassSurface
@@ -70,6 +68,7 @@ import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.detail.EpisodeGroups
 import com.iduanju.jiebudiao.ui.theme.mediaColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalSkin
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.unit.IntOffset
@@ -108,7 +107,7 @@ internal fun BoxScope.PanelHost(
         enter = when { centered -> Motion.modalEnter(reduceMotion); side -> Motion.sideEnter(reduceMotion); else -> Motion.riseEnter(reduceMotion) },
         exit = when { centered -> Motion.modalExit(reduceMotion); side -> Motion.sideExit(reduceMotion); else -> Motion.riseExit(reduceMotion) },
     ) {
-        val liquid = GlassStylePref.style == GlassStyle.LIQUID
+        val liquid = LocalSkin.current.liquidGlass
         val maxW = when { shuttle && side -> (metrics.widthDp * .48f).coerceIn(304f, 380f).dp; shuttle -> 480.dp; centered -> 540.dp; side -> if (dims.tablet) 380.dp else 340.dp; else -> 520.dp }
         val maxH = when { shuttle && side -> metrics.heightDp * .95f; shuttle -> minOf(630f, metrics.heightDp * .76f); centered -> metrics.heightDp * 0.80f; side -> metrics.heightDp * 0.86f; danmaku -> metrics.heightDp * 0.48f; else -> metrics.heightDp * 0.74f }
         val surface = if (shuttle) Modifier.clip(RoundedCornerShape(26.dp)).background(colors.bg) else

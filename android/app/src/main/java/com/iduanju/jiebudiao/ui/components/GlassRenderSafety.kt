@@ -198,19 +198,6 @@ object GlassRenderSafety {
         }
     }
 
-    /** Allows manual recovery when the user explicitly re-selects Liquid Glass in Appearance settings. */
-    fun resetSafeMode() {
-        agslDisabled = false
-        hardwareBlurDisabled = false
-        trippedFromPreviousCrash = false
-        verifiedBuildKey = null
-        prefs?.edit()
-            ?.remove(KEY_SAFE_BUILD)
-            ?.putBoolean(KEY_PROBE_IN_FLIGHT, false)
-            ?.remove(KEY_VERIFIED_BUILD)
-            ?.apply()
-    }
-
     internal fun resetForTest() {
         prefs = null
         filesDirRef = null

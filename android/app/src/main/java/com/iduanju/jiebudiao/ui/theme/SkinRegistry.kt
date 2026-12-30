@@ -36,10 +36,14 @@ internal class SkinRegistry(json: String) {
                 require(saturation is Number && saturation.toFloat().isFinite() && saturation.toFloat() >= 0f) {
                     "$id.assets.profileArtSaturation: 无效饱和度"
                 }
+                val glass = entry.getJSONObject("glass")
+                val strength = glass.getDouble("strength").toFloat()
+                require(strength in 0f..1f) { "$id.glass.strength: 通透度应在 0 到 1 之间" }
                 val light = BranchInput(entry, id, "light")
                 val dark = BranchInput(entry, id, "dark")
                 put(id, SkinDefinition(id, version, entry.label("name", id), entry.label("description", id),
-                    entry.optString("badge"), saturation.toFloat(), light.resolve(dark), dark.resolve(light)))
+                    entry.optString("badge"), saturation.toFloat(), glass.getBoolean("liquid"), strength,
+                    light.resolve(dark), dark.resolve(light)))
             }
         }
         for (id in listOf("original", "palette", defaultId)) require(id in catalog) { "未注册皮肤: $id" }
@@ -52,7 +56,8 @@ internal class SkinRegistry(json: String) {
 @Immutable
 internal class SkinDefinition(
     val id: String, val version: Int, val name: String, val description: String, val badge: String,
-    val artSaturation: Float, private val light: SkinBranch, private val dark: SkinBranch,
+    val artSaturation: Float, val liquidGlass: Boolean, val glassStrength: Float,
+    private val light: SkinBranch, private val dark: SkinBranch,
 ) {
     fun branch(night: Boolean) = if (night) dark else light
 }
