@@ -142,6 +142,8 @@ internal fun AudioPlayPauseButton(
     }
 }
 
+internal typealias MiniControls = @Composable () -> Unit
+
 /** One capsule implementation; module adapters supply metadata and available actions. */
 @Composable
 internal fun AudioMiniPlayerBar(
@@ -149,23 +151,20 @@ internal fun AudioMiniPlayerBar(
     onOpen: () -> Unit, onDismiss: () -> Unit, modifier: Modifier,
     collapse: State<Float>, width: Dp, shift: Dp, tag: String,
     subtitle: @Composable () -> Unit, actions: @Composable RowScope.(Boolean, Boolean) -> Unit,
-    dismissLabel: String = "暂停并关闭播放条", titleHeight: Dp = 48.dp,
-    progress: (@Composable () -> Unit)? = null,
+    dismissLabel: String = "暂停并关闭播放条",
+    progress: (@Composable (MiniControls) -> Unit)? = null,
 ) {
     val reduced = LocalReduceMotion.current
     val colors = IdjThemeColors
     val compact by remember(collapse) { derivedStateOf { collapse.value > .5f } }
     val timeline = if (compact) null else progress
-    val available = width - (if (compact) shift else 0.dp) - (if (timeline == null) 48.dp else 0.dp)
+    val available = width - (if (compact) shift else 0.dp) - 48.dp
     var dragX by remember(mediaKey) { mutableFloatStateOf(0f) }
     var widthPx by remember { mutableIntStateOf(0) }
     val slide = animateFloatAsState(dragX, if (dragX != 0f || reduced) snap() else spring(.82f, 440f), label = "miniReturn")
     val dismiss by rememberUpdatedState(onDismiss)
-    Column(modifier.testTag("${tag}Player").continuitySharedBounds("$mediaKey-container")
-        .onSizeChanged { widthPx = it.width }.graphicsLayer { translationX = slide.value }
-        .chromeSurface(colors, mini = true).clipToBounds()) {
-        val rowHeight = if (timeline == null) Modifier.fillMaxHeight() else Modifier.height(titleHeight)
-        Row(Modifier.fillMaxWidth().then(rowHeight).padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    val controls: MiniControls = {
+        Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).fillMaxHeight().pointerInput(mediaKey) {
                 detectHorizontalDragGestures(onDragEnd = {
                     if (dragX < -widthPx * .35f) dismiss()
@@ -184,18 +183,14 @@ internal fun AudioMiniPlayerBar(
                 }
             }
             actions(!compact && available >= 280.dp, available >= 208.dp)
-            if (timeline == null) {
-                if (!compact && available >= 328.dp) SystemMusicVolumeControl()
-                MiniDismissButton(onDismiss, dismissLabel)
-            }
+            if (!compact && available >= 328.dp) SystemMusicVolumeControl()
+            MiniDismissButton(onDismiss, dismissLabel)
         }
-        if (timeline != null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SystemMusicVolumeControl()
-                Box(Modifier.weight(1f)) { timeline() }
-                MiniDismissButton(onDismiss, dismissLabel)
-            }
-        }
+    }
+    Box(modifier.testTag("${tag}Player").continuitySharedBounds("$mediaKey-container")
+        .onSizeChanged { widthPx = it.width }.graphicsLayer { translationX = slide.value }
+        .chromeSurface(colors, mini = true).clipToBounds()) {
+        if (timeline == null) controls() else timeline(controls)
     }
 }
 

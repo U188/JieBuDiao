@@ -86,8 +86,7 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
                 val height = if (!discovery) 60.dp else if (LocalLayoutMetrics.current.heightDp <= 660) 48.dp else 56.dp
                 Row(Modifier.fillMaxWidth().padding(top = if (discovery) 8.dp else 0.dp).heightIn(min = height), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val title = Modifier.weight(1f).semantics { heading() }
-                    Text(tab.label, if (discovery) title.spreadTitle() else title, color = IdjThemeColors.text,
+                    Text(tab.label, Modifier.weight(1f).semantics { heading() }, color = IdjThemeColors.text,
                         style = MusicType.page)
                     if (discovery) {
                         DiscoverSourcePicker(sources, session, store::selectCatalog,

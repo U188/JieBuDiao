@@ -35,9 +35,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import com.iduanju.jiebudiao.audiobook.AudiobookMiniPlayer
-import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.music.MusicMiniPlayerBar
-import com.iduanju.jiebudiao.music.miniBarHeight
 import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
@@ -134,8 +132,8 @@ internal data class BottomChromeMetrics(
     val rail: Boolean,
     val compactHeight: Dp,
     val useCompactInset: Boolean,
-    val barHeight: Dp,
 ) {
+    val barHeight = maxOf(DockHeight, compactHeight)
     val margin = if (rail) 16.dp else 6.dp
     val travel = if (dock) DockHeight + BarGap else 0.dp
     val height = when {
@@ -149,13 +147,7 @@ internal data class BottomChromeMetrics(
 @Composable
 internal fun rememberBottomChrome(dock: Boolean, showMiniBar: Boolean, audiobook: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
     val compactHeight = if (audiobook) maxOf(CompactDockHeight, (37 * LocalDensity.current.fontScale).dp + 10.dp) else CompactDockHeight
-    val barHeight = when {
-        !showMiniBar -> DockHeight
-        !audiobook -> IdjApp.instance.musicPlayer.miniBarHeight
-        IdjApp.instance.audiobookPlayer.canSeek -> compactHeight + CompactDockHeight
-        else -> maxOf(compactHeight, DockHeight)
-    }
-    return BottomChromeMetrics(dock, showMiniBar, audiobook, rail, compactHeight, showMiniBar && scroll.useCompactInset, barHeight)
+    return BottomChromeMetrics(dock, showMiniBar, audiobook, rail, compactHeight, showMiniBar && scroll.useCompactInset)
 }
 
 internal typealias DockItem = Pair<String, @Composable (Boolean) -> Unit>
@@ -260,7 +252,7 @@ internal fun BottomChrome(
                             layout(widthPx, heightPx) { player.place(widthPx - player.width, heightPx - player.height) }
                         }.then(expand)
                     if (metrics.audiobook) {
-                        AudiobookMiniPlayer(bar, progress, barWidth, shift, metrics.compactHeight)
+                        AudiobookMiniPlayer(bar, progress, barWidth, shift)
                     } else {
                         MusicMiniPlayerBar(bar, progress, barWidth, shift)
                     }

@@ -39,11 +39,6 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val MiniLyricHeight = 16.sp
-internal val MusicPlayerController.miniBarHeight: Dp
-    get() {
-        val track = currentTrack ?: return DockHeight
-        return if (seekableDuration(track, musicM2Failed(track)) > 0) CompactDockHeight * 2 else DockHeight
-    }
 
 @Composable
 internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp, reader: Boolean = false) {
@@ -67,8 +62,8 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
             MiniTransport(mediaKey, "musicMini", player.isPlaying, player.isLoading, player::togglePlayPause,
                 onPrevious = if (previous && !reader) ({ player.previousTrack() }) else null,
                 onNext = if (next) ({ player.nextTrack() }) else null)
-        }, progress = if (player.miniBarHeight <= DockHeight) null else ({
-            MusicM2Progress(player, track, false, scrub, mini = true)
+        }, progress = if (player.seekableDuration(track, player.musicM2Failed(track)) <= 0) null else ({ controls ->
+            MusicM2Progress(player, track, false, scrub, miniControls = controls)
         }))
 }
 
@@ -142,7 +137,7 @@ fun ReaderMusicMiniBar(modifier: Modifier = Modifier) {
     if (player.currentTrack == null || player.miniBarDismissed) return
     CompositionLocalProvider(LocalIdjColors provides MusicSlateColors) {
         BoxWithConstraints(modifier) {
-            MusicMiniPlayerBar(Modifier.fillMaxWidth().height(player.miniBarHeight), remember { mutableFloatStateOf(0f) },
+            MusicMiniPlayerBar(Modifier.fillMaxWidth().height(DockHeight), remember { mutableFloatStateOf(0f) },
                 maxWidth, 0.dp, reader = true)
         }
     }

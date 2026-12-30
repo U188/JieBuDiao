@@ -220,7 +220,7 @@ private fun RetrySection(session: MusicCatalogSession, section: CatalogSection) 
 }
 
 @Composable
-internal fun Modifier.spreadTitle(): Modifier {
+private fun Modifier.spreadTitle(): Modifier {
     val ink = IdjThemeColors.accent.copy(.65f)
     return drawBehind {
         val mark = Path().apply {

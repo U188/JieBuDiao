@@ -32,14 +32,14 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp, titleHeight: Dp) {
+internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp) {
     val player = IdjApp.instance.audiobookPlayer
     val book = player.book ?: return
     if (player.dismissed) return
     val key = "audiobook-${book.key}"
     val scrub = remember(key, player.chapterId, player.durationMs) { mutableStateOf<AudioScrub?>(null) }
     AudioMiniPlayerBar(key, book.title, book.cover, { player.showPlayer = true }, player::stop, modifier,
-        collapse, width, shift, "audiobookMini", dismissLabel = "停止收听", titleHeight = titleHeight,
+        collapse, width, shift, "audiobookMini", dismissLabel = "停止收听",
         subtitle = {
             val preview = scrub.value
             if (preview != null) MiniScrubPreview(preview, player.durationMs / 1000.0, ::listeningTime)
@@ -50,7 +50,7 @@ internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, wid
                 if (previous) player::previous else null, if (next) player::next else null,
                 player.hasPrevious, player.hasNext, "上一章", "下一章",
                 canCancelLoading = true)
-        }, progress = if (!player.canSeek) null else ({ ChapterProgress(player, scrub, mini = true) }))
+        }, progress = if (!player.canSeek) null else ({ controls -> ChapterProgress(player, scrub, controls) }))
 }
 
 private enum class ListeningSheet { Chapters, Speed, Sleep }
@@ -58,12 +58,13 @@ private enum class ListeningSheet { Chapters, Speed, Sleep }
 private fun listeningTime(seconds: Double) = audioTime(seconds.toLong() * 1000L)
 
 @Composable
-private fun ChapterProgress(player: AudiobookPlayerController, scrub: MutableState<AudioScrub?>, mini: Boolean = false) {
+private fun ChapterProgress(player: AudiobookPlayerController, scrub: MutableState<AudioScrub?>, miniControls: MiniControls? = null) {
+    val mini = miniControls != null
     val bookKey = player.book?.key
     val chapter = player.chapterId
     val durationMs = player.durationMs
     AudioScrubber({ player.positionMs / 1000.0 }, durationMs / 1000.0, scrub,
-        enabled = player.canSeek && player.showPlayer != mini, inline = mini, format = ::listeningTime) { seconds ->
+        enabled = player.canSeek && player.showPlayer != mini, miniControls = miniControls, format = ::listeningTime) { seconds ->
         if (!player.canSeek || player.showPlayer == mini || player.chapterId != chapter || player.book?.key != bookKey ||
             player.durationMs != durationMs) return@AudioScrubber false
         player.seek((seconds * 1000).toLong())
