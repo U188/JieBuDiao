@@ -156,7 +156,7 @@ private fun PartnerFace(person: HGCelebrity, size: Dp, modifier: Modifier, onCli
 @Composable
 internal fun ActorWork(film: HGSeries, rows: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = IdjThemeColors
-    val cover = Modifier.continuitySharedElement("poster-${film.seriesId}")
+    val cover = Modifier.videoPosterTransition(film.seriesId)
     if (rows) {
         Row(modifier.fillMaxWidth().pressClick(onClick = onClick), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {

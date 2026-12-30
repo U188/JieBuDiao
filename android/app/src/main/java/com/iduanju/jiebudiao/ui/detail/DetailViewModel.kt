@@ -1,8 +1,5 @@
 package com.iduanju.jiebudiao.ui.detail
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iduanju.jiebudiao.core.hongguo.HGCelebrity
@@ -15,52 +12,45 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Detail loading state; survives configuration changes so rotation does not refetch. */
 class DetailViewModel(initialSid: String) : ViewModel() {
-    var activeSid by mutableStateOf(initialSid)
-        private set
-    var detail by mutableStateOf<HGSeriesDetail?>(null)
-        private set
-    var error by mutableStateOf<String?>(null)
-        private set
+    data class State(val activeSid: String, val detail: HGSeriesDetail? = null, val error: String? = null)
 
+    private val content = MutableStateFlow(State(initialSid))
+    val state = content.asStateFlow()
     private var job: Job? = null
 
-    init { load() }
+    init { load(initialSid) }
 
-    fun retry() = load()
+    fun retry() = load(state.value.activeSid)
 
-    fun switchSource(sid: String) {
-        detail = null
-        error = null
-        activeSid = sid
-        load()
-    }
+    fun switchSource(sid: String) = load(sid)
 
-    private fun load() {
+    private fun load(sid: String) {
         job?.cancel()
-        val sid = activeSid
+        content.value = State(sid)
         job = viewModelScope.launch {
-            error = null
             try {
                 if (com.iduanju.jiebudiao.BuildConfig.DEBUG && sid in listOf("ui-color-bars", "ui-detail-sparse", "ui-detail-full")) {
-                    detail = fixture(sid)
+                    content.value = State(sid, fixture(sid))
                 } else {
                     val base = Catalog.load(sid)
-                    detail = base
+                    content.value = State(sid, base)
                     if (Catalog.isHongguo(sid) && base.cast.isEmpty() && base.tags.isEmpty()) {
                         val enriched = withContext(Dispatchers.IO) { Catalog.enrich(sid, base) }
-                        if (enriched != null && detail?.seriesId == enriched.seriesId) detail = enriched
+                        if (enriched != null && base.seriesId == enriched.seriesId) content.value = State(sid, enriched)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                error = e.message ?: "加载失败"
+                content.value = content.value.copy(error = e.message ?: "加载失败")
             }
         }
     }

@@ -94,7 +94,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -132,6 +131,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** Mirrors iOS HomeSource / HomeTab (HomeView.swift). */
 enum class HomeSource(val label: String) { hongguo("红果"), huangguo("黄果"), ai("AI剧"), manga("漫画"), novel("小说") }
@@ -317,11 +317,10 @@ internal fun HomeFeedFrame(
             if (height == 0) {
                 body.place(0, 0)
             } else {
-                bar.placeWithLayer(0, 0) {
-                    alpha = visibility.value
-                    translationY = (visibility.value - 1f) * height
-                }
-                body.placeWithLayer(0, 0) { translationY = visibility.value * height }
+                val fraction = visibility.value
+                val visibleHeight = (fraction * height).roundToInt()
+                bar.placeWithLayer(0, visibleHeight - height) { alpha = fraction }
+                body.placeWithLayer(0, visibleHeight)
             }
         }
     }
@@ -333,7 +332,16 @@ internal fun rootBottomInset(): Dp =
     com.iduanju.jiebudiao.ui.LocalBottomInset.current
 
 @Composable
-private fun HomeGlow(feed: ScrollableState?) {
+private fun HomeFeedBackdrop(source: String, feeds: Map<String, ScrollableState>) {
+    val feed = feeds[source]
+    val dock = LocalDockScroll.current
+    if (dock != null) {
+        DisposableEffect(source, feed, dock) {
+            dock.bindHomeFeed(source, feed)
+            onDispose { dock.bindHomeFeed(source, null) }
+        }
+        if (feed != null) ExpandDockAtTop(feed)
+    }
     AmbientGlow(visible = feed?.canScrollBackward != true)
 }
 
@@ -399,16 +407,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             }
         }
     }
-    val feed = feeds[current.key]
-    val dock = LocalDockScroll.current
-    if (feed != null && dock != null) {
-        DisposableEffect(feed, dock) {
-            dock.homeFeed = feed
-            onDispose { dock.homeFeed = null }
-        }
-        ExpandDockAtTop(feed)
-    }
-    val hideHeader = feed != null && dock?.compact == true
+    val hideHeader = LocalDockScroll.current?.compact == true
     val headerVisibility = animateFloatAsState(
         if (hideHeader) 0f else 1f,
         if (reduced) snap() else tween(280, easing = FastOutSlowInEasing),
@@ -513,7 +512,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     val metrics = LocalLayoutMetrics.current
     val titleInset = if (metrics.useRail) 0.dp else metrics.pagePadding - 5.dp
     Box(Modifier.fillMaxSize().background(c.bg)) {
-        HomeGlow(feed)
+        HomeFeedBackdrop(current.key, feeds)
         val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
         val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
         fun openSearch(scope: String?) {

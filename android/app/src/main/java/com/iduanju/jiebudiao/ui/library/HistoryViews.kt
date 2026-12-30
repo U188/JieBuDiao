@@ -101,7 +101,7 @@ internal fun HistorySpotlight(
         val titleSize = if (longTitle) (width.value * .06f).coerceIn(21f, 32f) else (width.value * .09f).coerceIn(32f, 46f)
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
             EditorialCover(progress.cover, Modifier.width((width * .78f).coerceAtMost(640.dp)).fillMaxHeight()
-                .continuitySharedElement("poster-${entry.id}")
+                .videoPosterTransition(entry.id)
                 .drawWithContent {
                     drawContent()
                     drawRect(Brush.horizontalGradient(0f to colors.bg, .24f to colors.bg.copy(alpha = .9f),
@@ -168,7 +168,7 @@ internal fun HistoryRecordRow(
             if (entry.time.isNotEmpty()) Text(entry.time, Modifier.width(timeWidth), color = colors.secondary,
                 fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             EditorialCover(progress.cover, Modifier.padding(vertical = 9.dp).width(if (narrow) 53.dp else 62.dp)
-                .continuitySharedElement("poster-${entry.id}"), aspect = .8f, placeholder = Icons.Outlined.Movie, radius = 9.dp)
+                .videoPosterTransition(entry.id), aspect = .8f, placeholder = Icons.Outlined.Movie, radius = 9.dp)
             Column(Modifier.weight(1f).padding(vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(progress.title, color = colors.text, fontSize = if (narrow) 16.sp else 17.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)

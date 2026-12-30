@@ -63,12 +63,16 @@ internal class DockScroll(private val followNestedScroll: Boolean, private val d
     var useCompactInset by mutableStateOf(false)
     private var travel = 0f
     private var switchedThisDrag = false
-    var homeFeed: ScrollableState? = null
-        set(value) {
-            field = value
-            switchedThisDrag = false
-            expand()
-        }
+    private var homeKey: String? = null
+    private var homeFeed: ScrollableState? = null
+
+    fun bindHomeFeed(key: String, feed: ScrollableState?) {
+        if (homeKey != key) expand()
+        homeKey = key
+        homeFeed = feed
+        switchedThisDrag = false
+        travel = 0f
+    }
 
     private fun collapse() {
         travel = 0f
@@ -180,7 +184,7 @@ internal fun BottomChrome(
     modifier: Modifier = Modifier,
 ) {
     val reduced = LocalReduceMotion.current
-    val progress = key(metrics.dock && metrics.showMiniBar) {
+    val progress = key(metrics.dock, metrics.showMiniBar) {
         animateFloatAsState(if (metrics.dock && scroll.compact) 1f else 0f,
             if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 530f, visibilityThreshold = .001f),
             label = "dockCollapse", finishedListener = { scroll.useCompactInset = scroll.compact && it == 1f })

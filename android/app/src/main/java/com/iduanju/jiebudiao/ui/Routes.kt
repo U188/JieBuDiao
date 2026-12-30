@@ -9,6 +9,7 @@ import org.json.JSONObject
  * which would otherwise split the path. Navigation decodes the argument again.
  */
 object Routes {
+    internal const val DETAIL = "detail/{sid}"
     internal const val PLAYER = "player/{sid}/{ep}?sportsLine={sportsLine}"
     internal const val FROM_START = "playerFromStart/{sid}/{ep}"
 

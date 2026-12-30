@@ -332,13 +332,17 @@ fun RootScreen(initialRoute: String? = null) {
                     else -> false
                 }
                 val showMiniBar = !blocked && (audiobookBar || musicPlayer.shouldShowGlobalMiniBar)
-                val dock = showChromeNav && !metrics.useRail && !blocked
+                val coveredHome = if (route == Routes.DETAIL) {
+                    nav.previousBackStackEntry?.takeIf { it.destination.route == "home" }
+                } else null
+                val dock = (showChromeNav || coveredHome != null) && !metrics.useRail && !blocked
                 val canCollapse = dock && showMiniBar
-                val scroll = remember(back, music?.destination, canCollapse, metrics, density) {
+                val scroll = remember(coveredHome ?: back, music?.destination, canCollapse, metrics, density) {
                     DockScroll(canCollapse, density.density)
                 }
-                val chrome = rememberBottomChrome(dock, showMiniBar, audiobookBar, metrics.useRail, scroll)
-                val bottomInset = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + chrome.occupied + 12.dp
+                val contentChrome = rememberBottomChrome(dock, showMiniBar, audiobookBar, metrics.useRail, scroll)
+                val chrome = if (coveredHome == null) contentChrome else contentChrome.copy(dock = false, useCompactInset = false)
+                val bottomPadding = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + 12.dp
                 val selectDock: (Int) -> Unit = select@{ index ->
                     if (nav.currentBackStackEntry !== back || index !in navigation.items.indices) return@select
                     scroll.expand()
@@ -368,11 +372,12 @@ fun RootScreen(initialRoute: String? = null) {
                                 )
                             }
                         }
-                        CompositionLocalProvider(LocalBottomInset provides bottomInset, LocalDockScroll provides scroll) {
+                        CompositionLocalProvider(LocalBottomInset provides bottomPadding + contentChrome.occupied, LocalDockScroll provides scroll) {
                         NavHost(
                             nav,
                             startDestination = "home",
-                            modifier = Modifier.weight(1f).fillMaxHeight().nestedScroll(scroll).then(
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                .then(if (coveredHome == null) Modifier.nestedScroll(scroll) else Modifier).then(
                                 if (metrics.useRail || !com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseBackdropBlur) Modifier else Modifier.glassBackdropSource(rootBackdrop, rootBg)
                             ),
                             // Directional tab transitions + continuity push/pop (respects LocalReduceMotion).
@@ -380,14 +385,17 @@ fun RootScreen(initialRoute: String? = null) {
                             enterTransition = {
                                 val from = initialState.destination.route
                                 val to = targetState.destination.route
-                                if (to in RootRoutes) {
-                                    Motion.tabEnter(tabDirection(tabRoutes, from, to), reduceMotion)
-                                } else Motion.pagePushEnter(reduceMotion)
+                                when {
+                                    to == Routes.DETAIL -> Motion.videoEnter(reduceMotion)
+                                    to in RootRoutes -> Motion.tabEnter(tabDirection(tabRoutes, from, to), reduceMotion)
+                                    else -> Motion.pagePushEnter(reduceMotion)
+                                }
                             },
                             exitTransition = {
                                 val from = initialState.destination.route
                                 val to = targetState.destination.route
                                 when {
+                                    to == Routes.DETAIL -> androidx.compose.animation.ExitTransition.KeepUntilTransitionsFinished
                                     to in RootRoutes -> {
                                         Motion.tabExit(tabDirection(tabRoutes, from, to), reduceMotion)
                                     }
@@ -399,6 +407,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 val from = initialState.destination.route
                                 val to = targetState.destination.route
                                 when {
+                                    from == Routes.DETAIL -> androidx.compose.animation.EnterTransition.None
                                     from in RootRoutes -> {
                                         Motion.tabEnter(tabDirection(tabRoutes, from, to), reduceMotion)
                                     }
@@ -409,9 +418,11 @@ fun RootScreen(initialRoute: String? = null) {
                             popExitTransition = {
                                 val from = initialState.destination.route
                                 val to = targetState.destination.route
-                                if (from in RootRoutes) {
-                                    Motion.tabExit(tabDirection(tabRoutes, from, to), reduceMotion)
-                                } else Motion.pagePopExit(reduceMotion)
+                                when {
+                                    from == Routes.DETAIL -> Motion.videoExit(reduceMotion)
+                                    from in RootRoutes -> Motion.tabExit(tabDirection(tabRoutes, from, to), reduceMotion)
+                                    else -> Motion.pagePopExit(reduceMotion)
+                                }
                             },
                         ) {
                             composable("home") {
@@ -810,7 +821,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 com.iduanju.jiebudiao.ui.category.BoardScreen(spec, onBack = { nav.popBackStack() }, onOpenDetail = { nav.navigate(Routes.detail(it)) })
                             }
                         }
-                        composable("detail/{sid}", arguments = listOf(navArgument("sid") { type = NavType.StringType })) { e ->
+                        composable(Routes.DETAIL, arguments = listOf(navArgument("sid") { type = NavType.StringType })) { e ->
                             val sid = e.arguments!!.getString("sid")!!
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                 MusicTheme {
@@ -869,7 +880,7 @@ fun RootScreen(initialRoute: String? = null) {
                             Modifier.align(if (metrics.useRail) Alignment.BottomEnd else Alignment.BottomCenter)
                                 .padding(end = if (metrics.useRail) 20.dp else 0.dp))
                         GlassToastHost(Modifier.align(Alignment.BottomCenter)
-                            .padding(start = 20.dp, end = 20.dp, bottom = bottomInset), backdrop = null)
+                            .padding(start = 20.dp, end = 20.dp, bottom = bottomPadding + chrome.occupied), backdrop = null)
                     }
                     com.iduanju.jiebudiao.music.MusicNowPlayingOverlay(
                         onDismissDragProgress = { musicDragDismissFraction = it },

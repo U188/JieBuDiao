@@ -16,6 +16,8 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -247,6 +249,10 @@ object Motion {
         if (reduceMotion) fadeOut(tween(REDUCED_FADE))
         else slideOutHorizontally(tween(MENU_DRAWER, easing = ContinuityEase)) { it / 5 } + outgoingFade(MENU_DRAWER)
 
+    private val videoFade = tween<Float>(LONG, easing = FastOutSlowInEasing)
+    fun videoEnter(reduceMotion: Boolean) = fadeIn(if (reduceMotion) tween(REDUCED_FADE) else videoFade)
+    fun videoExit(reduceMotion: Boolean) = fadeOut(if (reduceMotion) tween(REDUCED_FADE) else videoFade)
+
     val tabEnter: EnterTransition get() = fadeIn(tween(SHORT))
     val tabExit: ExitTransition get() = fadeOut(tween(QUICK))
 
@@ -298,12 +304,14 @@ fun Modifier.continuitySharedBounds(
     durationMs: Int = Motion.EXPAND_FULL,
     enter: EnterTransition = Motion.incomingFade(Motion.EXPAND_FULL),
     exit: ExitTransition = Motion.outgoingFade(Motion.EXPAND_FULL),
+    contentScale: ContentScale = ContentScale.FillBounds,
+    easing: Easing = Motion.ContinuityEase,
 ): Modifier = composed {
     if (LocalReduceMotion.current) return@composed this
     val sharedScope = LocalSharedTransitionScope.current ?: return@composed this
     val animScope = LocalAnimatedVisibilityScope.current ?: return@composed this
-    val bt = remember(durationMs) {
-        BoundsTransform { _, _ -> tween(durationMillis = durationMs, easing = Motion.ContinuityEase) }
+    val bt = remember(durationMs, easing) {
+        BoundsTransform { _, _ -> tween(durationMillis = durationMs, easing = easing) }
     }
     with(sharedScope) {
         this@composed.sharedBounds(
@@ -312,10 +320,25 @@ fun Modifier.continuitySharedBounds(
             enter = enter,
             exit = exit,
             boundsTransform = bt,
-            resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.FillBounds, Alignment.Center),
+            resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(contentScale, Alignment.Center),
         )
     }
 }
+
+internal fun Modifier.videoPosterTransition(seriesId: String) =
+    videoSharedBounds("poster-$seriesId", ContentScale.Crop)
+
+internal fun Modifier.videoTitleTransition(seriesId: String) =
+    videoSharedBounds("title-$seriesId", ContentScale.Fit)
+
+private fun Modifier.videoSharedBounds(key: String, contentScale: ContentScale) = continuitySharedBounds(
+    key = key,
+    durationMs = Motion.LONG,
+    enter = Motion.videoEnter(false),
+    exit = Motion.videoExit(false),
+    contentScale = contentScale,
+    easing = FastOutSlowInEasing,
+)
 
 /**
  * Mode g — Shared sliding capsule tabs: leading edge moves first and trailing edge follows,

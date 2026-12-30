@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.scale
@@ -208,7 +209,7 @@ private fun FoldCover(film: HGSeries, slot: Int, motion: CoverMotion, height: Dp
     val colors = IdjThemeColors
     var loaded by remember(film.cover) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(colors.selectionFill), contentAlignment = Alignment.Center) {
-        if (!loaded) Icon(Icons.Outlined.Movie, null, Modifier.size(22.dp), tint = colors.secondary)
+        Icon(Icons.Outlined.Movie, null, Modifier.size(22.dp).drawWithContent { if (!loaded) drawContent() }, tint = colors.secondary)
         if (film.cover.isNotBlank()) AsyncImage(film.cover, null, Modifier.matchParentSize().graphicsLayer {
             colorFilter = FoldFilters.getOrNull((motion.weights[slot] * FoldFilters.size).roundToInt())
         }, contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { loaded = false })

@@ -1,22 +1,19 @@
 package com.iduanju.jiebudiao.ui.detail
 
-import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGEpisode
 import com.iduanju.jiebudiao.data.WatchProgress
@@ -24,7 +21,6 @@ import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import kotlinx.coroutines.CancellationException
 
 /** Same as iOS/spec: groups of 30 (≤300), 50 (≤600), 60; tablet portrait uses 50 per tab so 10-col grids fill naturally. */
 object EpisodeGroups {
@@ -52,24 +48,24 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     val ia = IdjApp.instance
     val lib = ia.library
     val vm: DetailViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "detail:$seriesId") { DetailViewModel(seriesId) }
-    val activeSid = vm.activeSid
-    val d = vm.detail
-    val err = vm.error
+    val state by vm.state.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+    val activeSid = state.activeSid
+    val d = state.detail
+    val err = state.error
     var switchSourceOpen by remember { mutableStateOf(false) }
 
-    val availableSwitchSources = remember(activeSid, ia.plugins.plugins.toList(), ia.cms.sites.toList(), ia.cms.adultUnlocked, ia.tvbox.activeRepo) {
-        collectSwitchableSources(ia, activeSid)
+    val availableSwitchSources = if (d == null || d.isLive) emptyList() else {
+        remember(activeSid, ia.plugins.plugins.toList(), ia.cms.sites.toList(), ia.cms.adultUnlocked, ia.tvbox.activeRepo) {
+            collectSwitchableSources(ia, activeSid)
+        }
     }
-    val canSwitchSource = availableSwitchSources.isNotEmpty() && d?.isLive != true
 
     val metrics = LocalLayoutMetrics.current
-    val twoPane = metrics.tier == SizeTier.Expanded && metrics.isLandscape && d != null
+    val twoPane = metrics.tier == SizeTier.Expanded && metrics.isLandscape
     val resume = lib.progress(activeSid)
-    var lineIndex by remember(activeSid) { mutableIntStateOf(0) }
-    LaunchedEffect(d, activeSid) {
-        d?.lines?.let { ls ->
-            lineIndex = lib.preferredLine(activeSid)?.let { id -> ls.indexOfFirst { it.id == id && it.episodes.isNotEmpty() } }?.takeIf { it >= 0 } ?: 0
-        }
+    var lineIndex by remember(activeSid, d?.lines) {
+        val preferred = lib.preferredLine(activeSid)
+        mutableIntStateOf(d?.lines.orEmpty().indexOfFirst { it.id == preferred && it.episodes.isNotEmpty() }.coerceAtLeast(0))
     }
     val eps = remember(d, lineIndex) { d?.let { dd -> dd.lines.getOrNull(lineIndex)?.episodes?.takeIf { it.isNotEmpty() } ?: dd.episodes }.orEmpty() }
     val selectLine: (Int) -> Unit = { i ->
@@ -100,22 +96,12 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
             scroll.scrollToItem(scroll.layoutInfo.totalItemsCount * 3 / 4)
         }
     }
-    val reduceMotion = LocalReduceMotion.current
     val barBottom = with(LocalDensity.current) { (detailBarHeight + 14.dp).roundToPx() }
     val pinned by remember(scroll, twoPane, barBottom) {
         derivedStateOf {
             !twoPane && (scroll.firstVisibleItemIndex > 0 || scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.let {
                 it.offset + it.size <= barBottom
             } == true)
-        }
-    }
-    val predictiveBackProgress = remember { Animatable(0f) }
-    PredictiveBackHandler(enabled = !switchSourceOpen) { progressFlow ->
-        try {
-            progressFlow.collect { event -> predictiveBackProgress.snapTo(event.progress.coerceIn(0f, 1f)) }
-            onBack()
-        } catch (_: CancellationException) {
-            predictiveBackProgress.animateTo(0f, tween(Motion.SHORT, easing = Motion.ContinuityEase))
         }
     }
 
@@ -144,16 +130,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     val haze = remember { HazeState() }
     val contentWidth = if (twoPane) metrics.detailMaxWidth else 680.dp
     Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            val progress = predictiveBackProgress.value
-            if (!reduceMotion && progress > .001f) {
-                scaleX = 1f - .14f * progress
-                scaleY = scaleX
-                translationX = size.width * .06f * progress
-                shape = RoundedCornerShape(24.dp * progress)
-                clip = true
-            }
-        }.background(c.bg).statusBarsPadding().navigationBarsPadding(),
+        Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         Row(
@@ -191,7 +168,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
             }
         }
         Box(Modifier.widthIn(max = contentWidth).fillMaxWidth().dsPinned(scroll.canScrollBackward, haze)) {
-            DetailNavigation(d, activeSid, pinned, canSwitchSource && d != null,
+            DetailNavigation(d, activeSid, pinned, availableSwitchSources.isNotEmpty(),
                 onSwitch = { switchSourceOpen = true }, onBack = onBack) { playButton(true) }
         }
     }

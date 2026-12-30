@@ -3,11 +3,11 @@ package com.iduanju.jiebudiao.music
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import com.iduanju.jiebudiao.IdjApp
 
-internal val LocalMusicM2Continuity = staticCompositionLocalOf<MusicM2Continuity?> { null }
+internal val LocalMusicM2Continuity = compositionLocalOf<MusicM2Continuity?> { null }
 
 internal class MusicM2Continuity {
     private var index = 0

@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -94,7 +95,7 @@ fun EditorialCover(
     var loaded by remember(model) { mutableStateOf(false) }
     Box(modifier.aspectRatio(aspect).clip(RoundedCornerShape(radius)).background(colors.placeholder),
         contentAlignment = Alignment.Center) {
-        if (!loaded) Icon(placeholder, null, Modifier.size(24.dp), tint = colors.secondary)
+        Icon(placeholder, null, Modifier.size(24.dp).drawWithContent { if (!loaded) drawContent() }, tint = colors.secondary)
         if (model != null && model != "") AsyncImage(model, null, Modifier.matchParentSize(),
             alignment = focus, contentScale = ContentScale.Crop, onSuccess = { loaded = true }, onError = { loaded = false })
     }

@@ -29,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.cms.CMSCategory
 import com.iduanju.jiebudiao.core.cms.CMSSite
@@ -278,14 +281,17 @@ fun FeedGrid(
     }
 
     suspend fun more(reset: Boolean = false) = vm.more(bucket, load, activeCat, reset)
-    LaunchedEffect(grid, bucket) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(grid, bucket, lifecycle) {
         if (!bucket.loaded) vm.launch { more() }
-        snapshotFlow {
-            val layout = grid.layoutInfo
-            val last = layout.visibleItemsInfo.lastOrNull()
-            if (last != null && last.contentType != "skeleton" && last.index >= layout.totalItemsCount - 6) layout.totalItemsCount else 0
-        }.collect { count ->
-            if (count > 0 && bucket.items.isNotEmpty() && vm.error == null) vm.launch { more() }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow {
+                val layout = grid.layoutInfo
+                val last = layout.visibleItemsInfo.lastOrNull()
+                if (last != null && last.contentType != "skeleton" && last.index >= layout.totalItemsCount - 6) layout.totalItemsCount else 0
+            }.collect { count ->
+                if (count > 0 && bucket.items.isNotEmpty() && vm.error == null) vm.launch { more() }
+            }
         }
     }
 

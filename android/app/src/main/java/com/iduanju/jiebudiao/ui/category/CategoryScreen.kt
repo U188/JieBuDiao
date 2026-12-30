@@ -450,13 +450,13 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit, onBack:
 
 /** Grid / shelf cell (`.cell`): poster + 14 sp title + 12 sp subtitle. */
 @Composable
-internal fun PosterCell(s: HGSeries, rank: Int?, subtitle: String? = null, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun PosterCell(s: HGSeries, rank: Int?, subtitle: String? = null, onOpen: (String) -> Unit, modifier: Modifier = Modifier, artwork: Modifier = Modifier) {
     val c = IdjThemeColors
     Column(modifier.pressClick(0.97f, label = s.title) {
         com.iduanju.jiebudiao.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
         onOpen(s.seriesId)
     }) {
-        PosterArt(s.cover, Modifier.fillMaxWidth().aspectRatio(3f / 4f), rank = rank, badge = HomeFmt.progress(s)?.let { DS.spaced(it) })
+        PosterArt(s.cover, Modifier.fillMaxWidth().aspectRatio(3f / 4f).then(artwork), rank = rank, badge = HomeFmt.progress(s)?.let { DS.spaced(it) })
         Text(s.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp))
         val sub = subtitle ?: if (s.playCount > 0) DS.count(s.playCount) + "热度" else HomeFmt.meta(s)
         if (sub.isNotEmpty()) Text(sub, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
@@ -493,7 +493,8 @@ internal fun RankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
 
 /** Board grids (BoardScreen) use the same redesigned cell. */
 @Composable
-internal fun NumberedPosterCell(s: HGSeries, rank: Int?, onOpen: (String) -> Unit) = PosterCell(s, rank, null, onOpen, Modifier.padding(bottom = 16.dp))
+internal fun NumberedPosterCell(s: HGSeries, rank: Int?, onOpen: (String) -> Unit) =
+    PosterCell(s, rank, null, onOpen, Modifier.padding(bottom = 16.dp), Modifier.videoPosterTransition(s.seriesId))
 
 
 class CategoryState(savedState: androidx.lifecycle.SavedStateHandle) : androidx.lifecycle.ViewModel() {

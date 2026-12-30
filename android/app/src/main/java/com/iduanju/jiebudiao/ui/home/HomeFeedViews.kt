@@ -31,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
@@ -115,12 +117,15 @@ internal fun FeedTabs(
     val colors = IdjThemeColors
     val metrics = LocalLayoutMetrics.current
     val reduced = LocalReduceMotion.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(selected, labels) {
         if (selected !in labels.indices) return@LaunchedEffect
         val visible = state.layoutInfo.visibleItemsInfo
+        val restoring = !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (restoring && visible.any { it.index == selected }) return@LaunchedEffect
         if (visible.isEmpty() || selected <= visible.first().index || selected >= visible.last().index) {
             val start = (selected - 1).coerceAtLeast(0)
-            if (reduced) state.scrollToItem(start) else state.animateScrollToItem(start)
+            if (reduced || restoring) state.scrollToItem(start) else state.animateScrollToItem(start)
         }
     }
     LazyRow(modifier.fillMaxWidth(),
@@ -259,7 +264,7 @@ internal fun FeedCard(
         film.openPreview(onOpen)
     }
     Column(modifier.then(action)) {
-        Box(Modifier.fillMaxWidth().then(if (shared) Modifier.continuitySharedElement("poster-${film.seriesId}") else Modifier)
+        Box(Modifier.fillMaxWidth().then(if (shared) Modifier.videoPosterTransition(film.seriesId) else Modifier)
             .clip(RoundedCornerShape(13.dp))) {
             EditorialCover(film.cover, Modifier.fillMaxWidth(), aspect, radius = 13.dp)
             if (rank != null) {
@@ -269,7 +274,7 @@ internal fun FeedCard(
                     fontWeight = FontWeight.Bold, letterSpacing = (-.6).sp)
             }
         }
-        Text(film.title, Modifier.padding(top = 8.dp).then(if (shared) Modifier.continuitySharedElement("title-${film.seriesId}") else Modifier),
+        Text(film.title, Modifier.padding(top = 8.dp).then(if (shared) Modifier.videoTitleTransition(film.seriesId) else Modifier),
             color = colors.text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (meta.isNotBlank()) Text(meta, Modifier.padding(top = 2.dp), color = colors.secondary, fontSize = 11.5.sp,
@@ -303,7 +308,7 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(3f / 4f)
-                .then(if (shareActive) Modifier.continuitySharedElement("poster-${s.seriesId}") else Modifier)
+                .then(if (shareActive) Modifier.videoPosterTransition(s.seriesId) else Modifier)
                 .clip(RoundedCornerShape(10.dp))
                 .background(c.glass)
                 .border(0.6.dp, c.text.copy(0.12f), RoundedCornerShape(10.dp)),
@@ -319,7 +324,7 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             lineHeight = 17.sp,
-            modifier = Modifier.padding(top = 7.dp).then(if (shareActive) Modifier.continuitySharedElement("title-${s.seriesId}") else Modifier),
+            modifier = Modifier.padding(top = 7.dp).then(if (shareActive) Modifier.videoTitleTransition(s.seriesId) else Modifier),
         )
         val meta = HomeFmt.meta(s)
         if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))

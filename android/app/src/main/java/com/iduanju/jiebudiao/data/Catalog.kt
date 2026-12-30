@@ -68,16 +68,18 @@ object Catalog {
 
     fun knownCovers(sid: String): List<String> = coverAlternatives.get(sid).orEmpty()
 
+    internal fun peekDetail(sid: String): HGSeriesDetail? = synchronized(details) { details[sid] }?.fresh()
+
     fun peekCover(sid: String): String {
         previewHints.get(sid)?.second?.takeIf { it.isNotEmpty() }?.let { return it }
-        synchronized(details) { details[sid] }?.fresh()?.cover?.takeIf { it.isNotEmpty() }?.let { return it }
+        peekDetail(sid)?.cover?.takeIf { it.isNotEmpty() }?.let { return it }
         IdjApp.instance.library.peekCoverSafe(sid).takeIf { it.isNotEmpty() }?.let { return it }
         return ""
     }
 
     fun peekTitle(sid: String): String {
         previewHints.get(sid)?.first?.takeIf { it.isNotEmpty() }?.let { return it }
-        synchronized(details) { details[sid] }?.fresh()?.title?.takeIf { it.isNotEmpty() }?.let { return it }
+        peekDetail(sid)?.title?.takeIf { it.isNotEmpty() }?.let { return it }
         IdjApp.instance.library.peekTitleSafe(sid).takeIf { it.isNotEmpty() }?.let { return it }
         return ""
     }

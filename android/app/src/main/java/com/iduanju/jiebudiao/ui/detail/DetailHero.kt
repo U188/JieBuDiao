@@ -22,7 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGSeriesDetail
 import com.iduanju.jiebudiao.data.Catalog
@@ -93,15 +94,24 @@ internal fun DetailHero(
 ) {
     val colors = IdjThemeColors
     val inset = LocalLayoutMetrics.current.pagePadding
-    val cover = detail?.cover?.takeIf { it.isNotBlank() } ?: remember(sid) { Catalog.peekCover(sid) }
+    val previewCover = remember(sid) { Catalog.peekCover(sid) }
+    val cover = detail?.cover?.takeIf { it.isNotBlank() } ?: previewCover
+    val context = LocalContext.current
+    val request = remember(context, cover, previewCover) {
+        ImageRequest.Builder(context).data(cover).crossfade(false)
+            .apply { if (previewCover.isNotBlank()) placeholderMemoryCacheKey(previewCover) }.build()
+    }
     val title = detail?.title?.takeIf { it.isNotBlank() } ?: remember(sid) { Catalog.peekTitle(sid) }
-    val wide = detail != null && !detail.isLive && detail.episodes.size <= 1 && !Catalog.isHongguo(sid) && detail.episodeLabel == "长视频"
+    val wide = remember(sid, detail) {
+        val film = detail ?: Catalog.peekDetail(sid)
+        film != null && !film.isLive && film.episodes.size <= 1 && !Catalog.isHongguo(sid) && film.episodeLabel == "长视频"
+    }
     var preview by remember(cover) { mutableStateOf(false) }
-    val artwork = Modifier.continuitySharedElement("poster-$sid").pressClick(.99f, label = "查看完整海报") { preview = true }
+    val artwork = Modifier.videoPosterTransition(sid).pressClick(.99f, label = "查看完整海报") { preview = true }
     if (stacked || wide) {
         Column(Modifier.fillMaxWidth().padding(top = if (stacked) 0.dp else detailBarHeight)) {
             if (cover.isNotBlank()) {
-                AsyncImage(cover, null, Modifier.fillMaxWidth().padding(horizontal = inset)
+                AsyncImage(request, null, Modifier.fillMaxWidth().padding(horizontal = inset)
                     .aspectRatio(if (wide) 16f / 9f else 3f / 4f).then(artwork).clip(RoundedCornerShape(16.dp)),
                     contentScale = ContentScale.Crop)
             }
@@ -114,15 +124,19 @@ internal fun DetailHero(
             if (cover.isNotBlank()) {
                 Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
                     AsyncImage(
-                        cover, null,
+                        request, null,
                         Modifier.width((width * .71f).coerceAtMost(380.dp)).fillMaxHeight().then(artwork)
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(Brush.horizontalGradient(0f to colors.bg, .24f to colors.bg.copy(alpha = .9f), .57f to Color.Transparent))
-                                drawRect(Brush.verticalGradient(
+                            .drawWithCache {
+                                val horizontal = Brush.horizontalGradient(0f to colors.bg, .24f to colors.bg.copy(alpha = .9f), .57f to Color.Transparent)
+                                val vertical = Brush.verticalGradient(
                                     0f to colors.bg, .18f to colors.bg.copy(alpha = .75f),
                                     .36f to Color.Transparent, .78f to Color.Transparent, 1f to colors.bg,
-                                ))
+                                )
+                                onDrawWithContent {
+                                    drawContent()
+                                    drawRect(horizontal)
+                                    drawRect(vertical)
+                                }
                             },
                         contentScale = ContentScale.Crop,
                         alpha = if (colors.dark) .74f else 1f,
@@ -153,7 +167,7 @@ private fun DetailInfo(
     val finished = label.contains("完结") && !label.contains("未完结")
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, modifier = Modifier.weight(1f, fill = false).continuitySharedElement("title-$sid").copyOnLongPress(title),
+            Text(title, modifier = Modifier.weight(1f, fill = false).videoTitleTransition(sid).copyOnLongPress(title),
                 color = colors.text, fontSize = titleSize.sp, lineHeight = (titleSize * 1.22f).sp,
                 fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (finished) {

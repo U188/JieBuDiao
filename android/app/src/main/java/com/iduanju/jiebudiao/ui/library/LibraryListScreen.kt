@@ -311,7 +311,7 @@ internal fun FavoriteManageCell(
         ) {
             Box(
                 Modifier.fillMaxWidth().aspectRatio(0.75f)
-                    .then(if (seriesId.isNotEmpty()) Modifier.continuitySharedElement("poster-$seriesId") else Modifier)
+                    .then(if (seriesId.isNotEmpty()) Modifier.videoPosterTransition(seriesId) else Modifier)
                     .clip(PosterShape).background(c.glass)
                     .then(if (editing && selected) Modifier.border(2.dp, c.accent, PosterShape) else Modifier),
             ) {
