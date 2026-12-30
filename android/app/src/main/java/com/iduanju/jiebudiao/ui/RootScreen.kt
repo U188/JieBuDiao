@@ -660,10 +660,12 @@ fun RootScreen(initialRoute: String? = null) {
                             )
                         }
                         composable(
-                            "audiobook/library?tab={tab}&manage={manage}",
+                            "audiobook/library?tab={tab}&manage={manage}&source={source}&filter={filter}",
                             arguments = listOf(
                                 navArgument("tab") { defaultValue = "history" },
                                 navArgument("manage") { defaultValue = "" },
+                                navArgument("source") { defaultValue = "" },
+                                navArgument("filter") { defaultValue = "" },
                             ),
                         ) { entry ->
                             MusicTheme {
@@ -671,6 +673,8 @@ fun RootScreen(initialRoute: String? = null) {
                                     onBack = { nav.popBackStack() },
                                     initialFavorites = entry.arguments?.getString("tab") == "favorites",
                                     initialManagedKey = entry.arguments?.getString("manage").orEmpty(),
+                                    sourceId = entry.arguments?.getString("source").orEmpty(),
+                                    filter = entry.arguments?.getString("filter").orEmpty(),
                                 )
                             }
                         }

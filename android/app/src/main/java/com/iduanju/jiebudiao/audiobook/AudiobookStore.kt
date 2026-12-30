@@ -17,6 +17,11 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
     private var library by mutableStateOf(load())
     val recents: List<AudiobookProgress> get() = library.history
     val favorites: List<Audiobook> by derivedStateOf(structuralEqualityPolicy()) { library.favorites.map { it.book } }
+    internal val listenedCounts: Map<String, Int> by derivedStateOf(structuralEqualityPolicy()) {
+        buildMap {
+            library.listened.forEach { (key, chapters) -> if (chapters.isNotEmpty()) put(key, chapters.size) }
+        }
+    }
     var speed by mutableStateOf(prefs.getFloat("speed", 1f).coerceIn(.5f, 3f))
         private set
 
@@ -56,6 +61,7 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
     fun clearHistory() = update(library.clearHistory(nextTime()))
     fun isFavorite(book: Audiobook) = library.favorites.any { it.book.key == book.key }
     fun toggleFavorite(book: Audiobook) = update(library.setFavorite(book, !isFavorite(book), nextTime()))
+    fun removeFavorites(keys: Set<String>) = update(library.removeFavorites(keys, nextTime()))
     fun listenedChapters(book: Audiobook): Set<String> = library.listened[book.key].orEmpty().keys
     fun markListened(book: Audiobook, chapterId: String) = update(library.markListened(book, chapterId, nextTime()))
 

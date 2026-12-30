@@ -624,7 +624,7 @@ fun Modifier.rowClick(enabled: Boolean = true, onClick: () -> Unit): Modifier {
 @Composable
 fun <T> UnderlineTabs(
     items: List<T>, selected: T, label: (T) -> String, small: Boolean = false, onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier, masthead: Boolean = false,
+    modifier: Modifier = Modifier, masthead: Boolean = false, mastheadIndicator: Boolean = true,
 ) {
     val c = IdjThemeColors
     val d = LocalDensity.current
@@ -654,7 +654,7 @@ fun <T> UnderlineTabs(
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentSize()
                     .then(if (masthead) Modifier
                             .drawBehind {
-                                if (on) drawLine(c.accent, Offset(center.x - 11.dp.toPx(), size.height - 2.dp.toPx()),
+                                if (on && mastheadIndicator) drawLine(c.accent, Offset(center.x - 11.dp.toPx(), size.height - 2.dp.toPx()),
                                     Offset(center.x + 11.dp.toPx(), size.height - 2.dp.toPx()), 3.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
                             }.padding(vertical = 6.dp).semantics { if (on) heading() } else Modifier)
                         .testTag("tabs.${label(it)}"))

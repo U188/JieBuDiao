@@ -2,12 +2,13 @@ package com.iduanju.jiebudiao.audiobook
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,12 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.Audiobook
+import com.iduanju.jiebudiao.core.plugin.AudiobookDirectory
 import com.iduanju.jiebudiao.core.plugin.AudiobookProgress
 import com.iduanju.jiebudiao.music.M3ListenButton
 import com.iduanju.jiebudiao.novel.NovelPoster
 import com.iduanju.jiebudiao.ui.components.GlassProgressBar
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
-import com.iduanju.jiebudiao.ui.components.PillButton
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -67,13 +68,10 @@ internal class AudiobookLayout(val width: Dp, height: Dp, scale: Float) {
     val textOnlyReaders = width <= 272.dp * scale
     val narrow = width <= 288.dp * scale
     val short = height <= 680.dp
-    val tight = short && narrow
     val gap = (width * .05f).coerceIn(16.dp, 20.dp)
-    val deskCover = minOf(width * .4f, (height * .21f).coerceIn(118.dp, 184.dp))
-    val featuredCover = if (tight) (height * .175f).coerceIn(106.dp, 119.dp)
-        else minOf(width * .38f, (height * .22f).coerceIn(111.dp, 169.dp))
+    val deskCover = minOf(width * (if (width <= 341.dp) .35f else .375f), 173.dp)
+    val featuredCover = (width * .26f).coerceIn(84.dp, 112.dp)
     val gridColumns = if (narrow) 2 else 3
-    val wallColumns = if (height <= 450.dp && width >= 445.dp) 4 else gridColumns
 }
 
 @Composable
@@ -114,11 +112,20 @@ internal fun AudiobookJacket(
 @Composable
 internal fun AudiobookTile(
     book: Audiobook, modifier: Modifier, onOpen: () -> Unit, source: String = "", status: String? = null,
+    checked: Boolean? = null,
 ) {
     val colors = IdjThemeColors
     val byline = book.narrator.ifBlank { book.author }
-    Column(modifier.pressClick(onClick = onOpen)) {
-        AudiobookJacket(book, Modifier.fillMaxWidth()) {
+    val action = if (checked == null) modifier.pressClick(onClick = onOpen)
+        else modifier.toggleable(checked, role = Role.Checkbox) { onOpen() }
+    Column(action) {
+        val outline = if (checked == true) Modifier.border(3.dp, colors.accent, jacketShape) else Modifier
+        AudiobookJacket(book, Modifier.fillMaxWidth().then(outline)) {
+            if (checked != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(23.dp)
+                .background(if (checked) colors.accent else colors.surface, CircleShape).border(1.dp, colors.hairline, CircleShape),
+                contentAlignment = Alignment.Center) {
+                if (checked) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = colors.onAccent)
+            }
             if (status != null) Text(status, Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCB0C1C2B))))
                 .padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 6.dp),
@@ -130,47 +137,6 @@ internal fun AudiobookTile(
             color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (source.isNotBlank()) Text(source, Modifier.padding(top = 4.dp), style = IdjType.meta,
             color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun AudiobookLead(
-    book: Audiobook, credit: String, detail: String, onOpen: (Audiobook) -> Unit,
-    progress: AudiobookProgress? = null, onManageSources: (() -> Unit)? = null,
-) {
-    val colors = IdjThemeColors
-    val compact = audiobookLayout().compact
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val stacked = maxWidth < (if (onManageSources == null) 196.dp else 225.dp) * LocalDensity.current.fontScale
-        val title: @Composable (Modifier) -> Unit = { placement ->
-            val link = if (onManageSources != null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "查看详情") { onOpen(book) }
-            Column(placement.then(link).heightIn(min = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-                Text(book.title, style = IdjType.heroTitle, color = colors.text,
-                    fontSize = if (compact) 22.sp else 24.sp, lineHeight = if (compact) 30.sp else 32.sp,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (credit.isNotBlank() || detail.isNotBlank()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (credit.isNotBlank()) Text(credit, style = audiobookByline, fontWeight = FontWeight.Medium,
-                        color = colors.accent, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (detail.isNotBlank()) Text(detail, style = IdjType.meta, color = colors.tertiary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        val action: @Composable () -> Unit = {
-            val size = if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(min = if (compact) 92.dp else 104.dp)
-            if (onManageSources != null) PillButton("管理听书源", size, small = true, height = 48.dp, onClick = onManageSources)
-            else AudiobookListen(book, progress, size)
-        }
-        if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            title(Modifier.fillMaxWidth())
-            action()
-        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
-            title(Modifier.weight(1f))
-            action()
-        }
     }
 }
 
@@ -213,10 +179,12 @@ internal fun AudiobookProgressLine(progress: AudiobookProgress, live: Boolean, m
 }
 
 @Composable
-private fun AudiobookListen(book: Audiobook, progress: AudiobookProgress?, modifier: Modifier) {
+internal fun AudiobookListen(
+    book: Audiobook, progress: AudiobookProgress?, modifier: Modifier, compact: Boolean = false, directory: AudiobookDirectory? = null,
+) {
     val app = IdjApp.instance
     val player = app.audiobookPlayer
-    val current = if (progress != null) player.isCurrent(progress) else player.visible && player.book?.key == book.key
+    val current = if (progress != null && directory == null) player.isCurrent(progress) else player.visible && player.book?.key == book.key
     val label = when {
         current && player.loading -> "取消加载"
         current && player.playing -> "暂停"
@@ -226,10 +194,11 @@ private fun AudiobookListen(book: Audiobook, progress: AudiobookProgress?, modif
     }
     M3ListenButton(label, modifier.dropShadow(CircleShape, coverShadow).semantics {
         contentDescription = "$label《${book.title}》${book.narrator}"
-    }, pause = current && (player.playing || player.loading), capsule = true) {
+    }, compact = compact, pause = current && (player.playing || player.loading), capsule = true) {
         when {
-            progress == null -> player.toggleDiscoveryBook(book)
             current -> player.toggle()
+            directory != null -> player.start(book, directory = directory)
+            progress == null -> player.toggleDiscoveryBook(book)
             else -> player.start(progress, rewind = false)
         }
     }

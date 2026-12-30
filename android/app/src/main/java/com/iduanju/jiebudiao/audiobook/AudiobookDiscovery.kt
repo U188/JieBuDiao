@@ -1,29 +1,24 @@
 package com.iduanju.jiebudiao.audiobook
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.ui.ExpandDockAtTop
 import com.iduanju.jiebudiao.ui.LocalNavigate
@@ -32,114 +27,110 @@ import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
+private enum class DiscoveryPanel { Sources, Groups, Narrators, Find, Search, LocalSearch }
+
 @Composable
 internal fun AudiobookDiscovery(
     sources: List<AudioDiscoverySource>, source: AudioDiscoverySource?, controller: AudiobookDiscoveryController,
-    onShelf: () -> Unit, onSource: (AudioDiscoverySource) -> Unit, onSearch: (Boolean) -> Unit, onManage: () -> Unit,
+    onShelf: () -> Unit, onSource: (AudioDiscoverySource) -> Unit, onManage: () -> Unit,
 ) {
     val session = controller.active?.takeIf { it.source == source }
-    var rack by remember(source) { mutableStateOf(false) }
-    var catalog by remember(source) { mutableStateOf(false) }
-    val switchSource = { rack = !rack }
-    val selectSource: (Int) -> Unit = { index ->
-        rack = false
-        catalog = false
-        onSource(sources[index])
+    var panel by rememberSaveable(source?.id, source?.revision) { mutableStateOf<DiscoveryPanel?>(null) }
+    val dismiss = { panel = null }
+    val switchSource = { panel = DiscoveryPanel.Sources }
+    val selectSource: (Int) -> Unit = { index -> dismiss(); onSource(sources[index]) }
+    val selectCategory: (AudioDiscoveryChoice?) -> Unit = { choice -> dismiss(); controller.select(choice) }
+    val masthead: @Composable () -> Unit = {
+        DiscoveryMasthead(sources, source, panel == DiscoveryPanel.Sources, onShelf, switchSource, selectSource) {
+            panel = DiscoveryPanel.Search
+        }
     }
-    BackHandler(rack || catalog) { if (rack) rack = false else catalog = false }
-    val choices = session?.choices.orEmpty()
-    val rank = remember(choices) { choices.values.firstOrNull { it.category.isRank } }
-    val selectCategory: (AudioDiscoveryChoice) -> Unit = { choice ->
-        catalog = false
-        controller.select(choice)
-    }
-    val channel: @Composable () -> Unit = {
-        if (source != null) DiscoveryChannel(choices.isNotEmpty(), catalog, rank != null,
-            { onSearch(false) }, { catalog = !catalog }, { rank?.let(selectCategory) })
-    }
-    val pinned = LocalLayoutMetrics.current.heightDp >= 480
-    val scrollingChannel = if (pinned) null else channel
-    val inset = rootBottomInset()
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        DiscoveryMasthead(sources, source, rack, onShelf, switchSource, selectSource)
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 520.dp).fillMaxSize().testTag("audiobookSource:${source?.id.orEmpty()}")) {
-                if (pinned) channel()
-                if (source == null || !source.home || session == null) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = inset + 20.dp)) {
-                        if (!pinned) item { channel() }
-                        item {
-                            when {
-                                source == null -> EmptyState("还没有可用的听书源", icon = Icons.Rounded.Layers,
-                                    actionText = "管理听书源", onAction = onManage)
-                                !source.home && source.search -> EmptyState("这个来源仅支持搜索", icon = Icons.Rounded.Search,
-                                    actionText = "搜索此源", onAction = { onSearch(true) })
-                                !source.home -> DiscoveryEmpty(switchSource)
-                                else -> DiscoveryLoading()
-                            }
-                        }
+    Box(Modifier.widthIn(max = 520.dp).fillMaxSize().testTag("audiobookSource:${source?.id.orEmpty()}")) {
+        if (source == null || !source.home || session == null) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = rootBottomInset() + 20.dp)) {
+                item { masthead() }
+                item {
+                    when {
+                        source == null -> EmptyState("还没有可用的听书源", icon = Icons.Rounded.Layers,
+                            actionText = "管理听书源", onAction = onManage)
+                        !source.home && source.search -> EmptyState("这个来源仅支持搜索", icon = Icons.Rounded.Search,
+                            actionText = "搜索此源", onAction = { panel = DiscoveryPanel.LocalSearch })
+                        !source.home -> DiscoveryEmpty(switchSource)
+                        else -> DiscoveryLoading()
                     }
-                } else if (catalog) {
-                    DiscoveryCatalog(session, scrollingChannel, { catalog = false }, selectCategory)
-                } else key(session.page) {
-                    DiscoveryFeed(session, controller, switchSource, scrollingChannel)
                 }
             }
-            if (rack && source != null) {
-                DiscoverySourceRack(sources, source, controller::sourceLabel, selectSource,
-                    onDismiss = { rack = false }, onManage = { rack = false; onManage() })
+        } else {
+            val page = session.page
+            val hasChannel = session.choices.isNotEmpty() || page.narrators.size > 1 || page.narrator.isNotEmpty()
+            key(page, page.narrator) {
+                DiscoveryFeed(session, controller, switchSource, { panel = DiscoveryPanel.Find }) {
+                    masthead()
+                    if (hasChannel) DiscoveryChannel(session, { panel = DiscoveryPanel.Groups }, selectCategory) {
+                        panel = DiscoveryPanel.Narrators
+                    }
+                }
             }
         }
     }
-}
-
-@Composable
-private fun DiscoveryChannel(
-    categories: Boolean, catalog: Boolean, rank: Boolean, onSearch: () -> Unit, onCategories: () -> Unit, onRank: () -> Unit,
-) {
-    val width = LocalLayoutMetrics.current.widthDp.coerceAtMost(520)
-    val compact = width <= 336 * LocalDensity.current.fontScale
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact || width <= 350) 10.dp else 16.dp)) {
-        DSSearchBar(if (compact && categories) "搜索" else "搜索书名、主播",
-            Modifier.weight(1f).pressClick(label = "搜索全部听书源", onClick = onSearch))
-        if (categories) DiscoveryTool(Icons.AutoMirrored.Rounded.MenuBook, "分类", onCategories, catalog)
-        if (rank) DiscoveryTool(Icons.Rounded.Leaderboard, "榜单", onRank)
-    }
-}
-
-@Composable
-private fun DiscoveryTool(icon: ImageVector, label: String, onClick: () -> Unit, expanded: Boolean = false) {
-    val color = if (expanded) IdjThemeColors.accent else IdjThemeColors.secondary
-    Row(Modifier.clickable(role = Role.Button, onClick = onClick).semantics { if (expanded) stateDescription = "已展开" }
-        .sizeIn(minHeight = 48.dp, minWidth = 48.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(icon, null, Modifier.size(17.dp), tint = color)
-        Text(label, style = IdjType.action, color = color, fontWeight = if (expanded) FontWeight.Bold else FontWeight.Medium)
+    if (source == null) return
+    when (panel) {
+        DiscoveryPanel.Sources -> DiscoverySourceSheet(sources, source, controller::sourceLabel, selectSource, dismiss) {
+            dismiss(); onManage()
+        }
+        DiscoveryPanel.Groups -> if (session != null) DiscoverySheet("选择栏目", dismiss) {
+            DiscoveryCatalog(session.groups, session.selection, selectCategory)
+        }
+        DiscoveryPanel.Narrators -> if (session != null) DiscoverySheet("筛选主播", dismiss) {
+            DiscoveryCatalog(emptyMap(), null, selectCategory, session.page.narrators) { name ->
+                dismiss(); session.page.filter(name)
+            }
+        }
+        DiscoveryPanel.Find, DiscoveryPanel.Search, DiscoveryPanel.LocalSearch -> DiscoveryFinder(
+            source, controller, focus = panel != DiscoveryPanel.Find, local = panel == DiscoveryPanel.LocalSearch,
+            onSelect = selectCategory, onDismiss = dismiss,
+        )
+        null -> Unit
     }
 }
 
 @Composable
 private fun DiscoveryFeed(
     session: AudioDiscoverySession, controller: AudiobookDiscoveryController, switchSource: () -> Unit,
-    channel: (@Composable () -> Unit)?,
+    onFind: () -> Unit, header: @Composable () -> Unit,
 ) {
     val page = session.page
-    val content = page.content
-    val selection = session.selection
-    val list = page.rememberPosition()
+    val narrator = page.narrator
+    val list = remember { LazyListState(page.position.first, page.position.second) }
+    DisposableEffect(list) {
+        onDispose {
+            if (page.narrator == narrator) page.position = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+        }
+    }
+    val pastHeader by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
     val bottom = rootBottomInset()
+    val layout = audiobookLayout()
     val go = LocalNavigate.current
     val error = page.error
+    val content = page.content
+    val books = page.books
+    val ranked = session.selected?.isRank == true
+    val initial = session.selection == session.initial
+    val picks = remember(books, initial, ranked, narrator) {
+        if (!initial || ranked || narrator.isNotEmpty()) emptyList() else books.asSequence()
+            .filter { it.narrator.isNotBlank() }.distinctBy { it.narrator.trim() }.take(3).toList()
+    }
+    val featured = picks.firstOrNull { it.key == session.featuredKey } ?: picks.firstOrNull()
+    val visible = remember(books, featured, narrator) {
+        books.withIndex().filter { (_, book) -> book != featured && (narrator.isEmpty() || book.narrator.trim() == narrator) }
+    }
+    val more = session.selected != null && content?.hasMore == true
     ExpandDockAtTop(list)
     GlassPullToRefresh(page.busy && content != null && !page.failedMore, controller::refresh, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("audiobookDiscoveryList"), state = list,
-            contentPadding = PaddingValues(bottom = bottom + 20.dp)) {
-            if (channel != null) item("channel") { channel() }
+            contentPadding = PaddingValues(bottom = bottom + if (visible.isEmpty()) 20.dp else 78.dp)) {
+            item("header") { Column { header() } }
             if (content == null) {
-                if (selection != null && session.backLabel != null) {
-                    item("category") { DiscoveryCategory(session, selection, controller) }
-                }
                 item("loading") {
                     if (error == null) DiscoveryLoading()
                     else ErrorState("${session.source.name}暂时无法加载", note = error, retryText = "重新加载", onRetry = controller::retry)
@@ -147,42 +138,32 @@ private fun DiscoveryFeed(
                 return@LazyColumn
             }
             if (error != null && !page.failedMore) item("refresh") { DiscoveryRetry("刷新失败，已保留上次内容", controller::retry) }
-            discoveryBooks(session, page, content, controller) { go(audiobookDetailRoute(it)) }
-            val more = selection != null && content.hasMore
-            if (content.items.isEmpty() && content.sections.none { it.items.isNotEmpty() } && !more && error == null) {
-                item("empty") { DiscoveryEmpty(switchSource) }
-            }
+            discoveryBooks(visible, ranked, picks, featured, layout, { session.featuredKey = it.key }) { go(audiobookDetailRoute(it)) }
+            if (books.isEmpty() && !more && error == null) item("empty") { DiscoveryEmpty(switchSource) }
             if (more) item("pagination") {
-                if (error != null && page.failedMore) DiscoveryRetry("下一页加载失败", controller::retry)
-                else if (error == null) {
-                    LaunchedEffect(page.nextPage, page.busy) { if (!page.busy) controller.loadMore() }
-                    GlassLoadingBar(Modifier.padding(horizontal = 16.dp, vertical = 20.dp))
+                when {
+                    error != null && page.failedMore -> DiscoveryRetry("下一页加载失败", controller::retry)
+                    error != null -> Unit
+                    narrator.isNotEmpty() && !page.busy -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(controller::loadMore) { Text("加载更多", color = IdjThemeColors.accent) }
+                    }
+                    else -> {
+                        LaunchedEffect(page.nextPage, page.busy) { if (!page.busy) controller.loadMore() }
+                        GlassLoadingBar(Modifier.padding(horizontal = 16.dp, vertical = 20.dp))
+                    }
                 }
             }
         }
     }
-}
-
-@Composable
-internal fun DiscoveryCategory(session: AudioDiscoverySession, choice: AudioDiscoveryChoice, controller: AudiobookDiscoveryController) {
-    val colors = IdjThemeColors
-    val category = choice.category
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp).heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        session.backLabel?.let { label ->
-            Row(Modifier.widthIn(max = 136.dp).clickable(role = Role.Button, onClickLabel = "返回$label") { controller.back() }
-                .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, null, Modifier.size(18.dp), tint = colors.accent)
-                Text(label, color = colors.accent, style = IdjType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (pastHeader && visible.isNotEmpty()) {
+        val colors = IdjThemeColors
+        Box(Modifier.fillMaxSize().padding(end = 16.dp, bottom = bottom + 12.dp), contentAlignment = Alignment.BottomEnd) {
+            Row(Modifier.dropShadow(CircleShape, audiobookPanelShadow).background(colors.surface, CircleShape)
+                .pressClick(onClick = onFind).heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = colors.accent)
+                Text("找书", color = colors.accent, style = IdjType.action)
             }
-        }
-        Text(category.name, Modifier.weight(1f), style = audiobookHeading, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-    val children = session.page.content?.categories.orEmpty().ifEmpty { category.children }
-    if (children.isNotEmpty()) LazyRow(state = session.page.rememberPosition("children"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(children, key = { it.id }) { child ->
-            OptionChip(child.name, false, minHeight = 48.dp) { controller.select(AudioDiscoveryChoice(child, choice.parents + category)) }
         }
     }
 }

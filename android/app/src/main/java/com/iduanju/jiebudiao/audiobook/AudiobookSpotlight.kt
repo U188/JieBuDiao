@@ -16,13 +16,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,45 +35,71 @@ import com.iduanju.jiebudiao.core.plugin.Audiobook
 import com.iduanju.jiebudiao.music.AudioFavoriteButton
 import com.iduanju.jiebudiao.music.chartsSwipe
 import com.iduanju.jiebudiao.ui.components.GlassToast
-import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
 
 @Composable
 internal fun AudiobookSpotlight(
-    picks: List<Audiobook>, selectedKey: String, onPick: (Audiobook) -> Unit, onOpen: (Audiobook) -> Unit,
+    picks: List<Audiobook>, index: Int, onPick: (Audiobook) -> Unit, onOpen: (Audiobook) -> Unit,
 ) {
-    val index = picks.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
     val book = picks[index]
     val layout = audiobookLayout()
-    val shortBlurb = layout.compactReaders || LocalLayoutMetrics.current.heightDp <= 450
     val tone = landscapeTones[index]
     val shape = RoundedCornerShape(20.dp)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cover = layout.featuredCover
-        val inset = (maxWidth - 32.dp) * .065f
-        Column(Modifier.padding(horizontal = 16.dp).padding(top = if (layout.tight) 32.dp else 36.dp)) {
-            Box(Modifier.fillMaxWidth().dropShadow(shape, audiobookPanelShadow)
-                .chartsSwipe(index, picks.size) { onPick(picks[it]) }) {
-                DiscoveryLandscape(tone, Modifier.matchParentSize().clip(shape))
-                Column {
-                    Box(Modifier.fillMaxWidth().height(cover / .73f + 7.dp)
-                        .clickable(role = Role.Button, onClickLabel = "查看《${book.title}》详情") { onOpen(book) }) {
-                        AudiobookJacket(book, Modifier.offset(x = inset, y = (-10).dp).width(cover)
-                            .bookArrival(book.key).semantics { contentDescription = book.title }, featured = true)
-                        if (book.description.isNotBlank()) Text(book.description, Modifier.align(Alignment.BottomEnd)
-                            .fillMaxWidth().padding(start = inset + cover + 12.dp, end = 16.dp, bottom = 9.dp),
-                            style = IdjType.body, fontSize = 14.sp, lineHeight = 22.sp,
-                            color = Color.White, maxLines = if (shortBlurb) 2 else 3, overflow = TextOverflow.Ellipsis)
-                    }
-                    NarratorStrip(picks, index, layout, tone.sun, onPick)
+    val cover = layout.featuredCover
+    val extra = when {
+        layout.textOnlyReaders -> 26.dp
+        layout.compact -> 36.dp
+        else -> 46.dp
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 18.dp)
+        .dropShadow(shape, audiobookPanelShadow).chartsSwipe(index, picks.size) { onPick(picks[it]) }) {
+        DiscoveryLandscape(tone, Modifier.matchParentSize().clip(shape))
+        Column {
+            Row(Modifier.fillMaxWidth().padding(end = if (layout.compact) 8.dp else 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(cover + extra).height(cover / .73f - 5.dp)
+                    .clickable(role = Role.Button, onClickLabel = "查看《${book.title}》详情") { onOpen(book) }) {
+                    AudiobookJacket(book, Modifier.offset(x = if (layout.textOnlyReaders) 9.dp else 15.dp, y = (-10).dp)
+                        .width(cover).wrapContentHeight(Alignment.Top, unbounded = true).bookArrival(book.key)
+                        .semantics { contentDescription = book.title }, featured = true)
                 }
-                SpotlightFavorite(book, tone.deep, Modifier.align(Alignment.TopEnd))
+                Column(Modifier.weight(1f).padding(top = 10.dp, bottom = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SpotlightTitle(book, layout) { onOpen(book) }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (layout.compact) 3.dp else 9.dp)) {
+                        val colors = IdjThemeColors.copy(accent = Color(0xFFF7FBFA), onAccent = tone.deep)
+                        CompositionLocalProvider(LocalIdjColors provides colors) {
+                            AudiobookListen(book, null, Modifier.weight(1f, fill = false).widthIn(min = 96.dp),
+                                compact = layout.textOnlyReaders)
+                        }
+                        SpotlightFavorite(book)
+                    }
+                }
             }
-            Spacer(Modifier.height(if (layout.tight) 12.dp else if (layout.short) 16.dp else 20.dp))
-            val author = if (book.author.isBlank()) "" else "${book.author} 著"
-            val chapters = if (book.chapterCount > 0) "全 ${book.chapterCount} 章" else ""
-            AudiobookLead(book, author, chapters, onOpen)
+            NarratorStrip(picks, index, layout, tone.sun, onPick)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpotlightTitle(book: Audiobook, layout: AudiobookLayout, onOpen: () -> Unit) {
+    val size = (layout.width.value * .061f).coerceIn(20f, 24f).sp
+    val ink = Color(0xDBF0F8FF)
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "查看详情", onClick = onOpen)
+        .heightIn(min = 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+        Text(book.title, style = IdjType.heroTitle, fontSize = size, lineHeight = size * 1.33f,
+            color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (book.author.isNotBlank() || book.chapterCount > 0) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (book.author.isNotBlank()) Text("${book.author} 著", style = audiobookByline, color = ink,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (book.chapterCount > 0) Text("全 ${book.chapterCount} 章", style = IdjType.meta, color = ink)
+            }
         }
     }
 }
@@ -104,18 +128,13 @@ private fun Modifier.bookArrival(key: String): Modifier {
 }
 
 @Composable
-private fun SpotlightFavorite(book: Audiobook, deep: Color, modifier: Modifier) {
+private fun SpotlightFavorite(book: Audiobook) {
     val store = IdjApp.instance.audiobookStore
     val favorite = store.isFavorite(book)
     val label = (if (favorite) "取消收藏" else "收藏") + "《${book.title}》${book.narrator}"
-    Box(modifier.padding(1.dp).drawBehind {
-        drawCircle(if (favorite) Color.White else Color(0xA0112D40), 17.dp.toPx())
-        drawCircle(Color.White.copy(alpha = .28f), 17.dp.toPx(), style = Stroke(1.dp.toPx()))
-    }) {
-        AudioFavoriteButton(favorite, label, activeColor = deep, inactiveColor = Color.White, iconSize = 20.dp) {
-            store.toggleFavorite(book)
-            GlassToast.show(if (favorite) "已取消收藏" else "已加入收藏")
-        }
+    AudioFavoriteButton(favorite, label, activeColor = Color.White, inactiveColor = Color.White) {
+        store.toggleFavorite(book)
+        GlassToast.show(if (favorite) "已取消收藏" else "已加入收藏")
     }
 }
 

@@ -386,16 +386,6 @@ class AudiobookPlayerController(private val context: Context, private val store:
     fun next() = move(1)
     fun previous() = move(-1)
 
-    /** Extend only the directory; a concurrent book/chapter switch owns its newer snapshot. */
-    suspend fun loadMoreChapters() {
-        val currentBook = book ?: return
-        val token = generation
-        val before = directory
-        if (!before.hasMore) return
-        val page = io { IdjApp.instance.plugins.audiobook(currentBook.pluginId).chapters(currentBook.id, before) }
-        if (token == generation && directory === before) directory = before.append(page)
-    }
-
     private fun move(delta: Int) {
         val b = book ?: return
         val index = currentIndex

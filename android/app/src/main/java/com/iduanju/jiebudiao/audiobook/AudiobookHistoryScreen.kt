@@ -192,17 +192,9 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
         }
     }
 
-    if (showSources) PlayerBottomSheet("按来源筛选", { showSources = false }, scroll = false) {
-        LazyColumn {
-            items(listOf("") + sources.keys, key = { it }) { id ->
-                val suffix = if (id.isNotEmpty() && id !in enabled) " · 失效" else ""
-                SelectRow((sources[id] ?: "全部来源") + suffix, source == id) {
-                    source = id
-                    showSources = false
-                    list.requestScrollToItem(0)
-                }
-            }
-        }
+    if (showSources) LibrarySourceSheet(sources, enabled, source, { showSources = false }) {
+        source = it
+        list.requestScrollToItem(0)
     }
     confirmClear?.let { clear ->
         val action = if (clear) "清空" else "删除"
@@ -220,6 +212,23 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
                     confirmClear = null
                     selection = null
                     GlassToast.show(if (clear) "收听历史已清空" else "收听记录已删除")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LibrarySourceSheet(
+    sources: Map<String, String>, enabled: Set<String>, source: String, dismiss: () -> Unit, select: (String) -> Unit,
+) {
+    PlayerBottomSheet("按来源筛选", dismiss, scroll = false) {
+        LazyColumn {
+            items(listOf("") + sources.keys, key = { it }) { id ->
+                val suffix = if (id.isNotEmpty() && id !in enabled) " · 失效" else ""
+                SelectRow((sources[id] ?: "全部来源") + suffix, source == id, Modifier.heightIn(min = 48.dp)) {
+                    select(id)
+                    dismiss()
                 }
             }
         }

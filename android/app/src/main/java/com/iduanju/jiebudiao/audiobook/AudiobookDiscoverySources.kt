@@ -5,7 +5,7 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -15,43 +15,44 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import com.iduanju.jiebudiao.music.AudioSourceSwitch
 import com.iduanju.jiebudiao.music.sourceJacketColor
+import com.iduanju.jiebudiao.ui.components.Hairline
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
+import com.iduanju.jiebudiao.ui.components.PlainIconButton
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
 @Composable
 internal fun DiscoveryMasthead(
     sources: List<AudioDiscoverySource>, source: AudioDiscoverySource?, expanded: Boolean,
-    onShelf: () -> Unit, onToggle: () -> Unit, onSelect: (Int) -> Unit,
+    onShelf: () -> Unit, onToggle: () -> Unit, onSelect: (Int) -> Unit, onSearch: () -> Unit,
 ) {
     AudiobookMasthead(shelf = false, onSelect = { if (it) onShelf() }) { compact ->
         if (source == null) return@AudiobookMasthead
-        AudioSourceSwitch(source.name, "切换听书源", sources.indexOf(source), sources.size, onSelect, onToggle,
-            Modifier.padding(start = 10.dp).testTag("audiobookSources").semantics {
-                stateDescription = if (expanded) "已展开" else "已收起"
-            }, expanded, compact, singleJacket = audiobookLayout().textOnlyReaders) { slot, placement ->
-            SourceJacket(slot, placement.size(21.dp, 27.dp).border(1.dp, IdjThemeColors.bg, RoundedCornerShape(2.dp)))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BoxWithConstraints(Modifier.weight(1f).padding(start = 6.dp), contentAlignment = Alignment.CenterEnd) {
+                AudioSourceSwitch(source.name, "切换听书源", sources.indexOf(source), sources.size, onSelect, onToggle,
+                    Modifier.widthIn(min = 48.dp).testTag("audiobookSources").semantics {
+                        stateDescription = if (expanded) "已展开" else "已收起"
+                    }, expanded, compact, singleJacket = audiobookLayout().textOnlyReaders || maxWidth < 110.dp) { slot, placement ->
+                    SourceJacket(slot, placement.size(17.dp, 22.dp).border(1.dp, IdjThemeColors.bg, RoundedCornerShape(2.dp)))
+                }
+            }
+            PlainIconButton(Icons.Rounded.Search, "搜索书名、作者、主播", Modifier.size(48.dp), iconSize = 22.dp, onClick = onSearch)
         }
     }
 }
@@ -79,83 +80,38 @@ internal fun Modifier.discoveryEntrance(page: Boolean): Modifier {
 }
 
 @Composable
-internal fun DiscoverySourceRack(
+internal fun DiscoverySourceSheet(
     sources: List<AudioDiscoverySource>, source: AudioDiscoverySource, label: (AudioDiscoverySource) -> String,
     onSelect: (Int) -> Unit, onDismiss: () -> Unit, onManage: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding()) {
-        val width = maxWidth
-        val height = maxHeight
-        val rackWidth = minOf(width, 520.dp)
-        val bookHeight = (rackWidth * .25f).coerceIn(74.dp, 105.dp)
-        val space = rackWidth - 32.dp
-        val tile = if (sources.size > 3) space * .28f else (space - 10.dp * (sources.size - 1)) / sources.size
-        Popup(alignment = Alignment.TopStart, properties = PopupProperties(dismissOnClickOutside = false)) {
-            Box(Modifier.size(width, height), contentAlignment = Alignment.TopCenter) {
-                Spacer(Modifier.matchParentSize().background(Color(0x38162937))
-                    .clickable(interactionSource = null, indication = null, onClick = onDismiss)
-                    .semantics { contentDescription = "收起听书源" })
-                Column(Modifier.width(rackWidth).discoveryEntrance(page = false)
-                    .shadow(16.dp, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)).background(colors.bg)
-                    .verticalScroll(rememberScrollState()).semantics { paneTitle = "切换听书源" },
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.fillMaxWidth()) {
-                        Spacer(Modifier.fillMaxWidth().height(23.dp + bookHeight)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, colors.accent.copy(.1f)))))
-                        Spacer(Modifier.padding(horizontal = 10.dp).offset(y = 23.dp + bookHeight).fillMaxWidth()
-                            .height(7.dp).shadow(5.dp, CircleShape).background(colors.hairline).padding(bottom = 2.dp)
-                            .background(colors.surface, CircleShape))
-                        val start = (sources.indexOf(source) - 1).coerceAtLeast(0)
-                        LazyRow(Modifier.fillMaxWidth().selectableGroup(), state = rememberLazyListState(start),
-                            contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            itemsIndexed(sources, key = { _, option -> option.id }) { index, option ->
-                                SourceBook(index, option.name, label(option), option == source, bookHeight,
-                                    Modifier.width(tile)) { onSelect(index) }
-                            }
-                        }
+    DiscoverySheet("选择听书源", onDismiss) {
+        LazyColumn(Modifier.weight(1f, fill = false).selectableGroup(),
+            state = rememberLazyListState(sources.indexOf(source).coerceAtLeast(0))) {
+            itemsIndexed(sources, key = { _, option -> option.id }) { index, option ->
+                val selected = option == source
+                if (index > 0) Hairline()
+                Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { onSelect(index) }
+                    .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SourceJacket(index, Modifier.size(31.dp, 40.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(option.name, style = audiobookListTitle, color = if (selected) colors.accent else colors.text,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                        val note = label(option)
+                        if (note.isNotBlank()) Text(note, style = audiobookByline, color = colors.secondary)
                     }
-                    Row(Modifier.padding(vertical = 3.dp).clickable(role = Role.Button, onClick = onManage)
-                        .heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("管理听书源", style = IdjType.action, fontSize = 13.sp, color = colors.accent)
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.accent)
-                    }
+                    if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(21.dp), tint = colors.accent)
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SourceBook(
-    index: Int, name: String, note: String, selected: Boolean, height: Dp, modifier: Modifier, onSelect: () -> Unit,
-) {
-    val colors = IdjThemeColors
-    Column(modifier.selectable(selected, role = Role.RadioButton, onClick = onSelect).padding(top = 23.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(height * .77f, height).graphicsLayer {
-            transformOrigin = TransformOrigin(.5f, 1f)
-            if (selected) {
-                translationY = -5.dp.toPx()
-                scaleX = 1.1f
-                scaleY = scaleX
-            } else {
-                cameraDistance = 300f * density
-                rotationY = -13f
-                rotationZ = when (index % 3) { 0 -> 6f; 1 -> -4f; else -> -7f }
-            }
-        }) {
-            Spacer(Modifier.matchParentSize().offset(4.dp, 2.dp).shadow(5.dp, RoundedCornerShape(5.dp)).background(colors.ornamentGold))
-            Spacer(Modifier.matchParentSize().offset(2.dp, 1.dp).background(colors.surface, RoundedCornerShape(5.dp)))
-            SourceJacket(index, Modifier.matchParentSize())
-            if (selected) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.TopEnd).offset(8.dp, (-8).dp)
-                .size(21.dp).background(colors.accent, CircleShape).padding(3.dp), tint = colors.onAccent)
+        Row(Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp).clip(CircleShape)
+            .background(colors.selectionFill).clickable(role = Role.Button, onClick = onManage)
+            .heightIn(min = 48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("管理听书源", style = IdjType.action, color = colors.accent)
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.accent)
         }
-        Text(name, Modifier.padding(top = 20.dp), style = IdjType.action, textAlign = TextAlign.Center,
-            color = if (selected) colors.accent else colors.text, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (note.isNotBlank()) Text(note, Modifier.padding(top = 4.dp), style = IdjType.meta, color = colors.tertiary,
-            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

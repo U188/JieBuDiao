@@ -65,8 +65,12 @@ internal data class AudiobookLibraryState(
 
     fun setFavorite(book: Audiobook, selected: Boolean, at: Long): AudiobookLibraryState = if (selected) {
         merge(AudiobookLibraryState(favorites = listOf(AudiobookFavorite(book, at))))
-    } else copy(favorites = favorites.filterNot { it.book.key == book.key },
-        favoriteDeleted = favoriteDeleted + (book.key to maxOf(at, favoriteDeleted[book.key] ?: 0)))
+    } else removeFavorites(setOf(book.key), at)
+
+    fun removeFavorites(keys: Set<String>, at: Long) = copy(
+        favorites = favorites.filterNot { it.book.key in keys },
+        favoriteDeleted = favoriteDeleted + keys.associateWith { maxOf(at, favoriteDeleted[it] ?: 0) },
+    )
 
     fun markListened(book: Audiobook, chapterId: String, at: Long): AudiobookLibraryState {
         if (chapterId.isBlank()) return this

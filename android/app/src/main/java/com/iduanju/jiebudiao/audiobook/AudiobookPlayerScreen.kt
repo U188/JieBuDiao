@@ -1,18 +1,14 @@
 package com.iduanju.jiebudiao.audiobook
 
-import androidx.lifecycle.viewModelScope
-
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -29,7 +25,6 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.music.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp) {
@@ -85,7 +80,7 @@ fun AudiobookPlayerOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
         val wide = LocalLayoutMetrics.current.widthDp >= 720
         val canSeek = player.showPlayer && player.canSeek
         val scrub = remember(mediaKey, player.chapterId, player.durationMs, canSeek) { mutableStateOf<AudioScrub?>(null) }
-        var sheet by remember(mediaKey) { mutableStateOf<ListeningSheet?>(null) }
+        var sheet by rememberSaveable(mediaKey) { mutableStateOf<ListeningSheet?>(null) }
         val close = { sheet = null }
         val chapters = { sheet = ListeningSheet.Chapters }
         AudioNowPlaying(book.cover, dismiss, Modifier.testTag("audiobookPlayer"), header = {
@@ -106,7 +101,7 @@ fun AudiobookPlayerOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
                     .continuitySharedElement("$mediaKey-cover"), featured = true)
                 AudioScrubReadout(scrub, ::listeningTime) { player.positionMs / 1000.0 }
             }
-        }, sidePanel = if (wide) ({ modifier -> AudiobookChapters(player, modifier) }) else null) { compact, height ->
+        }, sidePanel = if (wide) ({ modifier -> PlayerChapters(player, modifier) }) else null) { compact, height ->
             AudioPlayerTitle(mediaKey, book.title, compact)
             Text(player.chapter?.title ?: "正在加载章节…", Modifier.padding(top = 6.dp), style = MusicType.credit,
                 color = colors.secondary, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
@@ -125,7 +120,7 @@ fun AudiobookPlayerOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
         }
         when (sheet) {
             ListeningSheet.Chapters -> PlayerBottomSheet("章节目录", close, scroll = false) {
-                AudiobookChapters(player, Modifier.fillMaxWidth().heightIn(max = 440.dp), close)
+                PlayerChapters(player, Modifier.fillMaxWidth().heightIn(max = 440.dp), close)
             }
             ListeningSheet.Speed -> PlayerBottomSheet("播放倍速", close) {
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,75 +157,12 @@ private fun ChapterSkip(player: AudiobookPlayerController, forward: Boolean, ena
 }
 
 @Composable
-private fun AudiobookChapters(
-    player: AudiobookPlayerController,
-    modifier: Modifier,
-    onSelected: () -> Unit = {},
-) {
+private fun PlayerChapters(player: AudiobookPlayerController, modifier: Modifier, close: () -> Unit = {}) {
     val book = player.book ?: return
-    val colors = IdjThemeColors
-    val actionColors = ButtonDefaults.textButtonColors(
-        contentColor = colors.accent,
-        disabledContentColor = colors.secondary.copy(alpha = .38f),
-    )
-    var descending by remember(book.key) { mutableStateOf(false) }
-    val loadVm: AudiobookChapterLoadViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "audiobook-chapters")
-    remember(loadVm, book.key) { loadVm.bind(book.key) }
-    val busy = loadVm.busy
-    val error = loadVm.error
-    val chapters = if (descending) player.directory.chapters.asReversed() else player.directory.chapters
-    val listened = IdjApp.instance.audiobookStore.listenedChapters(book)
-    val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(book.key, descending, player.chapterId, player.currentIndex >= 0) {
-        list.locateAudiobookChapter(chapters, player.chapterId, immediate = true)
-    }
-    Column(modifier) {
-        Text("已听 ${listened.size} / ${if (player.directory.hasMore) book.chapterCount.takeIf { it > 0 }?.toString() ?: "${chapters.size}+" else chapters.size.toString()} 章", color = colors.secondary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { descending = !descending }, colors = actionColors) { Text(if (descending) "倒序" else "正序") }
-            TextButton(enabled = player.currentIndex >= 0, colors = actionColors, onClick = {
-                scope.launch { list.locateAudiobookChapter(chapters, player.chapterId, immediate = false) }
-            }) { Text("定位当前章") }
-        }
-        LazyColumn(state = list, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(chapters, key = { it.id }) { ch ->
-                AudiobookChapterRow(ch, ch.id == player.chapterId, ch.id in listened) {
-                    player.start(book, ch, player.directory)
-                    onSelected()
-                }
-            }
-            if (player.directory.hasMore) item {
-                TextButton(enabled = !busy, colors = actionColors, onClick = { loadVm.run { player.loadMoreChapters() } }) { Text(if (busy) "加载中…" else "加载更多章节") }
-            }
-            error?.let { item { Text(it, color = colors.danger) } }
-        }
-    }
-}
-
-
-/** "Load more chapters" state; runs in viewModelScope so rotation never cancels it. Player data is app-level. */
-internal class AudiobookChapterLoadViewModel : androidx.lifecycle.ViewModel() {
-    var busy by mutableStateOf(false); private set
-    var error by mutableStateOf<String?>(null); private set
-    private var job: kotlinx.coroutines.Job? = null
-    private var boundKey: String? = null
-
-    /** One shared instance per host entry: switching book drops the previous load-more. */
-    fun bind(key: String) {
-        if (boundKey == key) return
-        boundKey = key
-        job?.cancel(); job = null; busy = false; error = null
-    }
-
-    fun run(block: suspend () -> Unit) {
-        if (busy) return
-        job = viewModelScope.launch {
-            busy = true; error = null
-            try { block() }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { error = audioError(e) }
-            finally { busy = false }
-        }
+    key(book.key) {
+        var browsed by remember { mutableStateOf(player.directory) }
+        val playback = player.directory
+        val directory = if (browsed.nextPage > playback.nextPage) browsed else playback
+        AudiobookChapters(book, directory, modifier, onPage = { browsed = it }, onSelected = close)
     }
 }

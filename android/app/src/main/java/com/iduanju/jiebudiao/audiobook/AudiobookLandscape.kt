@@ -32,8 +32,8 @@ internal fun DiscoveryLandscape(tone: LandscapeTone, modifier: Modifier) {
         val sky = Brush.verticalGradient(0f to ridge, .55f to haze, 1f to Color(0xFFFFEED0), endY = horizon)
         val glow = Brush.radialGradient(listOf(sun, sun.copy(alpha = 0f)), sunset, 105f)
         val lake = Brush.verticalGradient(0f to haze, .55f to ridge, 1f to deep, startY = horizon, endY = 209f)
-        val shade = Brush.verticalGradient(0f to deep.copy(alpha = 0f), .30f to deep.copy(alpha = .72f), 1f to deep,
-            startY = 106f, endY = 238f)
+        val shade = Brush.verticalGradient(.4f to Color.Transparent, .72f to deep)
+        val backdrop = Brush.horizontalGradient(.3f to Color.Transparent, .42f to deep.copy(alpha = .9f), .55f to deep)
         fun path(data: String) = PathParser().parsePathString(data).toPath()
         val clouds = path("M137 35q93 11 121 9l-47 3 64 4-112-3Zm111 42 56-5 33 2-47 1 65 5-59-2Zm59-49 85-16v9Z")
         val distant = path("M0 31 112 48l31-16 38 29 12-3 32 23 13-6 11 4 6-3 39 18 44-17 8 3 25-16 29-9v78H0Z")
@@ -48,7 +48,11 @@ internal fun DiscoveryLandscape(tone: LandscapeTone, modifier: Modifier) {
         val boat = path("M249 136l28-1-5 4h-19Z")
         val rower = path("M259 135q1-9 5-4l2 4m-2-2 10 8")
         onDrawBehind {
-            withTransform({ scale(size.width / panorama.width, size.height / panorama.height, Offset.Zero) }) {
+            drawRect(deep)
+            withTransform({
+                translate(left = -size.width * .138f)
+                scale(size.width * .69f / panorama.width, size.height / panorama.height, Offset.Zero)
+            }) {
                 drawRect(sky, size = panorama)
                 drawRect(glow, size = panorama)
                 drawCircle(Color(0xFFFFF3C9), 28f, sunset)
@@ -66,9 +70,10 @@ internal fun DiscoveryLandscape(tone: LandscapeTone, modifier: Modifier) {
                 drawPath(boat, Color(0xFFAF4429))
                 drawCircle(Color(0xFF19303B), 1.8f, Offset(262f, 129f))
                 drawPath(rower, Color(0xFF19303B), style = Stroke(1.5f))
-                drawRect(shade, size = panorama)
                 if (dark) drawRect(Color(0x2E061521), size = panorama)
             }
+            drawRect(shade)
+            drawRect(backdrop)
         }
     })
 }

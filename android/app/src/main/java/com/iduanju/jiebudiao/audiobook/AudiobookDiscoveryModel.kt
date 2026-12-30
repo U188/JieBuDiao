@@ -11,9 +11,11 @@ internal data class AudioDiscoverySource(
     val home: Boolean, val category: Boolean, val search: Boolean,
 )
 
-internal data class AudioDiscoveryChoice(val category: AudiobookCategory, val parents: List<AudiobookCategory> = emptyList())
+internal data class AudioDiscoveryChoice(val category: AudiobookCategory, val parents: List<AudiobookCategory> = emptyList()) {
+    val group get() = category.group.ifBlank { parents.lastOrNull()?.name ?: "栏目" }
+}
 
-internal fun AudiobookBrowsePage.discoveryChoices(): Map<String, AudioDiscoveryChoice> {
+internal fun AudiobookBrowsePage.discoveryChoices(path: List<AudiobookCategory> = emptyList()): Map<String, AudioDiscoveryChoice> {
     val choices = linkedMapOf<String, AudioDiscoveryChoice>()
     fun add(nodes: List<AudiobookCategory>, parents: List<AudiobookCategory>) {
         nodes.forEach { category ->
@@ -21,28 +23,41 @@ internal fun AudiobookBrowsePage.discoveryChoices(): Map<String, AudioDiscoveryC
             if (category.children.isNotEmpty()) add(category.children, parents + category)
         }
     }
-    add(categories, emptyList())
+    add(categories, path)
     sections.forEach { section ->
         val id = section.categoryId
-        if (id.isNotBlank() && id !in choices) choices[id] = AudioDiscoveryChoice(AudiobookCategory(id, section.title))
+        if (id.isNotBlank() && id !in choices) choices[id] = AudioDiscoveryChoice(AudiobookCategory(id, section.title), path)
     }
     return choices
 }
 
-internal fun AudiobookBrowsePage.narratorPicks(excluded: Set<String>): List<Audiobook> =
-    (items.asSequence() + sections.asSequence().flatMap { it.items })
-        .filter { it.narrator.isNotBlank() && it.key !in excluded }
-        .distinctBy { it.key }.distinctBy { it.narrator.trim() }.take(3).toList()
+private fun AudiobookBrowsePage.allBooks(): List<Audiobook> =
+    if (sections.isEmpty()) items else (items + sections.flatMap { it.items }).distinctBy { it.key }
 
 internal class AudioDiscoveryPage {
     var content by mutableStateOf<AudiobookBrowsePage?>(null)
+        private set
+    val books by derivedStateOf { content?.allBooks().orEmpty() }
+    val narrators by derivedStateOf { books.map { it.narrator.trim() }.filter { it.isNotEmpty() }.distinct() }
+    var narrator by mutableStateOf("")
+        private set
+    var position = 0 to 0
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var failedMore = false
     var nextPage = 1
     var cursor: String? = null
     val cursors = mutableSetOf<String>()
-    val positions = mutableMapOf<String?, Pair<Int, Int>>()
+
+    fun filter(name: String) {
+        narrator = name
+        position = 0 to 0
+    }
+
+    fun update(result: AudiobookBrowsePage) {
+        content = result
+        if (narrator.isNotEmpty() && narrator !in narrators) filter("")
+    }
 }
 
 internal class AudioDiscoverySession(val source: AudioDiscoverySource) {
@@ -59,26 +74,16 @@ internal class AudioDiscoverySession(val source: AudioDiscoverySource) {
     fun clearPages() = pages.clear()
     val selected get() = selection?.category
     val page get() = selected?.let { pages.getOrPut(it.id) { AudioDiscoveryPage() } } ?: home
-    val initial get() = home.content?.let { content ->
-        if (content.items.isNotEmpty() || content.sections.any { it.items.isNotEmpty() }) null
-        else choices.values.firstOrNull { it.parents.isEmpty() && !it.category.isRank } ?: choices.values.firstOrNull()
-    }
-    val backLabel get() = selection?.let { choice ->
-        choice.parents.lastOrNull()?.name ?: if (choice.category.id != initial?.category?.id) initial?.category?.name ?: "推荐" else null
-    }
-
-    fun spotlight(content: AudiobookBrowsePage, ranked: Set<String>): List<Audiobook> {
-        val category = selected
-        if (category != null && (category.isRank || category.id != initial?.category?.id)) return emptyList()
-        return content.narratorPicks(ranked)
+    var initial: AudioDiscoveryChoice? = null
+    val groups by derivedStateOf {
+        val options = buildList<AudioDiscoveryChoice?> {
+            if (home.books.isNotEmpty()) add(null)
+            addAll(choices.values)
+        }
+        options.groupBy { it?.group ?: choices.values.firstOrNull()?.group ?: "栏目" }
     }
 
-    fun catalogBooks(id: String): List<Audiobook> {
-        val loaded = pages[id]?.content
-        val section = home.content?.sections?.firstOrNull { it.categoryId == id }
-        return (loaded?.items.orEmpty().asSequence() + section?.items.orEmpty() +
-            loaded?.sections.orEmpty().asSequence().flatMap { it.items }).distinctBy { it.key }.take(2).toList()
-    }
+    fun loadedBooks() = (home.books + pages.values.flatMap { it.books }).distinctBy { it.key }
 
     fun cancel() {
         generation++
@@ -96,6 +101,8 @@ internal class AudiobookDiscoveryController(
 ) {
     private val sessions = linkedMapOf<String, AudioDiscoverySession>()
     var active by mutableStateOf<AudioDiscoverySession?>(null); private set
+
+    fun loadedBooks(id: String) = sessions[id]?.loadedBooks().orEmpty()
 
     fun sourceLabel(source: AudioDiscoverySource): String {
         if (!source.home) return if (source.search) "仅搜索" else ""
@@ -128,9 +135,11 @@ internal class AudiobookDiscoveryController(
 
     private fun bootstrap(session: AudioDiscoverySession, refresh: Boolean = false) {
         start(session, session.home, false, { loadHome(session.source.id) }) { result ->
-            session.home.content = result
+            session.home.update(result)
             session.choices = if (session.source.category) result.discoveryChoices() else emptyMap()
             if (refresh) session.clearPages()
+            session.initial = if (session.home.books.isNotEmpty()) null else
+                session.choices.values.firstOrNull { it.parents.isEmpty() && !it.category.isRank } ?: session.choices.values.firstOrNull()
             session.selection = session.initial
             if (session.selected != null) load(session)
         }
@@ -146,10 +155,14 @@ internal class AudiobookDiscoveryController(
 
     fun back(): Boolean {
         val session = active ?: return false
+        if (session.page.narrator.isNotEmpty()) {
+            session.page.filter("")
+            return true
+        }
         val choice = session.selection ?: return false
-        if (session.backLabel == null) return false
+        if (choice == session.initial) return false
         val parent = choice.parents.lastOrNull()
-        select(if (parent == null) session.initial else AudioDiscoveryChoice(parent, choice.parents.dropLast(1)))
+        select(parent?.let { session.choices[it.id] } ?: session.initial)
         return true
     }
 
@@ -172,7 +185,8 @@ internal class AudiobookDiscoveryController(
     }
 
     private fun load(s: AudioDiscoverySession, more: Boolean = false, refresh: Boolean = false) {
-        val category = s.selected ?: return
+        val choice = s.selection ?: return
+        val category = choice.category
         val state = s.page
         if (state.busy || (!more && !refresh && state.content != null)) return
         val page = if (more) state.nextPage else 1
@@ -180,15 +194,17 @@ internal class AudiobookDiscoveryController(
         start(s, state, more, { loadCategory(s.source.id, category.id, page, cursor) }) { result ->
             val old = state.content
             if (more && old != null) {
-                val books = (old.items + result.items).distinctBy { it.key }
+                val books = (state.books + result.allBooks()).distinctBy { it.key }
                 if (result.hasMore && result.nextCursor in state.cursors) throw PluginException("E_PARSE", "书源返回了重复游标")
-                if (result.hasMore && books.size == old.items.size)
+                if (result.hasMore && books.size == state.books.size)
                     throw PluginException("E_PARSE", "书源分页未前进，请重试或更新听书源")
-                state.content = old.copy(items = books, hasMore = result.hasMore, nextCursor = result.nextCursor)
+                state.update(old.copy(items = books, sections = emptyList(), hasMore = result.hasMore, nextCursor = result.nextCursor))
             } else {
-                state.content = result
+                state.update(result)
                 state.cursors.clear()
             }
+            val children = result.discoveryChoices(choice.parents + category).filterKeys { it !in s.choices }
+            if (children.isNotEmpty()) s.choices = s.choices + children
             state.nextPage = page + 1; state.cursor = result.nextCursor
             result.nextCursor?.let { state.cursors.add(it) }
         }
