@@ -236,6 +236,10 @@ internal object PlayerHttp {
             k to v.trim().filter { it == '\t' || it.code >= 0x20 && it.code != 0x7f }
                 .map { if (it.code <= 0x7e) it.toString() else Uri.encode(it.toString()) }.joinToString("")
         }
+
+    fun rangeHeaders(headers: Map<String, String>): Map<String, String> = safe(headers).let { safe ->
+        if (safe.keys.any { it.equals("User-Agent", true) }) safe else safe + ("User-Agent" to MacCMS.UA)
+    }
 }
 
 /** Container families that need their own media source. */
@@ -288,27 +292,28 @@ internal object MediaKinds {
     }
 
     /** One small request within [ms]: content type, final address after redirects, then the first bytes. [onHttp] receives the final answer's status code (including 4xx/5xx). */
-    fun sniff(url: String, headers: Map<String, String>, lan: Boolean, ms: Long, onHttp: (Int) -> Unit = {}, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): MediaKind {
+    fun sniff(url: String, headers: Map<String, String>, lan: Boolean, ms: Long, onHttp: (Int) -> Unit = {}, endpointPluginId: String? = null, pythonProxyOrigin: String? = null, rangeProbeKey: String? = null): MediaKind {
         val client = PlayerHttp.quick(lan, ms, url, endpointPluginId, pythonProxyOrigin)
         val until = System.nanoTime() + ms * 1_000_000
+        val probeBytes = if (rangeProbeKey == null) 1024 else SharedRangeBlockCache.PROBE_BYTES
+        val requestHeaders = PlayerHttp.rangeHeaders(headers)
         fun request(ranged: Boolean) = Request.Builder().url(url)
-            .apply { if (ranged) header("Range", "bytes=0-1023") }
-            .apply { if (headers.keys.none { it.equals("user-agent", true) }) header("User-Agent", MacCMS.UA) }
-            .apply { PlayerHttp.safe(headers).forEach { (k, v) -> header(k, v) } }.build()
+            .apply { if (ranged) header("Range", "bytes=0-${probeBytes - 1}") }
+            .apply { requestHeaders.forEach { (name, value) -> header(name, value) } }.build()
         val first = client.newCall(request(true)).execute()
         // Playlist scripts and some live servers refuse range requests outright.
         val answer = if (first.isSuccessful || first.code !in setOf(400, 403, 405, 416)) first else {
             first.close()
             client.newCall(request(false)).apply { timeout().timeout((until - System.nanoTime()).coerceAtLeast(1_000_000), TimeUnit.NANOSECONDS) }.execute()
         }
-        return answer.use { resp ->
+        val detected = answer.use { resp ->
             onHttp(resp.code)
             if (!resp.isSuccessful) return MediaKind.Progressive
             val type = resp.header("Content-Type")
             byMime(type)?.takeIf { it != MediaKind.Progressive }?.let { return it }
-            val buf = ByteArray(1024)
+            val buf = ByteArray(probeBytes)
             var n = 0
-            val input = resp.body?.byteStream() ?: return MediaKind.Progressive
+            val input = resp.body?.byteStream() ?: return@use MediaKind.Progressive
             while (n < buf.size) { val r = input.read(buf, n, buf.size - n); if (r < 0) break; n += r }
             if (RoUdPng.isPng(buf, n)) {
                 val full = java.io.ByteArrayOutputStream(maxOf(n, 4096)).apply {
@@ -333,6 +338,10 @@ internal object MediaKinds {
                 else -> guess(resp.request.url.toString()) ?: MediaKind.Progressive
             }
         }
+        if (rangeProbeKey != null && detected == MediaKind.Progressive) {
+            SharedRangeBlockCache.rememberProbe(url, requestHeaders, rangeProbeKey, answer)
+        }
+        return detected
     }
 }
 
@@ -504,7 +513,7 @@ internal object PlayerSources {
             .setDefaultRequestProperties(safe.filterKeys { !it.equals("user-agent", true) })
     }
 
-    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): DataSource.Factory {
+    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, endpointPluginId: String? = null, pythonProxyOrigin: String? = null, rangePlayback: RangePlayback? = null): DataSource.Factory {
         val http = http(headers, lan, targetUrl, endpointPluginId, pythonProxyOrigin)
         val local = DefaultDataSource.Factory(context, http)
         return DataSource.Factory {
@@ -512,7 +521,7 @@ internal object PlayerSources {
                 files = { (pythonProxyOrigin == null && lan) || runCatching { File(it.path.orEmpty()).canonicalPath.startsWith(EpisodeCache.folder) }.getOrDefault(false) },
                 local = { local.createDataSource() },
                 pythonProxy = pythonProxyOrigin != null,
-                http = {
+                http = { requestUrl ->
                     // 渐进式文件并行分块拉取（C1 默认启用，EpisodeCache 已算有效值；不支持 Range 时数据源内部回落普通 HTTP）。
                     // The Playable's ceiling (from the raw declaration) sizes both the
                     // OkHttp dispatcher/pool and the data source's adaptive cap, so a
@@ -522,14 +531,15 @@ internal object PlayerSources {
                     // historic ceiling from the effective count, as before.
                     val ceiling = if (parallelCeiling > 0) parallelCeiling
                         else AdaptiveConnections.ceilingFor(parallelConnections)
-                    val upstream: DataSource.Factory = if (parallelConnections > 1 && !live) {
+                    val upstream: DataSource.Factory = if (parallelConnections > 1 && !live && (rangePlayback == null || requestUrl == targetUrl)) {
                         ParallelRangeDataSource.Factory(
-                            PlayerHttp.rangeClient(lan, targetUrl, ceiling, endpointPluginId, pythonProxyOrigin), PlayerHttp.safe(headers),
+                            PlayerHttp.rangeClient(lan, targetUrl, ceiling, endpointPluginId, pythonProxyOrigin),
+                            if (rangePlayback != null) PlayerHttp.rangeHeaders(headers) else PlayerHttp.safe(headers),
                             parallelConnections, parallelBlockBytes, http, cacheKey = cacheKey,
                             // D2/D3: the Playable's startup connection tier and stream
                             // bitrate ride into every range source this factory builds.
                             startLimit = startupConnections, bitrateBps = bitrateBps,
-                            ceiling = ceiling,
+                            ceiling = ceiling, rangePlayback = rangePlayback,
                         )
                     } else http
                     val c = if (live) null else MediaHeadCache.get()
@@ -583,7 +593,7 @@ internal object PlayerSources {
         // Belt and braces with EpisodeCache: only a progressive main resource may carry
         // the episode key into the cache, and manifest requests bypass the cache
         // entirely (see isManifestRequest).
-        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling, p.endpointPluginId, p.pythonProxyOrigin), extractors)
+        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling, p.endpointPluginId, p.pythonProxyOrigin, p.rangePlayback), extractors)
             .setLoadErrorHandlingPolicy(errorPolicy).createMediaSource(mediaItem(p))
     }
 
@@ -650,7 +660,7 @@ internal class ManifestBypassingDataSource(
  * Picks the delegate by scheme when a request is opened (local playlist, network segment, decrypting stream …). [files]: which
  * local addresses may be read (a playlist of an unknown source may name any).
  */
-private class RoutingDataSource(private val files: (Uri) -> Boolean, private val local: () -> DataSource, private val pythonProxy: Boolean = false, private val http: () -> DataSource) : DataSource {
+private class RoutingDataSource(private val files: (Uri) -> Boolean, private val local: () -> DataSource, private val pythonProxy: Boolean = false, private val http: (String) -> DataSource) : DataSource {
     private val listeners = ArrayList<TransferListener>(2)
     private var current: DataSource? = null
     /** Startup generation this source was created for, so a late open cannot land on the next episode's trace. */
@@ -669,7 +679,7 @@ private class RoutingDataSource(private val files: (Uri) -> Boolean, private val
             val source = when (scheme) {
                 CENC_SCHEME -> CencDataSource()
                 "tdfile" -> throw IOException("公开频道媒体播放功能已移除")
-                "http", "https" -> http()
+                "http", "https" -> http(dataSpec.uri.toString())
                 null, "file", "content", "asset", "rawresource", "android.resource" -> if (files(dataSpec.uri)) local() else throw IOException("不支持的播放地址")
                 else -> local()
             }

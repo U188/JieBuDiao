@@ -89,21 +89,11 @@ data class Playable(
     val endpointPluginId: String? = null,
     /** Exact origin of a registered HGStream Python proxy (scheme, host, port). */
     val pythonProxyOrigin: String? = null,
-)
+    val declaredParallelRange: Boolean = false,
+) {
+    internal val rangePlayback = if (declaredParallelRange) RangePlayback() else null
+}
 
-/**
- * Startup connection tiering by bitrate (D2 pass-through foundation): [EpisodeCache.open]
- * stamps each [Playable] with the stream's bitrate and the parallel-Range limit playback
- * should start at, so downstream consumers inherit both without re-deriving them.
- * High-bitrate streams start at the adaptive ceiling (up to the 96-connection
- * maximum, so a declared-48 source starts at 48 and a declared 96 at 96, without
- * relying on the adaptive climb) — a throttled CDN starves them first — and
- * unknown-bitrate streams do too, since an unmeasured stream may well be
- * high-bitrate; low-bitrate streams start at the normal start count (4). The adaptive
- * ceiling bounds both tiers: a small explicit declaration (e.g. 6, see
- * [AdaptiveConnections.ceilingFor]) is never pulled up past its ceiling, and the
- * undeclared path (ceiling 8) keeps its historic start of 8 (high/unknown) or 4 (low).
- */
 internal object StartupBitratePolicy {
     /** At or above this bitrate a stream starts at the connection maximum. */
     const val HIGH_BITRATE_BPS = 2_000_000L
@@ -466,11 +456,18 @@ object EpisodeCache {
         val sniffStart = StartupLog.now()
         var kind = if (forceSniff) null else MediaKinds.guess(s.url, s.format, s.kind)
         val sniffed = kind == null
+        val rangeCandidate = !live && s.parallelConnections > 1 && s.sizeBytes !in 1..ParallelRangePolicy.SMALL_FILE_BYTES
         // A sniff that threw identifies nothing: the Progressive below is a guess, and
         // the resource may be an extensionless manifest. kindUnknown keeps it out of
         // the disk cache (no episode key, manifest bypass) until a sniff succeeds.
         var kindUnknown = false
-        if (kind == null) kind = try { runInterruptible { MediaKinds.sniff(s.url, s.headers, effLan, if (live) 3_000 else 4_000, { StartupLog.recordHttp(vid, it) }, endpointPluginId, pythonProxyOrigin) } } catch (e: CancellationException) { throw e } catch (e: Exception) {
+        if (kind == null) kind = try {
+            runInterruptible {
+                MediaKinds.sniff(s.url, s.headers, effLan, if (live) 3_000 else 4_000,
+                    { StartupLog.recordHttp(vid, it) }, endpointPluginId, pythonProxyOrigin,
+                    rangeProbeKey = if (rangeCandidate) PlaybackCacheKeys.episodeKey(vid, s) else null)
+            }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             android.util.Log.i("IDJ", "sniff failed: ${e.javaClass.simpleName}"); kindUnknown = true; MediaKind.Progressive
         }
         // A guess hit costs no request: sniffMs=0, sniffed=false.
@@ -485,11 +482,9 @@ object EpisodeCache {
         // historic 8, while a declared 6/48/96 must cap at exactly 6/48/96 (方案A:
         // the plugin declaration is the control, never pulled up to 8/96).
         val parallelCeiling = AdaptiveConnections.ceilingFor(s.parallelConnections)
-        // D2: the startup limit tiers on bitrate, bounded by that same ceiling:
-        // unknown/high bitrate starts at min(MAX, ceiling) (declared 48 starts at 48,
-        // declared 96 at 96, undeclared at the historic 8), low bitrate at
-        // min(4, ceiling).
-        val startupConnections = StartupBitratePolicy.startupLimitFor(bitrateBps, parallelCeiling)
+        val declaredRange = rangeCandidate && kind == MediaKind.Progressive
+        val startupConnections = if (declaredRange) AdaptiveConnections.MIN_NORMAL_CONNECTIONS
+            else StartupBitratePolicy.startupLimitFor(bitrateBps, parallelCeiling)
         var plMs: Long? = null
         if (kind == MediaKind.Hls && !live) {
             onStatus("解析播放列表…")
@@ -501,7 +496,7 @@ object EpisodeCache {
         }
         // Episode key only for progressive streams: a remote HLS/DASH manifest must keep
         // its default (signed-URL) key, never the stable episode key (see episodeKeyForKind).
-        Playable(s.url, s.quality, s.codec, false, hls = kind == MediaKind.Hls, headers = s.headers, kind = kind, subtitles = s.subtitles, live = live, sniffed = sniffed, lan = effLan, endpointPluginId = endpointPluginId, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes, parallelCeiling = parallelCeiling, bitrateBps = bitrateBps, startupConnections = startupConnections, sniffMs = sniffMs, plMs = plMs, preview = s.preview, kindUnknown = kindUnknown, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, kind, kindUnknown), pythonProxyOrigin = pythonProxyOrigin)
+        Playable(s.url, s.quality, s.codec, false, hls = kind == MediaKind.Hls, headers = s.headers, kind = kind, subtitles = s.subtitles, live = live, sniffed = sniffed, lan = effLan, endpointPluginId = endpointPluginId, parallelConnections = effConnections, parallelBlockBytes = effBlockBytes, parallelCeiling = parallelCeiling, bitrateBps = bitrateBps, startupConnections = startupConnections, sniffMs = sniffMs, plMs = plMs, preview = s.preview, kindUnknown = kindUnknown, cacheKey = PlaybackCacheKeys.episodeKeyForKind(vid, s, kind, kindUnknown), pythonProxyOrigin = pythonProxyOrigin, declaredParallelRange = declaredRange)
     }
 
     private fun hexToBytes(hex: String): ByteArray? {
@@ -646,16 +641,20 @@ object EpisodeCache {
      */
     suspend fun warm(ep: HGEpisode, prefer: String? = null): Boolean = cacheTask {
         warmTracker.begin(ep.vid)
-        var success = false
+        var success: Boolean? = false
         try {
-            success = warmBytes(get(ep, prefer).await())
-            success
+            val opened = get(ep, prefer).await()
+            if (opened.declaredParallelRange) {
+                success = null
+                return@cacheTask false
+            }
+            warmBytes(opened).also { success = it }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             false
         } finally {
-            warmTracker.complete(ep.vid, success)
+            success?.let { warmTracker.complete(ep.vid, it) } ?: warmTracker.reset(ep.vid)
         }
     }
 

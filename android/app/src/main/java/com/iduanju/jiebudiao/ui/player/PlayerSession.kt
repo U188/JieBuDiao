@@ -390,6 +390,7 @@ class PlayerSession internal constructor(
     var quality by mutableStateOf<String?>(null)
         private set
     private var playable: Playable? = null
+    private var rangePlayback: RangePlayback? = null
     /** DLNA always uses the original stream URL; ExoPlayer may independently use a cached URI. */
     internal val dlnaSource: Pair<String, String>?
         get() {
@@ -583,7 +584,10 @@ class PlayerSession internal constructor(
                     buffering = active.playbackState == Player.STATE_BUFFERING,
                 )
             }
-            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) seekTick++
+            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                rangePlayback?.reset()
+                seekTick++
+            }
             wakePoll()
         }
         override fun onVideoSizeChanged(size: VideoSize) {
@@ -663,6 +667,7 @@ class PlayerSession internal constructor(
         StartupLog.clear(startupGen)
         recordProgress(force = true)
         listOf(loadJob, watchJob, stallJob, prefetchJob, streamsJob, pollJob, completedJob).forEach { it?.cancel() }
+        rangePlayback?.reset()
         player.removeListener(listener)
         seekExtractor.release()
         // the next player may be loading already
@@ -955,6 +960,8 @@ class PlayerSession internal constructor(
         // the attempt. A watchdog / failover that already flushed keeps its own end reason.
         flushRebufferSpell("load")
         loadJob?.cancel(); watchJob?.cancel(); stallJob?.cancel(); prefetchJob?.cancel(); streamsJob?.cancel()
+        rangePlayback?.reset()
+        rangePlayback = null
         val ep = episode ?: return
         val trace = StartupLog.begin(ep.vid, startupPluginLabel(ep.vid), resniffed)
         startupTrace = trace
@@ -1111,6 +1118,8 @@ class PlayerSession internal constructor(
         // keeps the honest cold/opened label set at load time.
         if (preloadHit) startupTrace?.cache = "preload"
         val source = preloaded ?: PlayerSources.create(ctx, p)
+        rangePlayback = ((source.mediaItem.localConfiguration?.tag as? Playable) ?: p).rangePlayback
+        rangePlayback?.reset()
         // D3: publish this attempt's bitrate on the throughput probe before the media
         // source starts loading, generation-stamped so AdaptiveLoadControl can tell
         // this attempt's evidence from a previous episode's. The aggregate resets to
@@ -1193,11 +1202,13 @@ class PlayerSession internal constructor(
             val long = clock.dur > 15 * 60_000L
             // Long titles: only near the end, so a signed address does not expire before it is used.
             while (long && clock.dur - clock.pos > 90_000L) delay(2_000)
+            while (rangePlayback?.canPrefetch == false) delay(500)
             if (epIndex != index) return@launch
             val prefer = lib.preferredQuality(seriesId)
             episodes.getOrNull(index + 1)?.let { prefetchEpisode(index + 1, it, prefer) }
             if (!long) {
                 delay(4_500)
+                while (rangePlayback?.canPrefetch == false) delay(500)
                 if (epIndex == index) episodes.getOrNull(index + 2)?.let { prefetchEpisode(index + 2, it, prefer) }
             }
         }
@@ -1753,6 +1764,8 @@ class PlayerSession internal constructor(
                 )
             }
             playing = isPlaying
+            rangePlayback?.update(clock.buffered - clock.pos,
+                isPlaying && firstFrame && clock.activeSeekTargetMs() == null && IdjApp.instance.settings.prefetchEnabled)
             if (isPlaying && !firstFrame && mediaReady && active.playbackState == Player.STATE_READY && clock.pos > startedAt + 500L && hasSurface()) {
                 frameShown("reuse")
             }

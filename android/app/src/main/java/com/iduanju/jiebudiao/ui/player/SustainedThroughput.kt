@@ -25,6 +25,8 @@ internal data class SustainedSnapshot(
 
 internal class SustainedThroughputMeter {
     private var startMs: Long = 0L
+    @Volatile var networkBytes: Long = 0L
+        private set
     /** (tsMs, bytes) samples in arrival order; same-millisecond samples merge into one entry. */
     private val samples = ArrayDeque<Pair<Long, Long>>()
     private var windowBytes: Long = 0L
@@ -32,6 +34,7 @@ internal class SustainedThroughputMeter {
     @Synchronized
     fun reset(nowMs: Long) {
         startMs = nowMs
+        networkBytes = 0L
         samples.clear()
         windowBytes = 0L
     }
@@ -48,6 +51,7 @@ internal class SustainedThroughputMeter {
             samples.addLast(nowMs to bytes)
         }
         windowBytes += bytes
+        networkBytes += bytes
     }
 
     @Synchronized

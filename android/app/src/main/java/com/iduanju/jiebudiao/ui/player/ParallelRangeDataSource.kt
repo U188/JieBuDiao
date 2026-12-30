@@ -14,6 +14,31 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 
+internal class RangePlayback {
+    @Volatile var bufferedMs = 0L
+        private set
+    @Volatile var canPrefetch = false
+        private set
+    private var resumeAtMs = Long.MAX_VALUE
+
+    fun reset() {
+        bufferedMs = 0L
+        canPrefetch = false
+        resumeAtMs = StartupLog.now() + PREFETCH_DELAY_MS
+    }
+
+    fun update(aheadMs: Long, playing: Boolean) {
+        bufferedMs = aheadMs.coerceAtLeast(0L)
+        canPrefetch = playing && aheadMs >= LOW_BUFFER_MS && StartupLog.now() >= resumeAtMs
+    }
+
+    companion object {
+        const val PREFETCH_DELAY_MS = 2_500L
+        const val LOW_BUFFER_MS = 4_000L
+        const val FULL_BUFFER_MS = 10_000L
+    }
+}
+
 /**
  * Parallel Range fetching for progressive files (C1: default-enabled, adaptive).
  *
@@ -48,6 +73,7 @@ internal class ParallelRangeDataSource(
     // undeclared default path (effective connections 4) keeps its historic
     // ceiling of 8 rather than reading as a declared 4.
     private val ceiling: Int = 0,
+    private val rangePlayback: RangePlayback? = null,
 ) : DataSource, RangeThroughputEvidence {
 
     class Factory(
@@ -62,23 +88,26 @@ internal class ParallelRangeDataSource(
         private val startLimit: Int = 0,
         private val bitrateBps: Long = 0L,
         private val ceiling: Int = 0,
+        private val rangePlayback: RangePlayback? = null,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource =
-            ParallelRangeDataSource(client, headers, connections, blockBytes, fallbackFactory, knownLength, lengthProbeAttempted, cacheKey, startLimit, bitrateBps, ceiling)
+            ParallelRangeDataSource(client, headers, connections, blockBytes, fallbackFactory, knownLength, lengthProbeAttempted, cacheKey, startLimit, bitrateBps, ceiling, rangePlayback)
     }
 
     private var listener: TransferListener? = null
     private var delegate: DataSource? = null
     private var spec: DataSpec? = null
     private var uri: Uri? = null
+    private var rangeHeaders: Map<String, List<String>> = emptyMap()
 
     private val lock = Object()
-    private val blocks = OrderedBlockBuffer(blockBytes)
+    private val blocks = OrderedBlockBuffer(blockBytes, exactStart = rangePlayback != null)
     private var activeWorkers = 0
-    // Declared connection counts are honoured up to 96 (declared 48 stays 48; see
-    // AdaptiveConnections.ceilingFor). An explicit [ceiling] passthrough wins; the
-    // default 0 derives the ceiling from [connections] as before. Kept as a val so
-    // open() spawns exactly this many workers (see below).
+    private var workerCount = 0
+    private var warmWorkers = 0
+    private var warmAfterMs = 0L
+    private var warmCursor = 0L
+    private val warmCalls = mutableSetOf<Call>()
     private val adaptiveCeiling: Int = if (ceiling > 0) {
         ceiling.coerceIn(1, AdaptiveConnections.MAX_CONNECTIONS)
     } else {
@@ -86,7 +115,7 @@ internal class ParallelRangeDataSource(
     }
     private val adaptive = AdaptiveConnections(
         ceiling = adaptiveCeiling,
-        startLimit = startLimit,
+        startLimit = if (rangePlayback != null) AdaptiveConnections.MIN_NORMAL_CONNECTIONS else startLimit,
     )
     /**
      * E1 sustained-throughput meter: fed streamed network bytes from every owner
@@ -97,7 +126,7 @@ internal class ParallelRangeDataSource(
      * throughput probe, the startup-gate evidence and dlKbps. Reset in [open]
      * beside [AdaptiveConnections.reset]; thread-safe for the worker pool.
      */
-    private val meter = SustainedThroughputMeter()
+    private var meter = SustainedThroughputMeter()
     private val degrade = RangeDegradeStateMachine()
     // D1 stall-restart accounting (bounded, unit-tested via StallRestartPolicy): a stall
     // restart never consumes fetchBlock's 2-attempt failure budget; per-block restarts cap
@@ -127,10 +156,6 @@ internal class ParallelRangeDataSource(
         /** This caller's refcounted interest in the shared fetch (partial handle + release). */
         @Volatile var interest: SharedRangeBlockCache.FetchInterest? = null
     }
-    // Fixed pool with capacity MAX_WORKERS (96) threads, created lazily by the
-    // executor; open() spawns only [adaptiveCeiling] workers into it (declared 48
-    // spawns 48, undeclared 8, only a declared 96 spawns 96). [activeLimit] (not the
-    // pool size) decides how many may fetch, the rest park on the lock.
     private var executor = Executors.newFixedThreadPool(MAX_WORKERS) { r ->
         Thread(r, "parallel-range").apply { isDaemon = true }
     }
@@ -211,6 +236,7 @@ internal class ParallelRangeDataSource(
     override fun open(dataSpec: DataSpec): Long {
         spec = dataSpec
         uri = dataSpec.uri
+        rangeHeaders = emptyMap()
         val openGeneration: Long
         val capturedStartupGeneration: Long
         val capturedSourceId: String
@@ -230,28 +256,17 @@ internal class ParallelRangeDataSource(
             capturedSourceId = diagnosisSourceId!!
             blocks.reset(dataSpec.position)
             activeWorkers = 0
-            // The reset moment anchors AdaptiveConnections' startup evaluation window
-            // and the sustained meter's window age alike. Batch H: this reset is
-            // unconditional on every open: Exo reopens its loader's data source
-            // (same or fresh instance via the Factory) here after a seek.
-            // The limit returns to initialLimit (= startLimit,
-            // i.e. StartupBitratePolicy's startupLimit: ceiling when the bitrate
-            // is unknown or >= 2 Mbps, min(4, ceiling) when low), the EMA clears
-            // (never carried across opens), resetAtMs refreshes so the 8 s
-            // startup window restarts, and degrade.reset() below returns a
-            // degraded open to Normal — the accepted calibre: a transient
-            // failure must not lock the whole episode to 1 connection, while
-            // within one open the degraded override=1 still wins over
-            // adaptive.limit (see activeLimit). A small seek into the buffered
-            // region never reopens upstream, so it never reaches this reset.
-            val resetNowMs = System.currentTimeMillis()
-            adaptive.reset(resetNowMs)
-            meter.reset(resetNowMs)
+            workerCount = 0
+            warmWorkers = 0
+            warmCursor = 0L
+            if (rangePlayback == null) adaptive.reset(StartupLog.now())
+            meter = SustainedThroughputMeter().apply { reset(System.currentTimeMillis()) }
             degrade.reset()
             stallPolicy.reset()
             // A previous open on this instance should have been closed, but never let a
             // stale session's Call outlive the generation that registered it.
-            leftoverCalls = sessions.values.mapNotNull { it.call }
+            leftoverCalls = sessions.values.mapNotNull { it.call } + warmCalls
+            warmCalls.clear()
             sessions.clear()
             failure = null
             closed = false
@@ -282,8 +297,6 @@ internal class ParallelRangeDataSource(
                 Thread(r, "parallel-range").apply { isDaemon = true }
             }
         }
-        // A caller can share its already completed length probe with this source.
-        // Without this hint every seek incurred an avoidable second bytes=0-0 request.
         val probedTotal = knownLength?.takeIf { it > 0L }
             ?: (if (lengthProbeAttempted) null else probeTotal())
             ?: return openDelegate(dataSpec)
@@ -291,6 +304,12 @@ internal class ParallelRangeDataSource(
         val end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) probedTotal - 1
             else min(probedTotal - 1, dataSpec.position + dataSpec.length - 1)
         if (start > end) throw IOException("Range not satisfiable: $start-$end/$probedTotal")
+        if (rangePlayback != null) {
+            rangeHeaders = SharedRangeBlockCache.responseHeaders(dataSpec.uri.toString(), headers, cacheKey) + mapOf(
+                "Content-Length" to listOf((end - start + 1).toString()),
+                "Content-Range" to listOf("bytes $start-$end/$probedTotal"),
+            )
+        }
         synchronized(lock) {
             if (generation != openGeneration || closed) throw IOException("Range source closed during open")
             total = probedTotal
@@ -302,12 +321,19 @@ internal class ParallelRangeDataSource(
             // behind this block. Unbounded opens behave identically at their
             // read position.
             blocks.reset(start, end)
+            if (rangePlayback != null) {
+                val now = StartupLog.now()
+                adaptive.reset(now)
+                warmAfterMs = now + RangePlayback.PREFETCH_DELAY_MS
+            }
         }
         listener?.onTransferStart(this, dataSpec, false)
         // Registered only on the parallel path: the delegate fallback has no range
         // evidence to offer a takeover. Unregistered in close().
         OpenRangeSources.register(this)
-        repeat(adaptiveCeiling) { spawnWorker(openGeneration) }
+        synchronized(lock) {
+            if (generation == openGeneration && !closed) ensureWorkers(openGeneration)
+        }
         startWatchdog(openGeneration)
         return end - start + 1
     }
@@ -329,7 +355,15 @@ internal class ParallelRangeDataSource(
 
     private fun probeTotal(): Long? {
         val url = uri?.toString() ?: return null
-        return SharedRangeBlockCache.probeLength(client, url, headers, cacheKey)
+        return SharedRangeBlockCache.probeLength(client, url, headers, cacheKey, declaredRange = rangePlayback != null)
+    }
+
+    private fun ensureWorkers(workerGeneration: Long) {
+        val target = if (rangePlayback == null) adaptiveCeiling else activeLimit
+        while (workerCount < target) {
+            workerCount++
+            spawnWorker(workerGeneration)
+        }
     }
 
     private fun spawnWorker(workerGeneration: Long) {
@@ -338,54 +372,80 @@ internal class ParallelRangeDataSource(
         // out of open() — the closed generation needs no workers.
         runCatching { executor.execute {
             while (isCurrent(workerGeneration)) {
-                var bs = 0L
-                var be = 0L
+                val work: SharedRangeBlockCache.ByteRange
                 synchronized(lock) {
-                    while (isCurrent(workerGeneration) && failure == null) {
+                    while (true) {
+                        if (!isCurrent(workerGeneration) || failure != null) return@execute
                         if (blocks.exhausted(endPos)) return@execute
                         // Workers beyond the adaptive limit park on the lock until the limit
                         // grows, a fetch completes, or the read position advances.
-                        val range = if (activeWorkers < activeLimit) {
-                            blocks.nextRangeToFetch(activeLimit, endPos)
+                        val range = if (activeWorkers + warmWorkers < activeLimit) {
+                            blocks.nextRangeToFetch(activeLimit, endPos, startup = rangePlayback != null &&
+                                (StartupLog.now() < warmAfterMs || !rangePlayback.canPrefetch))
                         } else null
                         if (range != null) {
-                            bs = range.start
-                            be = range.end
+                            work = range
                             activeWorkers++
                             break
                         }
                         try { lock.wait() } catch (_: InterruptedException) { return@execute }
                     }
-                    if (!isCurrent(workerGeneration) || failure != null) return@execute
                 }
-                try {
-                    val bytes = fetchBlockWithDegrade(bs, be, workerGeneration)
-                    synchronized(lock) {
-                        if (generation != workerGeneration || closed) return@synchronized
-                        activeWorkers--
-                        blocks.completeBlock(bs, be, bytes)
-                        lock.notifyAll()
-                    }
-                } catch (e: Exception) {
-                    var consumed = false
-                    synchronized(lock) {
-                        if (generation != workerGeneration || closed) return@synchronized
-                        activeWorkers--
-                        blocks.abandonBlock(bs, be)
-                        // The reader consumed this block whole from its partial
-                        // and readInto released our interest, so this fetch's
-                        // cancellation/failure is expected, not a playback
-                        // failure: settle accounting and keep working instead
-                        // of failing the open behind the read position.
-                        consumed = blocks.isConsumed(bs, be)
-                        if (!consumed && failure == null) failure = e
-                        lock.notifyAll()
-                    }
-                    if (consumed) continue
-                    return@execute
-                }
+                fetchAndSettle(work, workerGeneration)
             }
         } }
+    }
+
+    private fun fetchAndSettle(range: SharedRangeBlockCache.ByteRange, workerGeneration: Long) {
+        val (start, end) = range
+        val result = try {
+            Result.success(fetchBlockWithDegrade(start, end, workerGeneration))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+        synchronized(lock) {
+            if (generation != workerGeneration || closed) return
+            activeWorkers--
+            result.fold({ blocks.completeBlock(start, end, it) }, { error ->
+                blocks.abandonBlock(start, end)
+                if (!blocks.isConsumed(start, end) && failure == null) failure = error
+            })
+            lock.notifyAll()
+        }
+    }
+
+    private fun warmHead(watchGeneration: Long) {
+        if (rangePlayback?.canPrefetch != true || StartupLog.now() < warmAfterMs || failure != null) return
+        val url = uri?.toString() ?: return
+        while (warmWorkers < 2 && activeWorkers + warmWorkers < activeLimit - 1) {
+            val range = blocks.nextHeadWarmRange(warmCursor, activeLimit, endPos) ?: return
+            warmCursor = range.end + 1
+            warmWorkers++
+            SharedRangeBlockCache.warm {
+                var pending: Call? = null
+                try {
+                    if (!isCurrent(watchGeneration) || !rangePlayback.canPrefetch) return@warm
+                    SharedRangeBlockCache.get(client, url, headers, range.start, range.end, cacheKey,
+                        onProgress = null, onCallRegistered = { call ->
+                            synchronized(lock) {
+                                if (generation != watchGeneration || closed || !rangePlayback.canPrefetch) call.cancel()
+                                else {
+                                    pending = call
+                                    warmCalls.add(call)
+                                }
+                            }
+                        })
+                } catch (_: Exception) {
+                    synchronized(lock) { if (generation == watchGeneration) warmCursor = SharedRangeBlockCache.WARM_BYTES }
+                } finally {
+                    synchronized(lock) {
+                        pending?.let { warmCalls.remove(it) }
+                        if (generation == watchGeneration) warmWorkers--
+                        lock.notifyAll()
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -487,9 +547,10 @@ internal class ParallelRangeDataSource(
         // from a closed/superseded open must neither issue a new upstream request
         // nor overwrite the live generation's session for the same range start
         // (which would strip that session of its watchdog and close-cancellation).
-        synchronized(lock) {
+        val openMeter = synchronized(lock) {
             if (generation != workerGeneration || closed) throw IOException("range source closed")
             sessions[start] = session
+            meter
         }
         try {
             val startedNs = System.nanoTime()
@@ -510,7 +571,7 @@ internal class ParallelRangeDataSource(
                 // bytes for the EMA. Hits and joins never invoke this, so
                 // session.networkBytes stays 0 for them by construction.
                 onNetworkBytes = { delta ->
-                    meter.recordNetworkBytes(delta, System.currentTimeMillis())
+                    openMeter.recordNetworkBytes(delta, System.currentTimeMillis())
                     session.networkBytes += delta
                     // Seek-diagnosis push beside the meter, same frequency:
                     // hit/join never invoke this, so dlBytes= accumulates real
@@ -566,9 +627,9 @@ internal class ParallelRangeDataSource(
                     // size/elapsed would fabricate a per-connection rate. The
                     // EMA drives connection-count adaptation only; the probe,
                     // gate evidence and dlKbps read the sustained meter below.
-                    if (session.networkBytes > 0L) {
+                    if (rangePlayback == null && session.networkBytes > 0L) {
                         val before = adaptive.limit
-                        adaptive.onBlockComplete(session.networkBytes, elapsedMs, System.currentTimeMillis())
+                        adaptive.onBlockComplete(session.networkBytes, elapsedMs, StartupLog.now())
                         if (adaptive.limit != before) lock.notifyAll()
                     }
                     // D3/D4: publish the sustained throughput right after the adaptive
@@ -680,12 +741,12 @@ internal class ParallelRangeDataSource(
             while (isCurrent(watchGeneration)) {
                 try { Thread.sleep(WATCHDOG_SCAN_MS) } catch (_: InterruptedException) { break }
                 if (!isCurrent(watchGeneration)) break
-                scanSessionsForStalls()
+                scanSessionsForStalls(watchGeneration)
             }
         }, "parallel-range-watchdog").apply { isDaemon = true; start() }
     }
 
-    private fun scanSessionsForStalls() {
+    private fun scanSessionsForStalls(watchGeneration: Long) {
         // The scan must never kill the watchdog thread (or, via an uncaught
         // exception on a daemon thread, surface as a process-level failure): a
         // throwing scan is recorded and the loop ticks on, so stall detection
@@ -700,20 +761,22 @@ internal class ParallelRangeDataSource(
             // under the new attempt (and dlKbps recorded) instead of waiting for the
             // next block to land.
             synchronized(lock) {
+                if (generation != watchGeneration) return
                 publishTakeoverEvidenceLocked()
                 if (!closed) {
-                    // Batch H time-driven adaptive evaluation: the watchdog ticks
-                    // every 250 ms even while no block completes (a large first
-                    // block on a slow connection), so inside the startup window a
-                    // low start (4) can still climb 4→6→9→14→21→32→48 on the
-                    // 500 ms evaluation cadence instead of waiting for the first
-                    // block to land. Skipped while degraded: the override=1 owns
-                    // the open and growing the (overridden) limit would only
-                    // misreport lim=. Parked workers wake when the limit grows.
+                    if (warmCalls.isNotEmpty() && (degrade.activeLimitOverride != null || rangePlayback?.canPrefetch != true || blocks.urgent)) {
+                        warmCalls.forEach { it.cancel() }
+                    }
                     if (degrade.activeLimitOverride == null) {
                         val before = adaptive.limit
-                        adaptive.onWatchdogTick(System.currentTimeMillis())
-                        if (adaptive.limit != before) lock.notifyAll()
+                        if (rangePlayback == null) adaptive.onWatchdogTick(StartupLog.now())
+                        else adaptive.onDemandWindow(StartupLog.now(), meter.networkBytes, rangePlayback.bufferedMs,
+                            activeWorkers >= activeLimit && !blocks.exhausted(endPos), blocks.deliveredBytes)
+                        if (adaptive.limit > before) {
+                            ensureWorkers(watchGeneration)
+                            lock.notifyAll()
+                        }
+                        warmHead(watchGeneration)
                     }
                     // Connection-count evidence push on every 250 ms scan, beside
                     // the takeover publish point: the watchdog ticks even while no
@@ -725,6 +788,7 @@ internal class ParallelRangeDataSource(
             }
             val nowMs = System.currentTimeMillis()
             val stalled = synchronized(lock) {
+                if (generation != watchGeneration) return
                 sessions.values.filter { it.tracker.isStalled(nowMs) }
             }
             // Mark before cancelling (outside the lock): the fetch thread reads the flag to
@@ -795,7 +859,7 @@ internal class ParallelRangeDataSource(
 
     override fun getUri(): Uri? = delegate?.uri ?: uri
 
-    override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders ?: emptyMap()
+    override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders ?: rangeHeaders
 
     private fun isCurrent(workerGeneration: Long): Boolean = synchronized(lock) {
         generation == workerGeneration && !closed
@@ -826,7 +890,8 @@ internal class ParallelRangeDataSource(
             // D1 close linkage: every in-flight fetch's Call is cancelled below — a
             // blocked socket read ignores thread interrupts, so Call.cancel is the
             // only abort that lands; partial blocks are discarded whole.
-            inFlightCalls = sessions.values.mapNotNull { it.call }
+            inFlightCalls = sessions.values.mapNotNull { it.call } + warmCalls
+            warmCalls.clear()
             sessions.clear()
             lock.notifyAll()
         }
@@ -923,7 +988,7 @@ internal class ParallelRangeDataSource(
  *   prefetch from a superseded generation therefore cannot pile up across
  *   continuous seeks.
  */
-internal class OrderedBlockBuffer(private val blockBytes: Int) {
+internal class OrderedBlockBuffer(private val blockBytes: Int, private val exactStart: Boolean = false) {
     private class PartialEntry(
         val partial: SharedRangeBlockCache.PartialBlock,
         val interest: SharedRangeBlockCache.FetchInterest?,
@@ -961,6 +1026,8 @@ internal class OrderedBlockBuffer(private val blockBytes: Int) {
     var urgent = true
         private set
     private var urgentBlockStart = 0L
+    private var openStart = 0L
+    val deliveredBytes: Long get() = readPosition - openStart
 
     fun reset(start: Long, endPos: Long = Long.MAX_VALUE) {
         // Expired prefetch: releasing our interest is immediate — the shared
@@ -977,11 +1044,20 @@ internal class OrderedBlockBuffer(private val blockBytes: Int) {
         endPosHint = endPos
         freedBlockOnLastRead = false
         urgent = true
-        urgentBlockStart = SharedRangeBlockCache.rangeAt(start, blockBytes, Long.MAX_VALUE)?.start ?: start
+        openStart = start
+        urgentBlockStart = if (exactStart) start else SharedRangeBlockCache.rangeAt(start, blockBytes, Long.MAX_VALUE)?.start ?: start
         nextBlock.set(urgentBlockStart)
     }
 
     fun exhausted(endPos: Long): Boolean = nextBlock.get() > endPos
+
+    fun nextHeadWarmRange(cursor: Long, activeConns: Int, endPos: Long): SharedRangeBlockCache.ByteRange? {
+        if (openStart != 0L || urgent || inFlightBlocks + buffer.size < activeConns) return null
+        val start = max(cursor, nextBlock.get())
+        if (start > endPos || start >= SharedRangeBlockCache.WARM_BYTES) return null
+        return SharedRangeBlockCache.demandRange(start, openStart, blockBytes, endPos)
+            .takeIf { it.end < SharedRangeBlockCache.WARM_BYTES }
+    }
 
     fun isReadBlock(start: Long, end: Long): Boolean = readPosition in start..end
 
@@ -1001,17 +1077,21 @@ internal class OrderedBlockBuffer(private val blockBytes: Int) {
      * handed out in ascending grid order, so the urgent target (at the read
      * position) is always handed out before any speculative block behind it.
      */
-    fun nextRangeToFetch(activeConns: Int, endPos: Long): SharedRangeBlockCache.ByteRange? {
+    fun nextRangeToFetch(activeConns: Int, endPos: Long, startup: Boolean = false): SharedRangeBlockCache.ByteRange? {
         if (activeConns <= 0) return null
         endPosHint = endPos
         // Urgent: target + at most two ahead, never above the active limit
         // (limit 1 = target only). Counted in blocks, not workers, so a
         // completed-but-unread block does not reopen speculative slots early.
-        if (urgent && inFlightBlocks >= min(URGENT_MAX_IN_FLIGHT, activeConns)) return null
         val candidate = nextBlock.get()
         if (candidate > endPos) return null
+        if (exactStart) {
+            val inHead = readPosition < SharedRangeBlockCache.WARM_BYTES
+            if ((inHead || startup || urgent) && inFlightBlocks + buffer.size >= activeConns) return null
+        } else if (urgent && inFlightBlocks >= min(URGENT_MAX_IN_FLIGHT, activeConns)) return null
         // Small startup ranges reduce first-byte latency; grow ranges as playback advances.
-        val segment = SharedRangeBlockCache.rangeAt(candidate, blockBytes, endPos) ?: return null
+        val segment = if (exactStart) SharedRangeBlockCache.demandRange(candidate, openStart, blockBytes, endPos)
+            else SharedRangeBlockCache.rangeAt(candidate, blockBytes, endPos) ?: return null
         val bytesNeeded = segment.end - segment.start + 1
         val prefetchEnd = min(endPos + 1, readPosition + ParallelRangeDataSource.prefetchWindowBytes(activeConns, blockBytes))
         // Always permit the block containing the current read position. For
@@ -1103,7 +1183,7 @@ internal class OrderedBlockBuffer(private val blockBytes: Int) {
         val available = availableAtRead()
         if (available <= 0) return false
         if (buffer.floorEntry(readPosition)?.takeIf { readPosition < (blockEnds[it.key] ?: Long.MIN_VALUE) } != null) return true
-        val blockEnd = blockEnds[partials.floorKey(readPosition)] ?: return false
+        val blockEnd = blockEnds[partials.floorKey(readPosition) ?: return false] ?: return false
         val threshold = minOf(
             PARTIAL_RELEASE_BYTES.toLong(),
             length.toLong(),
@@ -1164,8 +1244,8 @@ internal class OrderedBlockBuffer(private val blockBytes: Int) {
             // next block (complete or partial past the offset) does not.
             if (readPosition <= endPosHint && availableAtRead() <= 0) {
                 urgent = true
-                urgentBlockStart =
-                    SharedRangeBlockCache.rangeAt(readPosition, blockBytes, Long.MAX_VALUE)?.start ?: readPosition
+                urgentBlockStart = if (exactStart) readPosition
+                    else SharedRangeBlockCache.rangeAt(readPosition, blockBytes, Long.MAX_VALUE)?.start ?: readPosition
             }
         }
         return take
@@ -1179,30 +1259,6 @@ internal class OrderedBlockBuffer(private val blockBytes: Int) {
     }
 }
 
-/**
- * Adaptive connection count (C1), pure logic: starts at 4, never drops below 2 in normal
- * operation (1 only via the degrade ladder), and is capped at the declared ceiling
- * (at most [MAX_CONNECTIONS] = 96; the undeclared default path keeps its historic
- * ceiling of 8 — see [ceilingFor]).
- *
- * Every completed block feeds a per-connection throughput EMA. Every 8 blocks or 1 s
- * (500 ms inside the startup window) the EMA is judged: below [LOW_BYTES_PER_SEC] a
- * connection is starved, so add connections; above [HIGH_BYTES_PER_SEC] connections are
- * plentiful, so drop some; between them, hold. Inside the startup window (8 s after
- * reset) the steps are multiplicative — grow by half the current limit
- * (4→6→9→14→21→32→48 in six evaluations, roughly 3.0 s on the time path, then
- * 48→72→96), shed by a quarter but never below the initial (startup) limit, so a
- * high-EMA start at the ceiling cannot chain-shed 48→36→27→21→16→12→9→7 inside
- * the window it was meant to ramp in (batch H; outside the window shed is the
- * historic -1 down to the normal floor). A declared-48 source thus reaches (or
- * starts at) its ceiling during startup instead of crawling +1 per evaluation.
- * Evaluation is not block-driven only: [onWatchdogTick] runs the same cadence
- * from the data source's 250 ms watchdog, so a low start climbs even while the
- * first (large, slow) block has not completed and no EMA sample exists yet.
- * The thresholds bracket the observed ~0.1 MB/s per-connection throttle on anonymous
- * Quark links: 192 KiB/s is roughly twice that (still starved), 768 KiB/s is where a
- * handful of connections already saturates typical playback bitrates.
- */
 internal class AdaptiveConnections(private val ceiling: Int = MAX_CONNECTIONS, startLimit: Int = START_CONNECTIONS) {
     // D2: the connection count this open starts (and resets) at — the Factory passes
     // Playable.startupConnections through. An unset/non-positive startLimit keeps the
@@ -1226,6 +1282,11 @@ internal class AdaptiveConnections(private val ceiling: Int = MAX_CONNECTIONS, s
     private var lastEvalMs = 0L
     /** Moment of the latest [reset]; anchors the startup evaluation window. -1 until first use. */
     private var resetAtMs = -1L
+    private var sampledBytes = 0L
+    private var sampledPosition = 0L
+    private var trialRate = 0L
+    private var priorLimit = 0
+    private var nextTrialMs = 0L
 
     /** Current per-connection throughput EMA in bytes/sec (0 before the first block). */
     val throughputEma: Double get() = emaBytesPerSec
@@ -1238,6 +1299,41 @@ internal class AdaptiveConnections(private val ceiling: Int = MAX_CONNECTIONS, s
         samplesSinceEval = 0
         lastEvalMs = 0L
         resetAtMs = nowMs
+        sampledBytes = 0L
+        sampledPosition = 0L
+        trialRate = 0L
+        priorLimit = initialLimit
+        nextTrialMs = nowMs
+    }
+
+    fun onDemandWindow(nowMs: Long, networkBytes: Long, bufferedMs: Long, busy: Boolean, deliveredBytes: Long): Int {
+        val elapsed = nowMs - max(resetAtMs, lastEvalMs)
+        if (elapsed < STARTUP_EVAL_EVERY_MS) return limit
+        val bytes = networkBytes - sampledBytes
+        val progressed = deliveredBytes > sampledPosition
+        sampledPosition = deliveredBytes
+        sampledBytes = networkBytes
+        lastEvalMs = nowMs
+        if (bufferedMs >= RangePlayback.FULL_BUFFER_MS) {
+            limit = max(initialLimit, limit - 1)
+            trialRate = 0L
+            return limit
+        }
+        if (!busy) return limit
+        val rate = bytes * 1000L / elapsed
+        if (trialRate > 0L) {
+            if (!progressed || rate * 100 < trialRate * (100 + MIN_GAIN_PERCENT)) {
+                limit = priorLimit
+                nextTrialMs = nowMs + RETRY_TRIAL_MS
+            }
+            trialRate = 0L
+        }
+        if (rate > 0 && progressed && nowMs >= nextTrialMs && bufferedMs < RangePlayback.LOW_BUFFER_MS && limit < ceiling) {
+            priorLimit = limit
+            trialRate = rate
+            limit = min(ceiling, limit + min(2, limit / 2))
+        }
+        return limit
     }
 
     /** Records one completed block; returns the (possibly adjusted) limit. */
@@ -1343,6 +1439,8 @@ internal class AdaptiveConnections(private val ceiling: Int = MAX_CONNECTIONS, s
         // after it. Inside the window the time trigger halves to 500 ms.
         const val STARTUP_EVAL_WINDOW_MS = 8_000L
         const val STARTUP_EVAL_EVERY_MS = 500L
+        private const val RETRY_TRIAL_MS = 3_000L
+        private const val MIN_GAIN_PERCENT = 8L
         const val EMA_ALPHA = 0.25
 
         /**
@@ -1838,6 +1936,7 @@ internal object ParallelRangePolicy {
     /** Effective (connections, blockBytes); connections <= 1 means single-connection playback. */
     fun effective(kind: MediaKind?, live: Boolean, declaredConnections: Int, declaredBlockBytes: Int, sizeBytes: Long): Pair<Int, Int> {
         if (kind != MediaKind.Progressive || live) return declaredConnections to declaredBlockBytes
+        if (declaredConnections == 1) return 1 to declaredBlockBytes
         if (sizeBytes in 1..SMALL_FILE_BYTES) return 0 to declaredBlockBytes
         val connections = if (declaredConnections > 1) min(declaredConnections, AdaptiveConnections.MAX_CONNECTIONS) else DEFAULT_CONNECTIONS
         val blockBytes = if (declaredBlockBytes > 0) declaredBlockBytes else DEFAULT_BLOCK_BYTES

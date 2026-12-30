@@ -34,14 +34,11 @@ internal object SharedRangeBlockCache {
     internal var clockMs: () -> Long = System::currentTimeMillis
 
     private const val MAX_CACHE_BYTES = 16L * 1024 * 1024
-    // Only warm the first startup block. A sequential 4 MiB speculative download can hold the
-    // single warmer for many RTTs, compete with opening reads, and warm work already passed
-    // after an immediate seek. The demand reader expands the cache along its actual read window.
-    private const val WARM_BYTES = 64L * 1024
-    private const val STARTUP_CHUNK_END = 16L * 1024 * 1024
-    private const val MEDIUM_CHUNK_END = 64L * 1024 * 1024
+    const val WARM_BYTES = 2L * 1024 * 1024
     private const val LARGE_CHUNK_BYTES = 512 * 1024L
     private const val LENGTH_TTL_MS = 5 * 60 * 1000L
+    const val PROBE_BYTES = 512
+    private val probeRange = Regex("""bytes\s+0-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
     /** Streaming read chunk for [fetch]: progress is reported once per chunk landed. */
     private const val STREAM_CHUNK_BYTES = 16 * 1024
     private val lock = Any()
@@ -57,12 +54,14 @@ internal object SharedRangeBlockCache {
     private data class LengthKey(val key: String, val headerHash: String)
     private data class LengthEntry(val length: Long, val atMs: Long, val headers: Map<String, List<String>>)
     private data class ProbeResult(val length: Long, val headers: Map<String, List<String>>)
-    private val lengths = HashMap<LengthKey, LengthEntry>()
+    private val lengths = object : LinkedHashMap<LengthKey, LengthEntry>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LengthKey, LengthEntry>): Boolean = size > 256
+    }
     private val lengthInFlight = HashMap<LengthKey, FutureTask<ProbeResult?>>()
     private var warmer = newWarmer()
 
-    private fun newWarmer() = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "range-warm").apply { isDaemon = true }
+    private fun newWarmer() = Executors.newFixedThreadPool(2) { task ->
+        Thread(task, "range-warm").apply { isDaemon = true }
     }
 
     /**
@@ -353,6 +352,18 @@ internal object SharedRangeBlockCache {
     }
 
     /** Stable absolute byte grid shared by warm-up, normal reads and arbitrary seek ranges. */
+    fun demandRange(position: Long, openStart: Long, blockBytes: Int, resourceEnd: Long): ByteRange {
+        val offset = position - openStart
+        val cap = blockBytes.takeIf { it > 0 } ?: ParallelRangePolicy.DEFAULT_BLOCK_BYTES
+        val step = minOf(cap, when {
+            offset == 0L -> 64 * 1024
+            offset < WARM_BYTES -> 128 * 1024
+            offset < 8L * 1024 * 1024 -> 256 * 1024
+            else -> 4 * 1024 * 1024
+        }).toLong()
+        return ByteRange(position, position + minOf(resourceEnd - position, step - 1 - position % step))
+    }
+
     fun rangeAt(position: Long, configuredBlockBytes: Int, resourceEnd: Long, startupStart: Long = 16L * 1024 * 1024, mediumStart: Long = 64L * 1024 * 1024): ByteRange? {
         if (position < 0L || position > resourceEnd) return null
         val (base, step) = when {
@@ -552,11 +563,29 @@ internal object SharedRangeBlockCache {
         }
     }
 
-    /** Reuse the object length across repeated source opens after a seek. */
-    fun probeLength(client: OkHttpClient, url: String, headers: Map<String, String>, cacheKey: String? = null): Long? {
+    private fun parseProbe(response: Response): ProbeResult? {
+        if (response.code != 206) return null
+        val match = probeRange.matchEntire(response.header("Content-Range")?.trim() ?: return null) ?: return null
+        val end = match.groupValues[1].toLongOrNull() ?: return null
+        val total = match.groupValues[2].toLongOrNull() ?: return null
+        if (end >= total) return null
+        val metadata = listOf("Content-Type", "Accept-Ranges", "ETag", "Last-Modified")
+            .mapNotNull { name -> response.header(name)?.let { name to listOf(it) } }.toMap()
+        return ProbeResult(total, metadata)
+    }
+
+    fun rememberProbe(url: String, headers: Map<String, String>, cacheKey: String, response: Response) {
+        val result = parseProbe(response)
+        val key = LengthKey(memoryKey(url, cacheKey), headerHash(headers))
+        synchronized(lock) {
+            lengths[key] = LengthEntry(result?.length ?: 0L, clockMs(), result?.headers.orEmpty())
+        }
+    }
+
+    fun probeLength(client: OkHttpClient, url: String, headers: Map<String, String>, cacheKey: String? = null, declaredRange: Boolean = false): Long? {
         val probeStart = StartupLog.now()
         val startupGen = StartupLog.generation()
-        val length = probeLengthInternal(client, url, headers, cacheKey, prober = null)
+        val length = probeLengthInternal(client, url, headers, cacheKey, prober = null, declaredRange = declaredRange)
         StartupLog.recordProbe(startupGen, StartupLog.now() - probeStart)
         return length
     }
@@ -565,26 +594,24 @@ internal object SharedRangeBlockCache {
     internal fun probeLength(client: OkHttpClient, url: String, headers: Map<String, String>, cacheKey: String?, prober: (() -> Long?)?): Long? =
         probeLengthInternal(client, url, headers, cacheKey, prober)
 
-    private fun probeLengthInternal(client: OkHttpClient, url: String, headers: Map<String, String>, cacheKey: String?, prober: (() -> Long?)?): Long? {
+    private fun probeLengthInternal(client: OkHttpClient, url: String, headers: Map<String, String>, cacheKey: String?, prober: (() -> Long?)?, declaredRange: Boolean = false): Long? {
         val key = LengthKey(memoryKey(url, cacheKey), headerHash(headers))
         val now = clockMs()
         var owner = false
         val task = synchronized(lock) {
-            lengths[key]?.takeIf { now - it.atMs < LENGTH_TTL_MS }?.let { return it.length }
+            lengths[key]?.takeIf { now - it.atMs < LENGTH_TTL_MS }?.let { return it.length.takeIf { length -> length > 0L } }
             lengths.remove(key)
             lengthInFlight[key] ?: FutureTask<ProbeResult?> {
                 if (prober != null) return@FutureTask prober()?.takeIf { it > 0L }?.let { ProbeResult(it, emptyMap()) }
-                val request = Request.Builder().url(url).header("Range", "bytes=0-0").apply {
+                val last = if (declaredRange) PROBE_BYTES - 1 else 0
+                val request = Request.Builder().url(url).header("Range", "bytes=0-$last").apply {
                     headers.forEach { (name, value) -> if (!name.equals("range", true)) header(name, value) }
                 }.build()
                 val call = client.newCall(request)
                 trackCall(call)
                 try {
                     call.execute().use { response ->
-                        if (response.code != 206) return@FutureTask null
-                        val contentRange = response.header("Content-Range") ?: return@FutureTask null
-                        val length = Regex("""/(\d+)\s*$""").find(contentRange)?.groupValues?.get(1)?.toLongOrNull()
-                        length?.let { ProbeResult(it, response.headers.toMultimap()) }
+                        if (declaredRange && response.code == 200) ProbeResult(0L, emptyMap()) else parseProbe(response)
                     }
                 } finally {
                     untrackCall(call)
@@ -595,42 +622,21 @@ internal object SharedRangeBlockCache {
             task.run()
             val result = runCatching { task.get() }.getOrNull()
             synchronized(lock) {
-                if (lengthInFlight.remove(key, task) && result != null && result.length > 0L) {
+                if (lengthInFlight.remove(key, task) && result != null) {
                     lengths[key] = LengthEntry(result.length, now, result.headers)
                 }
             }
         }
-        return runCatching { task.get()?.length }.getOrNull()
+        return runCatching { task.get()?.length?.takeIf { it > 0L } }.getOrNull()
     }
 
     fun responseHeaders(url: String, headers: Map<String, String>, cacheKey: String? = null): Map<String, List<String>> = synchronized(lock) {
-        lengths[LengthKey(memoryKey(url, cacheKey), headerHash(headers))]?.headers.orEmpty()
+        lengths[LengthKey(memoryKey(url, cacheKey), headerHash(headers))]?.takeIf { clockMs() - it.atMs < LENGTH_TTL_MS }?.headers.orEmpty()
     }
 
-    /** Best-effort async first-block warm-up; it never blocks media loading. */
-    fun warm(client: OkHttpClient, url: String, headers: Map<String, String>, blockBytes: Int, cacheKey: String? = null) {
-        val executor = synchronized(lock) {
-            if (warmer.isShutdown) warmer = newWarmer()
-            warmer
-        }
-        executor.execute {
-        val size = runCatching { probeLength(client, url, headers, cacheKey) }.getOrNull() ?: return@execute
-            val warmEnd = minOf(size, WARM_BYTES)
-            var start = 0L
-            while (start < warmEnd) {
-                val range = rangeAt(start, blockBytes, warmEnd - 1) ?: break
-                // One low-priority speculative fetch at a time. The demand path is never queued
-                // behind a burst of warm jobs; an overlapping demand read joins only this block.
-                // Metering trade-off (E1): warm-up owns this fetch but carries no meter, so
-                // the first block's 64 KiB never enters any sustained-throughput window —
-                // a demand read that later hits/joins it meters nothing for it either.
-                // Accepted: attributing speculative pre-play bytes to a playback attempt's
-                // delivered rate would flatter the startup gate more than omitting 64 KiB
-                // understates it.
-                if (runCatching { get(client, url, headers, range.start, range.end, cacheKey) }.isFailure) break
-                start = range.end + 1
-            }
-        }
+    fun warm(task: Runnable) = synchronized(lock) {
+        if (warmer.isShutdown) warmer = newWarmer()
+        warmer.execute(task)
     }
 
     /**
