@@ -9,6 +9,8 @@ import com.iduanju.jiebudiao.core.hongguo.HGSeriesDetail
 import com.iduanju.jiebudiao.core.hongguo.HGStream
 import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
 import com.iduanju.jiebudiao.core.plugin.PluginException
+import com.iduanju.jiebudiao.core.plugin.PluginSports
+import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.PluginVideo
 import com.iduanju.jiebudiao.core.plugin.PluginOut
 import com.iduanju.jiebudiao.core.plugin.StreamFormat
@@ -16,6 +18,9 @@ import com.iduanju.jiebudiao.core.util.ProviderException
 import com.iduanju.jiebudiao.core.tvbox.LiveKey
 import com.iduanju.jiebudiao.core.tvbox.TVBoxId
 import com.iduanju.jiebudiao.ui.player.StartupLog
+import com.iduanju.jiebudiao.ui.sports.availablePlaybackLines
+import com.iduanju.jiebudiao.ui.sports.sportsTodayDate
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -29,7 +34,7 @@ object Catalog {
     private val coverAlternatives = android.util.LruCache<String, List<String>>(512)
     private val previewHints = android.util.LruCache<String, Pair<String, String>>(512)
     private val channelHints = java.util.concurrent.ConcurrentHashMap<String, LiveKey>()
-    private class DetailSlot {
+    private class DetailSlot(val sportsLeague: String? = null, val sportsDate: String? = null) {
         @Volatile var cached: Pair<HGSeriesDetail, Long>? = null
 
         fun fresh(): HGSeriesDetail? {
@@ -90,6 +95,11 @@ object Catalog {
         return IdjApp.instance.plugins.plugins.firstOrNull { it.id == pid }?.type
     }
     fun sportsSeriesId(pluginId: String, matchId: String): String = PluginVideo.sid(pluginId, "sports|$matchId")
+
+    internal fun rememberSportsFixture(pluginId: String, matchId: String, leagueId: String?, date: String?) {
+        val sid = sportsSeriesId(pluginId, matchId)
+        synchronized(details) { details[sid] = DetailSlot(leagueId, date) }
+    }
 
     internal fun parseSportsSeries(sid: String): Pair<String, String>? {
         val (pluginId, rawId) = PluginVideo.parseSid(sid) ?: return null
@@ -194,7 +204,7 @@ object Catalog {
                 isDirectVideo(sid) -> directVideos[sid]?.first ?: throw ProviderException.invalid("视频块已过期，请返回重试")
                 TVBoxId.isTVBox(sid) -> IdjApp.instance.tvbox.detail(sid).also { if (it.title.isEmpty()) it.title = peekTitle(sid); if (it.cover.isEmpty()) it.cover = peekCover(sid) }
                 isCMS(sid) -> MacCMS.detail(cmsSite(sid), sid)
-                parseSportsSeries(sid) != null -> friendly { sportsDetail(sid, requireNotNull(parseSportsSeries(sid))) }
+                parseSportsSeries(sid) != null -> friendly { sportsDetail(sid, requireNotNull(parseSportsSeries(sid)), slot) }
                 PluginVideo.isPlugin(sid) -> friendly { plugin(sid).detail(sid) }
                 com.iduanju.jiebudiao.core.huangguo.HuangguoClient.isHuangguo(sid) -> IdjApp.instance.huangguo.detail(sid)
                 else -> {
@@ -242,11 +252,7 @@ object Catalog {
             val (pluginId, matchId, lineId) = requireNotNull(parseSportsEpisode(ep.vid))
             val provider = IdjApp.instance.plugins.sports(pluginId)
             friendly {
-                provider.ensureReady()
-                val match = if (provider.supports("match")) provider.match(matchId) else {
-                    provider.matches().firstOrNull { it.id == matchId }
-                        ?: throw PluginException("E_NOT_FOUND", "比赛不存在或已结束")
-                }
+                val match = provider.playbackMatch(matchId, detailSlot(sportsSeriesId(pluginId, matchId)))
                 val line = match.lines.firstOrNull { it.id == lineId }
                     ?: throw PluginException("E_NOT_FOUND", "当前比赛没有所选线路")
                 val response = provider.play(match, line)
@@ -288,14 +294,22 @@ object Catalog {
         }
     }
 
-    private fun sportsDetail(sid: String, identity: Pair<String, String>): HGSeriesDetail {
-        val (pluginId, matchId) = identity
-        val provider = IdjApp.instance.plugins.sports(pluginId)
-        provider.ensureReady()
-        val match = if (provider.supports("match")) provider.match(matchId) else {
-            provider.matches().firstOrNull { it.id == matchId }
+    private fun PluginSports.playbackMatch(matchId: String, slot: DetailSlot): SportsMatch {
+        ensureReady()
+        val league = slot.sportsLeague
+        val match = if (supports("match")) match(matchId, league) else {
+            val date = slot.sportsDate?.takeUnless { it == sportsTodayDate() }
+            matches(league, date, date?.let { ZoneId.systemDefault().id })
+                .firstOrNull { it.id == matchId && (league == null || it.leagueId == league) }
                 ?: throw PluginException("E_NOT_FOUND", "比赛不存在或已结束")
         }
+        return match.copy(leagueId = match.leagueId ?: league, lines = match.availablePlaybackLines())
+    }
+
+    private fun sportsDetail(sid: String, identity: Pair<String, String>, slot: DetailSlot): HGSeriesDetail {
+        val (pluginId, matchId) = identity
+        val provider = IdjApp.instance.plugins.sports(pluginId)
+        val match = provider.playbackMatch(matchId, slot)
         val source = IdjApp.instance.plugins.plugins.firstOrNull { it.id == pluginId }?.name ?: pluginId
         val lines = if (provider.supports("play")) match.lines.map { line ->
             HGPlayLine(

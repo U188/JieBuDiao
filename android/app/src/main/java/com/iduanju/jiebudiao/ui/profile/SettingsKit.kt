@@ -138,7 +138,7 @@ internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Bool
 private fun RowScope.SettingsLabel(title: String, icon: ImageVector?, sub: String?, tint: Color?, detail: String? = null) {
     val colors = IdjThemeColors
     if (icon != null) {
-        Icon(icon, null, tint = tint ?: colors.accent, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = tint ?: colors.secondary, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(8.dp))
     }
     Column(Modifier.weight(1f)) {

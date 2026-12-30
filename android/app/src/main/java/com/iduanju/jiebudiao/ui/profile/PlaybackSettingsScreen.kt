@@ -161,7 +161,7 @@ private fun PreferenceLabel(title: String, value: String? = null) {
     val colors = IdjThemeColors
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
         Text(title, color = colors.text, style = profileRowTitle)
-        if (value != null) Text(value, color = colors.accent, style = profileSubtitle, fontWeight = FontWeight.Medium)
+        if (value != null) Text(value, color = colors.secondary, style = profileSubtitle, fontWeight = FontWeight.Medium)
     }
 }
 

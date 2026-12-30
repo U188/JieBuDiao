@@ -620,18 +620,25 @@ class PluginStore(private val ctx: Context,
         return updated
     }
 
-    fun refreshSubscriptions(automatic: Boolean = false) {
-        if (!subscriptionRefreshRunning.tryLock()) return
-        try {
-        if (automatic) {
-            val now = System.currentTimeMillis()
-            val hasSubscriptions = AtomicBoolean(false)
-            onMainSync { hasSubscriptions.set(subscriptions.isNotEmpty()) }
-            if (!SubscriptionRefreshPolicy.shouldRun(automatic, sp.getLong(AUTO_SUB_REFRESH_AT, 0L), now, hasSubscriptions.get())) return
+    data class SubscriptionRefreshResult(val total: Int, val failed: Int)
+
+    fun refreshSubscriptions(automatic: Boolean = false): SubscriptionRefreshResult? {
+        if (!subscriptionRefreshRunning.tryLock()) return null
+        return try {
+            refreshSubscriptionsLocked(automatic)
+        } finally {
+            subscriptionRefreshRunning.unlock()
         }
+    }
+
+    private fun refreshSubscriptionsLocked(automatic: Boolean): SubscriptionRefreshResult? {
         val snap = ArrayList<PluginSubscription>()
         onMainSync { snap.addAll(subscriptions) }
-        if (snap.isEmpty()) return
+        if (automatic) {
+            val lastRefresh = sp.getLong(AUTO_SUB_REFRESH_AT, 0L)
+            if (!SubscriptionRefreshPolicy.shouldRun(automatic, lastRefresh, System.currentTimeMillis(), snap.isNotEmpty())) return null
+        }
+        if (snap.isEmpty()) return SubscriptionRefreshResult(0, 0)
         val workers = minOf(6, maxOf(1, snap.size))
         val pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
         val results = try {
@@ -652,7 +659,8 @@ class PluginStore(private val ctx: Context,
                     } catch (e: InterruptedException) {
                         futures.forEach { it.cancel(true) }
                         Thread.currentThread().interrupt()
-                        return
+                        if (automatic) return null
+                        throw PluginException("E_INSTALL", "订阅刷新已中断")
                     } catch (e: Exception) {
                         snap[idx].copy(error = e.cause?.message ?: e.message ?: "刷新失败") to false
                     }
@@ -664,7 +672,7 @@ class PluginStore(private val ctx: Context,
         } finally {
             pool.shutdownNow()
         }
-        val successfulURLs = results.filter { it.second }.mapTo(HashSet()) { it.first.url }
+        val failed = results.count { !it.second }
         val updatedByURL = results.associate { it.first.url to it.first }
         onMainSync {
             // Apply only to entries that are still the exact snapshot value. This keeps adds,
@@ -676,12 +684,10 @@ class PluginStore(private val ctx: Context,
             }
             saveSubs()
         }
-        if (automatic && successfulURLs.isNotEmpty()) {
+        if (automatic && failed < results.size) {
             sp.edit().putLong(AUTO_SUB_REFRESH_AT, System.currentTimeMillis()).apply()
         }
-        } finally {
-            subscriptionRefreshRunning.unlock()
-        }
+        return SubscriptionRefreshResult(results.size, failed)
     }
 
     fun removeFailedSubscriptions(): Int {

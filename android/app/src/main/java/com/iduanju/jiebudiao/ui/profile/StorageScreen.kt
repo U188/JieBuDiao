@@ -38,9 +38,9 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private enum class CachePart(val title: String, val color: Color, val effect: String) {
-    Video("播放缓存", Color(0xFF5688AA), "已缓存的视频片段会被删除，再次播放时需要重新加载。"),
-    Cover("封面缓存", Color(0xFF6CB8AC), "将移除图片的内存和磁盘缓存。浏览时会重新加载封面。"),
-    Residue("TVBox 残留", Color(0xFFE7A673), "将删除 TVBox 历史运行文件。"),
+    Video("播放缓存", Color(0xFF657C8A), "已缓存的视频片段会被删除，再次播放时需要重新加载。"),
+    Cover("封面缓存", Color(0xFF82AD9E), "将移除图片的内存和磁盘缓存。浏览时会重新加载封面。"),
+    Residue("TVBox 残留", Color(0xFFD5A47B), "将删除 TVBox 历史运行文件。"),
 }
 
 private fun videoInUse() = PlayerSession.hasActiveSession || AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.VIDEO
@@ -110,7 +110,7 @@ internal fun StorageScreen(onBack: () -> Unit) {
                 parts == null -> { ProfileNote("正在统计缓存…"); GlassLoadingBar() }
                 parts.isEmpty() -> Row(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.CheckCircleOutline, null, tint = colors.accent)
+                    Icon(Icons.Outlined.CheckCircleOutline, null, tint = colors.secondary)
                     Text("暂无可清理的缓存", Modifier.padding(start = 8.dp), color = colors.text, style = profileRowTitle)
                 }
                 else -> {
@@ -175,7 +175,7 @@ private fun UsageSummary(parts: Map<CachePart, Long>) {
                     start += arc
                 }
             }
-            Icon(ProfileIcons.server, null, Modifier.size(25.dp), tint = colors.accent)
+            Icon(ProfileIcons.server, null, Modifier.size(25.dp), tint = colors.secondary)
         }
     }
 }
@@ -199,7 +199,7 @@ private fun CacheRow(part: CachePart, bytes: Long, blocked: Boolean, operation: 
                 Text(cacheSize(bytes), color = colors.secondary, style = profileSubtitle)
             }
         }
-        Text(action, Modifier.background(colors.accentSoft, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
-            color = colors.accent, style = IdjType.action)
+        Text(action, Modifier.background(colors.bg, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+            color = if (blocked) colors.secondary else colors.accent, style = IdjType.action)
     }
 }

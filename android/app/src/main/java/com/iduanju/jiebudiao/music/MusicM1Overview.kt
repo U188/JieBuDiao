@@ -65,7 +65,7 @@ internal fun MusicM1Overview(
     BoxWithConstraints(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         val width = maxWidth.coerceAtMost(540.dp)
         Column(Modifier.width(width).fillMaxHeight()) {
-            MusicM1OverviewBar(title, sources, source, onBack, search, { picker = true }, select,
+            MusicM1OverviewBar(title, sources, source, onBack, search, picker, { picker = true }, select,
                 refresh = refresh.takeIf { charts && source != null && !session.loading })
             key(session) {
                 when {

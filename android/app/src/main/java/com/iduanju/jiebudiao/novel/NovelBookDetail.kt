@@ -1,576 +1,201 @@
 package com.iduanju.jiebudiao.novel
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.rounded.BookmarkAdd
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.core.novel.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
-/** Chapters composed per directory slice; "继续加载" adds two slices at a time. */
-private const val ChapterPageSize = 100
+internal data class AuthorReturn(val book: NovelHit, val source: String, val searching: Boolean, val query: String, val scope: String)
 
-/** Aligned with short-drama DetailScreen: blurred cover hero, single 3-column metrics strip, ink CTA + round actions, open hairline sections. */
+@Composable
+internal fun NovelEditionDialog(
+    book: NovelHit, sourceId: String, sources: List<NovelSource>, groups: List<BookMatches>, busy: Boolean,
+    onDismiss: () -> Unit, onSwitch: suspend (NovelSource, NovelHit) -> Unit,
+) {
+    val colors = IdjThemeColors
+    val scope = rememberCoroutineScope()
+    val candidates = remember(sources, sourceId) { sources.filter { it.id != sourceId } }
+    val search = remember(book) { NovelSearchResults(book) }
+    LaunchedEffect(search, candidates) { search.submit(this, candidates, book.name) }
+    val known = remember(groups, candidates, book) {
+        val enabled = candidates.associateBy { it.id }
+        groups.firstOrNull { group -> group.editions.any { it.source.id == sourceId && it.book.url == book.url } }
+            ?.editions.orEmpty().mapNotNull { edition ->
+                enabled[edition.source.id]?.takeIf { edition.book.sameWorkAs(book) }?.let { SearchEdition(it, edition.book) }
+            }
+    }
+    val editions = remember(known, search.groups) {
+        (known + search.groups.flatMap { it.editions }).distinctBy { it.source.id to it.book.url }
+    }
+    var switching by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    fun dismiss() {
+        scope.cancel()
+        onDismiss()
+    }
+    GlassDialog(::dismiss, title = "切换书籍来源") {
+        Text("切换书籍来源", color = colors.text, style = IdjType.navigationTitle)
+        if (search.running || switching || busy) GlassLoadingBar(Modifier.padding(top = 12.dp))
+        failure?.let { Text(it, Modifier.padding(top = 12.dp), color = colors.danger, style = IdjType.action,
+            maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().padding(top = 10.dp)) {
+            if (search.running) item { Text("正在搜索同名书籍…", color = colors.secondary, style = IdjType.meta) }
+            items(editions, key = { it.source.id + "\n" + it.book.url }) { edition ->
+                SelectRow(edition.source.name, selected = false, enabled = !switching && !busy) {
+                    if (switching || busy) return@SelectRow
+                    switching = true
+                    failure = null
+                    scope.launch {
+                        try { onSwitch(edition.source, edition.book) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (exception: Exception) { failure = "${edition.source.name}：${exception.message ?: "换源失败"}" }
+                        finally { switching = false }
+                    }
+                }
+            }
+            if (!search.running && editions.isEmpty()) item {
+                val message = if (search.failures > 0) "${search.failures} 个书源连接失败，未找到可切换版本" else "未找到同名同作者书籍，可启用更多书源后重试"
+                Text(message, color = colors.secondary, style = IdjType.action, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        }
+        GlassButton("关闭", Modifier.padding(top = 16.dp).fillMaxWidth(), ButtonTone.Glass, shape = RoundedCornerShape(14.dp), onClick = ::dismiss)
+    }
+}
+
 @Composable
 internal fun NovelBookDetail(
-    book: NovelHit,
-    info: NovelBookDetails?,
-    sourceName: String,
-    chapters: List<NovelChapter>,
-    loading: Boolean,
-    error: String?,
-    onShelf: Boolean,
-    downloading: Boolean,
-    downloadProgress: Float,
-    cachedCount: Int = 0,
-    sourceCount: Int = 1,
-    onBack: () -> Unit,
-    onSwitch: () -> Unit,
-    onAdd: () -> Unit,
-    onDownload: () -> Unit,
-    onRead: (Int?) -> Unit,
-    onRetry: () -> Unit,
-    mediaType: Int = 0,
+    book: NovelHit, info: NovelBookDetails?, source: NovelSource?, chapters: List<NovelChapter>,
+    loading: Boolean, error: String?, onShelf: Boolean, current: Int, mediaType: Int,
+    onBack: () -> Unit, onSwitch: () -> Unit, onAdd: () -> Unit, onDownload: () -> Unit,
+    onRead: (Int, NovelMatch?) -> Unit, onRetry: () -> Unit, onAuthor: (String) -> Unit,
+    onSearch: suspend (String) -> List<NovelCache.SearchHit>, cached: suspend () -> Set<Int>,
 ) {
-    val c = IdjThemeColors
+    val colors = IdjThemeColors
+    val sourceName = source?.name.orEmpty()
     val title = info?.name.orEmpty().ifBlank { book.name }
     val author = info?.author.orEmpty().ifBlank { book.author }
     val kind = info?.kind.orEmpty().ifBlank { book.kind }
-    val latest = info?.latest.orEmpty().ifBlank { book.latest }
+    val latest = info?.latest.orEmpty().ifBlank { book.latest }.ifBlank { chapters.lastOrNull()?.title.orEmpty() }
     val intro = info?.intro.orEmpty().ifBlank { book.intro }.trim()
     val cover = info?.cover.orEmpty().ifBlank { book.cover }
-    val displayBook = remember(book, title, author, cover) { book.copy(name = title, author = author, cover = cover) }
-
-    val scroll = rememberScrollState()
-    val density = LocalDensity.current
-    val pinned by remember { derivedStateOf { scroll.value > with(density) { 210.dp.toPx() } } }
-    var actionsBottom by remember { mutableFloatStateOf(Float.MAX_VALUE) }
-    val actionsThresholdPx = with(density) { 100.dp.toPx() }
-    val actionsOut by remember(actionsThresholdPx) { derivedStateOf { actionsBottom < actionsThresholdPx } }
-    val chapterCount = chapters.size
-    val enabled = chapterCount > 0 && (onShelf || !loading)
+    val display = book.copy(name = title, author = author, cover = cover)
     val media = mediaType == 1 || mediaType == 4
-    val readLabel = when (mediaType) { 1 -> "开始收听"; 4 -> "开始观看"; else -> "开始阅读" }
-    var sourceMenu by remember { mutableStateOf(false) }
-    var introExpanded by remember { mutableStateOf(false) }
-    // Full directory is revealed in slices: the page is a verticalScroll Column, so composing
-    // thousands of chapter rows at once would jank. Reset when the book/source changes.
-    var visibleChapterCount by remember(book.url, sourceName) { mutableIntStateOf(ChapterPageSize) }
-    var introHasOverflow by remember { mutableStateOf(false) }
-    val tags = remember(kind) { kind.split('·', '/', ',', '，', '|').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(5) }
-    // Local backdrop of the page content: the back button and the floating bar are siblings drawn on top of it.
-    val ground = c.bg
-    val pageBackdrop = rememberGlassBackdrop(ground)
-    val contentWidth = LocalLayoutMetrics.current.detailMaxWidth
-
-    Box(Modifier.fillMaxSize().background(c.bg).testTag("novel.detail"), contentAlignment = Alignment.TopCenter) {
-      Box(Modifier.fillMaxSize().glassBackdropSource(pageBackdrop), contentAlignment = Alignment.TopCenter) {
-        Column(
-            Modifier
-                .then(if (contentWidth != Dp.Unspecified) Modifier.widthIn(max = contentWidth) else Modifier)
-                .fillMaxSize()
-                .verticalScroll(scroll)
-                .navigationBarsPadding()
-                .padding(bottom = 96.dp),
-        ) {
-            // 1. Blurred cover hero (exact sibling to DetailScreen DetailHero)
-            Box(Modifier.fillMaxWidth().heightIn(min = 286.dp)) {
-                Box(Modifier.matchParentSize().clipToBounds()) {
-                    if (cover.isNotBlank()) {
-                        NovelBlurredBackdrop(cover, Modifier.fillMaxSize(), radius = 30.dp)
-                    } else {
-                        val (c1, c2) = remember(title) { bookCoverBaseColor(title) }
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c1, c2))))
-                    }
-                }
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(0.32f),
-                                0.36f to Color.Black.copy(0.10f),
-                                0.78f to c.bg.copy(0.84f),
-                                1f to c.bg,
-                            )
-                        ),
-                )
-                Row(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 18.dp)
-                        .padding(top = 52.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    NovelPoster(displayBook, Modifier.size(106.dp, 150.dp), corner = 11.dp, thumb = 106.dp)
-                    Column(Modifier.weight(1f).padding(bottom = 2.dp)) {
-                        if (sourceName.isNotBlank()) {
-                            Row(
-                                Modifier
-                                    .heightIn(min = 24.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(c.accentSoft)
-                                    .pressClick(0.96f) { sourceMenu = true }
-                                    .padding(horizontal = 9.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Text(
-                                    if (sourceCount > 1) "$sourceName · $sourceCount 源" else sourceName,
-                                    color = c.accent,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 175.dp),
-                                )
-                                Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(13.dp), tint = c.accent)
-                            }
+    val verb = when (mediaType) { 1 -> "收听"; 4 -> "观看"; else -> "阅读" }
+    val resume = current in chapters.indices
+    val enabled = source != null && chapters.isNotEmpty() && (!loading || onShelf)
+    var catalog by remember(book.url, source?.id) { mutableStateOf(false) }
+    var expanded by remember(intro) { mutableStateOf(false) }
+    var overflow by remember(intro) { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().background(colors.bg).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        NovelHeader("书籍详情", onBack) {
+            if (!media && enabled) PlainIconButton(Icons.Rounded.Download, "缓存与下载", onClick = onDownload)
+        }
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 280.dp * LocalDensity.current.fontScale
+                val width = minOf(174.dp, maxWidth * if (compact) .36f else .41f)
+                val tone = bookCoverBaseColor(title).first
+                Box(Modifier.width(width * 1.6f).aspectRatio(.85f).offset(x = -width * .3f)
+                    .background(Brush.radialGradient(listOf(tone.copy(alpha = .22f), Color.Transparent))))
+                Row(Modifier.padding(top = 22.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 24.dp)) {
+                    NovelCover(display, width, featured = true, tilt = -2f)
+                    Column(Modifier.weight(1f)) {
+                        Text(title, color = colors.text, style = if (compact) IdjType.navigationTitle else IdjType.masthead)
+                        if (author.isNotBlank()) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).pressClick { onAuthor(author) },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(author, Modifier.weight(1f, fill = false), color = colors.secondary, style = IdjType.category,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Icon(Icons.Rounded.ChevronRight, "搜作者", Modifier.size(16.dp), tint = colors.tertiary)
                         }
-                        Text(
-                            title,
-                            color = c.text,
-                            fontSize = 23.sp,
-                            lineHeight = 29.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                        if (author.isNotBlank() || tags.isNotEmpty()) {
-                            Row(
-                                Modifier.padding(top = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (author.isNotBlank()) {
-                                    Text(author, color = c.secondary, fontSize = 13.sp, maxLines = 1)
-                                }
-                                val kindText = tags.take(2).joinToString(" · ")
-                                if (kindText.isNotBlank()) {
-                                    Text(
-                                        if (author.isNotBlank()) " · $kindText" else kindText,
-                                        color = c.secondary,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                        val facts = listOf(kind, if (media) verb else "", info?.wordCount.orEmpty().ifBlank { book.wordCount })
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        if (facts.isNotBlank()) Text(facts, color = colors.secondary, style = IdjType.meta, fontSize = 13.sp)
+                        if (resume) {
+                            Text((if (media) "播至" else "读至") + " · " + chapters[current].title, Modifier.padding(top = 20.dp, bottom = 8.dp),
+                                color = colors.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            GlassProgressBar({ (current + 1f) / chapters.size })
                         }
                     }
                 }
             }
-
-            // 2. Single subtle 3-column metrics strip (real data only, mirrors short-drama Stats)
-            Row(
-                Modifier
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 4.dp)
-                    .fillMaxWidth()
-                    .dsCard(20.dp)
-                    .padding(vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MetricCell(
-                    value = if (chapterCount > 0) "$chapterCount" else if (loading) "…" else "—",
-                    unit = if (chapterCount > 0) "章" else "",
-                    label = "目录总章",
-                    modifier = Modifier.weight(1f),
-                )
-                Box(Modifier.width(1.dp).height(26.dp).background(c.hairline))
-                MetricCell(
-                    value = "${sourceCount.coerceAtLeast(1)}",
-                    unit = "个",
-                    label = "可用书源",
-                    modifier = Modifier.weight(1f).pressClick(0.96f) { sourceMenu = true },
-                )
-                Box(Modifier.width(1.dp).height(26.dp).background(c.hairline))
-                MetricCell(
-                    value = when {
-                        mediaType == 1 -> "有声"
-                        mediaType == 4 -> "视频"
-                        else -> "$cachedCount"
-                    },
-                    unit = if (media) "" else "章",
-                    label = if (media) "源类型" else "离线已缓",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            // 3. Primary action row (exact sibling to DetailScreen Play + Heart)
-            Row(
-                Modifier
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 15.dp)
-                    .onGloballyPositioned { actionsBottom = it.boundsInRoot().bottom },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                PillButton(
-                    title = readLabel,
-                    modifier = Modifier.weight(1f).testTag("novel.detail.read"),
-                    icon = Icons.Rounded.PlayArrow,
-                    tone = PillTone.Ink,
-                    height = 48.dp,
-                    enabled = enabled,
-                ) { onRead(null) }
-                DetailRoundAction(
-                    icon = if (onShelf) Icons.Rounded.Check else Icons.Rounded.BookmarkAdd,
-                    label = if (onShelf) "已在书架" else "加入书架",
-                    active = onShelf,
-                    enabled = enabled && !onShelf && !media,
-                    modifier = Modifier.testTag("novel.detail.add"),
-                    onClick = onAdd,
-                )
-                DetailRoundAction(
-                    icon = Icons.Rounded.Download,
-                    label = "下载",
-                    active = false,
-                    enabled = enabled && !media,
-                    modifier = Modifier.testTag("novel.detail.download"),
-                    onClick = onDownload,
-                )
-            }
-
-            if (downloading) {
-                GlassProgressBar({ downloadProgress }, Modifier.padding(horizontal = 16.dp).padding(top = 12.dp))
-            }
-
-            // 4. Open tags + folding synopsis (0 cards)
-            if (tags.isNotEmpty()) {
-                LazyRow(
-                    Modifier.padding(top = 15.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    items(tags, key = { it }, contentType = { "tag" }) { tag ->
-                        Box(Modifier.heightIn(min = 24.dp).clip(CircleShape).background(c.glass).padding(horizontal = 10.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
-                            Text(tag, color = c.secondary, fontSize = 12.sp, maxLines = 1)
-                        }
-                    }
+            if (intro.isNotBlank()) {
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("简介", Modifier.weight(1f), style = IdjType.sectionTitle, color = colors.text)
+                    if (expanded || overflow) GlassTextButton(if (expanded) "收起" else "展开", color = colors.secondary) { expanded = !expanded }
                 }
+                Text(intro, Modifier.animateContentSize(DS.panel()), style = IdjType.body, lineHeight = 25.sp, color = colors.secondary,
+                    maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
             }
-            if (intro.isNotEmpty()) {
-                Column(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp).animateContentSize(DS.panel())) {
-                    Text(
-                        intro,
-                        color = c.secondary,
-                        fontSize = 13.5.sp,
-                        lineHeight = 22.sp,
-                        maxLines = if (introExpanded) Int.MAX_VALUE else 3,
-                        overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { if (!introExpanded) introHasOverflow = it.hasVisualOverflow },
-                        modifier = Modifier.testTag("novel.detail.intro"),
-                    )
-                    if (introHasOverflow || introExpanded) {
-                        GlassTextButton(
-                            if (introExpanded) "收起" else "展开",
-                            Modifier.offset(x = (-12).dp),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ) { introExpanded = !introExpanded }
-                    }
-                }
+            Hairline(Modifier.padding(top = 24.dp))
+            if (loading) GlassLoadingBar()
+            if (error != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(error, Modifier.weight(1f), style = IdjType.action, color = colors.danger)
+                GlassTextButton("重试", onClick = onRetry)
             }
-
-            // 5. Open hairline Directory & Source rows (0 cards)
-            Column(Modifier.padding(horizontal = 16.dp).padding(top = 16.dp)) {
-                Hairline()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 46.dp)
-                        .pressClick(0.985f, enabled = enabled) { onRead(if (chapterCount > 0) chapterCount - 1 else null) }
-                        .padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("目录", color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (latest.isNotBlank()) "最新：$latest" else if (chapterCount > 0) chapters.last().title else "暂无章节信息",
-                        color = c.secondary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (chapterCount > 0) {
-                        Text("共 $chapterCount 章", color = c.secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            if (chapters.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().pressClick(enabled = enabled) { catalog = true }.padding(vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.FormatListBulleted, null, tint = colors.secondary)
+                    Column(Modifier.weight(1f)) {
+                        Text("目录", style = IdjType.category, fontWeight = FontWeight.SemiBold, color = colors.text)
+                        Text("最新 · $latest", Modifier.padding(top = 5.dp), style = IdjType.meta, color = colors.secondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = c.tertiary)
-                }
-                Hairline()
-                Box {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 46.dp)
-                            .testTag("novel.detail.source")
-                            .pressClick(0.985f) { sourceMenu = true }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("书源", color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(c.ok))
-                            Text(sourceName, color = c.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text(if (sourceCount > 1) "换源 ($sourceCount)" else "换源", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = c.accent)
-                    }
-                    GlassMenu(sourceMenu, { sourceMenu = false }) {
-                        GlassMenuItem(sourceName, selected = true) { sourceMenu = false }
-                        GlassMenuItem("搜索其他书源", icon = Icons.Rounded.Search) { sourceMenu = false; onSwitch() }
-                    }
+                    Text("共 ${chapters.size} 章", style = IdjType.meta, color = colors.secondary)
+                    Icon(Icons.Rounded.ChevronRight, null, tint = colors.tertiary)
                 }
                 Hairline()
             }
-
-            // 6. Open hairline full directory (0 cards), revealed in slices (see visibleChapterCount)
-            if (!media && chapters.isNotEmpty()) {
-                val shownChapterCount = visibleChapterCount.coerceIn(0, chapterCount)
-                // Widen the number column with the total's digit count so 1000+ chapter
-                // numbers are never squeezed (12sp semibold digit ≈ 7.5dp).
-                val numberColumnWidth = (chapterCount.toString().length * 8 + 10).dp
-                Column(Modifier.testTag("novel.detail.chapters")) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 18.dp, bottom = 6.dp)) {
-                        Text("全部目录", color = c.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            "共 $chapterCount 章 · 点击直接阅读",
-                            color = c.tertiary,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                    Column(Modifier.padding(horizontal = 16.dp)) {
-                        chapters.take(shownChapterCount).forEachIndexed { index, chapter ->
-                            if (index > 0) Hairline()
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 46.dp)
-                                    .testTag("novel.detail.chapter.$index")
-                                    .pressClick(0.985f, enabled = enabled) { onRead(index) }
-                                    .padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    String.format("%02d", index + 1),
-                                    color = c.tertiary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.End,
-                                    modifier = Modifier.width(numberColumnWidth),
-                                )
-                                Text(chapter.title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = c.tertiary)
-                            }
-                        }
-                        if (chapterCount > ChapterPageSize) {
-                            Hairline()
-                            Column(
-                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    if (shownChapterCount < chapterCount) {
-                                        "已显示 $shownChapterCount / $chapterCount 章"
-                                    } else {
-                                        "已显示全部 $chapterCount 章"
-                                    },
-                                    color = c.tertiary,
-                                    fontSize = 12.sp,
-                                )
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (shownChapterCount < chapterCount) {
-                                        GlassTextButton(
-                                            "继续加载",
-                                            Modifier.testTag("novel.detail.chapters.more"),
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ) {
-                                            visibleChapterCount =
-                                                (shownChapterCount + ChapterPageSize * 2).coerceAtMost(chapterCount)
-                                        }
-                                        GlassTextButton(
-                                            "展开全部",
-                                            Modifier.testTag("novel.detail.chapters.expandAll"),
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ) { visibleChapterCount = chapterCount }
-                                    }
-                                    if (shownChapterCount > ChapterPageSize) {
-                                        GlassTextButton(
-                                            "收起目录",
-                                            Modifier.testTag("novel.detail.chapters.collapse"),
-                                            color = c.secondary,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ) { visibleChapterCount = ChapterPageSize }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (loading) {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    GlassSpinner(size = 16.dp, stroke = 2.dp)
-                    Text("正在读取目录…", color = c.secondary, fontSize = 13.sp)
-                }
-            }
-            if (error != null) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(error, color = c.danger, fontSize = 13.sp, lineHeight = 19.sp)
-                    MiniButton("重试", onRetry)
-                }
+            Row(Modifier.fillMaxWidth().pressClick(onClick = onSwitch).heightIn(min = 58.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(BooksIcon, null, tint = colors.secondary)
+                Text(sourceName.ifBlank { "书源已失效" }, Modifier.weight(1f), color = colors.text, style = IdjType.category,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("换源", style = IdjType.action, color = colors.secondary)
+                Icon(Icons.Rounded.ChevronRight, null, tint = colors.tertiary)
             }
         }
-      }
-
-        // Pinned translucent nav bar matching DetailScreen
-        DetailNav(title, pinned, pageBackdrop, onBack)
-
-        // Floating glass bar when scrolled past hero actions (exact sibling to DetailScreen playbar)
-        AnimatedVisibility(
-            visible = enabled && actionsOut,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 8.dp)
-                .then(if (contentWidth != Dp.Unspecified) Modifier.widthIn(max = contentWidth) else Modifier),
-            enter = Motion.riseEnter,
-            exit = Motion.riseExit,
-        ) {
-            Row(Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(32.dp), backdrop = pageBackdrop, shadowRadius = 20.dp).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                PillButton(readLabel, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, tone = PillTone.Ink, height = 46.dp, enabled = enabled) { onRead(null) }
-                DetailRoundAction(
-                    icon = if (onShelf) Icons.Rounded.Check else Icons.Rounded.BookmarkAdd,
-                    label = if (onShelf) "已在书架" else "加入书架",
-                    active = onShelf,
-                    enabled = enabled && !onShelf && !media,
-                    size = 46.dp,
-                    onClick = onAdd,
-                )
-                DetailRoundAction(
-                    icon = Icons.Rounded.Download,
-                    label = "下载",
-                    active = false,
-                    enabled = enabled && !media,
-                    size = 46.dp,
-                    onClick = onDownload,
-                )
-            }
+        if (chapters.isNotEmpty()) Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            .novelPaper(34.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onShelf) Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = colors.secondary)
+                Text("已在书架", style = IdjType.action, color = colors.secondary)
+            } else GlassTextButton("加入书架", Modifier.weight(1f), color = colors.text, enabled = enabled, fontSize = 14.sp, onClick = onAdd)
+            val label = if (!resume) "开始$verb" else (if (media) verb else "续读") + " · 第 ${current + 1} 章"
+            GlassButton(label, Modifier.weight(1.5f), shape = CircleShape, enabled = enabled) { onRead(current.coerceAtLeast(0), null) }
         }
     }
-}
-
-/** Own scope, so the title fade recomposes the bar only. */
-@Composable
-private fun DetailNav(title: String, pinned: Boolean, backdrop: GlassBackdropState, onBack: () -> Unit) {
-    val c = IdjThemeColors
-    val alpha by animateFloatAsState(if (pinned) 1f else 0f, Motion.fade(), label = "novelDetailNav")
-    Box(Modifier.fillMaxWidth().dsPinned(pinned)) {
-        DSNavBar(
-            title = title,
-            modifier = Modifier.statusBarsPadding().padding(bottom = 6.dp),
-            titleAlpha = alpha,
-            leading = {
-                // over the hero: dark glass + white glyph; pinned: theme glass
-                GlassIconButton(
-                    Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", backdrop = backdrop, size = 36.dp, iconSize = 18.dp,
-                    dark = !pinned || c.dark, fallbackAlpha = if (pinned) 0.70f else 0.30f, onClick = onBack,
-                )
-            },
-        )
-    }
-}
-
-@Composable
-private fun MetricCell(value: String, unit: String, label: String, modifier: Modifier = Modifier) {
-    val c = IdjThemeColors
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(value, color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            if (unit.isNotEmpty()) Text(unit, color = c.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 1.dp))
-        }
-        Text(label, color = c.tertiary, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
-    }
-}
-
-@Composable
-private fun DetailRoundAction(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    size: Dp = 48.dp,
-    onClick: () -> Unit,
-) {
-    val c = IdjThemeColors
-    Box(
-        modifier
-            .size(size)
-            .graphicsLayer { alpha = if (enabled || active) 1f else 0.42f }
-            .clip(CircleShape)
-            .background(if (active) c.accentSoft else c.glass)
-            .border(1.dp, if (active) c.accentLine else c.hairline, CircleShape)
-            .pressClick(0.95f, enabled = enabled, label = label, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = if (active) c.accent else c.text)
+    if (catalog) NovelCatalog(title, chapters, current, media, source, cached, onSearch, { catalog = false }) { index, match ->
+        catalog = false
+        onRead(index, match)
     }
 }

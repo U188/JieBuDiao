@@ -35,9 +35,17 @@ fun AudiobookMiniPlayer(modifier: Modifier = Modifier) {
     val player = IdjApp.instance.audiobookPlayer
     val book = player.book ?: return
     if (player.dismissed) return
-    AudioMiniPlayerBar("audiobook-${book.key}", book.title, player.error ?: player.chapter?.title ?: "正在加载…", book.cover,
-        player.playing, player.loading, { player.showPlayer = true }, player::toggle, player::next, player::stop,
-        modifier, player::previous, player.hasPrevious, player.hasNext, "audiobookMini", "上一章", "下一章")
+    val key = "audiobook-${book.key}"
+    val compact = LocalLayoutMetrics.current.widthDp < 360
+    AudioMiniPlayerBar(key, book.title, book.cover, { player.showPlayer = true }, player::stop, modifier, "audiobookMini",
+        subtitle = {
+            Text(player.error ?: player.chapter?.title ?: "正在加载…", fontSize = 12.sp, lineHeight = 17.sp,
+                color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }, actions = {
+            MiniTransport(key, "audiobookMini", player.playing, player.loading, player::toggle,
+                if (compact) null else player::previous, player::next, player.hasPrevious, player.hasNext, "上一章", "下一章",
+                canCancelLoading = true)
+        })
 }
 
 @Composable
@@ -111,10 +119,21 @@ private fun AudiobookTransport(player: AudiobookPlayerController, key: String, o
             overflow = TextOverflow.Ellipsis, modifier = Modifier.continuitySharedElement("$key-title"))
         Text(player.chapter?.title ?: "正在加载章节…", fontSize = 13.5.sp, color = Color.White.copy(alpha = .82f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         player.error?.let { message -> TextButton(onClick = player::resume) { Text("$message · 重试", color = IdjThemeColors.ornamentGold) } }
-        AudioScrubber("$key:${player.chapterId}", { player.positionMs / 1000.0 }, { player.durationMs / 1000.0 },
-            { player.seek((it * 1000).toLong()) }, enabled = !player.loading)
+        val chapter = player.chapterId
+        val duration = player.durationMs.coerceAtLeast(0) / 1000.0
+        val scrub = remember(key, chapter, duration) { mutableStateOf<AudioScrub?>(null) }
+        AudioScrubber({ player.positionMs / 1000.0 }, duration, scrub, enabled = !player.loading,
+            active = IdjThemeColors.ornamentGold, inactive = Color.White.copy(alpha = .22f), timeColor = Color.White.copy(alpha = .65f),
+            format = { seconds ->
+                val total = seconds.toLong()
+                if (total >= 3600) "%d:%02d:%02d".format(total / 3600, total / 60 % 60, total % 60) else fmtSec(seconds)
+            }) { seconds ->
+            if (player.loading || player.chapterId != chapter || player.book?.key != book.key) return@AudioScrubber false
+            player.seek((seconds * 1000).toLong())
+            true
+        }
         AudioTransport(key, player.playing, player.loading, player::toggle, player::previous, player::next,
-            player.hasPrevious, player.hasNext, "上一章", "下一章",
+            player.hasPrevious && !player.loading, player.hasNext && !player.loading, "上一章", "下一章", canCancelLoading = true,
             leading = { IconButton(onClick = { player.seek(player.positionMs - 15_000) }, enabled = !player.loading) { Icon(Icons.Default.Replay10, "后退 15 秒", tint = Color.White) } },
             trailing = { IconButton(onClick = { player.seek(player.positionMs + 15_000) }, enabled = !player.loading) { Icon(Icons.Default.Forward10, "前进 15 秒", tint = Color.White) } })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

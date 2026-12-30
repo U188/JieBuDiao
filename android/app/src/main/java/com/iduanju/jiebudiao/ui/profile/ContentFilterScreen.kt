@@ -1,7 +1,6 @@
 package com.iduanju.jiebudiao.ui.profile
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
@@ -10,8 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -21,6 +18,7 @@ import com.iduanju.jiebudiao.R
 import com.iduanju.jiebudiao.core.util.ContentFilter
 import com.iduanju.jiebudiao.data.ContentFilterStore
 import com.iduanju.jiebudiao.ui.components.*
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
 private enum class WordGroup(val title: String, val description: String, val words: ContentFilterStore.() -> List<String>) {
@@ -43,16 +41,15 @@ fun ContentFilterScreen(onBack: () -> Unit) {
         else -> "自定义词表"
     }
     ProfileSettingsPage("内容与过滤", onBack) {
-        val cover = Brush.linearGradient(listOf(Color(0xFF2D5670), Color(0xFF5488A7)))
-        val light = Color(0xFFE0F1FB)
-        Row(Modifier.fillMaxWidth().profileLayer(hero = true).background(cover)
+        val colors = IdjThemeColors
+        Row(Modifier.fillMaxWidth().profileLayer(hero = true).profileIllustratedSurface()
             .padding(start = 17.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 13.dp)) {
-                Text("内容过滤", color = light, style = profileSubtitle, fontWeight = FontWeight.Medium)
-                Text(heading, Modifier.padding(vertical = 5.dp), color = Color.White, style = profileHeroTitle)
-                Text("本机生效 · ${WordGroup.entries.size - disabled} 组已启用", color = light, style = IdjType.meta)
+                Text("内容过滤", color = colors.secondary, style = profileSubtitle, fontWeight = FontWeight.Medium)
+                Text(heading, Modifier.padding(vertical = 5.dp), color = colors.text, style = profileHeroTitle)
+                Text("本机生效 · ${WordGroup.entries.size - disabled} 组已启用", color = colors.secondary, style = IdjType.meta)
             }
-            Image(painterResource(R.drawable.profile_shield), null, Modifier.fillMaxWidth(.36f).height(116.dp))
+            Image(painterResource(R.drawable.profile_shield), null, Modifier.fillMaxWidth(.36f).height(116.dp), colorFilter = profileArtFilter)
         }
         ProfileSection("过滤词表", compact = true) {
             GlassTextButton("恢复默认", enabled = !store.isDefault, fontSize = 13.sp) { restore = true }

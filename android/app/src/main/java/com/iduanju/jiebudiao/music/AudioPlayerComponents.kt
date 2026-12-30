@@ -4,10 +4,10 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -20,23 +20,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -51,6 +50,9 @@ internal fun AudioPlayerSurface(
     mediaKey: String?,
     onDismiss: () -> Unit,
     onDismissDragProgress: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    background: Color = IdjThemeColors.mediaBase,
+    dismissDistance: Dp = 280.dp * .42f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -58,20 +60,20 @@ internal fun AudioPlayerSurface(
     val scope = rememberCoroutineScope()
     val dragOffsetY = remember { Animatable(0f) }
     val predictiveBackProgress = remember { Animatable(0f) }
-    val dismissThresholdPx = with(density) { 280.dp.toPx() }.coerceAtLeast(1f)
+    val range = with(density) { 280.dp.toPx() }
+    val threshold = with(density) { dismissDistance.toPx() }
     val visibleState = remember { MutableTransitionState(false) }
     visibleState.targetState = visible
     val dismiss by rememberUpdatedState(onDismiss)
-    val currentCombinedProgress by remember {
-        derivedStateOf { maxOf((dragOffsetY.value / dismissThresholdPx).coerceIn(0f, 1f), predictiveBackProgress.value) }
+    fun dragProgress() = maxOf((dragOffsetY.value / range).coerceIn(0f, 1f), predictiveBackProgress.value)
+    val notifyDrag by rememberUpdatedState(onDismissDragProgress)
+    LaunchedEffect(range) {
+        snapshotFlow { dragProgress() }.collect { notifyDrag(it) }
     }
-    LaunchedEffect(currentCombinedProgress) { onDismissDragProgress(currentCombinedProgress) }
-    LaunchedEffect(visibleState.currentState, visibleState.targetState) {
-        if (!visibleState.currentState && !visibleState.targetState) {
-            dragOffsetY.snapTo(0f)
-            predictiveBackProgress.snapTo(0f)
-            onDismissDragProgress(0f)
-        }
+    LaunchedEffect(visible) {
+        if (!visible) snapshotFlow { visibleState.isIdle }.first { it }
+        dragOffsetY.snapTo(0f)
+        predictiveBackProgress.snapTo(0f)
     }
     PredictiveBackHandler(enabled = visible) { progressFlow ->
         try {
@@ -82,24 +84,24 @@ internal fun AudioPlayerSurface(
         }
     }
     AnimatedVisibility(
-        visibleState = visibleState,
-        enter = fadeIn(tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.SHORT, easing = Motion.ContinuityEase)),
+        visibleState = visibleState, modifier = modifier,
+        enter = fadeIn(tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.MEDIUM, easing = Motion.ContinuityEase)),
         exit = Motion.outgoingFade(Motion.EXPAND_FULL, reduceMotion),
     ) {
         if (mediaKey == null) return@AnimatedVisibility
-        val dragProgress = currentCombinedProgress
-        val corner = if (reduceMotion) 0.dp else 28.dp * dragProgress
         CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 if (!reduceMotion) {
-                    scaleX = 1f - .18f * dragProgress
+                    val progress = dragProgress()
+                    val corner = 28.dp * progress
+                    scaleX = 1f - .18f * progress
                     scaleY = scaleX
-                    translationY = dragOffsetY.value + predictiveBackProgress.value * dismissThresholdPx * .28f
+                    translationY = dragOffsetY.value + predictiveBackProgress.value * range * .28f
                     shape = RoundedCornerShape(corner)
                     clip = corner > 0.dp
                 }
-            }.continuitySharedBounds("$mediaKey-container").background(IdjThemeColors.mediaBase)
-                .pointerInput(mediaKey, reduceMotion) {
+            }.continuitySharedBounds("$mediaKey-container").background(background)
+                .pointerInput(mediaKey, reduceMotion, threshold) {
                     val velocity = VelocityTracker()
                     detectVerticalDragGestures(
                         onDragStart = { velocity.resetTracking() },
@@ -113,7 +115,7 @@ internal fun AudioPlayerSurface(
                         },
                         onDragEnd = {
                             val speed = velocity.calculateVelocity().y
-                            if (dragOffsetY.value > dismissThresholdPx * .42f || speed > 950f) dismiss()
+                            if (dragOffsetY.value > threshold || speed > 950f) dismiss()
                             else scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f), speed) }
                         },
                         onDragCancel = { scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f)) } },
@@ -137,9 +139,9 @@ internal fun AudioFavoriteButton(
 @Composable
 internal fun AudioPlayPauseButton(
     playing: Boolean, loading: Boolean, label: String, modifier: Modifier = Modifier,
-    background: Color = Color.Transparent, tint: Color = YMColors.fg, onClick: () -> Unit,
+    background: Color = Color.Transparent, tint: Color = YMColors.fg, enabled: Boolean = true, onClick: () -> Unit,
 ) {
-    IconButton(onClick, modifier.size(48.dp).semantics { contentDescription = label }) {
+    IconButton(onClick, modifier.size(48.dp).semantics { contentDescription = label }, enabled = enabled) {
         Box(Modifier.size(41.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
             if (loading) CircularProgressIndicator(Modifier.size(15.dp), color = if (background == Color.Transparent) YMColors.accent else tint, strokeWidth = 2.dp)
             else Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(19.dp), tint = tint)
@@ -150,46 +152,80 @@ internal fun AudioPlayPauseButton(
 /** One capsule implementation; module adapters supply metadata and available actions. */
 @Composable
 internal fun AudioMiniPlayerBar(
-    mediaKey: String, title: String, subtitle: String, cover: String,
-    playing: Boolean, loading: Boolean, onOpen: () -> Unit, onToggle: () -> Unit,
-    onNext: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier,
-    onPrevious: (() -> Unit)? = null, hasPrevious: Boolean = true, hasNext: Boolean = true,
-    tag: String = "musicMini", previousLabel: String = "上一首", nextLabel: String = "下一首",
+    mediaKey: String, title: String, cover: String,
+    onOpen: () -> Unit, onDismiss: () -> Unit, modifier: Modifier,
+    tag: String, subtitle: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit,
+    progress: (@Composable () -> Unit)? = null,
 ) {
+    val reduced = LocalReduceMotion.current
+    val colors = IdjThemeColors
     var dragX by remember(mediaKey) { mutableFloatStateOf(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    val slide = animateFloatAsState(dragX, if (dragX != 0f || reduced) snap() else spring(.82f, 440f), label = "miniReturn")
     val dismiss by rememberUpdatedState(onDismiss)
-    Row(modifier.testTag("${tag}Player").continuitySharedBounds("$mediaKey-container")
-        .graphicsLayer { translationX = dragX }.heightIn(min = 48.dp)
-        .chromeSurface(IdjThemeColors, mini = true)
-        .pointerInput(mediaKey) {
-            detectHorizontalDragGestures(onDragEnd = {
-                if (dragX < -160f) dismiss()
-                dragX = 0f
-            }, onDragCancel = { dragX = 0f }) { _, amount -> dragX = (dragX + amount).coerceAtMost(0f) }
-        }.padding(start = 8.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box {
-                YMCoverImage(cover, Modifier.continuitySharedElement("$mediaKey-cover").size(32.dp)
-                    .border(1.dp, Color.White.copy(alpha = .22f), CircleShape), isCircle = true)
-                if (playing) Box(Modifier.align(Alignment.BottomEnd).size(9.dp).clip(CircleShape)
-                    .background(IdjThemeColors.accent).border(1.5.dp, IdjThemeColors.mediaBase, CircleShape))
+    Column(modifier.testTag("${tag}Player").continuitySharedBounds("$mediaKey-container")
+        .onSizeChanged { width = it.width }.graphicsLayer { translationX = slide.value }
+        .chromeSurface(colors, mini = true).clipToBounds()) {
+        val rowHeight = if (progress == null) Modifier.fillMaxHeight() else Modifier.height(48.dp)
+        Row(Modifier.fillMaxWidth().then(rowHeight).padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).fillMaxHeight().pointerInput(mediaKey) {
+                detectHorizontalDragGestures(onDragEnd = {
+                    if (dragX < -width * .35f) dismiss()
+                    dragX = 0f
+                }, onDragCancel = { dragX = 0f }) { _, amount -> dragX = (dragX + amount).coerceAtMost(0f) }
+            }.clickable(onClickLabel = "打开播放器", onClick = onOpen), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Crossfade(cover, Modifier.size(36.dp).continuitySharedElement("$mediaKey-cover"),
+                    tween(if (reduced) 0 else 220), label = "miniArtwork") { artwork ->
+                    YMCoverImage(artwork, Modifier.fillMaxSize(), isCircle = true)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MusicType.cover, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.continuitySharedElement("$mediaKey-title"))
+                    subtitle()
+                }
             }
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MusicType.cover, color = YMColors.fg,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.continuitySharedElement("$mediaKey-title"))
-                Text(subtitle, fontSize = 12.sp, lineHeight = 17.sp, color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            actions()
+            if (progress == null) MiniDismissButton(onDismiss)
+        }
+        if (progress != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { progress() }
+                MiniDismissButton(onDismiss)
             }
         }
-        if (onPrevious != null) IconButton(onClick = onPrevious, enabled = hasPrevious && !loading,
-            modifier = Modifier.size(48.dp).testTag("${tag}Previous")) {
-            Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasPrevious && !loading) 1f else .35f))
-        }
-        AudioPlayPauseButton(playing, loading, "播放/暂停",
-            Modifier.testTag("${tag}Toggle").continuitySharedElement("$mediaKey-play"), onClick = onToggle)
-        IconButton(onClick = onNext, enabled = hasNext && !loading, modifier = Modifier.size(48.dp).testTag("${tag}Next")) {
-            Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasNext && !loading) .85f else .35f))
-        }
+    }
+}
+
+@Composable
+private fun MiniDismissButton(dismiss: () -> Unit) {
+    IconButton(dismiss, Modifier.size(48.dp)) {
+        Icon(Icons.Default.Close, "暂停并关闭播放条", Modifier.size(19.dp), tint = YMColors.secondary)
+    }
+}
+
+@Composable
+internal fun MiniTransport(
+    mediaKey: String, tag: String, playing: Boolean, loading: Boolean, onToggle: () -> Unit,
+    onPrevious: (() -> Unit)?, onNext: (() -> Unit)?, hasPrevious: Boolean = true, hasNext: Boolean = true,
+    previousLabel: String = "上一首", nextLabel: String = "下一首", canCancelLoading: Boolean = false,
+) {
+    if (onPrevious != null) IconButton(onClick = onPrevious, enabled = hasPrevious && !loading,
+        modifier = Modifier.size(48.dp).testTag("${tag}Previous")) {
+        Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasPrevious && !loading) 1f else .35f))
+    }
+    val label = when {
+        loading && canCancelLoading -> "取消加载"
+        loading -> "正在加载"
+        playing -> "暂停"
+        else -> "播放"
+    }
+    AudioPlayPauseButton(playing, loading, label,
+        Modifier.testTag("${tag}Toggle").continuitySharedElement("$mediaKey-play"),
+        background = IdjThemeColors.selectionFill, enabled = !loading || canCancelLoading, onClick = onToggle)
+    if (onNext != null) IconButton(onClick = onNext, enabled = hasNext && !loading,
+        modifier = Modifier.size(48.dp).testTag("${tag}Next")) {
+        Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasNext && !loading) 1f else .35f))
     }
 }
 
@@ -198,41 +234,30 @@ internal fun AudioTransport(
     mediaKey: String, playing: Boolean, loading: Boolean, onToggle: () -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, hasPrevious: Boolean = true, hasNext: Boolean = true,
     previousLabel: String = "上一首", nextLabel: String = "下一首",
+    modifier: Modifier = Modifier, playSize: Dp = 64.dp, failed: Boolean = false, canCancelLoading: Boolean = false,
+    ink: Color = Color.White, fill: Color = Color.White, onFill: Color = Color.Black,
     leading: @Composable RowScope.() -> Unit = {}, trailing: @Composable RowScope.() -> Unit = {},
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    val reduced = LocalReduceMotion.current
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         leading()
-        IconButton(onClick = onPrevious, enabled = hasPrevious && !loading) {
-            Icon(Icons.Default.SkipPrevious, previousLabel, tint = Color.White.copy(alpha = if (hasPrevious && !loading) 1f else .35f), modifier = Modifier.size(34.dp))
+        IconButton(onClick = onPrevious, enabled = hasPrevious) {
+            Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(32.dp), tint = if (hasPrevious) ink else ink.copy(alpha = .35f))
         }
-        Box(Modifier.size(64.dp).continuitySharedElement("$mediaKey-play").clip(CircleShape).background(Color.White)
-            .clickable(role = Role.Button, onClick = onToggle), contentAlignment = Alignment.Center) {
-            if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = Color.Black, strokeWidth = 2.5.dp)
-            else Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "播放/暂停", tint = Color.Black, modifier = Modifier.size(32.dp))
+        Box(Modifier.size(playSize).continuitySharedElement("$mediaKey-play")
+            .pressClick(.9f, enabled = !loading || canCancelLoading,
+                label = if (!loading) null else if (canCancelLoading) "取消加载" else "正在加载", onClick = onToggle)
+            .spreadShadow(CircleShape, 10.dp, 24.dp, .18f).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+            if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = onFill, strokeWidth = 2.5.dp)
+            else if (failed) Icon(Icons.Default.Refresh, "重试", Modifier.size(28.dp), tint = onFill)
+            else Crossfade(playing, animationSpec = tween(if (reduced) 0 else 150), label = "transport") { active ->
+                Icon(if (active) Icons.Default.Pause else Icons.Default.PlayArrow, if (active) "暂停" else "播放",
+                    Modifier.size(30.dp), tint = onFill)
+            }
         }
-        IconButton(onClick = onNext, enabled = hasNext && !loading) {
-            Icon(Icons.Default.SkipNext, nextLabel, tint = Color.White.copy(alpha = if (hasNext && !loading) 1f else .35f), modifier = Modifier.size(34.dp))
+        IconButton(onClick = onNext, enabled = hasNext) {
+            Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(32.dp), tint = if (hasNext) ink else ink.copy(alpha = .35f))
         }
         trailing()
-    }
-}
-
-@Composable
-internal fun AudioScrubber(mediaKey: String, position: () -> Double, duration: () -> Double, onSeek: (Double) -> Unit, enabled: Boolean = true) {
-    val total = duration().coerceAtLeast(0.0)
-    var drag by remember(mediaKey) { mutableStateOf<Float?>(null) }
-    val fraction = drag ?: (position() / total.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
-    fun time(seconds: Double): String {
-        val s = seconds.toLong().coerceAtLeast(0)
-        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
-    }
-    Column(Modifier.fillMaxWidth()) {
-        Slider(value = fraction, onValueChange = { drag = it }, enabled = enabled && total > 0,
-            onValueChangeFinished = { drag?.let { onSeek(it * total) }; drag = null },
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = IdjThemeColors.ornamentGold, inactiveTrackColor = Color.White.copy(alpha = .22f)))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(time(if (drag != null) fraction * total else position()), fontSize = 11.sp, color = Color.White.copy(alpha = .6f))
-            Text(time(total), fontSize = 11.sp, color = Color.White.copy(alpha = .6f))
-        }
     }
 }

@@ -2,27 +2,64 @@ package com.iduanju.jiebudiao.ui.sports
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.SportsLine
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.data.Catalog
-import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class SportsChoice(val plugin: String, val match: String, val line: SportsLine, val source: String)
+internal data class SportsChoice(
+    val plugin: String, val match: String, val line: SportsLine, val source: String,
+    val leagueId: String?, val date: String? = null,
+) {
+    fun open(play: (String, String, String) -> Unit) {
+        Catalog.rememberSportsFixture(plugin, match, leagueId, date)
+        play(plugin, match, line.id)
+    }
+}
+
+internal class SportsFixtureSelection : ViewModel() {
+    private var rows by mutableStateOf(emptyList<SportsCenterRow>())
+    private var versions = emptyMap<String, Pair<String, String?>>()
+
+    fun select(game: SportsCluster) {
+        val ids = game.members.map { it.source.pluginId }
+        versions = IdjApp.instance.plugins.plugins.filter { it.id in ids }.associate { it.id to (it.version to it.entryHash) }
+        rows = game.members.map { row ->
+            row.copy(source = row.source.copy(matches = row.source.matches.copy(data = null), leagues = SportsSection(),
+                standings = null, news = null))
+        }
+    }
+
+    fun current(pluginId: String, matchId: String, leagueId: String?): SportsCluster? {
+        val app = IdjApp.instance
+        val members = rows.filter { row -> app.plugins.plugins.any { plugin ->
+            plugin.id == row.source.pluginId && plugin.enabled && (!plugin.adult || app.cms.adultUnlocked) &&
+                versions[plugin.id] == (plugin.version to plugin.entryHash)
+        } }
+        val primary = members.find { it.source.pluginId == pluginId && it.match.id == matchId && it.match.leagueId == leagueId }
+            ?: return null
+        return SportsCluster(primary, members)
+    }
+}
+
 internal data class SportsCenterRow(val source: SportsHomeSource, val match: SportsMatch) {
     val key get() = SportsEntityKey(source.pluginId, match.id)
+    fun choice(line: SportsLine) = SportsChoice(source.pluginId, match.id, line, source.pluginName, match.leagueId, source.scheduleDate)
     val category get() = when (match.sport?.lowercase()) {
         "football", "soccer", "足球" -> "足球"
         "basketball", "篮球" -> "篮球"
@@ -55,9 +92,7 @@ internal data class SportsCluster(val primary: SportsCenterRow, val members: Lis
     fun matchesQuery(query: String) = query.isBlank() || members.any { it.matchesQuery(query) }
 
     val choices get() = members.flatMap { row ->
-        if (!row.source.canPlay) emptyList() else row.match.playbackLines().map {
-            SportsChoice(row.source.pluginId, row.match.id, it, row.source.pluginName)
-        }
+        if (!row.source.canPlay) emptyList() else row.match.playbackLines().map(row::choice)
     }.sortedBy { (it.line.kind == "live") != primary.match.isLive }
 
     val availableChoices get() = choices.filter { choice ->
@@ -122,7 +157,9 @@ internal fun SportsCenterRow.offers(kind: String?): Boolean = when (kind) {
     else -> false
 }
 
-internal val SportsCluster.playableRows get() = members.filter { it.source.canPlay && it.offers(playKind) }
+internal val SportsCluster.playableRows get() = members.filter {
+    it.source.canPlay && !it.source.matches.offline && it.offers(playKind)
+}
 
 internal fun SportsCluster.resolveChoices(detail: (SportsCenterRow) -> SportsMatch): List<SportsChoice> =
     playableRows.flatMap { row ->
@@ -132,7 +169,7 @@ internal fun SportsCluster.resolveChoices(detail: (SportsCenterRow) -> SportsMat
             if (result.id != match.id || result.leagueId != null && result.leagueId != match.leagueId) return@flatMap emptyList()
             result.availablePlaybackLines().filter { it.kind == playKind }
         }
-        lines.map { SportsChoice(row.source.pluginId, match.id, it, row.source.pluginName) }
+        lines.map(row::choice)
     }
 
 @Composable
@@ -162,7 +199,7 @@ internal fun rememberGamePlayback(play: (String, String, String) -> Unit): (Spor
                 0 -> error = "未能获取可用线路，请重试或查看比赛详情"
                 1 -> {
                     target = null
-                    resolved.single().let { play(it.plugin, it.match, it.line.id) }
+                    resolved.single().open(play)
                 }
                 else -> choices = resolved
             }
@@ -170,13 +207,13 @@ internal fun rememberGamePlayback(play: (String, String, String) -> Unit): (Spor
         SportsChoiceDialog(game.primary.match, choices, { target = null }, play, error, { attempt++ })
     }
     return { game ->
-        val direct = game.availableChoices.singleOrNull { it.line.kind == game.playKind }
-        if (direct != null && game.playableRows.size == 1) play(direct.plugin, direct.match, direct.line.id)
+        val only = game.playableRows.singleOrNull()
+        val direct = game.availableChoices.singleOrNull { it.plugin == only?.source?.pluginId && it.line.kind == game.playKind }
+        if (direct != null) direct.open(play)
         else target = game
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SportsChoiceDialog(match: SportsMatch, choices: List<SportsChoice>, dismiss: () -> Unit,
     play: (String, String, String) -> Unit, error: String? = null, retry: (() -> Unit)? = null) {
@@ -184,31 +221,24 @@ internal fun SportsChoiceDialog(match: SportsMatch, choices: List<SportsChoice>,
     val ranked = choices.sortedByDescending { preferred(it) }
     fun select(choice: SportsChoice) {
         dismiss()
-        play(choice.plugin, choice.match, choice.line.id)
+        choice.open(play)
     }
-    ModalBottomSheet(onDismissRequest = dismiss, containerColor = IdjThemeColors.surface, contentColor = Ivory,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = Gutter).navigationBarsPadding()) {
-            Text("选择播放线路", color = Gold, style = IdjType.meta)
-            Text(match.nbaTitle(false), style = IdjType.navigationTitle, modifier = Modifier.padding(vertical = 10.dp))
-            if (choices.isEmpty()) SportsNotice(error ?: "正在获取播放线路…", loading = error == null, onAction = retry)
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
-                ranked.forEach { choice ->
-                    HorizontalDivider(color = Rule, thickness = .5.dp)
-                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { select(choice) }
-                        .heightIn(min = 56.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(choice.line.name, style = IdjType.action)
-                            val source = choice.source.ifBlank { IdjApp.instance.plugins.plugins.find { it.id == choice.plugin }?.name ?: choice.plugin }
-                            val quality = choice.line.quality?.trim()?.takeUnless { it.startsWith('{') || it.startsWith('[') || it == "null" }
-                            Text(listOfNotNull(source, quality).joinToString(" · "), color = Sand, style = IdjType.meta)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            if (preferred(choice)) Text("上次成功", color = Sand, style = IdjType.meta)
-                            Text("${choice.line.playLabel}  ›", color = Gold, style = IdjType.action)
-                        }
-                    }
+    GlassBottomSheet(dismiss, title = if (match.isLive) "观看直播" else "观看回放", doneText = "关闭", scroll = true) {
+        Text(match.nbaTitle(false), style = IdjType.sectionTitle, modifier = Modifier.padding(top = 8.dp, bottom = 20.dp))
+        if (choices.isEmpty()) SportsNotice(error ?: "正在获取播放线路…", loading = error == null, onAction = retry)
+        ranked.forEach { choice ->
+            HorizontalDivider(color = Rule, thickness = .5.dp)
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { select(choice) }
+                .heightIn(min = 58.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Rounded.PlayArrow, null, tint = Gold)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(choice.line.name, style = TeamNameStyle)
+                    val source = choice.source.ifBlank { IdjApp.instance.plugins.plugins.find { it.id == choice.plugin }?.name ?: choice.plugin }
+                    val quality = choice.line.quality?.trim()?.takeUnless { it.startsWith('{') || it.startsWith('[') || it == "null" }
+                    Text(listOfNotNull(source, quality, "上次成功".takeIf { preferred(choice) }).joinToString(" · "), color = Sand, style = TimeStyle)
                 }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Sand)
             }
         }
     }

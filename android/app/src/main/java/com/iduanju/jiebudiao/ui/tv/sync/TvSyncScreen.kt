@@ -49,12 +49,9 @@ val SYNC_MAIN = TvCatchAll("sync:main")
 private const val ASIDE_WIDTH_DP = 400
 private const val PULLED_LIMIT = 4
 private const val SECRET_DOT = "•"
-private val PRESETS = listOf(
-    Triple("jianguoyun", "坚果云 WebDAV", "https://dav.jianguoyun.com/dav/"),
-    Triple("nas", "Alist / OpenList / NAS", "https://your-nas.example.com/dav/"),
-)
+private const val JIANGUOYUN_URL = "https://dav.jianguoyun.com/dav/"
 private val FIELDS = listOf(
-    SyncField("serverUrl", TvIcon.Link, "服务器地址", "服务器地址，如 https://dav.jianguoyun.com/dav/", snippets = listOf("https://", "http://", ".com", "/dav/")),
+    SyncField("serverUrl", TvIcon.Link, "服务器地址", "输入 Alist / OpenList / NAS 等服务的 WebDAV 根地址", snippets = listOf("https://", "http://", ".com", "/dav/")),
     SyncField("username", TvIcon.Person, "账号 / 邮箱", "账号 / 邮箱", snippets = listOf("@qq.com", "@163.com", "@gmail.com", ".com")),
     SyncField("password", TvIcon.Key, "应用密码", "应用密码", isSecret = true),
     SyncField("folder", TvIcon.Folder, "远程目录", "远程目录（默认 JieBuDiao）", snippets = listOf(WebDAVSync.cleanFolder(""))),
@@ -173,11 +170,12 @@ private fun PulledSection(pulled: List<com.iduanju.jiebudiao.data.WatchProgress>
 @Composable
 private fun MainGroups(sync: WebDAVSync, host: com.iduanju.jiebudiao.ui.tv.components.TvOverlayHost, toast: com.iduanju.jiebudiao.ui.tv.focus.TvToast) {
     SyncGroup("常用服务快捷填充") {
-        PRESETS.forEach { (id, title, url) ->
-            TvListRow(key = "sync:preset:$id", title = title, icon = if (id == "jianguoyun") TvIcon.CloudUpload else TvIcon.Dns, subtitle = url, onClick = {
-                applyPreset(sync, id, url, toast)
-            })
-        }
+        TvListRow(key = "sync:preset:jianguoyun", title = "坚果云 WebDAV", icon = TvIcon.CloudUpload, subtitle = JIANGUOYUN_URL, onClick = {
+            editConfig(sync, toast) {
+                saveServer(sync, JIANGUOYUN_URL)
+                toast.show("已填入坚果云地址，请填写注册邮箱与应用专用密码")
+            }
+        })
     }
     SyncGroup("服务器配置", footer = FOOTNOTE) {
         FIELDS.forEach { field -> FieldRow(sync, field, host) }
@@ -190,13 +188,6 @@ private fun MainGroups(sync: WebDAVSync, host: com.iduanju.jiebudiao.ui.tv.compo
                 else { sync.clearConfig(); toast.show("已清除 WebDAV 配置") }
             }
         })
-    }
-}
-
-private fun applyPreset(sync: WebDAVSync, id: String, url: String, toast: com.iduanju.jiebudiao.ui.tv.focus.TvToast) {
-    editConfig(sync, toast) {
-        saveServer(sync, url)
-        toast.show(if (id == "jianguoyun") "已填入坚果云地址，请填写注册邮箱与应用专用密码" else "请将地址改为你的 WebDAV 根路径")
     }
 }
 

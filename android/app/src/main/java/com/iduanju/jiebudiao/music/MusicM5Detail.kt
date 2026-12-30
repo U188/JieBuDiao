@@ -2,14 +2,12 @@ package com.iduanju.jiebudiao.music
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,7 +42,7 @@ internal fun MusicM5Detail(
     page: M5Page, listState: LazyListState, pad: Dp, bottom: Dp, open: (M5Page) -> Unit, back: () -> Unit,
 ) {
     if (page == M5Page.Output) {
-        MusicM5OutputPage(listState, pad, bottom, { open(M5Page.Accounts) }, back)
+        MusicM5OutputPage(listState, pad, bottom, back)
         return
     }
     val app = IdjApp.instance
@@ -64,11 +62,17 @@ internal fun MusicM5Detail(
             else -> M5Extensions(page, listState, padding, catalogs)
         }
     }
-    if (sources) M5SourcePicker(catalogs, current, { sources = false })
+    if (sources) GlassBottomSheet({ sources = false }, title = "切换浏览音源", doneText = "关闭") {
+        if (catalogs.isEmpty()) M5Note("暂无可用音源")
+        MusicSourceRack(catalogs, current, onSelect = {
+            app.musicStore.selectCatalog(it)
+            sources = false
+        })
+    }
 }
 
 @Composable
-internal fun M5Navigation(title: String, pad: Dp, back: () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) {
+internal fun M5Navigation(title: String, pad: Dp, back: () -> Unit) {
     val colors = IdjThemeColors
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = (pad - 12.dp).coerceAtLeast(0.dp), end = pad),
         verticalAlignment = Alignment.CenterVertically) {
@@ -77,26 +81,6 @@ internal fun M5Navigation(title: String, pad: Dp, back: () -> Unit, trailing: @C
         }
         Text(title, Modifier.weight(1f).semantics { heading() }, style = IdjType.navigationTitle, color = colors.text,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        trailing()
-    }
-}
-
-@Composable
-internal fun M5SourcePicker(
-    catalogs: List<MusicCatalogSource>, current: MusicCatalogSource?, close: () -> Unit, manage: (() -> Unit)? = null,
-) {
-    GlassBottomSheet(close, title = "切换浏览音源", doneText = "关闭", scroll = true) {
-        if (catalogs.isEmpty()) M5Note("暂无可用音源")
-        val names = catalogs.groupingBy { it.name }.eachCount()
-        Column(Modifier.selectableGroup()) {
-            catalogs.forEach { source ->
-                M5Choice(source.name, source.id.takeIf { names[source.name] != 1 }, source == current) {
-                    IdjApp.instance.musicStore.selectCatalog(source.id)
-                    close()
-                }
-            }
-        }
-        if (manage != null) GlassMenuItem("管理音源与账号", icon = Icons.Outlined.Layers) { close(); manage() }
     }
 }
 

@@ -6,17 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,16 +33,14 @@ import com.iduanju.jiebudiao.ui.components.GlassMenuItem
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
-private enum class OutputSheet { Sources, Quality, Chain, Device }
+private enum class OutputSheet { Quality, Chain, Device }
 
 @Composable
-internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, onManage: () -> Unit, onBack: () -> Unit) {
+internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, onBack: () -> Unit) {
     val app = IdjApp.instance
     val player = app.musicPlayer
     val store = app.musicStore
     val quality = store.settings.preferredQuality
-    val catalogs = musicCatalogs(app)
-    val selected = catalogs.selectedCatalog(store.catalogId)
     val track = player.currentTrack?.takeIf { player.hasActiveSession }
     val report = track?.let { rememberMusicM5Playback(player, it.id) }
     val device = report?.device
@@ -64,15 +59,7 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
         if (sheet != null) dismiss() else onBack()
     }
     Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
-        M5Navigation("音质与输出", pad, onBack) {
-            Row(Modifier.fillMaxWidth(.38f).clickable(role = Role.Button, onClickLabel = "切换浏览音源") {
-                sheet = OutputSheet.Sources
-            }.heightIn(min = 48.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Layers, null, Modifier.size(18.dp), tint = colors.accent)
-                Text(selected?.name ?: "添加音源", Modifier.padding(start = 5.dp), color = colors.accent, style = IdjType.action,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        M5Navigation("音质与输出", pad, onBack)
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom + 12.dp)) {
             if (track != null && report != null) item("playing") {
@@ -109,7 +96,6 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
     }
 
     when (sheet) {
-        OutputSheet.Sources -> M5SourcePicker(catalogs, selected, dismiss, onManage)
         OutputSheet.Quality -> GlassBottomSheet(dismiss, title = "首选音质", doneText = "关闭", scroll = true) {
             OutputNote("首选音质是优先请求的版本，实际音质以播放器回报为准。本地与 NAS 保留原流。")
             Column(Modifier.selectableGroup()) {

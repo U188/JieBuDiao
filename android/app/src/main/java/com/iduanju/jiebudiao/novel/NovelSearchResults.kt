@@ -10,6 +10,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 internal data class SearchEdition(val source: NovelSource, val book: NovelHit)
+internal fun NovelHit.sameWorkAs(other: NovelHit): Boolean = name.trim() == other.name.trim() &&
+    (author.isBlank() || other.author.isBlank() || author.trim() == other.author.trim())
+internal val NovelSource.searchable: Boolean
+    get() = enabled && (isPlugin || isRSS || isJsSource || json.optString("searchUrl").isNotBlank())
 internal data class BookMatches(val editions: List<SearchEdition>) {
     val first get() = editions.first()
 }
@@ -21,7 +25,7 @@ internal data class BookMatches(val editions: List<SearchEdition>) {
  * - O(1) hash-bucket deduplication on Dispatchers.Default (eliminates O(N^2) main-thread stalls)
  * - 250 ms UI snapshot throttling + memory caps (prevents Compose recomposition storms & OOM)
  */
-internal class NovelSearchResults {
+internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
     var groups by mutableStateOf(emptyList<BookMatches>())
         private set
     var total by mutableIntStateOf(0)
@@ -33,8 +37,10 @@ internal class NovelSearchResults {
     var running by mutableStateOf(false)
         private set
     private var job: Job? = null
+    private var generation = 0
 
     fun clear() {
+        generation++
         job?.cancel()
         job = null
         groups = emptyList()
@@ -55,9 +61,8 @@ internal class NovelSearchResults {
         val term = query.trim()
         if (term.isEmpty()) return
         clear()
-        val searchable = sources.filter {
-            it.enabled && (it.isPlugin || it.isRSS || it.isJsSource || it.json.optString("searchUrl").isNotBlank())
-        }
+        val token = generation
+        val searchable = sources.filter { it.searchable }
         total = searchable.size
         if (searchable.isEmpty()) return
         running = true
@@ -78,6 +83,8 @@ internal class NovelSearchResults {
                     var added = 0
                     for (hit in hits) {
                         if (added >= MAX_HITS_PER_SOURCE) break
+                        if (editionOf != null && !hit.sameWorkAs(editionOf)) continue
+                        val editionKey = if (editionOf == null) source.id else source.id + "\n" + hit.url
                         val normName = hit.name.trim()
                         if (normName.isEmpty()) continue
                         val normAuthor = hit.author.trim()
@@ -93,7 +100,7 @@ internal class NovelSearchResults {
                             }
                         }
                         if (targetIdx >= 0) {
-                            if (sourceIds[targetIdx].add(source.id)) {
+                            if (sourceIds[targetIdx].add(editionKey)) {
                                 buckets[targetIdx].add(SearchEdition(source, hit))
                                 dirty.set(true)
                             }
@@ -101,7 +108,7 @@ internal class NovelSearchResults {
                         } else if (buckets.size < MAX_GROUPS) {
                             val idx = buckets.size
                             buckets.add(mutableListOf(SearchEdition(source, hit)))
-                            sourceIds.add(hashSetOf(source.id))
+                            sourceIds.add(hashSetOf(editionKey))
                             byName.getOrPut(normName) { ArrayList(2) }.add(idx)
                             dirty.set(true)
                             added++
@@ -129,6 +136,7 @@ internal class NovelSearchResults {
                 val done = doneCount.get()
                 val fails = failCount.get()
                 withContext(Dispatchers.Main.immediate) {
+                    if (token != generation) return@withContext
                     if (snap != null) groups = snap
                     finished = done
                     failures = fails
@@ -180,11 +188,10 @@ internal class NovelSearchResults {
             } finally {
                 flusher.cancel()
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
-                    if (isActive || doneCount.get() > 0) {
-                        groups = buildSnapshot()
-                        finished = doneCount.get()
-                        failures = failCount.get()
-                    }
+                    if (token != generation) return@withContext
+                    groups = buildSnapshot()
+                    finished = doneCount.get()
+                    failures = failCount.get()
                     running = false
                 }
             }

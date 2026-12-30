@@ -23,7 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
@@ -50,6 +53,13 @@ import com.iduanju.jiebudiao.ui.theme.IdjType
 internal val profileHeroTitle = IdjType.heroTitle.copy(fontSize = 24.sp, lineHeight = 32.sp)
 internal val profileRowTitle = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
 internal val profileSubtitle = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 18.sp)
+internal val profileArtFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(.45f) })
+
+@Composable
+internal fun Modifier.profileIllustratedSurface(): Modifier {
+    val colors = IdjThemeColors
+    return background(Brush.linearGradient(listOf(colors.surface, colors.hairline)))
+}
 
 @Composable
 internal fun Modifier.profileLayer(hero: Boolean = false): Modifier {
@@ -104,14 +114,14 @@ internal fun ProfileSettingsPage(
 internal fun ProfileTabs(labels: List<String>, selected: Int, solid: Boolean = false, onSelect: (Int) -> Unit) {
     val colors = IdjThemeColors
     val scale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth().background(if (solid) colors.surface else colors.selectionFill, RoundedCornerShape(15.dp)).padding(horizontal = 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(if (solid) colors.surface else colors.hairline, RoundedCornerShape(15.dp)).padding(horizontal = 4.dp)) {
         val compact = labels.size > 3
         val minWidth = maxOf(DesignTokens.Icons.target, (if (solid) 49.dp else 37.dp) * scale)
         val capacity = if (compact) (maxWidth / minWidth).toInt() else labels.size
         ProfileChoiceRows(labels, capacity) { index, label ->
             ProfileChoice(label, selected == index, Modifier.weight(1f),
-                fill = if (solid) colors.accent else colors.surface,
-                ink = if (solid) colors.onAccent else colors.accent, compact = compact) { onSelect(index) }
+                fill = if (solid) colors.selectionFill else colors.surface,
+                ink = if (solid) colors.accent else colors.text, compact = compact) { onSelect(index) }
         }
     }
 }

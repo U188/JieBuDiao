@@ -187,13 +187,14 @@ internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): M
     }
     val rim = Color.White.copy(alpha = if (colors.dark) .38f else .96f)
     val shadow = Shadow(radius = 24.dp, color = Color(0xFF19364B).copy(alpha = if (colors.dark) .22f else .16f), offset = DpOffset(0.dp, 10.dp))
-    return dropShadow(CircleShape, shadow)
-        .background(base.copy(alpha = .84f), CircleShape)
+    val shape = RoundedCornerShape(24.dp)
+    return dropShadow(shape, shadow)
+        .background(base.copy(alpha = .84f), shape)
         .background(Brush.verticalGradient(
             0f to rim.copy(alpha = rim.alpha * .48f), .28f to Color.Transparent,
             .80f to Color.Transparent, 1f to colors.ornamentGold.copy(alpha = .15f),
-        ), CircleShape)
-        .border(1.dp, Brush.verticalGradient(0f to rim, .5f to colors.glassBorder, 1f to colors.hairline), CircleShape)
+        ), shape)
+        .border(1.dp, Brush.verticalGradient(0f to rim, .5f to colors.glassBorder, 1f to colors.hairline), shape)
 }
 
 /** Tint floor of the tab bar and the rail. */

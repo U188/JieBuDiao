@@ -205,13 +205,16 @@ fun PluginsScreen(onBack: () -> Unit) {
     fun refresh() {
         run {
             if (activeSub == null) {
-                store.refreshSubscriptions()
-                val failures = store.subscriptions.count { !it.error.isNullOrBlank() }
-                if (failures > 0) "$failures 个订阅刷新失败" else "已检查 ${store.subscriptions.size} 个订阅更新"
+                val result = store.refreshSubscriptions() ?: return@run "订阅正在刷新，请稍候"
+                when {
+                    result.total == 0 -> "暂无可刷新的订阅"
+                    result.failed > 0 -> "${result.failed} 个订阅刷新失败"
+                    else -> "已检查 ${result.total} 个订阅更新"
+                }
             } else {
-                val updated = store.refreshSubscription(activeSub.url)
-                updated?.error?.let { throw PluginException("E_INSTALL", it) }
-                "已刷新「${updated?.name?.ifEmpty { activeSub.name } ?: activeSub.name}」"
+                val updated = store.refreshSubscription(activeSub.url) ?: return@run "订阅已移除"
+                updated.error?.let { throw PluginException("E_INSTALL", it) }
+                "已刷新「${updated.name.ifEmpty { activeSub.name }}」"
             }
         }
     }
@@ -248,7 +251,7 @@ fun PluginsScreen(onBack: () -> Unit) {
                         }
                         if (!directory && hasItems && canRefresh) {
                             PlainIconButton(Icons.Outlined.Refresh, if (tab == PluginTab.Installed) "检查插件更新" else "刷新订阅",
-                                Modifier.background(colors.surface, CircleShape), tint = colors.accent, enabled = !busy, onClick = ::refresh)
+                                Modifier.background(colors.surface, CircleShape), tint = colors.secondary, enabled = !busy, onClick = ::refresh)
                             Spacer(Modifier.width(8.dp))
                         }
                         if (hasItems) PlainIconButton(Icons.Outlined.Add, if (tab == PluginTab.Installed) "添加插件" else "添加${tab.title}",

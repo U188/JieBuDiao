@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -36,8 +35,8 @@ import com.iduanju.jiebudiao.ui.theme.IdjType
 @Composable
 internal fun PluginIcon(icon: ImageVector) {
     val colors = IdjThemeColors
-    Box(Modifier.size(35.dp).background(colors.selectionFill, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(21.dp), tint = colors.accent)
+    Box(Modifier.size(35.dp).background(colors.bg, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(21.dp), tint = colors.secondary)
     }
 }
 
@@ -89,7 +88,7 @@ internal fun PluginDirectory(
     LazyColumn(state = catalog.directoryScroll, contentPadding = PaddingValues(top = 12.dp, bottom = 14.dp)) {
         item {
             Row(Modifier.fillMaxWidth().heightIn(min = 86.dp).profileLayer(hero = true)
-                .background(Brush.horizontalGradient(listOf(colors.selectionFill, colors.surface, colors.selectionFill)))
+                .profileIllustratedSurface()
                 .drawBehind {
                     val width = size.width
                     val height = size.height
@@ -105,17 +104,17 @@ internal fun PluginDirectory(
                             lineTo(width, height)
                             close()
                         }
-                        drawPath(path, colors.accent.copy(alpha = .11f))
+                        drawPath(path, colors.secondary.copy(alpha = .07f))
                     }
                 }, verticalAlignment = Alignment.CenterVertically) {
                 val stats = listOf(Triple("all", "全部插件", groups.values.sum()), Triple("updatable", "可更新", updates), Triple("disabled", "已停用", disabled))
                 stats.forEachIndexed { index, (filter, title, count) ->
-                    if (index > 0) Spacer(Modifier.size(1.dp, 40.dp).background(colors.accent.copy(alpha = .16f)))
+                    if (index > 0) Spacer(Modifier.size(1.dp, 40.dp).background(colors.secondary.copy(alpha = .16f)))
                     Column(Modifier.weight(1f).clickable(enabled = count > 0) { catalog.open("all", filter) }.padding(vertical = 13.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(title, fontSize = 13.sp, color = colors.accent, fontWeight = FontWeight.Medium)
-                            if (count > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = colors.accent)
+                            Text(title, style = profileSubtitle, color = colors.secondary, fontWeight = FontWeight.Medium)
+                            if (count > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = colors.secondary)
                         }
                         Text(count.toString(), Modifier.padding(top = 4.dp), style = profileHeroTitle, color = colors.text)
                     }
@@ -158,22 +157,22 @@ internal fun PluginPager(
         val category = if (groups.isEmpty()) Modifier else Modifier.clickable { chooseType = true }
         Column(category.sizeIn(minWidth = 48.dp, minHeight = 48.dp), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f, fill = false), color = if (groups.isEmpty()) colors.text else colors.accent,
+                Text(title, Modifier.weight(1f, fill = false), color = colors.text,
                     style = IdjType.action, fontWeight = FontWeight.SemiBold)
-                if (groups.isNotEmpty()) Icon(Icons.Outlined.KeyboardArrowDown, "切换分类", Modifier.size(17.dp), tint = colors.accent)
+                if (groups.isNotEmpty()) Icon(Icons.Outlined.KeyboardArrowDown, "切换分类", Modifier.size(17.dp), tint = colors.secondary)
             }
             Text("$count 个", color = colors.tertiary, style = IdjType.meta)
         }
         if (pages > 1) Row(verticalAlignment = Alignment.CenterVertically) {
-            PlainIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一页", tint = colors.accent, enabled = current > 1) { page.goTo(current - 1) }
+            PlainIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一页", tint = colors.secondary, enabled = current > 1) { page.goTo(current - 1) }
             Row(Modifier.pressClick(label = "选择页码，第 $current 页，共 $pages 页") { choosePage = true }
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(vertical = 4.dp)
                 .background(colors.surface, RoundedCornerShape(12.dp)).padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("$current / $pages", color = colors.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = colors.accent)
+                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = colors.secondary)
             }
-            PlainIconButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一页", tint = colors.accent, enabled = current < pages) { page.goTo(current + 1) }
+            PlainIconButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一页", tint = colors.secondary, enabled = current < pages) { page.goTo(current + 1) }
         }
     }
     if (chooseType) GlassBottomSheet({ chooseType = false }, title = "切换分类", doneText = "关闭", scroll = true) {
@@ -187,7 +186,7 @@ internal fun PluginPager(
             items(pages) { index ->
                 val active = current == index + 1
                 val ink = if (active) colors.onAccent else colors.text
-                Column(Modifier.clip(RoundedCornerShape(15.dp)).background(if (active) colors.accent else colors.selectionFill)
+                Column(Modifier.clip(RoundedCornerShape(15.dp)).background(if (active) colors.accent else colors.bg)
                     .clickable { choosePage = false; page.goTo(index + 1) }.heightIn(min = 60.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text("${index + 1}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ink)

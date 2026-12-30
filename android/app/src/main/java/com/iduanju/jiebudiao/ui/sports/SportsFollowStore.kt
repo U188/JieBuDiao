@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class SportsEntityKey(
     val pluginId: String,
@@ -95,16 +98,16 @@ data class SportsReminderCandidate(
 )
 
 object SportsReminderPlanner {
-    private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
+    internal const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
 
-    internal fun update(previous: List<SportsReminderMatch>, sources: Collection<SportsHomeSource>, nowMs: Long): List<SportsReminderMatch> {
+    internal fun update(previous: List<SportsReminderMatch>, sources: Collection<SportsHomeSource>, nowMs: Long,
+        date: LocalDate? = null): List<SportsReminderMatch> {
         val snapshots = sources.filter { source ->
             val matches = source.matches
             source.activeLeagueId != null && matches.data != null && !matches.loading &&
                 matches.error == null && !matches.stale && !matches.offline
         }
         val replaced = snapshots.map { it.pluginId to it.activeLeagueId }.toSet()
-        val retained = previous.filter { (it.key?.pluginId to it.leagueId) !in replaced }
         val incoming = snapshots.flatMap { source ->
             source.matches.data.orEmpty().filter { it.leagueId == source.activeLeagueId && !it.isCarried }.flatMap { match ->
                 val teams = listOfNotNull(match.homeSide?.id, match.awaySide?.id).filter(String::isNotBlank).distinct()
@@ -116,6 +119,13 @@ object SportsReminderPlanner {
                     )
                 }
             }
+        }
+        val updated = incoming.mapTo(hashSetOf()) { it.key?.pluginId to it.matchId }
+        val zone = ZoneId.systemDefault()
+        val retained = previous.filter { row ->
+            (row.key?.pluginId to row.leagueId) !in replaced ||
+                date != null && (row.key?.pluginId to row.matchId) !in updated &&
+                Instant.ofEpochMilli(row.kickoffMs).atZone(zone).toLocalDate() != date
         }
         return (incoming + retained).filter { it.kickoffMs > nowMs }.sortedBy { it.kickoffMs }.take(5000)
     }

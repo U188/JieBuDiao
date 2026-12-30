@@ -1,19 +1,17 @@
 package com.iduanju.jiebudiao.ui.profile
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,6 +35,7 @@ import com.iduanju.jiebudiao.ui.components.GlassButton
 import com.iduanju.jiebudiao.ui.components.GlassConfirm
 import com.iduanju.jiebudiao.ui.components.GlassSearchField
 import com.iduanju.jiebudiao.ui.components.GlassTextField
+import com.iduanju.jiebudiao.ui.components.Hairline
 import com.iduanju.jiebudiao.ui.components.PillButton
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -109,6 +108,9 @@ internal fun SubscriptionDetailContent(
     LaunchedEffect(selectedState, subUpdatableCount) {
         if (selectedState == "updatable" && subUpdatableCount == 0) onStateChange("all")
     }
+    LaunchedEffect(selectedType, subTypes) {
+        if (selectedType != "all" && selectedType !in subTypes) onTypeChange("all")
+    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -146,19 +148,18 @@ internal fun SubscriptionDetailContent(
             Column(Modifier.fillMaxWidth().background(c.bg).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassSearchField(search, onSearchChange, placeholder = "搜索订阅内的插件")
                 if (subTypes.size > 1) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        WorkbenchChip("全部分类", selectedType == "all") { onTypeChange("all") }
-                        subTypes.forEach { tk ->
-                            WorkbenchChip(bucketStyle(tk).label, selectedType == tk) { onTypeChange(tk) }
-                        }
-                    }
+                    PluginFilters(buildMap {
+                        put("all", "全部分类")
+                        subTypes.forEach { put(it, bucketStyle(it).label) }
+                    }, selectedType, onTypeChange)
+                    Hairline()
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    WorkbenchChip("全部 ${subVisiblePlugins.size}", selectedState == "all") { onStateChange("all") }
-                    WorkbenchChip("未安装 ${subVisiblePlugins.size - subInstalledCount}", selectedState == "missing") { onStateChange("missing") }
-                    if (subUpdatableCount > 0) WorkbenchChip("可更新 $subUpdatableCount", selectedState == "updatable") { onStateChange("updatable") }
-                    WorkbenchChip("已安装 $subInstalledCount", selectedState == "installed") { onStateChange("installed") }
-                }
+                PluginFilters(buildMap {
+                    put("all", "全部 ${subVisiblePlugins.size}")
+                    put("missing", "未安装 ${subVisiblePlugins.size - subInstalledCount}")
+                    if (subUpdatableCount > 0) put("updatable", "可更新 $subUpdatableCount")
+                    put("installed", "已安装 $subInstalledCount")
+                }, selectedState, onStateChange)
                 if (displayEntries.size > PluginPageSize) PluginPager(page, "订阅插件", displayEntries.size)
             }
         }
@@ -232,10 +233,6 @@ internal fun SubscriptionDetailContent(
 }
 
 @Composable
-private fun WorkbenchChip(label: String, selected: Boolean, onClick: () -> Unit) =
-    ProfileChoice(label, selected, Modifier.widthIn(min = 64.dp), onSelect = onClick)
-
-@Composable
 internal fun EmptyWorkbenchCard(icon: ImageVector, title: String, sub: String, actionLabel: String, onAction: () -> Unit) {
     val c = IdjThemeColors
     Column(
@@ -243,9 +240,7 @@ internal fun EmptyWorkbenchCard(icon: ImageVector, title: String, sub: String, a
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(c.accentSoft), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = c.accent, modifier = Modifier.size(22.dp))
-        }
+        PluginIcon(icon)
         Text(title, color = c.text, style = profileRowTitle, textAlign = TextAlign.Center)
         Text(sub, color = c.secondary, style = profileSubtitle, textAlign = TextAlign.Center)
         Spacer(Modifier.height(4.dp))
@@ -276,6 +271,7 @@ private fun EntryRow(title: String, tags: List<String>, action: String?, sub: St
  * one [PluginStore.setPluginSettings] call (which drops the live instance, so changes apply immediately).
  * Secret values render only inside their masked field — never in labels, logs, or toasts.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PluginSettingsDialog(
     pluginId: String,
@@ -345,12 +341,12 @@ internal fun PluginSettingsDialog(
                             } else {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(label, color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
-                                    Row(
-                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    FlowRow(
+                                        Modifier.fillMaxWidth().selectableGroup(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         s.options.forEach { opt ->
-                                            WorkbenchChip(opt, value == opt) { values[s.key] = opt }
+                                            ProfileChoice(opt, value == opt, Modifier.widthIn(min = 64.dp)) { values[s.key] = opt }
                                         }
                                     }
                                 }
@@ -379,7 +375,7 @@ private fun LogHeader(title: String, count: Int, actions: @Composable RowScope.(
             Text(title, color = colors.text, style = IdjType.navigationTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("共 $count 条记录", color = colors.secondary, style = IdjType.meta)
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, content = actions)
+        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) { actions() }
     }
 }
 

@@ -25,10 +25,10 @@ internal data class ReaderSettings(
 }
 internal data class ReaderPalette(val bg:Int,val panel:Int,val track:Int,val thumb:Int,val ink:Int,val secondary:Int) {
     companion object {fun of(theme:Int)=when(theme){
-        1->ReaderPalette(0xFFF7F0DE.toInt(),0xFFF1E8D0.toInt(),0xFFE6DABE.toInt(),0xFFFBF6EA.toInt(),0xFF1F1F1F.toInt(),0xFF8F8F8F.toInt())
-        2->ReaderPalette(0xFFBFEDC4.toInt(),0xFFB8EDBD.toInt(),0xFFA9D9AF.toInt(),0xFFCCEFCF.toInt(),0xFF1F1F1F.toInt(),0xFF6D886F.toInt())
-        3->ReaderPalette(0xFF111111.toInt(),0xFF1C1C1C.toInt(),0xFF2B2B2B.toInt(),0xFF4A4A4A.toInt(),0xFF949494.toInt(),0xFF777777.toInt())
-        else->ReaderPalette(Color.WHITE,0xFFF6F6F6.toInt(),0xFFE6E6E6.toInt(),Color.WHITE,0xFF1F1F1F.toInt(),0xFF8F8F8F.toInt())
+        1->ReaderPalette(0xFFF6EDDA.toInt(),0xFFFAF4E8.toInt(),0xFFE6DABE.toInt(),0xFFFBF6EA.toInt(),0xFF463D34.toInt(),0xFF706353.toInt())
+        2->ReaderPalette(0xFFDAE9DC.toInt(),0xFFE6F2E8.toInt(),0xFFCBDDCE.toInt(),0xFFF2F8F3.toInt(),0xFF233B30.toInt(),0xFF51695D.toInt())
+        3->ReaderPalette(0xFF161D24.toInt(),0xFF202A33.toInt(),0xFF303E4B.toInt(),0xFF405263.toInt(),0xFFE3EAF0.toInt(),0xFFAABAC7.toInt())
+        else->ReaderPalette(0xFFF2F5F7.toInt(),0xFFFCFDFE.toInt(),0xFFDFE6EB.toInt(),Color.WHITE,0xFF1E2B34.toInt(),0xFF596975.toInt())
     }}
 }
 
@@ -45,10 +45,17 @@ internal object ReaderText {
         }
         return Typeface.create(if(id=="songti")"serif" else if(id=="kaiti")"cursive" else if(id=="yuanti")"sans-serif-rounded" else "sans-serif",Typeface.NORMAL)
     }
-    fun content(body:String,title:String,s:ReaderSettings,scale:Float):SpannableString {
+    fun clean(body: String) = body.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.joinToString("\n")
+
+    fun content(body:String,title:String,s:ReaderSettings,scale:Float,match:NovelMatch?=null):SpannableString {
         val prefix=if(title.isBlank())"" else title+"\n\n"
-        val clean=body.lines().map{it.trim()}.filter{it.isNotBlank()}.joinToString("\n")
+        val clean=clean(body)
         val text=SpannableString(prefix+clean)
+        if (match != null && clean.regionMatches(match.offset, match.term, 0, match.term.length, true)) {
+            val mark = prefix.length + match.offset
+            val fill = if (s.theme == 3) 0xFF365164.toInt() else 0xFFD6E4EB.toInt()
+            text.setSpan(BackgroundColorSpan(fill), mark, mark + match.term.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
         if(title.isNotBlank()){
             text.setSpan(RelativeSizeSpan(1.3f),0,title.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             text.setSpan(StyleSpan(Typeface.BOLD),0,title.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -82,8 +89,10 @@ internal class NovelPageView(context:Context):View(context) {
     private val bodyHeight get()=(height-62*density).coerceAtLeast(1f)
     private val palette get()=ReaderPalette.of(settings.theme)
     private val settleCurve=android.view.animation.PathInterpolator(0.05f,0.7f,0.1f,1f) // Motion.Decelerate
-    fun update(newKey:String,text:String,title:String,s:ReaderSettings,offset:Int){
-        if(key==newKey && body==text && chapter==title && settings==s)return
+    private var highlight: NovelMatch? = null
+    fun update(newKey:String,text:String,title:String,s:ReaderSettings,offset:Int,match:NovelMatch?=null){
+        if(key==newKey && body==text && chapter==title && settings==s && highlight==match)return
+        highlight = match
         val same=key==newKey;val preserve=if(same)currentOffset() else offset
         animator?.cancel();key=newKey;body=text;chapter=title;settings=s;pendingOffset=preserve;drag=0f;rebuild()
     }
@@ -95,7 +104,7 @@ internal class NovelPageView(context:Context):View(context) {
     private fun rebuild(){
         if(width<=0||height<=0)return
         ink.textSize=settings.font*scale;ink.typeface=ReaderText.typeface(context,settings.fontID);ink.color=palette.ink
-        val text=ReaderText.content(body,chapter,settings,scale)
+        val text=ReaderText.content(body,chapter,settings,scale,highlight)
         val l=buildLayout(text,(width-2*margin).roundToInt().coerceAtLeast(1))
         layout=l;val starts=mutableListOf(0);var line=0
         while(line<l.lineCount){var end=line+1;while(end<l.lineCount && l.getLineBottom(end)-l.getLineTop(line)<=bodyHeight)end++;line=end;if(line<l.lineCount)starts+=line}

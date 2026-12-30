@@ -8,11 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -33,11 +27,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -76,37 +67,20 @@ private fun Modifier.dailySwipe(enabled: Boolean, onStep: (Int) -> Unit): Modifi
 
 @Composable
 internal fun MusicM1DailyBar(
-    title: String, sources: List<MusicCatalogSource>, source: MusicCatalogSource?, loading: Boolean,
+    title: String, sources: List<MusicCatalogSource>, source: MusicCatalogSource?, loading: Boolean, expanded: Boolean,
     onBack: () -> Unit, onPick: () -> Unit, onSelect: (String) -> Unit, onRefresh: () -> Unit,
 ) {
     val colors = IdjThemeColors
     val pad = dailyPadding()
-    val index = sources.indexOf(source)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = pad - 12.dp)) {
         val compact = maxWidth < 338.dp * LocalDensity.current.fontScale
-        val titleWidth = maxWidth - 152.dp
+        val titleWidth = (maxWidth - 152.dp).coerceAtLeast(0.dp)
         Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack, Modifier.size(48.dp)) { Icon(Icons.Filled.ChevronLeft, "返回发现", Modifier.size(26.dp), tint = colors.text) }
             Text(title, Modifier.widthIn(max = titleWidth).semantics { heading() }, style = IdjType.navigationTitle,
                 color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) {
-                if (sources.isNotEmpty()) {
-                    Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).dailySwipe(index >= 0 && sources.size > 1) { step ->
-                        onSelect(sources[(index + step + sources.size) % sources.size].id)
-                    }.pressClick(label = "切换音源，当前${source?.name ?: "无音源"}", onClick = onPick),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (source != null && !compact) {
-                            Box(Modifier.size(36.dp, 28.dp), contentAlignment = Alignment.CenterStart) {
-                                for (layer in minOf(2, sources.lastIndex) downTo 0) {
-                                    RecordJacket((index + layer) % sources.size, Modifier.offset(x = (13 - 6 * layer).dp)
-                                        .rotate(8f - 11f * layer).size(23.dp).border(1.dp, colors.bg, RoundedCornerShape(4.dp)))
-                                }
-                            }
-                        }
-                        Text(source?.name ?: "切换音源", style = IdjType.meta, color = colors.secondary,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                if (sources.isNotEmpty()) MusicCatalogSwitch(sources, source, expanded, onSelect, onPick, compact = compact)
             }
             if (source != null) IconButton(onRefresh, Modifier.size(48.dp), enabled = !loading) {
                 if (loading) GlassSpinner(size = 20.dp, color = colors.accent)
@@ -121,33 +95,12 @@ internal fun MusicM1DailySources(
     sources: List<MusicCatalogSource>, source: MusicCatalogSource?, origin: String?,
     onSelect: (String) -> Unit, onClose: () -> Unit,
 ) {
-    val colors = IdjThemeColors
-    val columns = if (LocalDensity.current.fontScale > 1.25f) 2 else 3
-    val index = sources.indexOf(source).coerceAtLeast(0)
-    val names = remember(sources) { sources.groupingBy { it.name }.eachCount() }
     GlassBottomSheet(onClose, title = "切换音源", doneText = "返回曲单") {
-        LazyVerticalGrid(GridCells.Fixed(columns), Modifier.weight(1f, fill = false),
-            state = rememberLazyGridState(index / columns * columns), contentPadding = PaddingValues(vertical = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            itemsIndexed(sources, key = { _, entry -> entry.id }) { slot, entry ->
-                val active = source == entry
-                val note = when {
-                    names[entry.name] != 1 -> entry.id
-                    active && origin != null -> origin
-                    entry.isMusicFree || !IdjApp.instance.plugins.knownCapability(entry.id, "daily") -> "榜单精选"
-                    else -> "每日推荐"
-                }
-                Column(Modifier.selectable(active, role = Role.RadioButton) { onSelect(entry.id) },
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    val outline = if (active) Modifier.border(2.dp, colors.accent, RoundedCornerShape(11.dp)) else Modifier
-                    RecordJacket(slot, Modifier.widthIn(max = 84.dp).fillMaxWidth().aspectRatio(1f)
-                        .offset(y = if (active) (-4).dp else 0.dp).then(outline).padding(4.dp).spreadShadow(RoundedCornerShape(10.dp)))
-                    Text(entry.name, Modifier.padding(top = 10.dp), color = if (active) colors.accent else colors.text,
-                        style = IdjType.action.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
-                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(note, Modifier.padding(top = 4.dp), color = colors.secondary, style = IdjType.meta,
-                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+        MusicSourceRack(sources, source, onSelect) { entry ->
+            when {
+                entry == source && origin != null -> origin
+                entry.isMusicFree || !IdjApp.instance.plugins.knownCapability(entry.id, "daily") -> "榜单精选"
+                else -> "每日推荐"
             }
         }
     }

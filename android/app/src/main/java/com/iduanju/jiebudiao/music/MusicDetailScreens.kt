@@ -52,7 +52,7 @@ internal fun MusicAddNASDialog(onDismiss: () -> Unit, onSave: (MusicNASConfig) -
         GlassTextField(user, { user = it }, label = "用户名")
         GlassTextField(pass, { pass = it }, label = if (kind == MusicSourceKind.NAVIDROME) "密码" else "密码 / API Token", secure = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        GlassButton("连接并保存", Modifier.fillMaxWidth(), enabled = url.isNotBlank()) {
+        GlassButton("保存并同步", Modifier.fillMaxWidth(), enabled = url.isNotBlank()) {
             val address = url.trim()
             if (!address.startsWith("http://", true) && !address.startsWith("https://", true) || address.toHttpUrlOrNull() == null) {
                 error = "请填写以 http:// 或 https:// 开头的有效服务器地址"

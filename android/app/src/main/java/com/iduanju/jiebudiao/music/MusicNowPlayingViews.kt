@@ -2,27 +2,17 @@ package com.iduanju.jiebudiao.music
 
 import android.app.Activity
 import android.os.Build
-import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -30,13 +20,8 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.LocalNavigate
-import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
-import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
-import com.iduanju.jiebudiao.ui.components.Motion
-import com.iduanju.jiebudiao.ui.components.continuitySharedBounds
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import kotlinx.coroutines.flow.first
 
 internal enum class PlayerSheet { Signal, Effects, Sources, Queue, Sleep }
 
@@ -47,19 +32,7 @@ fun MusicNowPlayingOverlay(
     val player = IdjApp.instance.musicPlayer
     val store = IdjApp.instance.musicStore
     val track = player.currentTrack
-    val reduceMotion = LocalReduceMotion.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-
-    val dragOffsetY = remember { Animatable(0f) }
-    val predictiveBackProgress = remember { Animatable(0f) }
-    val dragRangePx = with(density) { 280.dp.toPx() }
-    val dismissThresholdPx = with(density) { 58.dp.toPx() / .42f }
-
     val visible = player.showFullPlayer && track != null
-    val visibleState = remember { MutableTransitionState(false) }
-    visibleState.targetState = visible
-
     val ctx = LocalContext.current
     val dark = musicColors.dark
     DisposableEffect(visible, ctx, dark) {
@@ -86,65 +59,13 @@ fun MusicNowPlayingOverlay(
         }
     }
 
-    // Continuous combined progress across drag & predictive back; drives RootScreen backdrop smoothly on every frame.
-    fun dragProgress() = maxOf((dragOffsetY.value / dragRangePx).coerceIn(0f, 1f), predictiveBackProgress.value)
-    val notifyDrag by rememberUpdatedState(onDismissDragProgress)
-    LaunchedEffect(dragRangePx) {
-        snapshotFlow { dragProgress() }.collect { notifyDrag(it) }
-    }
-    // Reset drag/back state only after the exit transition finishes (or before a fresh open), never before closing.
-    LaunchedEffect(visible) {
-        if (!visible) snapshotFlow { visibleState.isIdle }.first { it }
-        dragOffsetY.snapTo(0f)
-        predictiveBackProgress.snapTo(0f)
-    }
-
-    // System predictive back drives the exact same 1:1 scale-down (to 0.82f) and underlying page restore.
-    PredictiveBackHandler(enabled = visible) { progressFlow ->
-        try {
-            progressFlow.collect { event ->
-                predictiveBackProgress.snapTo(event.progress.coerceIn(0f, 1f))
-            }
-            // Do NOT snap back to 0 before closing; let exit transition continue from the current frame.
-            player.showFullPlayer = false
-        } catch (_: kotlinx.coroutines.CancellationException) {
-            predictiveBackProgress.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 420f))
-        }
-    }
-
-    // The shared bounds own the expand/collapse geometry. The layer below only follows gestures.
-    AnimatedVisibility(
-        visibleState = visibleState,
-        modifier = Modifier.fillMaxSize().zIndex(50f),
-        enter = fadeIn(tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.MEDIUM, easing = Motion.ContinuityEase)),
-        exit = Motion.outgoingFade(Motion.EXPAND_FULL, reduceMotion),
-    ) {
-        if (track == null) return@AnimatedVisibility
-        var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
-        val close = { sheet = null }
-        MusicTheme {
-            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            if (!reduceMotion) {
-                                val progress = dragProgress()
-                                val cornerDp = 28.dp * progress
-                                scaleX = 1f - .18f * progress
-                                scaleY = scaleX
-                                translationY = dragOffsetY.value + (predictiveBackProgress.value * dragRangePx * 0.28f)
-                                shape = RoundedCornerShape(cornerDp)
-                                clip = cornerDp > 0.dp
-                            }
-                        }
-                        .continuitySharedBounds("music-container-${track.id}")
-                        .background(IdjThemeColors.bg)
-                        .nowPlayingDragDismiss(track.id, reduceMotion, dragOffsetY, scope, dismissThresholdPx) { player.showFullPlayer = false },
-                ) {
-                    NowPlayingContent(player, store, track) { sheet = it }
-                }
-            }
+    MusicTheme {
+        AudioPlayerSurface(visible, track?.let { "music-${it.id}" }, { player.showFullPlayer = false }, onDismissDragProgress,
+            modifier = Modifier.fillMaxSize().zIndex(50f), background = IdjThemeColors.bg, dismissDistance = 58.dp) {
+            if (track == null) return@AudioPlayerSurface
+            var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
+            val close = { sheet = null }
+            NowPlayingContent(player, store, track) { sheet = it }
             when (sheet) {
                 PlayerSheet.Signal -> PlayerSettings(M5Page.Output, close)
                 PlayerSheet.Effects -> PlayerSettings(M5Page.Effects, close)

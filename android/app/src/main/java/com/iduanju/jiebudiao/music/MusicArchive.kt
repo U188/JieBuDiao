@@ -102,12 +102,13 @@ private fun ColumnScope.ArchiveBrowser(
     var searchSource by rememberSaveable { mutableStateOf("") }
     var list by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
-    var filters by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<LibrarySong?>(null) }
     var direct by remember { mutableStateOf(false) }
     val searching = query != null
     val tab = if (searching) searchTab else savedTab
     val source = if (searching) searchSource else savedSource
+    val canFilter = results.filters.size > 1 || source.isNotEmpty()
+    var filters by remember(canFilter) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val searchState = rememberLazyListState()
     val visible = remember(results, likes, tab, source, query) {
@@ -162,8 +163,8 @@ private fun ColumnScope.ArchiveBrowser(
     if (searching) {
         val requester = remember { FocusRequester() }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassTextField(query.orEmpty(), { query = it; searchState.requestScrollToItem(0) }, Modifier.weight(1f),
-                icon = Icons.Filled.Search, placeholder = "歌名、歌手或专辑", fieldModifier = Modifier.focusRequester(requester))
+            GlassSearchField(query.orEmpty(), { query = it; searchState.requestScrollToItem(0) }, Modifier.weight(1f),
+                placeholder = "歌名、歌手或专辑", fieldModifier = Modifier.focusRequester(requester), onSearch = { focus.clearFocus() })
             LibraryAction("取消", onClick = ::cancelSearch)
         }
         LaunchedEffect(Unit) { requester.requestFocus() }
@@ -188,7 +189,7 @@ private fun ColumnScope.ArchiveBrowser(
                 }
             }
         }
-        Row(Modifier.widthIn(min = 48.dp, max = 110.dp).heightIn(min = 48.dp).clickable { focus.clearFocus(); filters = true },
+        if (canFilter) Row(Modifier.widthIn(min = 48.dp, max = 110.dp).heightIn(min = 48.dp).clickable { focus.clearFocus(); filters = true },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             Icon(Icons.Filled.Tune, "筛选来源", Modifier.size(19.dp), tint = colors.accent)
             if (onBack != null || searching || source.isNotEmpty()) Text(results.filters[source] ?: "来源", Modifier.padding(start = 4.dp),

@@ -13,6 +13,9 @@ import com.iduanju.jiebudiao.ui.Routes
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.DateFormat
+import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Date
 
 /** Schedules local match reminders from the last known sports snapshot. */
@@ -21,12 +24,22 @@ class SportsReminderScheduler(private val context: Context) {
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val alarms get() = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-    fun reschedule(sources: Collection<SportsHomeSource>, nowMs: Long = System.currentTimeMillis()) {
+    fun reschedule(sources: Collection<SportsHomeSource>, nowMs: Long = System.currentTimeMillis(), date: LocalDate? = null) {
         val previous = decode(preferences.getString(KEY_MATCHES, "[]"))
-        val rows = SportsReminderPlanner.update(previous, sources, nowMs)
+        val rows = SportsReminderPlanner.update(previous, sources, nowMs, date)
         val changed = previous != rows
         if (changed) preferences.edit().putString(KEY_MATCHES, encode(rows)).apply()
         scheduleRows(rows, nowMs, changed)
+    }
+
+    internal fun scheduleMatch(row: SportsCenterRow) {
+        val now = System.currentTimeMillis()
+        val previous = decode(preferences.getString(KEY_MATCHES, "[]"))
+        val source = row.source.copy(matches = SportsSection(data = listOf(row.match)))
+        val incoming = SportsReminderPlanner.update(emptyList(), listOf(source), now)
+        val rows = incoming + previous.filter { it.kickoffMs > now && (it.key?.pluginId != row.source.pluginId || it.matchId != row.match.id) }
+        preferences.edit().putString(KEY_MATCHES, encode(rows)).apply()
+        scheduleRows(rows, now, true)
     }
 
     fun rescheduleStored(nowMs: Long = System.currentTimeMillis()) {
@@ -34,7 +47,13 @@ class SportsReminderScheduler(private val context: Context) {
         scheduleRows(rows, nowMs, true)
     }
 
+    internal fun scheduled(key: SportsEntityKey): Boolean =
+        "${key.pluginId}:${key.entityId}" in preferences.getStringSet(KEY_ALARM_IDS, emptySet()).orEmpty()
+
     private fun scheduleRows(rows: List<SportsReminderMatch>, nowMs: Long, force: Boolean) {
+        val sent = preferences.getStringSet(KEY_SENT, emptySet()).orEmpty()
+        val active = sent.filterTo(mutableSetOf()) { (it.substringBefore(':').toLongOrNull() ?: 0L) > nowMs }
+        if (active.size != sent.size) preferences.edit().putStringSet(KEY_SENT, active).apply()
         val followed = SportsFollowStore(appContext).followedKeys()
         val matches = SportsFollowStore(appContext, "matches").followedKeys()
         val leagues = SportsFollowStore(appContext, "leagues").followedKeys()
@@ -43,7 +62,7 @@ class SportsReminderScheduler(private val context: Context) {
             (row.hasTeam && followed.follows(key.copy(leagueId = row.leagueId))) ||
                 (row.matchId.isNotBlank() && SportsEntityKey(key.pluginId, row.matchId) in matches) ||
                 row.leagueId?.takeIf(String::isNotBlank)?.let { SportsEntityKey(key.pluginId, it) in leagues } == true
-        }, nowMs).take(100)
+        }, nowMs).filterNot { "${it.kickoffMs}:${alarmId(it)}" in active }.take(100)
         if (!force && candidates.map(::alarmId).toSet() == preferences.getStringSet(KEY_ALARM_IDS, emptySet())) return
         cancelScheduled()
         val scheduledIds = candidates.mapTo(linkedSetOf()) { schedule(it, nowMs) }
@@ -53,7 +72,8 @@ class SportsReminderScheduler(private val context: Context) {
     private fun schedule(candidate: SportsReminderCandidate, nowMs: Long): String {
         val alarmId = alarmId(candidate)
         val reminderAt = maxOf(nowMs + 1_000L, candidate.kickoffMs - leadMinutes() * 60_000L)
-        val route = Routes.sportsMatch(candidate.key.pluginId, candidate.matchId, candidate.leagueId)
+        val date = Instant.ofEpochMilli(candidate.kickoffMs).atZone(ZoneId.systemDefault()).toLocalDate()
+        val route = Routes.sportsMatch(candidate.key.pluginId, candidate.matchId, candidate.leagueId, date.toString())
         val intent = Intent(appContext, SportsReminderReceiver::class.java)
             .setAction("$ACTION_PREFIX:$alarmId")
             .putExtra(EXTRA_ALARM_ID, alarmId)
@@ -148,6 +168,7 @@ class SportsReminderScheduler(private val context: Context) {
         const val PREFERENCES_NAME = "idj_sports"
         const val KEY_MATCHES = "reminder_matches"
         const val KEY_ALARM_IDS = "reminder_alarm_ids"
+        const val KEY_SENT = "reminder_sent"
         const val KEY_LEAD_MINUTES = "reminder_lead_minutes"
         const val DEFAULT_LEAD_MINUTES = 15
     }
@@ -176,6 +197,10 @@ class SportsReminderReceiver : BroadcastReceiver() {
             )
         }
         val kickoff = intent.getLongExtra(SportsReminderScheduler.EXTRA_KICKOFF, 0L)
+        val preferences = appContext.getSharedPreferences(SportsReminderScheduler.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val sent = preferences.getStringSet(SportsReminderScheduler.KEY_SENT, emptySet()).orEmpty()
+        val delivery = "$kickoff:$alarmId"
+        if (delivery in sent || alarmId !in preferences.getStringSet(SportsReminderScheduler.KEY_ALARM_IDS, emptySet()).orEmpty()) return
         val time = kickoff.takeIf { it > 0L }?.let { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) }
         val plugin = intent.getStringExtra(SportsReminderScheduler.EXTRA_PLUGIN).orEmpty()
         val text = listOfNotNull(
@@ -190,7 +215,9 @@ class SportsReminderReceiver : BroadcastReceiver() {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
         if (open != null) builder.setContentIntent(open)
-        runCatching { notificationManager.notify(alarmId.hashCode(), builder.build()) }
+        runCatching { notificationManager.notify(alarmId.hashCode(), builder.build()) }.onSuccess {
+            preferences.edit().putStringSet(SportsReminderScheduler.KEY_SENT, sent + delivery).apply()
+        }
     }
 
     private fun createChannel(context: Context) {

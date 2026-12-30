@@ -35,7 +35,13 @@ internal data class SportsHome(
     val featured: List<SportsCluster>,
     val standings: SportsRanking?,
     val news: List<Pair<SportsHomeSource, SportsNews>>,
-)
+) {
+    val dayFeatured = (featured.filter { it in schedule }.asSequence() + schedule.asSequence())
+        .distinctBy { it.focusKey }.filter { game ->
+            val match = game.primary.match
+            match.isLive || match.phase == SportsPhase.UPCOMING || match.phase == SportsPhase.FINISHED
+        }.take(3).toList()
+}
 
 internal fun SportsMatch.forDisplay(now: Long = System.currentTimeMillis()): SportsMatch {
     if (!isLive) return this
@@ -82,7 +88,7 @@ internal fun sportsHome(sources: List<SportsHomeSource>, date: String, now: Long
     for (source in sources) {
         val leagueId = source.activeLeagueId ?: continue
         if (standings == null) {
-            val groups = source.standings?.data?.groups.orEmpty().orderedGroups()
+            val groups = source.standings?.data?.groups.orEmpty().orderedGroups().filter { group -> group.rows.any { it.rank in 1..3 } }
             if (groups.isNotEmpty()) standings = SportsRanking(source.pluginId, leagueId, source.canOpenTeam, groups)
         }
         source.news?.data?.items.orEmpty().filter { it.leagueId == null || it.leagueId == leagueId }
@@ -100,7 +106,9 @@ internal fun sportsHome(sources: List<SportsHomeSource>, date: String, now: Long
         }
     }.sortedWith(compareBy<SportsCluster> { it.primary.match.phase == SportsPhase.FINISHED }
         .thenBy { if (it.primary.match.phase == SportsPhase.FINISHED) -it.primary.match.kickoffMs else 0L }).take(3)
-    return SportsHome(games.onDay(date, date), featured, standings, articles.sortedByDescending { it.second.publishedAt }.distinctBy { it.second.title })
+    val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+    return SportsHome(games.onDay(date, today.toString()), featured, standings,
+        articles.sortedByDescending { it.second.publishedAt }.distinctBy { it.first.pluginId to it.second.id })
 }
 
 internal val SportsMatch.nbaScore: String? get() {

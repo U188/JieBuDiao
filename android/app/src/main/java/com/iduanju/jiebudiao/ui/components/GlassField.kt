@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -31,8 +32,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -104,19 +107,7 @@ fun GlassTextField(
             keyboardActions = keyboardActions,
             interactionSource = src,
             decorationBox = { inner ->
-                Row(
-                    Modifier.fillMaxWidth().clip(shape).background(c.surface).border(if (focused) 1.5.dp else 1.dp, line, shape)
-                        .heightIn(min = maxOf(48.dp, minHeight))
-                        .padding(start = 16.dp, end = edge, top = if (singleLine) 0.dp else 11.dp, bottom = if (singleLine) 0.dp else 11.dp),
-                    verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
-                ) {
-                    if (icon != null) { Icon(icon, null, Modifier.size(20.dp), tint = c.secondary); Spacer(Modifier.width(10.dp)) }
-                    Box(Modifier.weight(1f), contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
-                        if (value.isEmpty() && placeholder.isNotEmpty()) {
-                            Text(placeholder, color = c.tertiary, style = style, maxLines = if (singleLine) 1 else 4)
-                        }
-                        inner()
-                    }
+                GlassFieldFrame(value.isEmpty(), placeholder, icon, style, focused, line, shape, edge, minHeight, singleLine, c, inner) {
                     if (secure && enabled) FieldIcon(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (reveal) "隐藏" else "显示", c) { reveal = !reveal }
                     if (showClear) FieldIcon(Icons.Outlined.Cancel, "清除", c) { onValueChange("") }
                     trailing?.invoke(this)
@@ -128,14 +119,60 @@ fun GlassTextField(
     }
 }
 
+@Composable
+private fun GlassFieldFrame(
+    empty: Boolean, placeholder: String, icon: ImageVector?, style: TextStyle,
+    focused: Boolean, line: Color, shape: Shape, edge: Dp, minHeight: Dp,
+    singleLine: Boolean, c: IdjColors, inner: @Composable () -> Unit, trailing: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(c.surface).border(if (focused) 1.5.dp else 1.dp, line, shape)
+            .heightIn(min = maxOf(48.dp, minHeight))
+            .padding(start = 16.dp, end = edge, top = if (singleLine) 0.dp else 11.dp, bottom = if (singleLine) 0.dp else 11.dp),
+        verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
+    ) {
+        if (icon != null) { Icon(icon, null, Modifier.size(20.dp), tint = c.secondary); Spacer(Modifier.width(10.dp)) }
+        Box(Modifier.weight(1f), contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
+            if (empty && placeholder.isNotEmpty()) {
+                Text(placeholder, color = c.tertiary, style = style, maxLines = if (singleLine) 1 else 4)
+            }
+            inner()
+        }
+        trailing()
+    }
+}
+
+@Composable
+fun GlassSearchField(
+    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, placeholder: String,
+    fieldModifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}, onSearch: () -> Unit,
+) {
+    val colors = IdjThemeColors
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val style = IdjType.body.copy(color = colors.text)
+    BasicTextField(value, onValueChange, fieldModifier.fillMaxWidth(), singleLine = true, textStyle = style,
+        cursorBrush = SolidColor(colors.accent), interactionSource = interactions,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+        decorationBox = { inner ->
+            GlassFieldFrame(value.text.isEmpty(), placeholder, Icons.Outlined.Search, style, focused,
+                if (focused) colors.accent else colors.hairline, RoundedCornerShape(DesignTokens.Radii.control),
+                4.dp, 48.dp, true, colors, inner) {
+                if (value.text.isNotEmpty()) FieldIcon(Icons.Outlined.Cancel, "清除", colors) { onValueChange(TextFieldValue()) }
+                trailing()
+            }
+        })
+}
+
 /** Capsule search field with a magnifier and the search IME action. */
 @Composable
 fun GlassSearchField(
     value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "搜索", colors: IdjColors = IdjThemeColors,
-    minHeight: Dp = 48.dp, fieldModifier: Modifier = Modifier, onSearch: () -> Unit = {},
+    minHeight: Dp = 48.dp, fieldModifier: Modifier = Modifier,
+    trailing: (@Composable RowScope.() -> Unit)? = null, onSearch: () -> Unit = {},
 ) = GlassTextField(
     value, onValueChange, modifier, placeholder = placeholder, icon = Icons.Outlined.Search, capsule = true, colors = colors, minHeight = minHeight,
-    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onSearch() }), fieldModifier = fieldModifier,
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onSearch() }), fieldModifier = fieldModifier, trailing = trailing,
 )
 
 @Composable

@@ -154,7 +154,7 @@ internal fun MusicM1DailyScreen(
             }
             Column(Modifier.widthIn(max = 540.dp).fillMaxSize()) {
                 val result = page?.result
-                MusicM1DailyBar(result?.origin?.title ?: "每日推荐", sources, source, loading, onBack,
+                MusicM1DailyBar(result?.origin?.title ?: "每日推荐", sources, source, loading, picker, onBack,
                     onPick = { picker = true }, onSelect = select, onRefresh = refresh)
                 when {
                     page != null && result != null -> DailyList(page, result, loading, refresh)

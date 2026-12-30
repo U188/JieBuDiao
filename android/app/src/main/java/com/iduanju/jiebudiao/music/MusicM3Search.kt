@@ -2,16 +2,12 @@ package com.iduanju.jiebudiao.music
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
@@ -21,20 +17,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.data.SearchHistoryStore
 import com.iduanju.jiebudiao.music.MusicSearchGroup.Playlists
@@ -214,28 +206,12 @@ internal fun MusicM3SearchTab(
 @Composable
 private fun M3Field(query: String, hint: String, change: (String) -> Unit, submit: () -> Unit) {
     val colors = IdjThemeColors
-    val shape = CircleShape
-    val requester = remember { FocusRequester() }
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).background(colors.surface, shape)
-        .border(1.dp, colors.hairline, shape).padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Search, null, Modifier.size(21.dp), tint = colors.accent)
-        BasicTextField(query, change, Modifier.weight(1f).padding(start = 9.dp).focusRequester(requester),
-            textStyle = IdjType.body.copy(color = colors.text, fontSize = 16.sp), singleLine = true,
-            cursorBrush = SolidColor(colors.accent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { submit() }), decorationBox = { field ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text(hint, style = IdjType.action, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    field()
-                }
-            })
-        if (query.isNotEmpty()) IconButton({ change(""); requester.requestFocus() }) {
-            Icon(Icons.Filled.Cancel, "清空关键词", Modifier.size(19.dp), tint = colors.tertiary)
-        }
+    GlassSearchField(query, change, Modifier.padding(top = 8.dp, bottom = 4.dp), placeholder = hint, trailing = {
         Box(Modifier.width(1.dp).height(20.dp).background(colors.hairline))
         TextButton(submit, enabled = query.isNotBlank()) {
             Text("搜索", style = IdjType.action, color = if (query.isBlank()) colors.tertiary else colors.accent)
         }
-    }
+    }, onSearch = submit)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -16,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Task scheduling for [NovelScreen]: shared busy/error state plus generation-scoped read and rank jobs.
@@ -29,26 +30,74 @@ class NovelViewModel : ViewModel() {
     var readJob by mutableStateOf<Job?>(null)
     var rankGeneration by mutableIntStateOf(0)
     var rankJob by mutableStateOf<Job?>(null)
+    var rankBusy by mutableStateOf(false)
+    var rankError by mutableStateOf<String?>(null)
 
     var downloadError by mutableStateOf<String?>(null)
     var downloadBusy by mutableStateOf(false)
     var downloadDone by mutableIntStateOf(0)
-    var downloadTotal by mutableIntStateOf(0)
+    var downloadKey by mutableStateOf("")
+    var downloadRange by mutableStateOf(IntRange.EMPTY)
+    var downloadPlan by mutableStateOf(emptyList<Int>())
     var downloadJob by mutableStateOf<Job?>(null)
     var prefetchJob by mutableStateOf<Job?>(null)
 
-    var cachedCount by mutableIntStateOf(0)
     var shelfRevision by mutableIntStateOf(0)
-    var alternatives by mutableStateOf<List<Pair<NovelSource, NovelHit>>>(emptyList())
-    var switchBusy by mutableStateOf(false)
-    var switchJob by mutableStateOf<Job?>(null)
     internal val searchResults = NovelSearchResults()
 
     fun submitSearch(sources: List<NovelSource>, query: String) =
         searchResults.submit(viewModelScope, sources, query)
 
+    internal fun download(cache: NovelCache, source: NovelSource, book: NovelHit, chapters: List<NovelChapter>,
+                          range: IntRange, save: suspend () -> Unit) {
+        if (downloadBusy) return
+        downloadBusy = true
+        downloadKey = "${source.id}|${book.url}"
+        downloadError = null
+        downloadRange = range
+        downloadPlan = emptyList()
+        downloadDone = 0
+        downloadJob = viewModelScope.launch {
+            try {
+                save()
+                downloadPlan = withContext(Dispatchers.IO) {
+                    val existing = cache.cachedIndices(source.id, book.url, chapters)
+                    range.filter { it in chapters.indices && it !in existing }
+                }
+                val batch = if (source.supportsContentBatch) source.maxBatchSize.coerceAtLeast(2) else 1
+                withContext(Dispatchers.IO) {
+                    val active = currentCoroutineContext()
+                    for (indices in downloadPlan.chunked(batch)) {
+                        active.ensureActive()
+                        val fetched = if (batch > 1) runCatching {
+                            NovelSources.contentBatch(source, indices.map { chapters[it] }, book.url, book.name)
+                        }.getOrDefault(emptyMap()) else emptyMap()
+                        for (index in indices) {
+                            val chapter = chapters[index]
+                            fun load() = cache.load(source.id, book.url, chapter.url, { active.ensureActive() }) {
+                                fetched[chapter.url] ?: NovelSources.content(source, chapter, chapters.getOrNull(index + 1)?.url, book.url, book.name)
+                            }
+                            try { load() } catch (exception: Exception) {
+                                val message = exception.message.orEmpty()
+                                if (listOf("频繁", "最多", "E_RATE_LIMIT").none { it in message }) throw exception
+                                kotlinx.coroutines.delay(1800)
+                                load()
+                            }
+                            downloadDone++
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                downloadError = "已暂停"
+                throw cancelled
+            } catch (exception: Exception) {
+                downloadError = "下载中断：${exception.message}，已完成章节保留"
+            } finally { downloadBusy = false }
+        }
+    }
+
     /** Warms the next [count] chapters after [index]; one failed neighbor must not starve the rest. */
-    fun prefetchFrom(cache: NovelCache, s: NovelSource, bookUrl: String, toc: List<NovelChapter>, index: Int, count: Int) {
+    fun prefetchFrom(cache: NovelCache, s: NovelSource, book: NovelHit, toc: List<NovelChapter>, index: Int, count: Int) {
         prefetchJob?.cancel()
         if (count <= 0) return
         prefetchJob = viewModelScope.launch(Dispatchers.IO) {
@@ -56,8 +105,8 @@ class NovelViewModel : ViewModel() {
             for (i in NovelPrefetchPlan.indices(index, toc.size, count)) {
                 active.ensureActive()
                 try {
-                    cache.load(s.id, bookUrl, toc[i].url, checkActive = { active.ensureActive() }) {
-                        NovelSources.content(s, toc[i], toc.getOrNull(i + 1)?.url, bookUrl)
+                    cache.load(s.id, book.url, toc[i].url, checkActive = { active.ensureActive() }) {
+                        NovelSources.content(s, toc[i], toc.getOrNull(i + 1)?.url, book.url, book.name)
                     }
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { }
             }
@@ -90,10 +139,10 @@ class NovelViewModel : ViewModel() {
     // Rank/search jobs are cancellable and generation-scoped. An old source response (including
     // A → B → A switches) must not replace the newest filter selection or clear its busy state.
     fun rankWork(block: suspend (Int) -> Unit) {
-        rankJob?.cancel(); val token = ++rankGeneration; busy = true; error = null
+        rankJob?.cancel(); val token = ++rankGeneration; rankBusy = true; rankError = null
         rankJob = viewModelScope.launch {
-            try { block(token) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (token == rankGeneration) error = e.message ?: "操作失败" }
-            finally { if (token == rankGeneration) busy = false }
+            try { block(token) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (token == rankGeneration) rankError = e.message ?: "加载失败" }
+            finally { if (token == rankGeneration) rankBusy = false }
         }
     }
 
@@ -104,7 +153,6 @@ class NovelViewModel : ViewModel() {
         rankJob?.cancel()
         prefetchJob?.cancel()
         downloadJob?.cancel()
-        switchJob?.cancel()
         searchResults.stop()
     }
 }

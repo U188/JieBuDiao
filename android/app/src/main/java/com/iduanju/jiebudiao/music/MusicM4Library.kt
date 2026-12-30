@@ -2,7 +2,6 @@ package com.iduanju.jiebudiao.music
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -13,9 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
@@ -24,15 +20,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,7 +52,6 @@ internal fun MusicM4LibraryTab(
     val network = rememberLibraryNetwork()
     val tab = state.tab
     val page = state.page
-    var filtersOpen by remember(tab) { mutableStateOf(false) }
     val sourceTracks = when (tab) {
         LibraryTabKind.Recent -> store.recents
         LibraryTabKind.Liked -> store.favorites
@@ -77,8 +69,12 @@ internal fun MusicM4LibraryTab(
             state.refine(listState, filter = "")
         }
     }
-    val filters = if (tab == LibraryTabKind.Lists) mapOf("own" to "自建歌单", "cloud" to "云端歌单")
-        else results?.filters.orEmpty()
+    val filters = if (tab == LibraryTabKind.Lists) buildMap {
+        if (store.playlists.isNotEmpty()) put("own", "自建歌单")
+        if (store.cloudPlaylists.isNotEmpty()) put("cloud", "云端歌单")
+    } else results?.filters.orEmpty()
+    val canFilter = filters.size > 1 || page.filter.isNotEmpty()
+    var filtersOpen by remember(tab, canFilter) { mutableStateOf(false) }
     BackHandler((page.query.isNotEmpty() || page.filter.isNotEmpty() || page.day != null) &&
         !app.musicPlayer.showFullPlayer && !app.audiobookPlayer.showPlayer) {
         focus.clearFocus()
@@ -93,7 +89,7 @@ internal fun MusicM4LibraryTab(
             onArchive = { focus.clearFocus(); go("music/archive") },
             onTab = { focus.clearFocus(); state.select(it, listState) },
             onQuery = { state.refine(listState, query = it) },
-            onFilters = { focus.clearFocus(); filtersOpen = true })
+            onFilters = if (canFilter) ({ focus.clearFocus(); filtersOpen = true }) else null)
         key(tab) {
             when {
                 tab == LibraryTabKind.Lists -> LibraryPlaylists(listState, bottom, state, network, onPlaylist)
@@ -125,7 +121,7 @@ internal fun MusicM4LibraryTab(
 @Composable
 private fun LibraryHeader(
     tab: LibraryTabKind, query: String, label: String, onArchive: () -> Unit, onTab: (LibraryTabKind) -> Unit,
-    onQuery: (String) -> Unit, onFilters: () -> Unit,
+    onQuery: (String) -> Unit, onFilters: (() -> Unit)?,
 ) {
     val colors = IdjThemeColors
     val focus = LocalFocusManager.current
@@ -150,34 +146,22 @@ private fun LibraryHeader(
             }
         }
     }
-    val shape = CircleShape
     val hint = when (tab) {
         LibraryTabKind.Lists -> "找歌单名或单曲"
         LibraryTabKind.Local -> "找歌名、歌手或文件"
         else -> "找歌名、歌手或专辑"
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(shape).background(colors.surface)
-        .border(1.dp, colors.hairline, shape).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Search, null, Modifier.size(19.dp), tint = colors.secondary)
-        BasicTextField(query, onQuery, Modifier.weight(1f).padding(horizontal = 7.dp), singleLine = true,
-            textStyle = IdjType.body.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }), decorationBox = { field ->
-                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text(hint, style = IdjType.action, color = colors.tertiary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    field()
-                }
-            })
-        if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(Icons.Filled.Close, "清除查找词", tint = colors.secondary) }
-        Box(Modifier.size(1.dp, 20.dp).background(colors.hairline))
-        Row(Modifier.widthIn(min = 48.dp, max = if (compact) 96.dp else 128.dp).heightIn(min = 48.dp).clickable(onClick = onFilters).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            val tint = if (label == tab.all) colors.secondary else colors.accent
-            if (!compact) Icon(Icons.Filled.Tune, tab.filterTitle, Modifier.size(17.dp), tint = tint)
-            Text(label, style = IdjType.action, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
+    GlassSearchField(query, onQuery, Modifier.padding(vertical = 8.dp), placeholder = hint, onSearch = { focus.clearFocus() },
+        trailing = if (onFilters == null) null else ({
+            Box(Modifier.size(1.dp, 20.dp).background(colors.hairline))
+            Row(Modifier.widthIn(min = 48.dp, max = if (compact) 96.dp else 128.dp).heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onFilters).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                val tint = if (label == tab.all) colors.secondary else colors.accent
+                if (!compact) Icon(Icons.Filled.Tune, tab.filterTitle, Modifier.size(17.dp), tint = tint)
+                Text(label, style = IdjType.action, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }))
 }
 
 @Composable

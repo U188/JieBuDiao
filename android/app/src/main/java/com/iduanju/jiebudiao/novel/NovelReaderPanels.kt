@@ -33,63 +33,19 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.*
 
-private val Accent=Color(0xFF309714)
 private val Digits=TextStyle(fontFeatureSettings="tnum")
 
 /** The app palette on the reading theme's paper, so every shared control inside the reader follows it. */
 @Composable internal fun readerColors(theme:Int):IdjColors=remember(theme){
     val p=ReaderPalette.of(theme);val ink=Color(p.ink);val secondary=Color(p.secondary);val track=Color(p.track)
+    val accent = if (theme == 3) Color(0xFF99C6E0) else Color(0xFF356785)
     IdjDarkColors.copy(
         dark=theme==3,bg=Color(p.bg),surface=Color(p.panel),elevated=track,text=ink,secondary=secondary,tertiary=secondary.copy(alpha=.65f),
-        accent=Accent,accentSoft=Accent.copy(alpha=.12f),accentLine=Accent.copy(alpha=.6f),onAccent=Color.White,
+        accent=accent,accentSoft=accent.copy(alpha=.12f),accentLine=accent.copy(alpha=.6f),onAccent=if(theme==3)Color(0xFF112634) else Color.White,
         glass=track.copy(alpha=.75f),glassBorder=secondary.copy(alpha=.2f),hairline=secondary.copy(alpha=.15f),
         card=Color(p.bg).copy(alpha=.7f),cardBorder=secondary.copy(alpha=.12f),thumb=Color(p.thumb),sheet=Color(p.panel),
         danger=if(theme==3)Color(0xFFFF6B6B) else Color(0xFFB34747),
     )
-}
-
-@Composable internal fun ReaderTocPanel(chapters:List<NovelChapter>,current:Int,offset:Int,bodyLength:Int,pages:Int,s:ReaderSettings,onJump:(Int,Int)->Unit,onSearch:suspend(String)->List<NovelCache.SearchHit>){
-    val p=ReaderPalette.of(s.theme);val ink=Color(p.ink);val secondary=Color(p.secondary);val colors=readerColors(s.theme)
-    var searching by remember{mutableStateOf(false)};var query by remember{mutableStateOf("")};var hits by remember{mutableStateOf<List<NovelCache.SearchHit>>(emptyList())};var searchingText by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)}
-    val scope=rememberCoroutineScope();val keyboard=LocalSoftwareKeyboardController.current
-    fun search(){scope.launch{searchingText=true;error=null;try{hits=onSearch(query)}catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}finally{searchingText=false}}}
-    val per=(bodyLength.toDouble()/pages.coerceAtLeast(1)).coerceAtLeast(1.0)
-    val state=rememberLazyListState((current-2).coerceAtLeast(0))
-    // The field is one half of the capsule switch: it only gets a well of its own while it is the active half.
-    val fieldColors=remember(colors,searching){colors.copy(glass=if(searching)colors.bg else Color.Transparent,hairline=Color.Transparent,accentLine=Color.Transparent)}
-    Column(Modifier.height(460.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Box(Modifier.size(36.dp,4.dp).background(secondary.copy(alpha=.4f),CircleShape))
-        Row(Modifier.fillMaxWidth().background(Color(p.track).copy(alpha=.7f),CircleShape).padding(3.dp),verticalAlignment=Alignment.CenterVertically){
-            GlassTextField(query,{query=it;searching=true},Modifier.weight(1f),placeholder="搜本书",icon=Icons.Outlined.Search,capsule=true,minHeight=44.dp,fontSize=14.sp,colors=fieldColors,
-                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={keyboard?.hide();search()}),
-                fieldModifier=Modifier.onFocusChanged{if(it.isFocused)searching=true}.testTag("novel.toc.search"))
-            val tab=remember{MutableInteractionSource()}
-            Box(Modifier.weight(1f).pressScale(tab).clip(CircleShape).background(if(!searching)Color(p.bg) else Color.Transparent).selectable(!searching,tab,null,true,Role.Tab){searching=false;query="";hits=emptyList();keyboard?.hide()}.heightIn(min=44.dp).testTag("novel.toc.tab"),contentAlignment=Alignment.Center){Text("目录",color=ink,fontSize=14.sp,fontWeight=FontWeight.Medium)}
-        }
-        if(searching){
-            if(searchingText)GlassLoadingBar()
-            LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("novel.toc.results")){
-                error?.let{item(key="error"){Text(it,color=colors.danger,fontSize=13.sp)}}
-                itemsIndexed(hits,key={i,_->i},contentType={_,_->"hit"}){_,h->Column{
-                    Column(Modifier.fillMaxWidth().pressClick(.985f){onJump(h.chapter,h.offset)}.padding(vertical=10.dp).testTag("novel.toc.hit.${h.chapter}.${h.offset}")){
-                        Text(chapters.getOrNull(h.chapter)?.title.orEmpty(),color=secondary,fontSize=12.sp,lineHeight=14.sp)
-                        Spacer(Modifier.height(4.dp));Text(h.snippet,color=ink,fontSize=15.sp,lineHeight=18.sp,maxLines=2)
-                    }
-                    Hairline()
-                }}
-                if(hits.isEmpty()&&query.isNotEmpty()&&!searchingText)item(key="none"){Text("没有找到",color=secondary,modifier=Modifier.padding(top=20.dp))}
-            }
-        } else LazyColumn(state=state,modifier=Modifier.fillMaxWidth().weight(1f).testTag("novel.toc")){
-            items(chapters.size,key={it},contentType={"chapter"}){i->Column{
-                Row(Modifier.fillMaxWidth().pressClick(.985f){onJump(i,0)}.heightIn(min=46.dp).padding(vertical=13.dp).testTag("novel.chapter.$i"),verticalAlignment=Alignment.CenterVertically){
-                    Text(chapters[i].title,color=ink,fontSize=16.sp,lineHeight=19.sp,fontWeight=if(i==current)FontWeight.Bold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-                    Spacer(Modifier.width(12.dp));Text("${(i*1000/per).toInt()+1}",color=secondary,fontSize=13.sp,lineHeight=16.sp,style=Digits)
-                }
-                if(i==current)Row(Modifier.fillMaxWidth().padding(start=14.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Outlined.MenuBook,null,tint=Accent,modifier=Modifier.size(15.dp));Spacer(Modifier.width(6.dp));Text("当前读到",color=Accent,fontSize=14.sp,lineHeight=17.sp);Spacer(Modifier.weight(1f));Text("${((i*1000+offset)/per).toInt()+1}",color=secondary,fontSize=13.sp,lineHeight=16.sp,style=Digits)}
-                Hairline()
-            }}
-        }
-    }
 }
 
 @Composable internal fun ReaderInfoPanel(title:String,author:String,cover:String,chapters:Int,source:String,addedAt:Long,timeMs:Long,s:ReaderSettings){

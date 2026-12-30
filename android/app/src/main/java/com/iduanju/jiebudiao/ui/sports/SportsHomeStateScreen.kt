@@ -4,23 +4,25 @@ import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.GlassPullToRefresh
-import com.iduanju.jiebudiao.ui.components.EditorialMasthead
-import com.iduanju.jiebudiao.ui.components.SourcePicker
-import com.iduanju.jiebudiao.ui.components.DesignTokens
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 import java.time.ZoneId
 
 @Composable
@@ -35,15 +37,16 @@ internal fun rememberSportsTime(): Long {
 }
 
 @Composable
-fun SportsHomeStateScreen(
+internal fun SportsHomeStateScreen(
     owner: ViewModelStoreOwner,
     onInstall: () -> Unit,
     onOpenReplays: (Map<String, String>) -> Unit,
-    onOpenLeague: (String, String) -> Unit,
+    onOpenLeague: (String, String, String) -> Unit,
     onOpenStandings: (String, String) -> Unit,
-    onOpenNewsList: (String, String) -> Unit,
+    onOpenNewsList: (Map<String, String>) -> Unit,
+    onOpenGame: (SportsCluster, String) -> Unit,
     onOpenTeam: (String, String, String?) -> Unit,
-    onOpenSchedule: (Map<String, String>) -> Unit,
+    onOpenSchedule: (Map<String, String>, String) -> Unit,
     onOpenMatch: (String, String, String?) -> Unit,
     onOpenNews: (String, String, String?) -> Unit,
     onPlayLine: (String, String, String) -> Unit,
@@ -56,8 +59,9 @@ fun SportsHomeStateScreen(
     val state by vm.home.collectAsState()
     val sources = state.sources.filter { it.pluginId in enabled }
     val now = rememberSportsTime()
-    val today = sportsTodayDate()
-    val home = remember(sources, today, now, ZoneId.systemDefault()) { sportsHome(sources, today, now) }
+    val today = LocalDate.now()
+    val date = LocalDate.parse(state.selectedDate)
+    val home = remember(sources, date, now, ZoneId.systemDefault()) { sportsHome(sources, state.selectedDate, now) }
     val options = remember(sources) { leagueOptions(sources) }
     val selected = options.firstOrNull { it.key == state.leagueKey }
     val ids = selected?.ids.orEmpty()
@@ -74,16 +78,28 @@ fun SportsHomeStateScreen(
     com.iduanju.jiebudiao.ui.ExpandDockAtTop(list)
     val openSchedule: () -> Unit = {
         val single = ids.entries.singleOrNull()
-        if (single == null) onOpenSchedule(ids) else onOpenLeague(single.key, single.value)
+        if (single == null) onOpenSchedule(ids, state.selectedDate) else onOpenLeague(single.key, single.value, state.selectedDate)
     }
     val loading = state.loading || sources.any { it.matches.loading } || (enabled.isNotEmpty() && sources.isEmpty() && state.error == null)
-    val failed = sources.any { it.leagues.error != null || it.matches.error != null }
-    var focused by rememberSaveable(state.leagueKey) { mutableStateOf<String?>(null) }
-    val playGame = key(state.leagueKey) { rememberGamePlayback(onPlayLine) }
-    val openGame: (SportsCluster) -> Unit = { game ->
-        val row = game.primary
-        onOpenMatch(row.source.pluginId, row.match.id, row.match.leagueId)
+    val failed = state.error != null || sources.any { it.leagues.error != null || it.matches.error != null }
+    val noSnapshot = sources.none { it.activeLeagueId != null && it.matches.data != null }
+    var focused by rememberSaveable(state.leagueKey, state.selectedDate) { mutableStateOf<String?>(null) }
+    val featured = home.dayFeatured
+    val index = featured.indexOfFirst { it.focusKey == focused }.coerceAtLeast(0)
+    val current = featured.getOrNull(index)
+    LaunchedEffect(current?.focusKey) { if (current != null) focused = current.focusKey }
+    var leaguesOpen by remember(options) { mutableStateOf(false) }
+    val others = remember(home, current) {
+        home.schedule.filterNot { it == current }.sortedBy { it.primary.match.kickoffMs.takeIf { time -> time > 0L } ?: Long.MAX_VALUE }
     }
+    val action = key(state.leagueKey, state.selectedDate) { rememberHomeActions(now, rememberGamePlayback(onPlayLine)) }
+    val changeDay: (String) -> Unit = { day ->
+        if (day != state.selectedDate) {
+            list.requestScrollToItem(0)
+            vm.setHomeDate(day)
+        }
+    }
+    val openGame: (SportsCluster) -> Unit = { game -> onOpenGame(game, state.selectedDate) }
     LifecycleResumeEffect(vm, today) {
         vm.openHome(sportsTodayDate())
         vm.setHomeVisible(true)
@@ -92,53 +108,58 @@ fun SportsHomeStateScreen(
     ProvideTextStyle(IdjType.body.copy(color = Ivory)) {
         Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-            GlassPullToRefresh(state.loading, {
+            GlassPullToRefresh(state.loading && !noSnapshot, {
                 vm.reloadHome()
                 replays.forEach { it.load(refresh = true) }
             }, Modifier.weight(1f)) {
-                LazyColumn(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = DesignTokens.Editorial.maxContent + Gutter * 2)
+                LazyColumn(Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 620.dp)
                     .fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = rootBottomInset())) {
                     item(key = "masthead") {
-                        EditorialMasthead("赛事中心", Modifier.padding(horizontal = Gutter)) {
-                            SourcePicker(options, selected, { it.label }, onSelect = { league ->
-                                list.requestScrollToItem(0)
-                                vm.selectHomeLeague(league.key)
-                            }, onManage = if (options.isEmpty() && !loading) onInstall else null, pickerTitle = "切换联赛")
+                        SportsMasthead(options, selected, sources, leaguesOpen, { leaguesOpen = it }) { league ->
+                            list.requestScrollToItem(0)
+                            vm.selectHomeLeague(league.key)
                         }
                     }
-                    if (home.featured.isNotEmpty()) item(key = "featured") {
-                        FeaturedGames(home.featured, focused, { focused = it }, openGame, playGame)
+                    if (noSnapshot && (loading || failed || ids.isEmpty())) {
+                        item(key = "status") {
+                            when {
+                                enabled.isEmpty() -> HomeEmpty("${if (installed.isEmpty()) "安装" else "启用"}赛事插件，查看赛程", "插件中心", onClick = onInstall)
+                                loading -> HomePlaceholder()
+                                failed -> HomeEmpty("赛程加载失败", "重试", failed = true, onClick = vm::reloadHome)
+                                else -> HomeEmpty("当前赛事源未提供联赛", "插件中心", onClick = onInstall)
+                            }
+                        }
+                        if (ids.isEmpty() || loading) return@LazyColumn
                     }
-                    item {
-                        SectionTitle("今日赛程", "全部赛程".takeIf { ids.isNotEmpty() }, openSchedule)
-                        sources.forEach { source ->
+                    if (current != null) item(key = "featured") {
+                        FeaturedGames(featured, index, { focused = featured[it].focusKey }, { openGame(current) }, action(current))
+                    }
+                    item(key = "dates") {
+                        Column(Modifier.padding(top = if (featured.size == 1) 18.dp else 0.dp)) {
+                            if (featured.size > 1) FocusMarks(featured.size, index)
+                            HomeSection(if (date == today) "今日赛程" else "${date.sportsDayName(today)}赛程", "全部赛程", true, openSchedule)
+                        }
+                        HomeDates(date, today, changeDay, home.schedule)
+                        if (!noSnapshot) sources.forEach { source ->
                             SportsSectionNotice(source.pluginName, source.leagues, source.matches, onRetry = vm::reloadHome)
                         }
-                    }
-                    if (home.schedule.isEmpty()) item {
-                        when {
-                            enabled.isEmpty() -> SportsNotice("${if (installed.isEmpty()) "安装" else "启用"}赛事插件，查看赛程", action = "插件中心", onAction = onInstall)
-                            loading -> SportsNotice("正在加载赛程…", loading = true)
-                            failed -> Unit
-                            ids.isEmpty() -> SportsNotice("当前赛事源未提供联赛", action = "插件中心", onAction = onInstall)
-                            else -> SportsNotice("今日暂无比赛")
+                        if (home.schedule.isEmpty() && !failed && !loading) {
+                            val undated = sources.flatMap { it.matches.data.orEmpty() }.onlyUndatedOnOtherDay(state.selectedDate)
+                            HomeEmpty(if (undated) "来源未提供比赛日期" else "${date.sportsDayName(today)}暂无比赛",
+                                if (date == today) "查看明日赛程" else "回到今天") {
+                                changeDay(if (date == today) today.plusDays(1).toString() else today.toString())
+                            }
                         }
                     }
-                    items(home.schedule.take(4), key = { it.focusKey }) { game ->
-                        ScheduleRow(game.primary.match, { openGame(game) })
+                    itemsIndexed(others, key = { _, game -> game.focusKey }) { slot, game ->
+                        TimelineFixture(game.primary.match, slot == 0, slot == others.lastIndex, action(game), { openGame(game) })
                     }
                     item(key = "replays") {
-                        SectionTitle("往日录像", "更多录像".takeIf { ids.isNotEmpty() }) { onOpenReplays(ids) }
-                        when {
-                            ids.isNotEmpty() -> ReplayPreview(replays, onInstall, onOpenMatch, onPlayLine)
-                            loading -> SportsNotice("正在加载联赛…", loading = true)
-                            failed -> SportsNotice("联赛加载失败", onAction = vm::reloadHome)
-                            else -> SportsNotice("请安装或启用提供录像的赛事插件", action = "插件中心", onAction = onInstall)
-                        }
+                        ReplayPreview(replays, { onOpenReplays(ids) }, onOpenMatch, onPlayLine)
                     }
                     home.standings?.let { table ->
                         item(key = "standings") {
-                            SectionTitle(if (table.groups.size > 1) "分区排名" else "联赛排名", "完整榜单") {
+                            HomeSection(if (table.groups.size > 1) "分区排名" else "联赛排名", "完整榜单") {
                                 onOpenStandings(table.pluginId, table.leagueId)
                             }
                             val source = sources.first { it.pluginId == table.pluginId }
@@ -148,17 +169,30 @@ fun SportsHomeStateScreen(
                     } ?: sources.filter { it.standings?.error != null }.forEach { source ->
                         item { SportsSectionNotice("${source.pluginName} · 排名", requireNotNull(source.standings), onRetry = vm::reloadHome) }
                     }
-                    home.news.firstOrNull()?.let { (source, article) ->
-                        val leagueId = requireNotNull(source.activeLeagueId)
+                    if (home.news.isNotEmpty()) {
                         item(key = "news") {
-                            SectionTitle("最新资讯", "更多资讯") { onOpenNewsList(source.pluginId, leagueId) }
-                            NewsRow(article, source.pluginId, leagueId, onOpenNews)
+                            HomeSection("赛事资讯", "全部资讯") {
+                                onOpenNewsList(ids.filter { (plugin, league) -> sources.any { source ->
+                                    source.pluginId == plugin && source.leagues.data.orEmpty().any { it.id == league && "news" in it.tabs }
+                                } })
+                            }
+                            home.news.take(2).forEachIndexed { position, (origin, article) ->
+                                if (position > 0) HorizontalDivider(Modifier.padding(horizontal = HomeGutter), color = Rule)
+                                NewsRow(article, origin.pluginId, origin.activeLeagueId, onOpenNews, home = true)
+                            }
                         }
                     }
                     sources.forEach { source ->
                         source.news?.takeIf { it.error != null || it.offline || it.stale }?.let { news ->
                             item { SportsSectionNotice("${source.pluginName} · 资讯", news, onRetry = vm::reloadHome) }
                         }
+                    }
+                }
+                if (leaguesOpen) {
+                    val header = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "masthead" }
+                    if (header != null) {
+                        val top = with(LocalDensity.current) { (header.offset + header.size).coerceAtLeast(0).toDp() }
+                        Spacer(Modifier.matchParentSize().padding(top = top).background(Color(0x38162937)))
                     }
                 }
             }

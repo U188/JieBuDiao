@@ -10,6 +10,7 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -44,6 +45,7 @@ import com.iduanju.jiebudiao.core.novel.*
 import com.iduanju.jiebudiao.ui.components.*
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -317,7 +319,7 @@ internal fun NovelSourceDebugSheet(
     GlassBottomSheet(dismiss, title = "调试 · ${source.name}", contentPadding = PaddingValues(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassTextField(query, { query = it }, Modifier.weight(1f), placeholder = "关键词或详情网址", singleLine = true)
-            MiniButton(if (busy) "停止" else "调试") {
+            GlassTextButton(if (busy) "停止" else "调试", color = c.secondary) {
                 if (busy) vm.stop() else runDebug()
             }
         }
@@ -365,7 +367,7 @@ internal fun NovelSourceCheckSheet(
     val done = vm.done
     val total = if (vm.started) vm.total else sources.size
     val results = vm.results
-    fun startCheck() = vm.start(sources, keyword)
+    fun startCheck() = vm.start(sources, keyword.trim().ifBlank { "我的" })
     val dismiss: () -> Unit = { vm.reset(); onDismiss() }
 
     val okCount = results.count { it.status == LegadoTools.CheckStatus.OK }
@@ -376,43 +378,59 @@ internal fun NovelSourceCheckSheet(
         else -> results
     }
 
-    GlassBottomSheet(dismiss, title = "批量校验书源", contentPadding = PaddingValues(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassTextField(keyword, { keyword = it }, Modifier.weight(1f), placeholder = "校验关键词（默认：我的）", singleLine = true)
-            MiniButton(if (busy) "停止" else "开始") {
-                if (busy) vm.stop() else startCheck()
-            }
+    var deleting by remember { mutableStateOf(false) }
+    val removable = sources.filter { it.id in badIds && !it.isPlugin }.mapTo(HashSet()) { it.id }
+    NovelWindow(dismiss) {
+        NovelHeader("批量校验", dismiss)
+        if (total == 0) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { NovelNotice("没有已启用的书源") }
+            return@NovelWindow
         }
-        if (busy || results.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            if (total > 0) DSProgressBar(done.toFloat() / total.coerceAtLeast(1))
-            Text("进度 $done / $total · 正常 $okCount · 失效 ${badIds.size}", color = c.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("全部", "正常", "失效").forEach { f -> ToneChip(f, filter == f, small = true) { filter = f } }
-            }
-        }
-        if (!busy && badIds.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassButton("禁用 ${badIds.size} 个失效源", Modifier.weight(1f), ButtonTone.Tinted) { onDisableInvalid(badIds) }
-                GlassButton("删除失效源", Modifier.weight(1f), ButtonTone.Danger) { onDeleteInvalid(badIds); dismiss() }
-            }
-        }
-        LazyColumn(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 180.dp, max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(shown, key = { it.sourceId }) { r ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.glass).padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.sourceName, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${r.latencyMs}ms · ${r.detail}", color = c.secondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(bottom = 28.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Box(Modifier.size(100.dp).background(c.surface, CircleShape), contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+                            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(6.dp.toPx())
+                            drawCircle(c.hairline, style = stroke)
+                            drawArc(c.accent, -90f, 360f * done / total, false, style = stroke)
+                        }
+                        Text("$done / $total", color = c.text, style = IdjType.action, fontWeight = FontWeight.Bold)
                     }
-                    DSStatus(r.status.label, if (r.status == LegadoTools.CheckStatus.OK) StatusTone.Ok else StatusTone.Warn)
+                    Column(Modifier.weight(1f)) {
+                        val stage = when { busy -> "校验中"; done == total -> "校验完成"; vm.started -> "已停止"; else -> "待校验" }
+                        Text(stage, color = c.text, style = IdjType.sectionTitle)
+                        Text(if (vm.started) "正常 $okCount · 失效 ${badIds.size}" else "$total 个已启用书源",
+                            Modifier.padding(top = 6.dp), color = c.secondary, style = IdjType.action)
+                    }
+                }
+                if (!busy) GlassTextField(keyword, { keyword = it }, label = "校验关键词", placeholder = "默认：我的")
+                if (results.isNotEmpty()) NovelStrip(listOf("全部", "正常", "失效"), filter, { it }, Modifier.padding(top = 12.dp)) { filter = it }
+                if (!busy && badIds.isNotEmpty()) Row(Modifier.fillMaxWidth()) {
+                    GlassTextButton("停用失效源", Modifier.weight(1f), color = c.secondary) { onDisableInvalid(badIds); dismiss() }
+                    if (removable.isNotEmpty()) GlassTextButton("删除失效源", Modifier.weight(1f), color = c.danger) { deleting = true }
+                }
+            }
+            items(shown, key = { it.sourceId }) { result ->
+                Hairline()
+                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(result.sourceName, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${result.latencyMs} ms · ${result.detail}", Modifier.padding(top = 5.dp), color = c.secondary, style = IdjType.meta,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(result.status.label, color = if (result.status == LegadoTools.CheckStatus.OK) c.secondary else c.danger, style = IdjType.meta)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        GlassButton(if (busy) "停止校验" else if (vm.started) "重新校验" else "开始校验",
+            Modifier.padding(16.dp).fillMaxWidth(), shape = CircleShape) {
+            if (busy) vm.stop() else { filter = "全部"; startCheck() }
+        }
+        if (deleting) GlassConfirm({ deleting = false }, "删除 ${removable.size} 个失效源？", "删除", { onDeleteInvalid(removable); dismiss() },
+            message = "需要重新导入才能恢复，不会删除书架上的书籍。", destructive = true)
     }
 }
 
@@ -428,45 +446,57 @@ internal fun NovelReplaceRulesSheet(onDismiss: () -> Unit) {
     var editing by remember { mutableStateOf<LegadoReplaceRule?>(null) }
     var toastMsg by remember { mutableStateOf<String?>(null) }
 
-    GlassBottomSheet(onDismiss, title = "替换净化规则", contentPadding = PaddingValues(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassButton("新建规则", Modifier.weight(1f), ButtonTone.Tinted, icon = Icons.Rounded.Add) {
-                editing = LegadoReplaceRule(id = System.currentTimeMillis(), name = "新净化规则")
-            }
-            GlassButton("粘贴导入", Modifier.weight(1f), ButtonTone.Glass) {
-                val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                toastMsg = runCatching { "已导入 ${LegadoReplaceStore.importJson(clip)} 条规则" }.getOrElse { "导入失败：${it.message}" }
-                revision++
-            }
-            GlassButton("复制导出", Modifier.weight(1f), ButtonTone.Glass) {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("replace-rules", LegadoReplaceStore.exportJson()))
-                toastMsg = "已复制 ${rules.size} 条规则 JSON"
-            }
+    var importing by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    fun newRule() { editing = LegadoReplaceRule(isRegex = false) }
+    NovelWindow(onDismiss) {
+        NovelHeader("替换净化", onDismiss) {
+            if (rules.isNotEmpty()) GlassTextButton("新建", color = c.secondary, icon = Icons.Rounded.Add, onClick = ::newRule)
         }
-        toastMsg?.let { Text(it, color = c.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
-
-        LazyColumn(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 180.dp, max = 400.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (rules.isEmpty()) {
-                item { Text("暂无替换净化规则。支持直接粘贴导入 Legado 替换规则 JSON。", color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp)) }
-            }
-            items(rules, key = { it.id }) { r ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.glass)
-                        .clickable { editing = r }.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.name.ifBlank { r.pattern }, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${if (r.isRegex) "正则" else "文本"} · ${r.pattern} → ${r.replacement.ifEmpty { "(删除)" }}", color = c.secondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (rules.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            NovelNotice("暂无净化规则", "新建规则", ::newRule)
+        } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp)) {
+            items(rules, key = { it.id }) { rule ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f).pressClick { editing = rule }.padding(vertical = 16.dp)) {
+                        Text(rule.name.ifBlank { rule.pattern }, color = c.text, fontSize = 16.sp, lineHeight = 22.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val tags = listOfNotNull(if (rule.isRegex) "正则" else "文本", "标题".takeIf { rule.scopeTitle },
+                            "正文".takeIf { rule.scopeContent }, rule.scope.ifBlank { "全部书籍" })
+                        Text(tags.joinToString(" · "), Modifier.padding(top = 5.dp), style = IdjType.meta, color = c.secondary,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${rule.pattern}  →  ${rule.replacement.ifEmpty { "删除" }}", Modifier.padding(top = 12.dp).fillMaxWidth()
+                            .background(c.surface, RoundedCornerShape(12.dp)).padding(12.dp), style = IdjType.action, color = c.secondary,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
-                    GlassSwitch(r.isEnabled, { LegadoReplaceStore.setEnabled(r.id, it); revision++ }, label = r.name)
-                    PlainIconButton(Icons.Rounded.DeleteOutline, "删除", tint = c.danger) { LegadoReplaceStore.remove(r.id); revision++ }
+                    NovelSwitch(rule.isEnabled, rule.name) { LegadoReplaceStore.setEnabled(rule.id, it); revision++ }
                 }
+                Hairline()
             }
         }
-        Spacer(Modifier.height(12.dp))
+        toastMsg?.let { Text(it, Modifier.padding(horizontal = 18.dp), style = IdjType.meta, color = c.secondary) }
+        Row(Modifier.fillMaxWidth().padding(16.dp).novelPaper(32.dp).padding(6.dp)) {
+            GlassTextButton("导入", Modifier.weight(1f), color = c.secondary, icon = Icons.Rounded.Download) { importing = true }
+            if (rules.isNotEmpty()) GlassTextButton("复制导出", Modifier.weight(1f), color = c.secondary, icon = Icons.Rounded.ContentCopy) {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("replace-rules", LegadoReplaceStore.exportJson()))
+                toastMsg = "已复制 ${rules.size} 条规则"
+            }
+        }
+    }
+    if (importing) GlassBottomSheet({ importing = false }, title = "导入净化规则", scroll = true) {
+        var raw by remember { mutableStateOf("") }
+        var problem by remember { mutableStateOf<String?>(null) }
+        GlassTextField(raw, { raw = it; problem = null }, placeholder = "粘贴规则 JSON", singleLine = false, minLines = 5, error = problem)
+        GlassButton("导入", Modifier.fillMaxWidth().padding(top = 14.dp), enabled = raw.isNotBlank(), shape = CircleShape) {
+            runCatching {
+                val parsed = LegadoReplaceStore.parseJson(raw)
+                require(parsed.isNotEmpty() && parsed.all { it.scopeContent || it.scopeTitle })
+                parsed.filter { it.isRegex }.forEach { Regex(it.pattern) }
+                LegadoReplaceStore.importJson(raw)
+            }.onSuccess { toastMsg = "已导入 $it 条规则"; revision++; importing = false }
+                .onFailure { problem = "请检查规则、正则或 JSON 格式" }
+        }
     }
 
     editing?.let { initial ->
@@ -477,33 +507,47 @@ internal fun NovelReplaceRulesSheet(onDismiss: () -> Unit) {
         var isRegex by remember(initial.id) { mutableStateOf(initial.isRegex) }
         var scopeTitle by remember(initial.id) { mutableStateOf(initial.scopeTitle) }
         var scopeContent by remember(initial.id) { mutableStateOf(initial.scopeContent) }
-        var sample by remember(initial.id) { mutableStateOf("第一章 试读\n正文内容（请记住本站域名 www.example.com）") }
+        var sample by remember(initial.id) { mutableStateOf("") }
 
         val draft = initial.copy(name = name, pattern = pattern, replacement = replacement, scope = scopeText, isRegex = isRegex, scopeTitle = scopeTitle, scopeContent = scopeContent)
-        val preview = remember(draft, sample) { draft.applyTo(sample) }
+        val invalid = remember(pattern, isRegex) { isRegex && runCatching { Regex(pattern) }.isFailure }
+        val preview by produceState("", draft, sample) {
+            value = if (invalid || sample.isEmpty()) "" else withContext(Dispatchers.Default) { draft.applyTo(sample) }
+        }
+        val exists = rules.any { it.id == initial.id }
 
-        GlassBottomSheet({ editing = null }, title = "编辑净化规则", contentPadding = PaddingValues(horizontal = 16.dp)) {
+        GlassBottomSheet({ editing = null }, title = if (exists) "编辑净化规则" else "新建净化规则", contentPadding = PaddingValues(horizontal = 16.dp)) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassTextField(name, { name = it }, placeholder = "规则名称", singleLine = true)
-                GlassTextField(pattern, { pattern = it }, placeholder = "匹配内容（正则或纯文本）", singleLine = false, maxLines = 3)
+                GlassTextField(pattern, { pattern = it }, placeholder = "匹配内容（正则或纯文本）", singleLine = false, maxLines = 3,
+                    error = if (invalid) "正则表达式无效" else null)
                 GlassTextField(replacement, { replacement = it }, placeholder = "替换为（留空表示删除）", singleLine = false, maxLines = 2)
                 GlassTextField(scopeText, { scopeText = it }, placeholder = "作用范围（书名或书源 URL，逗号分隔，留空全局生效）", singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ToneChip("正则", isRegex, small = true) { isRegex = !isRegex }
-                    ToneChip("作用于正文", scopeContent, small = true) { scopeContent = !scopeContent }
-                    ToneChip("作用于标题", scopeTitle, small = true) { scopeTitle = !scopeTitle }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("正则" to isRegex, "正文" to scopeContent, "标题" to scopeTitle).forEach { (label, active) ->
+                        GlassTextButton(label, Modifier.weight(1f).background(if (active) c.bg else c.surface, CircleShape),
+                            color = if (active) c.text else c.secondary, icon = if (active) Icons.Rounded.Check else null, fontSize = 14.sp) {
+                            when (label) { "正则" -> isRegex = !isRegex; "正文" -> scopeContent = !scopeContent; else -> scopeTitle = !scopeTitle }
+                        }
+                    }
                 }
+                if (!scopeTitle && !scopeContent) Text("请选择标题或正文", color = c.danger, style = IdjType.meta)
                 Text("实时预览样本", color = c.secondary, fontSize = 12.sp)
                 GlassTextField(sample, { sample = it }, placeholder = "输入测试文本", singleLine = false, maxLines = 3)
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.glass).padding(10.dp)) {
-                    Text("预览结果", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Text(preview, color = c.text, fontSize = 13.sp, lineHeight = 18.sp)
+                if (sample.isNotBlank() && !invalid) Column(Modifier.fillMaxWidth().background(c.bg, RoundedCornerShape(14.dp)).padding(14.dp)) {
+                    Text("预览结果", color = c.secondary, style = IdjType.meta)
+                    Text(preview, color = c.text, style = IdjType.body)
                 }
-                GlassButton("保存规则", Modifier.fillMaxWidth(), size = ButtonSize.Large, enabled = pattern.isNotEmpty()) {
+                if (exists) GlassTextButton("删除规则", Modifier.fillMaxWidth(), color = c.danger) { deleting = true }
+                GlassButton("保存规则", Modifier.fillMaxWidth(), size = ButtonSize.Large, shape = CircleShape,
+                    enabled = name.isNotBlank() && pattern.isNotEmpty() && !invalid && (scopeTitle || scopeContent)) {
                     LegadoReplaceStore.upsert(draft)
                     revision++
                     editing = null
                 }
+                if (deleting) GlassConfirm({ deleting = false }, "删除此规则？", "删除", {
+                    LegadoReplaceStore.remove(initial.id); revision++; deleting = false; editing = null
+                }, message = "删除后不再处理匹配的文字。", destructive = true)
                 Spacer(Modifier.height(12.dp))
             }
         }

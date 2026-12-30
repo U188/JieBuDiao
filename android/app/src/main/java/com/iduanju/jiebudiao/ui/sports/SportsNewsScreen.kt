@@ -1,27 +1,36 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.SportsNews
 import com.iduanju.jiebudiao.plugin.PluginStore
+import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import java.time.Instant
 import java.time.ZoneId
@@ -39,16 +48,16 @@ private fun articleSource(pluginId: String): PluginStore.Installed? {
 }
 
 @Composable
-private fun ArticleCover(url: String?, modifier: Modifier) {
-    if (url.isNullOrBlank()) return
-    var failed by remember(url) { mutableStateOf(false) }
-    if (!failed) AsyncImage(url, null, modifier.clip(RoundedCornerShape(6.dp)),
-        contentScale = ContentScale.Crop, onError = { failed = true })
+private fun ArticleCover(url: String, modifier: Modifier, radius: Int = 11, onError: () -> Unit) {
+    val shade = Color(0xFF1B3443)
+    AsyncImage(url, null, modifier.shadow(if (radius > 12) 8.dp else 3.dp, RoundedCornerShape(radius.dp),
+        ambientColor = shade, spotColor = shade), contentScale = ContentScale.Crop, onError = { onError() })
 }
 
 @Composable
 internal fun NewsRow(
     article: SportsNews, pluginId: String, leagueId: String?, onOpenNews: (String, String, String?) -> Unit,
+    home: Boolean = false, lead: Boolean = false,
 ) {
     val source = articleSource(pluginId)
     val cache = SportsCache.shared(LocalContext.current)
@@ -57,28 +66,42 @@ internal fun NewsRow(
         cache.put(source.articleKey(league, article.id).cacheKey(), article)
         onOpenNews(pluginId, article.id, league)
     }
-    Row(Modifier.fillMaxWidth().then(link).heightIn(min = 48.dp).padding(horizontal = Gutter, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(article.title, color = Ivory, style = IdjType.workTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            article.excerpt?.let {
-                Text(it, color = Sand, style = IdjType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val published = article.publishedAt?.takeIf { it > 0 }?.let(::sportsUpdateTime)
+    val metadata = listOfNotNull(article.source?.takeIf(String::isNotBlank), published).joinToString(" · ")
+    var cover by remember(article.cover) { mutableStateOf(article.cover?.takeIf(String::isNotBlank)) }
+    val image = cover
+    @Composable fun Caption(modifier: Modifier) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(if (lead) 8.dp else 6.dp)) {
+            Text(article.title, color = Ivory, style = if (lead) SpotlightStyle else TeamNameStyle,
+                maxLines = if (lead) Int.MAX_VALUE else if (home) 3 else 2, overflow = TextOverflow.Ellipsis)
+            if (!home && !lead) article.excerpt?.let {
+                Text(it, color = Sand, style = IdjType.meta, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            val published = article.publishedAt?.takeIf { it > 0 }?.let { sportsUpdateTime(it) }
-            val metadata = listOfNotNull(article.source?.takeIf(String::isNotBlank), published).joinToString(" · ")
             if (metadata.isNotBlank()) Text(metadata, color = Sand, style = TimeStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (LocalDensity.current.fontScale < 1.5f) {
-            ArticleCover(article.cover, Modifier.padding(start = 12.dp).size(104.dp, 72.dp))
+    }
+    if (lead) {
+        Column(Modifier.fillMaxWidth().then(link).heightIn(min = 48.dp).padding(horizontal = Gutter).padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy((-26).dp)) {
+            if (image != null) ArticleCover(image, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 20) { cover = null }
+            Caption(if (image == null) Modifier else Modifier.padding(end = 12.dp).fillMaxWidth()
+                .background(Ink, RoundedCornerShape(topEnd = 18.dp)).padding(top = 14.dp, end = 16.dp))
+        }
+    } else Row(Modifier.fillMaxWidth().then(link).heightIn(min = 48.dp).padding(horizontal = Gutter,
+        vertical = if (home) 10.dp else 15.dp), verticalAlignment = Alignment.CenterVertically) {
+        Caption(Modifier.weight(1f))
+        if (image != null && LocalDensity.current.fontScale < 1.5f) {
+            ArticleCover(image, Modifier.padding(start = 16.dp).fillMaxWidth(.31f).aspectRatio(1.52f)) { cover = null }
         }
     }
+    if (!home) HorizontalDivider(Modifier.padding(horizontal = Gutter), color = Rule, thickness = .5.dp)
 }
 
 @Composable
 fun SportsNewsScreen(pluginId: String, newsId: String, leagueId: String?, onBack: () -> Unit) {
     val source = articleSource(pluginId)
     if (source == null || newsId.isBlank()) {
-        SportsPage("赛事资讯", onBack) { SportsNotice("赛事来源或资讯标识不可用") }
+        SportsPage("文章详情", onBack) { SportsNotice("赛事来源或资讯标识不可用") }
         return
     }
     val cache = SportsCache.shared(LocalContext.current)
@@ -89,42 +112,54 @@ fun SportsNewsScreen(pluginId: String, newsId: String, leagueId: String?, onBack
         }
         val section = model.section
         val article = section.data
-        SportsPage("赛事资讯", onBack, if (section.loading) null else model::refresh) {
+        SportsPage("文章详情", onBack, model::refresh, section.loading && article != null) {
             if (article == null) {
-                if (section.loading) SportsNotice("正在加载资讯…", loading = true)
+                if (section.loading) LazyColumn { item { HomePlaceholder() } }
                 else SportsNotice(section.error ?: "资讯不可用", onAction = model::refresh)
                 return@SportsPage
             }
-            if (section.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = Rule)
-            SportsSectionNotice("资讯正文", section, onRetry = model::refresh)
-            ArticleContent(article, section.loading, section.error != null)
+            ArticleContent(article, section, model::refresh)
         }
     }
 }
 
 @Composable
-private fun ArticleContent(article: SportsNews, loading: Boolean, failed: Boolean) {
+private fun ArticleContent(article: SportsNews, section: SportsSection<SportsNews>, retry: () -> Unit) {
     val paragraphs = remember(article) { article.paragraphs() }
     val published = article.publishedAt?.takeIf { it > 0 }?.let {
         Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
     }
     val metadata = listOfNotNull(article.source?.takeIf(String::isNotBlank), published).joinToString(" · ")
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 18.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item(key = "headline") {
-            Text(article.title, color = Ivory, style = IdjType.heroTitle)
-            if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 10.dp), color = Sand, style = TimeStyle)
-            ArticleCover(article.cover, Modifier.padding(top = 14.dp).fillMaxWidth().aspectRatio(16f / 9f))
+    val scroll = rememberScrollState()
+    val accent = Gold
+    val reduce = LocalReduceMotion.current
+    Spacer(Modifier.fillMaxWidth().height(2.dp).drawBehind {
+        if (!reduce && scroll.maxValue > 0) drawRect(accent, size = Size(size.width * scroll.value / scroll.maxValue, size.height))
+    })
+    var image by remember(article.cover) { mutableStateOf(article.cover?.takeIf(String::isNotBlank)) }
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 14.dp, bottom = 32.dp)) {
+        Column(Modifier.padding(horizontal = Gutter + 2.dp)) {
+            SelectionContainer { Text(article.title, color = Ivory, style = SpotlightStyle) }
+            if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 12.dp), color = Sand, style = TimeStyle)
+            Spacer(Modifier.height(20.dp))
+            image?.let { cover ->
+                ArticleCover(cover, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16) { image = null }
+                Spacer(Modifier.height(24.dp))
+            }
         }
-        if (paragraphs.isNotEmpty()) {
-            items(paragraphs) { Text(it, color = Ivory, style = IdjType.body) }
-        } else {
-            val summary = article.excerpt
-            if (summary != null) item {
-                Text("摘要", color = Gold, style = IdjType.action)
-                Text(summary, Modifier.padding(top = 6.dp), color = Ivory, style = IdjType.body)
-            } else if (!loading && !failed) item {
-                Text("此来源暂未提供正文。", color = Sand, style = IdjType.body)
+        if (section.error != null && paragraphs.isEmpty()) SportsNotice("正文加载失败", onAction = retry)
+        else SportsSectionNotice("正文", section, onRetry = retry)
+        SelectionContainer {
+            Column(Modifier.padding(horizontal = Gutter + 2.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                val summary = article.excerpt
+                when {
+                    paragraphs.isNotEmpty() -> paragraphs.forEach { Text(it, color = Ivory, style = ReadingStyle) }
+                    summary != null -> {
+                        Text("摘要", color = Gold, style = IdjType.action, fontWeight = FontWeight.SemiBold)
+                        Text(summary, color = Ivory, style = ReadingStyle)
+                    }
+                    !section.loading && section.error == null -> Text("此来源暂未提供正文。", color = Sand, style = IdjType.body)
+                }
             }
         }
     }

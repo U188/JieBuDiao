@@ -73,7 +73,7 @@ private class WindowPeek(val track: MusicTrack?, val forward: Boolean, initial: 
 
 @Composable
 internal fun MusicM2Sleeve(
-    player: MusicPlayerController, track: MusicTrack, scrub: State<MusicM2Scrub?>, failed: Boolean,
+    player: MusicPlayerController, track: MusicTrack, scrub: State<AudioScrub?>, failed: Boolean,
     compact: Boolean, visible: Boolean, onLyrics: () -> Unit,
 ) {
     val reduced = LocalReduceMotion.current
@@ -130,7 +130,7 @@ internal fun MusicM2Sleeve(
     Column(Modifier.fillMaxSize().padding(vertical = if (compact) 6.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            val shared = if (visible) Modifier.continuitySharedElement("music-cover-${track.id}") else Modifier
+            val shared = if (visible) Modifier.continuitySharedElement("music-${track.id}-cover") else Modifier
             Box(Modifier.size(minOf(maxWidth, maxHeight * 1.76f, 456.dp), minOf(maxHeight, maxWidth * .94f, 420.dp))
                 .then(shared).clickable(onClickLabel = "查看歌词", onClick = onLyrics).then(gesture).clip(MusicM2Window)) {
                 MusicM2WindowArt(track, Modifier.matchParentSize())
@@ -151,7 +151,7 @@ internal fun MusicM2Sleeve(
 
 @Composable
 private fun RecordCaption(
-    player: MusicPlayerController, track: MusicTrack, scrub: State<MusicM2Scrub?>, failed: Boolean, preview: String?, onLyrics: () -> Unit,
+    player: MusicPlayerController, track: MusicTrack, scrub: State<AudioScrub?>, failed: Boolean, preview: String?, onLyrics: () -> Unit,
 ) {
     val colors = IdjThemeColors
     val fallback = remember(track) { listOf(track.artist, track.sourceDisplayLabel).filter { it.isNotBlank() }.joinToString(" · ") }

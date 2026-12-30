@@ -22,15 +22,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
-internal data class MusicM2Scrub(val seconds: Double, val cancelled: Boolean) {
+internal data class AudioScrub(val seconds: Double, val cancelled: Boolean) {
     val target: Double? get() = seconds.takeUnless { cancelled }
-}
-
-internal fun musicM2ScrubAt(fraction: Float, duration: Double, cancelled: Boolean): MusicM2Scrub {
-    val seconds = (fraction.coerceIn(0f, 1f) * duration).roundToInt().toDouble()
-    return MusicM2Scrub(if (fraction >= 1f) duration else minOf(seconds, duration), cancelled)
 }
 
 internal fun List<MusicLyricLine>.musicM2LineAt(seconds: Double): String? {
@@ -40,7 +34,7 @@ internal fun List<MusicLyricLine>.musicM2LineAt(seconds: Double): String? {
 }
 
 @Composable
-internal fun MusicM2Readout(player: MusicPlayerController, scrub: State<MusicM2Scrub?>) {
+internal fun MusicM2Readout(player: MusicPlayerController, scrub: State<AudioScrub?>) {
     val preview = scrub.value ?: return
     val live = player.currentTime.toInt().toDouble()
     val target = preview.target ?: live
@@ -62,39 +56,51 @@ internal fun MusicPlayerController.seekableDuration(track: MusicTrack, failed: B
 
 @Composable
 internal fun MusicM2Progress(
-    player: MusicPlayerController, track: MusicTrack, failed: Boolean, scrub: MutableState<MusicM2Scrub?>,
-    onSeek: () -> Unit,
+    player: MusicPlayerController, track: MusicTrack, failed: Boolean, scrub: MutableState<AudioScrub?>,
+    modifier: Modifier = Modifier, mini: Boolean = false, onSeek: () -> Unit = {},
 ) {
-    val colors = IdjThemeColors
     val request = player.playRequestId
     val duration = player.seekableDuration(track, failed)
-    val enabled = duration > 0 && player.showFullPlayer
-    fun position() = (scrub.value?.target ?: player.currentTime).coerceIn(0.0, duration)
-    val committed by rememberUpdatedState(onSeek)
-    fun seek(seconds: Double): Boolean {
-        if (!enabled || player.isLoading || !player.showFullPlayer || player.currentTrack?.id != track.id ||
-            player.playRequestId != request || player.duration != duration) return false
-        player.seekTo(seconds.coerceIn(0.0, duration))
-        committed()
-        return true
+    val fullPlayer = !mini
+    AudioScrubber({ player.currentTime }, duration, scrub, modifier, enabled = player.showFullPlayer == fullPlayer, inline = mini) { seconds ->
+        if (player.isLoading || player.showFullPlayer != fullPlayer || player.currentTrack?.id != track.id ||
+            player.playRequestId != request || player.duration != duration) return@AudioScrubber false
+        player.seekTo(seconds)
+        onSeek()
+        true
     }
-    val input = if (!enabled) Modifier else Modifier.onKeyEvent { event ->
+}
+
+@Composable
+internal fun AudioScrubber(
+    elapsed: () -> Double, duration: Double, scrub: MutableState<AudioScrub?>, modifier: Modifier = Modifier,
+    enabled: Boolean = true, inline: Boolean = false, active: Color = IdjThemeColors.accent,
+    inactive: Color = IdjThemeColors.hairline, timeColor: Color = IdjThemeColors.secondary,
+    format: (Double) -> String = ::fmtSec, onSeek: (Double) -> Boolean,
+) {
+    val canSeek = enabled && duration > 0 && duration.isFinite()
+    val commit by rememberUpdatedState(onSeek)
+    fun position() = (scrub.value?.target ?: elapsed()).coerceIn(0.0, duration)
+    fun seek(seconds: Double) = canSeek && commit(seconds.coerceIn(0.0, duration))
+    val input = if (!canSeek) Modifier else Modifier.onKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
         when (event.key) {
-            Key.DirectionLeft, Key.DirectionDown -> seek(player.currentTime - 5)
-            Key.DirectionRight, Key.DirectionUp -> seek(player.currentTime + 5)
+            Key.DirectionLeft, Key.DirectionDown -> seek(elapsed() - 5)
+            Key.DirectionRight, Key.DirectionUp -> seek(elapsed() + 5)
             Key.MoveHome -> seek(0.0)
             Key.MoveEnd -> seek(duration)
             else -> false
         }
-    }.focusable().pointerInput(scrub, duration, request) {
+    }.focusable().pointerInput(scrub, duration) {
         val inset = 6.dp.toPx()
         val cancelDistance = 48.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown()
             down.consume()
-            fun preview(point: Offset) = musicM2ScrubAt((point.x - inset) / (size.width - 2 * inset),
-                duration, point.y < down.position.y - cancelDistance)
+            fun preview(point: Offset): AudioScrub {
+                val fraction = ((point.x - inset) / (size.width - 2 * inset)).coerceIn(0f, 1f)
+                return AudioScrub(fraction * duration, point.y < down.position.y - cancelDistance)
+            }
             scrub.value = preview(down.position)
             try {
                 while (true) {
@@ -113,32 +119,32 @@ internal fun MusicM2Progress(
             }
         }
     }
-    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {
+    Column(modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {
         contentDescription = "播放进度"
-        if (enabled) {
+        if (canSeek) {
             val current = position()
             progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), 0f..duration.toFloat())
-            stateDescription = "${fmtSec(current)} / ${fmtSec(duration)}"
+            stateDescription = "${format(current)} / ${format(duration)}"
             setProgress { seek(it.toDouble()) }
         } else disabled()
     }.then(input)) {
-        Canvas(Modifier.fillMaxWidth().height(29.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(if (inline) 48.dp else 29.dp)) {
             val radius = 6.dp.toPx()
             val thickness = 3.dp.toPx()
             val start = Offset(radius, center.y)
             val end = Offset(size.width - radius, center.y)
-            val rail = if (colors.dark) Color(0x8C586B78) else Color(0x8CA8B9C4)
-            drawLine(rail, start, end, thickness, StrokeCap.Round)
-            if (enabled) {
+            drawLine(inactive, start, end, thickness, StrokeCap.Round)
+            if (canSeek) {
                 val thumb = start + (end - start) * (position() / duration).toFloat()
-                drawLine(colors.accent, start, thumb, thickness, StrokeCap.Round)
-                drawCircle(colors.accent, radius, thumb)
+                drawLine(active, start, thumb, thickness, StrokeCap.Round)
+                drawCircle(active, if (inline && scrub.value == null) 4.dp.toPx() else radius, thumb)
             }
         }
-        val elapsed by remember(player) { derivedStateOf { player.currentTime.toInt() } }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(fmtSec(elapsed.toDouble()), fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
-            Text(if (duration > 0) fmtSec(duration) else "--:--", fontSize = 12.sp, lineHeight = 17.sp, color = colors.secondary)
+        if (!inline) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(format(position()), fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = active)
+                Text(if (duration > 0) format(duration) else "--:--", fontSize = 12.sp, lineHeight = 17.sp, color = timeColor)
+            }
         }
     }
 }

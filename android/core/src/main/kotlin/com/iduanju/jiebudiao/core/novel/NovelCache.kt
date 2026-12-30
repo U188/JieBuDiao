@@ -38,11 +38,12 @@ class NovelCache(private val root: File) {
     private fun dir(source: String, book: String) = File(root, hash(source + "\n" + book))
     private fun chapter(source: String, book: String, url: String) = File(dir(source,book), hash(url) + ".txt")
     fun read(source: String, book: String, url: String): String? = chapter(source,book,url).takeIf { it.isFile && it.length() > 0 }?.readText()
-    fun count(source: String, book: String, toc: List<NovelChapter>): Int {
+    fun count(source: String, book: String, toc: List<NovelChapter>): Int = cachedIndices(source, book, toc).size
+    fun cachedIndices(source: String, book: String, toc: List<NovelChapter>): Set<Int> {
         // One directory scan, not 1694 repeated book hashes and filesystem stats per page turn.
         val files=dir(source,book).listFiles().orEmpty().filter{it.isFile && it.name.endsWith(".txt") && it.length()>0}.map{it.name}.toHashSet()
-        if(files.isEmpty())return 0
-        return toc.count{hash(it.url)+".txt" in files}
+        if (files.isEmpty()) return emptySet()
+        return toc.indices.filterTo(HashSet()) { hash(toc[it].url) + ".txt" in files }
     }
     private fun atomic(file: File, text: String) {
         file.replaceAtomically { it.writeText(text) }
@@ -53,7 +54,11 @@ class NovelCache(private val root: File) {
     }
     @Synchronized fun saveBook(source: String, book: NovelHit, chapters: List<NovelChapter>, details: NovelBookDetails? = null, addedAtMs: Long? = null) {
         val json = JSONObject().put("source",source).put("name",book.name).put("author",book.author).put("url",book.url).put("cover",book.cover)
-            .put("chapters",JSONArray(chapters.map { JSONObject().put("title",it.title).put("url",it.url) }))
+            .put("chapters",JSONArray(chapters.map { chapter -> JSONObject().put("title",chapter.title).put("url",chapter.url).apply {
+                if (chapter.isVip) put("isVip", true)
+                if (chapter.isPay) put("isPay", true)
+                if (chapter.isVolume) put("isVolume", true)
+            } }))
         val file=File(dir(source,book.url),"book.json")
         val previous=runCatching{JSONObject(file.readText())}.getOrNull()
         val prevAdded = previous?.optLong("addedAt", 0L)?.takeIf { it > 0L }
@@ -115,7 +120,11 @@ class NovelCache(private val root: File) {
     }
     fun books(): List<Saved> = root.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { directory ->
         runCatching { val j=JSONObject(File(directory,"book.json").readText());val a=j.getJSONArray("chapters")
-            val toc=(0 until a.length()).map { a.getJSONObject(it).let { c -> NovelChapter(c.getString("title"),c.getString("url"),it) } }
+            val toc = (0 until a.length()).map { index ->
+                val chapter = a.getJSONObject(index)
+                NovelChapter(chapter.getString("title"), chapter.getString("url"), index,
+                    chapter.optBoolean("isVolume"), chapter.optBoolean("isVip"), chapter.optBoolean("isPay"))
+            }
             val info=j.optJSONObject("info")?.let{NovelBookDetails(it.optString("name"),it.optString("author"),it.optString("intro"),it.optString("cover"),it.optString("kind"),it.optString("latest"),toc)}
             Saved(
                 j.getString("source"),

@@ -1009,7 +1009,9 @@ class MusicStore(private val ctx: Context) {
         }
     }
 
-    fun nasTrackCount(configId: String): Int = nasTracksByConfig[configId].orEmpty().size
+    fun nasIndex(configId: String): List<MusicTrack> = nasTracksByConfig[configId].orEmpty()
+
+    fun nasTrackCount(configId: String): Int = nasIndex(configId).size
 
     fun updateNASTracks(tracks: List<MusicTrack>, configId: String) {
         if (nasTracksByConfig[configId] == tracks) return

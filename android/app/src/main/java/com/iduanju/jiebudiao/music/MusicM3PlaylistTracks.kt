@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
@@ -19,17 +16,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -147,28 +141,14 @@ private fun PlaylistField(find: M3PlaylistFind, finish: () -> Unit) {
     val colors = IdjThemeColors
     val focus = LocalFocusManager.current
     val requester = remember { FocusRequester() }
-    val shape = RoundedCornerShape(13.dp)
     LaunchedEffect(Unit) { requester.requestFocus() }
-    Row(Modifier.fillMaxWidth().background(colors.surface, shape).border(1.dp, colors.accent, shape).padding(start = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        BasicTextField(find.field, find::edit, Modifier.weight(1f).focusRequester(requester)
-            .semantics { contentDescription = "查找歌名、歌手、版本、专辑或序号" },
-            textStyle = IdjType.body.copy(color = colors.text, fontSize = 16.sp), singleLine = true,
-            cursorBrush = SolidColor(colors.accent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }), decorationBox = { input ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                    if (find.field.text.isEmpty()) Text("歌名、歌手或 #序号", style = IdjType.action, color = colors.secondary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    input()
-                }
-            })
-        if (find.field.text.isNotEmpty()) IconButton({ find.edit(TextFieldValue()); requester.requestFocus() }) {
-            Icon(Icons.Filled.Close, "清空查找", tint = colors.secondary)
-        }
-        Box(Modifier.sizeIn(minWidth = 54.dp, minHeight = 48.dp).pressClick(onClick = finish), contentAlignment = Alignment.Center) {
-            Text("完成", style = IdjType.action, color = colors.accent)
-        }
-    }
+    GlassSearchField(find.field, find::edit, "歌名、歌手或 #序号",
+        fieldModifier = Modifier.focusRequester(requester).semantics { contentDescription = "查找歌名、歌手、版本、专辑或序号" },
+        trailing = {
+            Box(Modifier.sizeIn(minWidth = 54.dp, minHeight = 48.dp).pressClick(onClick = finish), contentAlignment = Alignment.Center) {
+                Text("完成", style = IdjType.action, color = colors.accent)
+            }
+        }, onSearch = { focus.clearFocus() })
     if (find.field.text.isNotBlank()) {
         val result = if (find.visible.isEmpty()) "未找到歌曲" else "找到 ${find.visible.size} 首"
         Text(result, Modifier.padding(vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = IdjType.meta, color = colors.secondary)

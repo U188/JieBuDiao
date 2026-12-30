@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.IdjType
 
 /** iOS LicensesView (我的 → 开源许可), Android libraries + the shared ports. */
 @Composable
@@ -48,7 +47,7 @@ private fun LazyListScope.license(name: String, license: String?, note: String?)
     val c = IdjThemeColors
     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(name, color = c.text, style = profileRowTitle)
-        license?.let { Text(it, color = c.accent, style = profileSubtitle) }
+        license?.let { Text(it, color = c.secondary, style = profileSubtitle) }
         note?.let { Text(it, color = c.tertiary, style = profileSubtitle) }
     }
     RowDivider()

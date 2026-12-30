@@ -56,6 +56,7 @@ data class SportsHomeSource(
     val canLoadMatch: Boolean = false,
     val activeLeagueId: String? = null,
     val canOpenTeam: Boolean = false,
+    val scheduleDate: String? = null,
 )
 const val SPORTS_FILTER_ALL = "ALL"
 const val SPORTS_FILTER_LIVE = "LIVE"
@@ -103,6 +104,7 @@ data class SportsLeagueState(
     val standings: SportsSection<SportsStandings> = SportsSection(),
     val teams: SportsSection<List<SportsTeam>> = SportsSection(),
     val news: SportsSection<SportsNewsPage> = SportsSection(),
+    val newsRequestPage: Int = 1,
     val activeTab: String = "matches",
     val offline: Boolean = false,
     val stale: Boolean = false,
@@ -120,6 +122,7 @@ data class SportsMatchState(
     val stale: Boolean = false,
     val canOpenTeam: Boolean = false,
     val canOpenPlayer: Boolean = false,
+    val scheduleDate: String? = null,
 )
 
 private inline fun <T> sportsResult(load: () -> T): Result<T> = try {
@@ -141,6 +144,19 @@ internal fun <T> SportsSection<T>.withFallback(previous: SportsSection<T>): Spor
     if (error != null && data == null && previous.data != null) {
         previous.copy(loading = false, error = error, offline = true)
     } else this
+
+internal fun SportsSection<SportsNewsPage>.mergeNews(
+    previous: SportsSection<SportsNewsPage>, leagueId: String, page: Int,
+): SportsSection<SportsNewsPage> {
+    if (error != null && previous.data != null) return previous.copy(loading = false, error = error, offline = true)
+    val batch = data ?: return this
+    check(batch.page == page) { "资讯页码不一致" }
+    if (page == 1) return this
+    val prior = previous.data
+    check(prior != null && prior.hasMore && prior.page + 1 == page) { "资讯页码不连续" }
+    val items = (prior.items + batch.items).forLeague(leagueId).distinctBy { it.id }
+    return copy(data = batch.copy(items = items))
+}
 
 internal fun SportsLeagueState.forDate(date: String) = copy(
     selectedDate = date, matches = SportsSection(), offline = false, stale = false, canPlay = false,
@@ -335,10 +351,13 @@ class SportsViewModel(
     private val context: Context,
     private val homeSources: Set<String> = emptySet(),
     private val scheduleLeagues: Map<String, String>? = null,
+    initialDate: String? = null,
 ) : ViewModel() {
     private val sportsCache = SportsCache.shared(context)
     private val repository = SportsRepository(store, sportsCache)
-    private val _home = MutableStateFlow(SportsHomeState())
+    private var homeToday = sportsTodayDate()
+    private val startDate = initialDate?.let { runCatching { LocalDate.parse(it).toString() }.getOrNull() } ?: homeToday
+    private val _home = MutableStateFlow(SportsHomeState(selectedDate = startDate))
     val home: StateFlow<SportsHomeState> = _home.asStateFlow()
     private val _league = MutableStateFlow<SportsLeagueState?>(null)
     val league: StateFlow<SportsLeagueState?> = _league.asStateFlow()
@@ -417,6 +436,11 @@ class SportsViewModel(
         ) { requireReady().matches(leagueId, date, zone) }
     }
 
+    private fun SportsSource.loadNews(leagueId: String, page: Int, forceRefresh: Boolean) =
+        loadSection(newsKey(leagueId, page), forceRefresh) {
+            requireReady().news(leagueId, page).also { check(it.page == page) { "资讯页码不一致" } }
+        }
+
     fun setHomeDate(date: String) {
         if (runCatching { LocalDate.parse(date) }.isFailure || _home.value.selectedDate == date) return
         _home.value = _home.value.copy(
@@ -449,7 +473,9 @@ class SportsViewModel(
 
     fun openHome(today: String? = null) {
         val current = _home.value
-        if (today != null && current.selectedDate != today) {
+        val followingToday = current.selectedDate == homeToday
+        if (today != null) homeToday = today
+        if (today != null && followingToday && current.selectedDate != today) {
             setHomeDate(today)
         } else if (homeJob?.isActive != true && current.needsLoad(System.currentTimeMillis())) {
             loadHome(forceRefresh = false, background = current.sources.isNotEmpty())
@@ -546,16 +572,16 @@ class SportsViewModel(
             homeRefresh.record(schedules, SystemClock.elapsedRealtime(), replace = due == null && reuse.isEmpty())
             _home.value = _home.value.copy(loading = false, sources = refreshed,
                 leagueKey = if (matchesOnly) before.leagueKey else selected?.key)
-            if (scheduleLeagues == null && schedules.isNotEmpty()) reminderScheduler.reschedule(schedules)
+            if (schedules.isNotEmpty()) {
+                reminderScheduler.reschedule(schedules, date = LocalDate.parse(before.selectedDate))
+            }
             if (scheduleLeagues == null) {
                 for ((row, source) in results) {
                     if (!current()) return@launch
                     if (source == null || row.news?.loading != true) continue
                     val leagueId = row.activeLeagueId ?: continue
                     val news = withContext(Dispatchers.IO) {
-                        source.loadSection(source.newsKey(leagueId, 1), forceRefresh && !matchesOnly) {
-                            source.requireReady().news(leagueId, 1)
-                        }.withFallback(row.news)
+                        source.loadNews(leagueId, 1, forceRefresh && !matchesOnly).withFallback(row.news)
                     }
                     if (!current()) return@launch
                     _home.value = _home.value.copy(sources = _home.value.sources.map {
@@ -582,7 +608,7 @@ class SportsViewModel(
         val section = if (matchesOnly && matches.error == null && matches.data != null) {
             matches.copy(data = mergeSportsMatches(previous.matches.data.orEmpty(), matches.data))
         } else matches.withFallback(previous.matches)
-        val updated = previous.copy(leagues = leagues, matches = section, canPlay = false)
+        val updated = previous.copy(leagues = leagues, matches = section, canPlay = false, scheduleDate = date)
         if (!source.ready) return updated to source
         val provider = source.provider
         val standings = when {
@@ -645,7 +671,7 @@ class SportsViewModel(
         leagueGeneration.incrementAndGet()
         tabRequests.clear()
         leagueKey = key
-        _league.value = SportsLeagueState(pluginId, null)
+        _league.value = SportsLeagueState(pluginId, null, selectedDate = startDate)
         loadLeagueTab(initialTab)
     }
 
@@ -659,7 +685,7 @@ class SportsViewModel(
         val previous = _league.value?.takeIf { leagueKey == key }
         if (leagueKey != key) tabRequests.clear()
         leagueKey = key
-        val current = previous ?: SportsLeagueState(pluginId, null)
+        val current = previous ?: SportsLeagueState(pluginId, null, selectedDate = startDate)
         val date = current.selectedDate
         _league.value = current.copy(matches = current.matches.loading(), canPlay = false)
         viewModelScope.launch {
@@ -680,6 +706,9 @@ class SportsViewModel(
             leagueSession = result.getOrNull()?.first?.session
             _league.value = result.fold(
                 onSuccess = { (source, league, matches) ->
+                    val snapshot = SportsHomeSource(pluginId, source.installed.name, SportsSection(data = listOfNotNull(league)),
+                        matches, activeLeagueId = leagueId)
+                    reminderScheduler.reschedule(listOf(snapshot), date = LocalDate.parse(date))
                     latest.mergeSchedule(date, league, matches, source.canPlay).copy(
                         canLoadMatch = source.provider.supports("match"), canOpenTeam = source.ready && source.provider.supports("team"),
                     )
@@ -695,6 +724,19 @@ class SportsViewModel(
     fun loadLeagueTab(tab: String, page: Int = 1) {
         val current = _league.value ?: return
         val selected = current.copy(activeTab = tab)
+        if (tab != current.activeTab) {
+            val now = System.currentTimeMillis()
+            val loaded = when (tab) {
+                "standings" -> !current.standings.expired(now, SportsCache.STANDINGS_TTL_MS)
+                "teams" -> !current.teams.expired(now, SportsCache.TEAMS_TTL_MS)
+                "news" -> current.newsRequestPage > 1 || !current.news.expired(now, SportsCache.NEWS_TTL_MS)
+                else -> current.matches.loading || current.matches.data != null
+            }
+            if (loaded) {
+                _league.value = selected
+                return
+            }
+        }
         when (tab) {
             "standings" -> loadTab(selected, current.standings, { copy(standings = it) }) { source, leagueId, retry ->
                 source.loadSection(source.key(SportsCacheKind.STANDINGS, "leagueId" to leagueId), retry) {
@@ -715,8 +757,8 @@ class SportsViewModel(
                     teams.copy(data = teams.data?.map { it.withStanding(standings) })
                 }
             }
-            "news" -> loadTab(selected, current.news, { copy(news = it) }) { source, leagueId, retry ->
-                source.loadSection(source.newsKey(leagueId, page), retry) { source.provider.news(leagueId, page) }
+            "news" -> loadTab(selected.copy(newsRequestPage = page), current.news, { copy(news = it) }) { source, leagueId, retry ->
+                source.loadNews(leagueId, page, retry).mergeNews(current.news, leagueId, page)
             }
             else -> {
                 _league.value = current.copy(activeTab = "matches")
@@ -798,12 +840,13 @@ class SportsViewModel(
                             stale = detail.stale,
                         )
                     } else {
-                        val matches = source.loadMatches(leagueId, null, forceRefresh = sameMatch)
-                        val row = matches.data?.firstOrNull { it.id == matchId }
+                        val matches = source.loadMatches(leagueId, startDate.takeUnless { it == sportsTodayDate() }, forceRefresh = sameMatch)
+                        val row = matches.data?.firstOrNull { it.id == matchId && (leagueId == null || it.leagueId == leagueId) }
                             ?: throw PluginException("E_NOT_FOUND", matches.error ?: "比赛不存在")
                         SportsMatchState(
                             detail = SportsSection(error = matches.error, offline = matches.offline, stale = matches.stale),
                             fallback = row,
+                            scheduleDate = startDate,
                             offline = matches.offline,
                             stale = matches.stale,
                         )

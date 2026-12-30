@@ -713,6 +713,9 @@ class PlayerSession internal constructor(
                 // 播完连刷推荐 may have warmed this drama's detail while the previous one was on its last episodes.
                 val d = PlayerNextDrama.takeDetail(seriesId) ?: com.iduanju.jiebudiao.data.Catalog.load(seriesId)
                 currentCoroutineContext().ensureActive()
+                if (sportsIdentity != null && startLineId != null && d.lines.none { it.id == startLineId && it.episodes.isNotEmpty() }) {
+                    throw com.iduanju.jiebudiao.core.util.ProviderException.unsupported("所选赛事线路已不可用，请返回重新选线")
+                }
                 if (d.episodes.isEmpty() && (!tvPlayback || d.lines.none { it.episodes.isNotEmpty() })) throw IllegalStateException("empty")
                 chooseStartLine(d)
                 val startEpisodes = d.lines.getOrNull(lineIndex)?.episodes?.takeIf { it.isNotEmpty() } ?: d.episodes

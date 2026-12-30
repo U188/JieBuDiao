@@ -180,7 +180,7 @@ private fun ArtistReleases(albums: List<MusicAlbumSummary>, source: MusicCatalog
 
 @Composable
 private fun ReleaseButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 48.dp).pressClick(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         Text(text, style = IdjType.action, color = if (enabled) IdjThemeColors.accent else IdjThemeColors.tertiary)
     }
 }

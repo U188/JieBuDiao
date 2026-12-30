@@ -3,7 +3,6 @@ package com.iduanju.jiebudiao.ui.profile
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,8 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,23 +92,22 @@ fun WebDAVSyncScreen(onBack: () -> Unit) {
 @Composable
 private fun SyncCover(sync: WebDAVSync, available: Boolean, configure: () -> Unit, direction: () -> Unit, runSync: () -> Unit) {
     val colors = IdjThemeColors
-    val palette = if (colors.dark) listOf(Color(0xFF273F51), Color(0xFF355B73))
-        else listOf(Color(0xFFE7F2F8), Color(0xFFCDE4F1), Color(0xFF97BDD3))
     val last = remember(sync.lastSyncAt) {
         sync.lastSyncAt.takeIf { it > 0L }?.let { SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(it)) }
     }
     val failed = sync.lastStatus?.startsWith("同步失败") == true && sync.busy == null
-    Column(Modifier.fillMaxWidth().profileLayer(hero = true).background(Brush.linearGradient(palette)).padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().profileLayer(hero = true).profileIllustratedSurface().padding(16.dp)) {
         Box(Modifier.fillMaxWidth().heightIn(min = 88.dp), contentAlignment = Alignment.CenterStart) {
             Image(painterResource(R.drawable.profile_sync), null,
-                Modifier.align(Alignment.CenterEnd).offset(x = 16.dp).fillMaxWidth(.58f).heightIn(max = 138.dp))
+                Modifier.align(Alignment.CenterEnd).offset(x = 16.dp).fillMaxWidth(.58f).heightIn(max = 138.dp),
+                colorFilter = profileArtFilter)
             Column(Modifier.fillMaxWidth(.56f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(if (failed) "同步失败" else "WebDAV", style = profileHeroTitle, color = colors.text)
                 Text(when {
                     !sync.isConfigured -> "跨设备同步进度、收藏、插件和登录信息"
                     last != null -> "上次同步成功\n$last"
                     else -> "已配置，尚未同步"
-                }, style = profileSubtitle, color = if (colors.dark) colors.accent else Color(0xFF245473))
+                }, style = profileSubtitle, color = colors.secondary)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -133,7 +129,6 @@ private fun SyncCover(sync: WebDAVSync, available: Boolean, configure: () -> Uni
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ServerSheet(sync: WebDAVSync, close: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -151,11 +146,10 @@ private fun ServerSheet(sync: WebDAVSync, close: () -> Unit) {
     }
     GlassBottomSheet(close, title = "同步服务器", doneText = "关闭", scroll = true) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassButton("坚果云", tone = ButtonTone.Tinted, enabled = available) { changeUrl("https://dav.jianguoyun.com/dav/") }
-                GlassButton("Alist / OpenList / NAS", tone = ButtonTone.Tinted, enabled = available) { changeUrl("https://your-nas.example.com/dav/") }
+            GlassTextButton("填入坚果云地址", enabled = available) {
+                changeUrl("https://dav.jianguoyun.com/dav/")
             }
-            GlassTextField(url, ::changeUrl, label = "WebDAV 地址", placeholder = "https://", icon = ProfileIcons.link,
+            GlassTextField(url, ::changeUrl, label = "WebDAV 地址", placeholder = "输入服务器地址", icon = ProfileIcons.link,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = available)
             GlassTextField(user, { if (it != user) secret = ""; user = it; error = null }, label = "账号 / 邮箱", icon = Icons.Outlined.Person, enabled = available)
             GlassTextField(secret, { secret = it; error = null }, label = "应用专用密码", icon = ProfileIcons.key, secure = true, enabled = available)

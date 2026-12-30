@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import com.iduanju.jiebudiao.audiobook.AudiobookMiniPlayer
+import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.music.MusicMiniPlayerBar
+import com.iduanju.jiebudiao.music.miniBarHeight
 import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
@@ -128,12 +130,13 @@ internal data class BottomChromeMetrics(
     val rail: Boolean,
     val compactHeight: Dp,
     val useCompactInset: Boolean,
+    val musicHeight: Dp,
 ) {
     val margin = if (rail) 16.dp else 6.dp
     val travel = if (dock) DockHeight + BarGap else 0.dp
     val height = when {
         audio -> travel + compactHeight
-        music -> travel + DockHeight
+        music -> travel + musicHeight
         dock -> DockHeight
         else -> 0.dp
     }
@@ -143,7 +146,8 @@ internal data class BottomChromeMetrics(
 @Composable
 internal fun rememberBottomChrome(dock: Boolean, music: Boolean, audio: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
     val compactHeight = if (audio) maxOf(CompactDockHeight, (37 * LocalDensity.current.fontScale).dp + 10.dp) else CompactDockHeight
-    return BottomChromeMetrics(dock, music, audio, rail, compactHeight, music && scroll.useCompactInset)
+    return BottomChromeMetrics(dock, music, audio, rail, compactHeight, music && scroll.useCompactInset,
+        if (music) IdjApp.instance.musicPlayer.miniBarHeight else DockHeight)
 }
 
 internal typealias DockItem = Pair<String, @Composable (Boolean) -> Unit>
@@ -240,7 +244,7 @@ internal fun BottomChrome(
             AnimatedVisibility(metrics.music, Modifier.align(Alignment.BottomEnd), enter, exit) {
                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                     val shift = metrics.compactHeight + BarGap
-                    val bar = Modifier.fillMaxWidth().height(DockHeight)
+                    val bar = Modifier.fillMaxWidth().height(metrics.musicHeight)
                         .offset { IntOffset(0, -(metrics.travel.toPx() * (1f - progress.value)).roundToInt()) }
                         .layout { measurable, constraints ->
                             val amount = progress.value

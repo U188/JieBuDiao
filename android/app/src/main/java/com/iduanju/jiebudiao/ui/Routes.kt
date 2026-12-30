@@ -29,14 +29,19 @@ object Routes {
     /** Force the selected episode to start at zero without deleting its saved watch progress. */
     fun fromBeginning(sid: String, ep: Int): String = "playerFromStart/${Uri.encode(sid)}/$ep"
 
-    fun sportsLeague(pluginId: String, leagueId: String): String =
-        "sports/league/${Uri.encode(pluginId)}/${Uri.encode(leagueId)}"
+    fun sportsLeague(pluginId: String, leagueId: String, date: String? = null): String =
+        "sports/league/${Uri.encode(pluginId)}/${Uri.encode(leagueId)}" + date?.let { "?date=$it" }.orEmpty()
 
     fun sportsStandings(pluginId: String, leagueId: String): String = sportsLeague(pluginId, leagueId) + "?tab=standings"
 
-    fun sportsNewsList(pluginId: String, leagueId: String): String = sportsLeague(pluginId, leagueId) + "?tab=news"
+    fun sportsNewsList(ids: Map<String, String>): String {
+        val single = ids.entries.singleOrNull()
+        return if (single != null) sportsLeague(single.key, single.value) + "?tab=news"
+        else "sports/bulletin?leagues=${Uri.encode(JSONObject(ids).toString())}"
+    }
 
-    fun sportsSchedule(ids: Map<String, String>): String = "sports/schedule?leagues=${Uri.encode(JSONObject(ids).toString())}"
+    fun sportsSchedule(ids: Map<String, String>, date: String): String =
+        "sports/schedule?leagues=${Uri.encode(JSONObject(ids).toString())}&date=$date"
 
     fun sportsReplays(ids: Map<String, String>): String = "sports/replays?leagues=${Uri.encode(JSONObject(ids).toString())}"
 
@@ -45,9 +50,10 @@ object Routes {
         ids.keys().asSequence().associateWith { ids.getString(it) }.filterValues { it.isNotBlank() }
     }.getOrDefault(emptyMap())
 
-    fun sportsMatch(pluginId: String, matchId: String, leagueId: String? = null): String =
+    fun sportsMatch(pluginId: String, matchId: String, leagueId: String? = null, date: String? = null): String =
         "sports/match/${Uri.encode(pluginId)}/${Uri.encode(matchId)}" +
-            (leagueId?.let { "?leagueId=${Uri.encode(it)}" } ?: "")
+            listOfNotNull(leagueId?.let { "leagueId=${Uri.encode(it)}" }, date?.let { "date=${Uri.encode(it)}" })
+                .takeIf { it.isNotEmpty() }?.joinToString("&", prefix = "?").orEmpty()
 
     fun sportsTeam(pluginId: String, teamId: String, leagueId: String? = null): String =
         "sports/team/${Uri.encode(pluginId)}/${Uri.encode(teamId)}" +

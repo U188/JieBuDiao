@@ -67,7 +67,7 @@ private fun ControlPill(text:String,selected:Boolean,enabled:Boolean,toggle:Bool
         Modifier.fillMaxWidth().pressScale(src).graphicsLayer{alpha=if(enabled)1f else 0.4f}
             .glassPill(CircleShape,selected=selected)
             .then(if(toggle)Modifier.toggleable(selected,src,null,enabled,Role.Checkbox){haptics.toggle(it);onClick()} else Modifier.clickable(src,null,enabled=enabled,role=Role.Button,onClick=onClick))
-            .heightIn(min=40.dp).padding(horizontal=13.dp,vertical=6.dp),
+            .heightIn(min=48.dp).padding(horizontal=13.dp,vertical=6.dp),
         contentAlignment=Alignment.Center,
     ) {
         Text(text,color=if(selected)c.accent else c.text,fontSize=13.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
@@ -89,7 +89,8 @@ private fun SourceControlFlex(controls:List<NovelCategory>,content:@Composable (
         nodes.forEachIndexed { i,node ->
             val style=controls[i].style
             val basis=if(style.basis>0)(width*style.basis.coerceAtMost(1.0)).roundToInt() else node.maxIntrinsicWidth(Constraints.Infinity)
-            val w=basis.coerceIn(0,width)
+            val minimum = if (controls[i].type == "text") 140.dp else 48.dp
+            val w = basis.coerceIn(minimum.roundToPx().coerceAtMost(width), width)
             if(row.isNotEmpty()&&(style.wrapBefore||used+gap+w>width)){rows.add(row);row=mutableListOf();used=0}
             if(row.isNotEmpty())used+=gap
             row.add(i to w);used+=w

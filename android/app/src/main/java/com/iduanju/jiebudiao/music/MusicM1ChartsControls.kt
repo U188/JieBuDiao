@@ -1,15 +1,8 @@
 package com.iduanju.jiebudiao.music
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,20 +15,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -62,12 +48,11 @@ internal fun Modifier.chartsSwipe(index: Int, count: Int, pick: (Int) -> Unit): 
 @Composable
 internal fun MusicM1OverviewBar(
     title: String, sources: List<MusicCatalogSource>, source: MusicCatalogSource?, onBack: () -> Unit,
-    onSearch: (() -> Unit)?, onPick: () -> Unit, onSelect: (String) -> Unit, refresh: (() -> Unit)?,
+    onSearch: (() -> Unit)?, expanded: Boolean, onPick: () -> Unit, onSelect: (String) -> Unit, refresh: (() -> Unit)?,
 ) {
     val colors = IdjThemeColors
     val metrics = LocalLayoutMetrics.current
     val pad = metrics.editorialPadding
-    val index = sources.indexOf(source)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = pad - 13.dp, end = pad - 10.dp)) {
         val density = LocalDensity.current
         val titleWidth = (maxWidth - 152.dp).coerceAtLeast(0.dp)
@@ -78,20 +63,7 @@ internal fun MusicM1OverviewBar(
             Text(title, Modifier.widthIn(max = titleWidth).semantics { heading() }, color = colors.text,
                 style = IdjType.navigationTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Box(Modifier.weight(1f).padding(start = 6.dp), contentAlignment = Alignment.CenterEnd) {
-                Row(Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp).chartsSwipe(index, sources.size) { onSelect(sources[it].id) }
-                    .pressClick(label = "切换音源，当前${source?.name ?: "无音源"}", onClick = onPick),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (source != null && !compact) {
-                        Box(Modifier.size(36.dp, 28.dp), contentAlignment = Alignment.CenterStart) {
-                            for (layer in 2 downTo 0) {
-                                ChartJacket((index + layer) % sources.size, Modifier.offset(x = (13 - 6 * layer).dp)
-                                    .rotate(8f - 11f * layer).size(23.dp).border(1.dp, colors.bg, RoundedCornerShape(4.dp)))
-                            }
-                        }
-                    } else if (source == null) Icon(Icons.Filled.Extension, null, Modifier.size(18.dp), tint = colors.accent)
-                    Text(source?.name ?: "切换音源", color = colors.secondary, style = MusicType.credit,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                MusicCatalogSwitch(sources, source, expanded, onSelect, onPick, compact = compact)
             }
             if (onSearch != null) IconButton(onSearch) {
                 Icon(Icons.Filled.Search, "搜索音乐", Modifier.size(23.dp), tint = colors.text)
@@ -107,52 +79,12 @@ internal fun MusicM1OverviewSources(
     sources: List<MusicCatalogSource>, source: MusicCatalogSource?, onSelect: (String) -> Unit,
     onOpenPlugins: () -> Unit, onClose: () -> Unit,
 ) {
-    val colors = IdjThemeColors
-    val columns = if (LocalDensity.current.fontScale > 1.25f) 2 else 3
-    val index = sources.indexOf(source).coerceAtLeast(0)
-    val names = remember(sources) { sources.groupingBy { it.name }.eachCount() }
     GlassBottomSheet(onClose, title = "切换音源", doneText = "完成") {
-        if (sources.isNotEmpty()) LazyVerticalGrid(GridCells.Fixed(columns), Modifier.weight(1f, fill = false),
-            state = rememberLazyGridState(index / columns * columns), contentPadding = PaddingValues(vertical = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            itemsIndexed(sources, key = { _, item -> item.id }) { slot, item ->
-                val active = source == item
-                val outline = if (active) Modifier.border(2.dp, colors.accent, RoundedCornerShape(11.dp)) else Modifier
-                Column(Modifier.selectable(active, role = Role.RadioButton) { onSelect(item.id) },
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    ChartJacket(slot, Modifier.widthIn(max = 82.dp).fillMaxWidth().aspectRatio(1f)
-                        .offset(y = if (active) (-4).dp else 0.dp).then(outline).padding(4.dp))
-                    Text(item.name, Modifier.padding(top = 10.dp), color = if (active) colors.accent else colors.text,
-                        style = IdjType.action.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
-                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (names[item.name] != 1) Text(item.id, color = colors.secondary, style = IdjType.meta,
-                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
+        MusicSourceRack(sources, source, onSelect)
         GlassMenuItem("管理插件", icon = Icons.Filled.Extension) {
             onClose()
             onOpenPlugins()
         }
-    }
-}
-
-private val jacketTones = listOf(Color(0xFF40749A), Color(0xFFB26957), Color(0xFF427A71), Color(0xFF78648E))
-
-@Composable
-private fun ChartJacket(slot: Int, modifier: Modifier) {
-    val tone = jacketTones[slot % jacketTones.size]
-    Canvas(modifier.clip(RoundedCornerShape(10))) {
-        val side = size.minDimension
-        val spindle = Offset(side * .55f, side * .5f)
-        drawRect(Brush.linearGradient(listOf(tone.copy(.76f), tone)))
-        repeat(10) { ring ->
-            drawCircle(Color.White.copy(.3f), side * (.28f + ring * .065f), Offset(side * .82f, side * .92f), style = Stroke(side * .009f))
-        }
-        drawCircle(Color(0xFF172433), side * .34f, spindle)
-        drawCircle(Color.White, side * .15f, spindle)
-        drawCircle(tone, side * .135f, spindle)
-        drawCircle(Color.White, side * .035f, spindle)
     }
 }
 

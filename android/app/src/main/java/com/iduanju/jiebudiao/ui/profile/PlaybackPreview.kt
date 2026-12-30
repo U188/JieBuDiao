@@ -45,7 +45,7 @@ internal fun PlaybackPreview(speed: Float, bullets: Boolean) {
         }
     }
     ProfileScene {
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x33142E46), Color.Transparent, Color(0xCA102E43)))))
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x33161D24), Color.Transparent, Color(0xCA161D24)))))
         if (bullets) {
             var subtitleHeight by remember { mutableIntStateOf(0) }
             PreviewComments(phase, subtitleHeight)
@@ -53,7 +53,7 @@ internal fun PlaybackPreview(speed: Float, bullets: Boolean) {
                 color = Color.White, style = profileSubtitle, fontWeight = FontWeight.SemiBold)
         } else {
             val elapsed by remember(phase) { derivedStateOf { (phase.floatValue * 32).toInt() } }
-            Text("${speed}×  预览", Modifier.padding(12.dp).background(Color(0x88102E43), CircleShape)
+            Text("${speed}×  预览", Modifier.padding(12.dp).background(Color(0x99161D24), CircleShape)
                 .padding(horizontal = 10.dp, vertical = 5.dp), color = Color.White, fontSize = 12.sp)
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!reduceMotion) PlainIconButton(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,

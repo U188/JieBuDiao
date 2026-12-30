@@ -415,7 +415,7 @@ internal fun PluginNovelListenPanel(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
                 Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(c.accentSoft)
                     .clickable(enabled = !state.busy) {

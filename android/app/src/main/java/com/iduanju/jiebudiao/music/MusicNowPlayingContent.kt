@@ -39,7 +39,6 @@ import com.iduanju.jiebudiao.ui.components.BlurredCover
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.continuitySharedElement
-import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -64,7 +63,7 @@ internal fun NowPlayingContent(player: MusicPlayerController, store: MusicStore,
     var lyrics by rememberSaveable { mutableStateOf(false) }
     var translated by rememberSaveable { mutableStateOf(true) }
     var romanized by rememberSaveable { mutableStateOf(false) }
-    val scrub = remember(track.id, player.playRequestId, player.showFullPlayer) { mutableStateOf<MusicM2Scrub?>(null) }
+    val scrub = remember(track.id, player.playRequestId, player.showFullPlayer) { mutableStateOf<AudioScrub?>(null) }
     val browsing = remember(track.id, player.playRequestId, lyrics) { mutableStateOf(false) }
     val failed = player.musicM2Failed(track)
     val fade = if (reduced) Motion.REDUCED_FADE else 250
@@ -148,7 +147,7 @@ private fun PlayerHeader(player: MusicPlayerController, lyrics: Boolean, select:
 @Composable
 private fun NowPlayingMetaAndTransport(
     track: MusicTrack, player: MusicPlayerController, store: MusicStore, compact: Boolean, height: Dp,
-    failed: Boolean, scrub: MutableState<MusicM2Scrub?>, open: (PlayerSheet) -> Unit,
+    failed: Boolean, scrub: MutableState<AudioScrub?>, open: (PlayerSheet) -> Unit,
     browsing: MutableState<Boolean>, onCover: (() -> Unit)?,
 ) {
     val colors = IdjThemeColors
@@ -167,7 +166,7 @@ private fun NowPlayingMetaAndTransport(
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(track.title, Modifier.continuitySharedElement("music-title-${track.id}"), fontSize = if (compact) 21.sp else 24.sp,
+            Text(track.title, Modifier.continuitySharedElement("music-${track.id}-title"), fontSize = if (compact) 21.sp else 24.sp,
                 lineHeight = if (compact) 28.sp else 32.sp, fontWeight = FontWeight.Bold, color = colors.text,
                 maxLines = if (compact || onCover != null) 1 else 2, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -205,27 +204,19 @@ private fun NowPlayingMetaAndTransport(
     }
     MusicM2Progress(player, track, failed, scrub) { browsing.value = false }
     val playSize = (height * .1f).coerceIn(54.dp, 68.dp)
-    Row(Modifier.fillMaxWidth().padding(top = if (compact) 6.dp else (height * .022f).coerceAtMost(24.dp),
-        bottom = if (compact) 12.dp else (height * .03f).coerceAtMost(30.dp)),
-        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { player.playMode = player.playMode.next }) {
-            Icon(player.playMode.m2Icon, player.playMode.label, tint = colors.text)
-        }
-        IconButton(onClick = { player.previousTrack() }) { Icon(Icons.Filled.SkipPrevious, "上一首", Modifier.size(32.dp), tint = colors.text) }
-        Box(Modifier.size(playSize).continuitySharedElement("music-play-${track.id}")
-            .pressClick(.9f, enabled = !player.isLoading, label = if (player.isLoading) "正在加载" else null) {
-                if (failed) player.play(track) else player.togglePlayPause()
-            }.spreadShadow(CircleShape, 10.dp, 24.dp, .18f).background(colors.accent, CircleShape),
-            contentAlignment = Alignment.Center) {
-            if (player.isLoading) CircularProgressIndicator(Modifier.size(22.dp), color = colors.onAccent, strokeWidth = 2.5.dp)
-            else if (failed) Icon(Icons.Filled.Refresh, "重试", Modifier.size(28.dp), tint = colors.onAccent)
-            else Crossfade(player.isPlaying, animationSpec = tween(if (reduced) 0 else 150), label = "transport") { playing ->
-                Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "暂停" else "播放", Modifier.size(30.dp), tint = colors.onAccent)
+    AudioTransport("music-${track.id}", player.isPlaying, player.isLoading,
+        onToggle = { if (failed) player.play(track) else player.togglePlayPause() },
+        onPrevious = { player.previousTrack() }, onNext = { player.nextTrack() },
+        modifier = Modifier.padding(top = if (compact) 6.dp else (height * .022f).coerceAtMost(24.dp),
+            bottom = if (compact) 12.dp else (height * .03f).coerceAtMost(30.dp)),
+        playSize = playSize, failed = failed, ink = colors.text, fill = colors.accent, onFill = colors.onAccent,
+        leading = {
+            IconButton(onClick = { player.playMode = player.playMode.next }) {
+                Icon(player.playMode.m2Icon, player.playMode.label, tint = colors.text)
             }
-        }
-        IconButton(onClick = { player.nextTrack() }) { Icon(Icons.Filled.SkipNext, "下一首", Modifier.size(32.dp), tint = colors.text) }
-        IconButton(onClick = { open(PlayerSheet.Queue) }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", tint = colors.text) }
-    }
+        }, trailing = {
+            IconButton(onClick = { open(PlayerSheet.Queue) }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", tint = colors.text) }
+        })
     HorizontalDivider(color = colors.hairline)
     PlayerTools(player, failed, open)
 }

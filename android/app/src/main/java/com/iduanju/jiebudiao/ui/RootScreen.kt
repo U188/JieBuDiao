@@ -27,7 +27,8 @@ import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -301,7 +302,7 @@ fun RootScreen(initialRoute: String? = null) {
         }
 
         val chromeColors = when (route.substringBefore('/').substringBefore('?')) {
-            "home", "detail", "search", "actor", "actorSearch", "category", "music", "library", "audiobook",
+            "home", "detail", "search", "actor", "actorSearch", "category", "music", "library", "novel", "audiobook", "sports",
             "profile", "plugins", "sources", "content-filter", "playback-settings", "webdav", "profile-storage", "profile-about" -> musicColors
             else -> IdjThemeColors
         }
@@ -521,26 +522,42 @@ fun RootScreen(initialRoute: String? = null) {
                             val sid = com.iduanju.jiebudiao.data.Catalog.sportsSeriesId(pid, mid)
                             nav.navigate(Routes.player(sid, 1) + "?sportsLine=" + android.net.Uri.encode(lineId))
                         }
-                        composable("sports") { entry ->
+                        val openSportsGame: (com.iduanju.jiebudiao.ui.sports.SportsCluster, String) -> Unit = { game, date ->
+                            val row = game.primary
+                            nav.navigate(Routes.sportsMatch(row.source.pluginId, row.match.id, row.match.leagueId, date))
+                            nav.currentBackStackEntry?.let { entry ->
+                                androidx.lifecycle.ViewModelProvider(entry)[com.iduanju.jiebudiao.ui.sports.SportsFixtureSelection::class.java].select(game)
+                            }
+                        }
+                        musicPage("sports") { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsHomeStateScreen(
                                 owner = remember(entry) { nav.getBackStackEntry(nav.graph.id) },
                                 onInstall = { nav.navigate("plugins") },
                                 onOpenReplays = { nav.navigate(Routes.sportsReplays(it)) },
                                 onPlayLine = playSportsLine,
-                                onOpenLeague = { pid, lid -> nav.navigate(Routes.sportsLeague(pid, lid)) },
+                                onOpenLeague = { pid, lid, date -> nav.navigate(Routes.sportsLeague(pid, lid, date)) },
                                 onOpenStandings = { pid, lid -> nav.navigate(Routes.sportsStandings(pid, lid)) },
-                                onOpenNewsList = { pid, lid -> nav.navigate(Routes.sportsNewsList(pid, lid)) },
+                                onOpenNewsList = { nav.navigate(Routes.sportsNewsList(it)) },
+                                onOpenGame = openSportsGame,
                                 onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
-                                onOpenSchedule = { nav.navigate(Routes.sportsSchedule(it)) },
+                                onOpenSchedule = { ids, date -> nav.navigate(Routes.sportsSchedule(ids, date)) },
                                 onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        composable("sports/schedule?leagues={leagues}") { entry ->
-                            com.iduanju.jiebudiao.ui.sports.SportsScheduleScreen(
+                        composable("sports/bulletin?leagues={leagues}") { entry ->
+                            com.iduanju.jiebudiao.ui.sports.SportsMultiNewsScreen(
                                 leagueIds = Routes.sportsLeagueIds(entry.arguments?.getString("leagues")),
                                 onBack = { nav.popBackStack() },
-                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
+                                onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
+                            )
+                        }
+                        composable("sports/schedule?leagues={leagues}&date={date}") { entry ->
+                            com.iduanju.jiebudiao.ui.sports.SportsScheduleScreen(
+                                leagueIds = Routes.sportsLeagueIds(entry.arguments?.getString("leagues")),
+                                initialDate = entry.arguments?.getString("date"),
+                                onBack = { nav.popBackStack() },
+                                onOpenMatch = openSportsGame,
                                 onPlayLine = playSportsLine,
                             )
                         }
@@ -553,33 +570,36 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlayLine = playSportsLine,
                             )
                         }
-                        composable("sports/league/{pluginId}/{leagueId}?tab={tab}",
-                            arguments = listOf(navArgument("tab") { defaultValue = "matches" }),
+                        composable("sports/league/{pluginId}/{leagueId}?tab={tab}&date={date}",
+                            arguments = listOf(navArgument("tab") { defaultValue = "matches" }, navArgument("date") { nullable = true; defaultValue = null }),
                         ) { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsStateDestinationScreen(
                                 pluginId = entry.arguments?.getString("pluginId").orEmpty(),
                                 leagueId = entry.arguments?.getString("leagueId"),
                                 matchId = null,
                                 initialTab = entry.arguments?.getString("tab") ?: "matches",
+                                initialDate = entry.arguments?.getString("date"),
                                 onBack = { nav.popBackStack() },
                                 onPlayLine = playSportsLine,
-                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
+                                onOpenMatch = openSportsGame,
                                 onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
                                 onOpenPlayer = { pid, plid, tid, lid -> nav.navigate(Routes.sportsPlayer(pid, plid, tid, lid)) },
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
                         composable(
-                            "sports/match/{pluginId}/{matchId}?leagueId={leagueId}",
-                            arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null }),
+                            "sports/match/{pluginId}/{matchId}?leagueId={leagueId}&date={date}",
+                            arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null },
+                                navArgument("date") { nullable = true; defaultValue = null }),
                         ) { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsStateDestinationScreen(
                                 pluginId = entry.arguments?.getString("pluginId").orEmpty(),
                                 leagueId = entry.arguments?.getString("leagueId"),
                                 matchId = entry.arguments?.getString("matchId"),
+                                initialDate = entry.arguments?.getString("date"),
                                 onBack = { nav.popBackStack() },
                                 onPlayLine = playSportsLine,
-                                onOpenMatch = { pid, mid, lid -> nav.navigate(Routes.sportsMatch(pid, mid, lid)) },
+                                onOpenMatch = openSportsGame,
                                 onOpenTeam = { pid, tid, lid -> nav.navigate(Routes.sportsTeam(pid, tid, lid)) },
                                 onOpenPlayer = { pid, plid, tid, lid -> nav.navigate(Routes.sportsPlayer(pid, plid, tid, lid)) },
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
@@ -881,7 +901,7 @@ private fun dockNavigation(routes: List<String>, inMusic: Boolean): DockNavigati
             "music" -> dockIcon("音乐", Icons.Filled.MusicNote, Icons.Outlined.MusicNote)
             "novel" -> dockIcon("小说", Icons.AutoMirrored.Filled.MenuBook)
             "audiobook" -> dockIcon("听书", Icons.Filled.Headphones)
-            "sports" -> dockIcon("赛事", Icons.Filled.SportsSoccer)
+            "sports" -> dockIcon("赛事", Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents)
             else -> dockIcon("我的", Icons.Filled.Person, Icons.Outlined.Person)
         }
     }

@@ -112,7 +112,7 @@ private fun Lighthouse() {
         Image(painterResource(R.drawable.profile_coast), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         Canvas(Modifier.matchParentSize()) {
             if (shade == 0f) return@Canvas
-            drawRect(Brush.verticalGradient(listOf(Color(0xE2162C57), Color(0x5523465E), Color(0xB21C3E61))), alpha = shade)
+            drawRect(Brush.verticalGradient(listOf(Color(0xE21C2532), Color(0x552E3A43), Color(0xB221303B))), alpha = shade)
             val lamp = Offset(size.width * 562f / 720f, size.height * 73f / 304f)
             val light = Color(0xFFFFE7AE)
             val radius = size.width * .09f

@@ -73,14 +73,7 @@ internal fun SportsTeam.withStanding(standings: SportsStandings?): SportsTeam {
         winPercent = winPercent ?: row.values["winPercent"]?.takeIf(String::isNotBlank))
 }
 
-internal fun List<SportsBlock>.profileBlocks() = filter { block ->
-    SportsBlockRegistry.rendererFor(block) != null && when (block.type) {
-        "statGrid" -> readStatItems(block.raw).isNotEmpty()
-        "text" -> firstString(block.raw, "text", "content", "body", "value") != null
-        "divider" -> false
-        else -> true
-    }
-}
+internal fun List<SportsBlock>.profileBlocks() = filter { it.hasContent() }
 
 internal fun List<SportsPlayer>.uniquePlayers(): List<SportsPlayer> {
     val ids = mutableSetOf<String>()
@@ -105,7 +98,7 @@ internal fun TeamProfile.mergeRefresh(previous: SportsSection<TeamProfile>, nowM
         fetchedAtMs = previous.fetchedAtMs.takeIf { old != null })
 }
 
-internal data class TeamProfile(val detail: SportsTeamDetail, val leagueId: String?, val capabilities: Set<String>) {
+internal data class TeamProfile(val detail: SportsTeamDetail, val leagueId: String?, val capabilities: Set<String>, val leagueName: String? = null) {
     val matches = detail.matches.filter { it.leagueId == null || leagueId == null || it.leagueId == leagueId }
     val news = detail.news.forLeague(leagueId)
     val roster = detail.roster.uniquePlayers()

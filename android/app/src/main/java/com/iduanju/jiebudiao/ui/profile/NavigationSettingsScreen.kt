@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -65,11 +66,14 @@ private fun NavigationPreview(dock: DockNavigation) {
     val colors = IdjThemeColors
     val width = dock.widthFor(LocalLayoutMetrics.current.widthDp.dp)
     ProfileScene {
-        DockTabs(dock, dock.host.lastIndex, onSelect = null,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp).width(width).height(DockHeight)
-                .chromeSurface(colors).clearAndSetSemantics {
-                    contentDescription = "底栏预览：${dock.host.joinToString("、") { it.first }}"
-                })
+        BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(10.dp), contentAlignment = Alignment.Center) {
+            val ratio = (maxWidth / width).coerceAtMost(1f)
+            DockTabs(dock, dock.host.lastIndex, onSelect = null,
+                modifier = Modifier.size(width * ratio, DockHeight * ratio).requiredSize(width, DockHeight).scale(ratio)
+                    .chromeSurface(colors).clearAndSetSemantics {
+                        contentDescription = "底栏预览：${dock.host.joinToString("、") { it.first }}"
+                    })
+        }
     }
 }
 
@@ -86,7 +90,7 @@ private fun AppearanceSettings() {
                 val strength = GlassStylePref.strength
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("通透度", Modifier.weight(1f), color = colors.text, style = profileRowTitle)
-                    Text("${(strength * 100).roundToInt()}%", color = colors.accent, fontSize = 14.sp)
+                    Text("${(strength * 100).roundToInt()}%", color = colors.secondary, style = profileSubtitle)
                 }
                 GlassSlider(strength, GlassStylePref::updateStrength, Modifier.heightIn(min = 48.dp).testTag("profile.glass.strength"),
                     label = "通透度", valueText = { "${(it * 100).roundToInt()}%" })

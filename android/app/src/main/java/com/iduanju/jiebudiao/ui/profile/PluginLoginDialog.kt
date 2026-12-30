@@ -232,11 +232,11 @@ fun PluginLoginDialog(
                             GlassToast.show(if (saved) "二维码已保存到相册" else "保存失败")
                         }
                     }
-                    GlassButton("刷新", tone = ButtonTone.Glass, size = ButtonSize.Small, enabled = !loading) { generation++ }
+                    if (!expired) GlassButton("刷新", tone = ButtonTone.Glass, size = ButtonSize.Small, enabled = !loading) { generation++ }
                     GlassButton("关闭", tone = ButtonTone.Glass, size = ButtonSize.Small, onClick = onDismiss)
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
                     GlassTextButton("手动导入 Cookie", color = c.secondary, fontSize = 13.sp) {
                         errorText = null
                         useManualCookie = true

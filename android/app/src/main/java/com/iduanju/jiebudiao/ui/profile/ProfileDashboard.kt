@@ -110,12 +110,12 @@ private fun RowScope.ToolCell(tool: ProfileTool, rowHeight: Dp, large: Boolean, 
         .padding(start = 11.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
     if (large) {
         Column(cell, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-            Icon(tool.icon, null, Modifier.size(22.dp), tint = colors.accent)
+            Icon(tool.icon, null, Modifier.size(22.dp), tint = colors.secondary)
             Text(tool.title, color = colors.text, style = profileRowTitle, fontSize = 15.sp)
         }
     } else {
         Row(cell, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(tool.icon, null, Modifier.size(21.dp), tint = colors.accent)
+            Icon(tool.icon, null, Modifier.size(21.dp), tint = colors.secondary)
             Column {
                 Text(tool.title, color = colors.text, style = profileRowTitle, fontSize = if (narrow) 14.sp else 16.sp)
                 if (!narrow) Text(tool.hint, Modifier.padding(top = 4.dp), color = colors.secondary,
@@ -128,16 +128,16 @@ private fun RowScope.ToolCell(tool: ProfileTool, rowHeight: Dp, large: Boolean, 
 @Composable
 private fun RowScope.ProfileTile(title: String, count: String, illustration: Int, height: Dp, accent: Boolean, compactArt: Boolean, onClick: () -> Unit) {
     val colors = IdjThemeColors
-    val background = if (accent) Modifier.background(Brush.linearGradient(listOf(Color(0xFF285473), Color(0xFF477D9D))))
-        else Modifier.background(colors.surface)
+    val background = if (accent) Modifier.profileIllustratedSurface() else Modifier.background(colors.surface)
     Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = height).pressClick(onClick = onClick)
         .profileLayer().then(background)) {
         val artHeight = height * if (compactArt) .48f else .72f
         Image(painterResource(illustration), null, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 7.dp)
-            .fillMaxWidth(.53f).height(artHeight), alignment = Alignment.BottomEnd, alpha = if (colors.dark) .87f else 1f)
+            .fillMaxWidth(.53f).height(artHeight), alignment = Alignment.BottomEnd, alpha = if (colors.dark) .87f else 1f,
+            colorFilter = profileArtFilter)
         Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 14.dp, bottom = if (compactArt) artHeight else 28.dp)) {
-            Text(title, color = if (accent) Color.White else colors.text, style = IdjType.navigationTitle)
-            Text(count, Modifier.padding(top = 4.dp), color = if (accent) Color(0xFFE2F1F9) else colors.secondary, style = IdjType.meta)
+            Text(title, color = colors.text, style = IdjType.navigationTitle)
+            Text(count, Modifier.padding(top = 4.dp), color = colors.secondary, style = IdjType.meta)
         }
     }
 }
@@ -158,8 +158,8 @@ private fun RecentWatchCard(progress: WatchProgress, height: Dp) {
     Box(Modifier.fillMaxWidth().heightIn(min = height).profileLayer(hero = true)) {
         Image(painterResource(R.drawable.profile_coast), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         if (progress.cover.isNotBlank()) AsyncImage(progress.cover, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color(0xEB102E43), Color(0x9917364C), Color.Transparent)))
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x8F142E46)))))
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color(0xEB191F24), Color(0x99232A30), Color.Transparent)))
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x8F161D24)))))
         Row(Modifier.fillMaxWidth().padding(start = 17.dp, end = 17.dp, top = 14.dp, bottom = 24.dp), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f).heightIn(min = height - 38.dp).rowClick {
                 go(if (source.unavailable) "library/history" else Routes.detail(progress.seriesId))
@@ -177,7 +177,7 @@ private fun RecentWatchCard(progress: WatchProgress, height: Dp) {
             if (!source.unavailable) Box(Modifier.size(48.dp).pressClick(label = if (live) "进入直播" else "继续播放") {
                 go(Routes.resume(progress))
             }.background(Color.White.copy(alpha = .94f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(if (live) Icons.Outlined.LiveTv else Icons.Filled.PlayArrow, null, Modifier.size(25.dp), tint = Color(0xFF294E68))
+                Icon(if (live) Icons.Outlined.LiveTv else Icons.Filled.PlayArrow, null, Modifier.size(25.dp), tint = Color(0xFF1E2B34))
             }
         }
         if (!live && progress.duration > 0) Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 17.dp, vertical = 13.dp)

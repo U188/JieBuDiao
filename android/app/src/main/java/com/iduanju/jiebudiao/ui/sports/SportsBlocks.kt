@@ -101,6 +101,15 @@ internal data class StatItem(val label: String, val value: String, val sub: Stri
 internal data class PeriodScore(val label: String, val home: String, val away: String)
 private data class NewsSummary(val title: String, val summary: String?, val source: String?)
 
+internal fun SportsBlock.hasContent(): Boolean = SportsBlockRegistry.rendererFor(this) != null && when (type) {
+    "statGrid" -> readStatItems(raw).isNotEmpty()
+    "text" -> firstString(raw, "text", "content", "body", "value") != null
+    "newsCard" -> readNewsSummary(this) != null
+    "periodScores" -> readPeriodScores(raw).isNotEmpty()
+    "divider" -> false
+    else -> true
+}
+
 private object TextBlockRenderer : SportsBlockRenderer {
     override val type = "text"
 

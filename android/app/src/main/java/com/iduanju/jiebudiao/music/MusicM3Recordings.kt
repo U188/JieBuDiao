@@ -303,10 +303,6 @@ internal fun M3RecordingInfo(
             M3Play(record, queue, Modifier.weight(1f))
         }
         M3Action("歌曲操作", Modifier.fillMaxWidth(), onClick = onMenu)
-        if (record.current()) M3Action("暂停并关闭播放条", Modifier.fillMaxWidth()) {
-            if (record.current()) IdjApp.instance.musicPlayer.dismissMiniBar()
-            onDismiss()
-        }
     }
 }
 

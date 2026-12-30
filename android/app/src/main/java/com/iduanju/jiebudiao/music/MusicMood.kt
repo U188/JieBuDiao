@@ -20,13 +20,3 @@ internal val curatedMusicMoods = listOf(
 )
 
 internal fun moodQueue(results: List<MusicTrack>): List<MusicTrack> = results.distinctBy { it.id }
-
-internal data class MiniSeekState(val enabled: Boolean, val progress: Float, val seekSeconds: Double?)
-
-internal fun miniSeekState(positionSeconds: Double, durationSeconds: Double, dragProgress: Float? = null): MiniSeekState {
-    val valid = durationSeconds.isFinite() && durationSeconds > 0.0
-    if (!valid) return MiniSeekState(enabled = false, progress = 0f, seekSeconds = null)
-    val progress = (dragProgress?.toDouble() ?: (positionSeconds / durationSeconds))
-        .let { if (it.isFinite()) it else 0.0 }.coerceIn(0.0, 1.0)
-    return MiniSeekState(enabled = true, progress = progress.toFloat(), seekSeconds = progress * durationSeconds)
-}

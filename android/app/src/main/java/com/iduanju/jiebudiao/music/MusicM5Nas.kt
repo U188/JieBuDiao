@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Storage
@@ -71,14 +73,26 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                         else -> "同步歌曲"
                     }
                     M5Action(label, state != NasSync.Reading) { vm.syncNas(config) }
-                    M5Action("查看索引") { detail = config.id }
+                    if (count > 0) M5Action("查看索引") { detail = config.id }
                     M5Action("移除", danger = true) { removing = config.id }
                 }
             }
-            if (detail == config.id) GlassBottomSheet({ detail = null }, title = "歌曲索引", doneText = "关闭", scroll = true) {
-                M5Heading(config.name)
-                M5Note("${config.kind.label} · $count 首。$status")
-                M5Note("仅同步目录，播放需连接服务器。")
+            if (detail == config.id) {
+                val tracks = store.nasIndex(config.id)
+                GlassBottomSheet({ detail = null }, title = "歌曲索引", doneText = "关闭", scroll = false) {
+                    M5Heading(config.name, item = true) { M5Note("${tracks.size} 首") }
+                    if (tracks.isEmpty()) M5Note(status, error = state == NasSync.Unavailable)
+                    else LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                        itemsIndexed(tracks) { index, track ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text((index + 1).toString(), style = IdjType.meta, color = colors.tertiary)
+                                M3PlaylistLabel(track.m3Title, listOf(track.artist, track.album).filter(String::isNotBlank).joinToString(" · "),
+                                    Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
             if (removing == config.id) M5Confirm("移除服务器？",
                 "${config.name} · ${config.kind.label}。移除配置和 $count 首歌曲的本机索引，不会删除服务器文件。",
