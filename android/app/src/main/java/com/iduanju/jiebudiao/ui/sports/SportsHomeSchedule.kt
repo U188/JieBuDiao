@@ -46,12 +46,6 @@ internal fun LocalDate.sportsDayName(today: LocalDate) = when (toEpochDay() - to
 }
 
 @Composable
-internal fun HomeSection(title: String, more: String? = null, compact: Boolean = false, onMore: (() -> Unit)? = null) {
-    EditorialSectionHeader(title, Modifier.padding(horizontal = HomeGutter).padding(top = if (compact) 2.dp else 18.dp, bottom = 4.dp),
-        action = more.orEmpty(), largeTargets = true, onMore = onMore)
-}
-
-@Composable
 internal fun DayTab(date: LocalDate, today: LocalDate, selected: Boolean, width: Dp, agenda: Boolean, onClick: () -> Unit) {
     val day = date.weekday(today)
     val number = if (agenda && date.dayOfMonth == 1) "${date.monthValue}/1" else date.dayOfMonth.toString()
@@ -165,13 +159,20 @@ internal fun TimelineFixture(match: SportsMatch, first: Boolean, last: Boolean, 
 }
 
 @Composable
-internal fun HomePlaceholder() {
-    Column(Modifier.padding(horizontal = HomeGutter).semantics { contentDescription = "正在加载赛程" },
+internal fun SportsPlaceholder(label: String) {
+    Column(Modifier.padding(horizontal = HomeGutter).semantics { contentDescription = "正在加载$label" },
         verticalArrangement = Arrangement.spacedBy(22.dp)) {
         repeat(4) { index ->
             Spacer(Modifier.fillMaxWidth().height(if (index == 0) 230.dp else 72.dp)
                 .clip(RoundedCornerShape(if (index == 0) 24.dp else 16.dp)).background(IdjThemeColors.selectionFill).shimmer())
         }
+    }
+}
+
+@Composable
+internal fun SportsDetailState(title: String, error: String?, retry: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+        if (error == null) SportsPlaceholder(title) else HomeEmpty(error, "重试", failed = true, onClick = retry)
     }
 }
 

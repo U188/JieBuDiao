@@ -545,14 +545,14 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        composable("sports/bulletin?leagues={leagues}") { entry ->
+                        musicPage("sports/bulletin?leagues={leagues}") { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsMultiNewsScreen(
                                 leagueIds = Routes.sportsLeagueIds(entry.arguments?.getString("leagues")),
                                 onBack = { nav.popBackStack() },
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        composable("sports/schedule?leagues={leagues}&date={date}") { entry ->
+                        musicPage("sports/schedule?leagues={leagues}&date={date}") { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsScheduleScreen(
                                 leagueIds = Routes.sportsLeagueIds(entry.arguments?.getString("leagues")),
                                 initialDate = entry.arguments?.getString("date"),
@@ -561,7 +561,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlayLine = playSportsLine,
                             )
                         }
-                        composable("sports/replays?leagues={leagues}") { entry ->
+                        musicPage("sports/replays?leagues={leagues}") { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsReplaysScreen(
                                 leagueIds = Routes.sportsLeagueIds(entry.arguments?.getString("leagues")),
                                 onBack = { nav.popBackStack() },
@@ -570,7 +570,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlayLine = playSportsLine,
                             )
                         }
-                        composable("sports/league/{pluginId}/{leagueId}?tab={tab}&date={date}",
+                        musicPage("sports/league/{pluginId}/{leagueId}?tab={tab}&date={date}",
                             arguments = listOf(navArgument("tab") { defaultValue = "matches" }, navArgument("date") { nullable = true; defaultValue = null }),
                         ) { entry ->
                             com.iduanju.jiebudiao.ui.sports.SportsStateDestinationScreen(
@@ -587,7 +587,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        composable(
+                        musicPage(
                             "sports/match/{pluginId}/{matchId}?leagueId={leagueId}&date={date}",
                             arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null },
                                 navArgument("date") { nullable = true; defaultValue = null }),
@@ -605,7 +605,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onOpenNews = { pid, nid, lid -> nav.navigate(Routes.sportsNews(pid, nid, lid)) },
                             )
                         }
-                        composable(
+                        musicPage(
                             "sports/team/{pluginId}/{teamId}?leagueId={leagueId}",
                             arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null }),
                         ) { entry ->
@@ -622,7 +622,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlayLine = playSportsLine,
                             )
                         }
-                        composable(
+                        musicPage(
                             "sports/player/{pluginId}/{playerId}?teamId={teamId}&leagueId={leagueId}",
                             arguments = listOf(
                                 navArgument("teamId") { nullable = true; defaultValue = null },
@@ -637,7 +637,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 onBack = { nav.popBackStack() },
                             )
                         }
-                        composable(
+                        musicPage(
                             "sports/news/{pluginId}/{newsId}?leagueId={leagueId}",
                             arguments = listOf(navArgument("leagueId") { nullable = true; defaultValue = null }),
                         ) { entry ->

@@ -46,7 +46,7 @@ import com.iduanju.jiebudiao.ui.theme.IdjType
 @Composable
 private fun <T : Any> ProfilePage(
     pluginId: String, leagueId: String?, teamId: String?, playerId: String?, title: String, onBack: () -> Unit,
-    fetch: (PluginSports, SportsSection<T>) -> SportsSection<T>, content: @Composable (T) -> Unit,
+    fetch: (PluginSports, SportsSection<T>) -> SportsSection<T>, content: @Composable (T, @Composable () -> Unit) -> Unit,
 ) {
     val app = IdjApp.instance
     val source = app.plugins.plugins.firstOrNull {
@@ -65,12 +65,10 @@ private fun <T : Any> ProfilePage(
         val data = section.data
         SportsPage(title, onBack, model::refresh, section.loading && data != null) {
             if (data == null) {
-                if (section.loading) LazyColumn { item { HomePlaceholder() } }
-                else SportsNotice(section.error ?: "详情不可用", onAction = model::refresh)
+                SportsDetailState(title, section.error, model::refresh)
             } else {
                 val label = if (data is TeamProfile && !section.offline) section.error ?: source.name else source.name
-                SportsSectionNotice(label, section, onRetry = model::refresh)
-                content(data)
+                content(data) { SportsSectionNotice(label, section, onRetry = model::refresh) }
             }
         }
     }
@@ -79,7 +77,7 @@ private fun <T : Any> ProfilePage(
 @Composable
 private fun ProfileMetrics(values: List<StatItem>, player: Boolean = false) {
     if (values.isEmpty()) return
-    val panel = if (player) Modifier.padding(horizontal = Gutter).padding(bottom = 16.dp).sportsPanel(false) else Modifier
+    val panel = if (player) Modifier.padding(horizontal = Gutter).sportsPanel(false) else Modifier
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(Modifier.fillMaxWidth().then(panel).padding(vertical = 18.dp)) {
@@ -88,7 +86,11 @@ private fun ProfileMetrics(values: List<StatItem>, player: Boolean = false) {
         val style = IdjType.matchScore.copy(fontFamily = if (player) scoreFace else IdjType.matchScore.fontFamily,
             fontSize = size.sp, fontWeight = FontWeight.Bold, lineHeight = (size * 1.2f).sp)
         val widest = values.maxOf { measurer.measure(it.value, style, softWrap = false).size.width }
-        val scale = with(density) { (available.toPx() / widest).coerceIn(.67f, 1f) }
+        val scale = with(density) { (available.toPx() / widest).coerceAtMost(1f) }
+        if (scale < .67f) {
+            Column { values.forEach { ProfileFact(it.label, it.value, it.sub) } }
+            return@BoxWithConstraints
+        }
         val rule = Rule
         Row(Modifier.fillMaxWidth()) {
             values.forEachIndexed { index, stat ->
@@ -98,8 +100,8 @@ private fun ProfileMetrics(values: List<StatItem>, player: Boolean = false) {
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stat.value, color = Ivory, style = style, fontSize = style.fontSize * scale,
                         lineHeight = style.lineHeight * scale, textAlign = TextAlign.Center)
-                    Text(stat.label, color = Sand, style = TimeStyle, textAlign = TextAlign.Center)
-                    stat.sub?.let { Text(it, color = Sand, style = TimeStyle, textAlign = TextAlign.Center) }
+                    Text(stat.label, color = Sand, style = SubtitleStyle, textAlign = TextAlign.Center)
+                    stat.sub?.let { Text(it, color = Muted, style = TimeStyle, textAlign = TextAlign.Center) }
                 }
             }
         }
@@ -120,7 +122,10 @@ private fun ProfileFact(label: String, value: String, sub: String? = null) {
 }
 
 internal fun LazyListScope.profileBlocks(blocks: List<SportsBlock>, description: String?, stats: (SportsBlock) -> List<StatItem> = { readStatItems(it.raw) }) {
-    if (description != null) item { Text(description, Modifier.padding(horizontal = Gutter).padding(bottom = 16.dp), color = Ivory, style = ReadingStyle) }
+    if (description != null) item {
+        Text(description, Modifier.padding(horizontal = Gutter).padding(bottom = if (blocks.isEmpty()) 0.dp else 16.dp),
+            color = Ivory, style = ReadingStyle)
+    }
     blocks.forEach { block ->
         when (block.type) {
             "statGrid" -> {
@@ -157,12 +162,12 @@ private fun TeamHeader(pluginId: String, profile: TeamProfile) {
         .sportsPanel().clubBackdrop(teamTint(team.name), rings = true)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val size = (maxWidth * .275f).coerceIn(76.dp, 126.dp)
-            val gap = if (maxWidth < 340.dp) 14.dp else 20.dp
+            val gap = if (maxWidth < 340.dp || LocalDensity.current.fontScale > 1.2f) 14.dp else 20.dp
             Row(Modifier.padding(horizontal = gap).padding(top = 20.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(gap)) {
                 SportsCrest(SportsSide(team.name, logo = team.logo), team.name, size, hero = true)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (subtitle.isNotEmpty()) Text(subtitle, color = Sand, style = TimeStyle)
+                    if (subtitle.isNotEmpty()) Text(subtitle, color = Muted, style = SubtitleStyle)
                     Text(team.name, color = Ivory, style = SpotlightStyle)
                     if (profile.detail.followable) TeamFollow(identity, team.name, filled = true)
                 }
@@ -172,18 +177,22 @@ private fun TeamHeader(pluginId: String, profile: TeamProfile) {
     }
 }
 
+private val SportsPlayer.shirtNumber: String?
+    get() = number?.removePrefix("#")?.trim()?.takeIf(String::isNotEmpty)
+
 @Composable
 internal fun RosterRow(player: SportsPlayer, canOpen: Boolean, open: () -> Unit) {
     val enabled = canOpen && player.id.isNotBlank()
+    val number = player.shirtNumber
     val link = if (enabled) Modifier.clickable(onClickLabel = "查看球员详情", onClick = open) else Modifier
     Row(Modifier.fillMaxWidth().then(link).heightIn(min = 58.dp).padding(horizontal = Gutter, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (player.number != null) Text(player.number.orEmpty().removePrefix("#"), Modifier.width(42.dp), color = Gold,
+        if (number != null) Text(number, Modifier.widthIn(min = 36.dp, max = 76.dp), color = Gold,
             style = IdjType.matchScore, fontFamily = scoreFace, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         else player.avatar?.let { AsyncImage(it, null, Modifier.size(42.dp)) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(player.name, color = Ivory, style = TeamNameStyle)
-            player.position?.let { Text(it, color = Sand, style = IdjType.meta) }
+            player.position?.let { Text(it, color = Sand, style = SubtitleStyle) }
         }
         if (enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Sand)
     }
@@ -205,10 +214,13 @@ fun SportsTeamScreen(
         val league = api.ensureReady().find { it.id == leagueId }
         TeamProfile(detail.copy(team = detail.team.withStanding(standings)), leagueId, api.effectiveCapabilities, league?.shortName)
             .mergeRefresh(previous, System.currentTimeMillis())
-    }) { profile ->
+    }) { profile, notice ->
         SportsPanes(profile.tabs) { active, list, controls ->
             val header: LazyListScope.() -> Unit = {
-                item(key = "identity") { TeamHeader(pluginId, profile) }
+                item(key = "identity") {
+                    TeamHeader(pluginId, profile)
+                    notice()
+                }
                 controls()
                 if (profile.tabs.size == 1 && active != null && active != "录像") item { SectionTitle(active) }
             }
@@ -246,8 +258,8 @@ fun SportsTeamScreen(
 fun SportsPlayerScreen(pluginId: String, playerId: String, teamId: String?, leagueId: String?, onBack: () -> Unit) {
     ProfilePage<SportsPlayerDetail>(pluginId, leagueId, teamId, playerId, "球员详情", onBack, { api, _ ->
         SportsSection(data = api.player(playerId, teamId, leagueId), fetchedAtMs = System.currentTimeMillis())
-    }) {
-        PlayerProfile(it)
+    }) { detail, notice ->
+        PlayerProfile(detail, notice)
     }
 }
 
@@ -269,34 +281,55 @@ private fun Jersey(number: String, tint: Color, modifier: Modifier) {
 }
 
 @Composable
-private fun PlayerProfile(detail: SportsPlayerDetail) {
+private fun PlayerProfile(detail: SportsPlayerDetail, notice: @Composable () -> Unit) {
     val player = detail.player
-    val number = player.number?.removePrefix("#")?.takeIf(String::isNotBlank)
+    val number = player.shirtNumber
     val tint = teamTint(detail.team?.name ?: player.name)
-    val common = detail.stats.map { it.sub }.distinct().singleOrNull()
+    val highlights = remember(detail.stats) {
+        listOf("场均得分", "场均篮板", "场均助攻").mapNotNull { label -> detail.stats.singleOrNull { it.label == label } }
+            .takeIf { it.size == 3 && it.map { stat -> stat.sub }.distinct().size == 1 } ?: detail.stats.take(3)
+    }
+    val common = highlights.map { it.sub }.distinct().singleOrNull()
+    val averages = highlights.all { it.label.startsWith("场均") && it.label.length > 2 }
     val blocks = remember(detail) { detail.blocks.profileBlocks() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 8.dp, bottom = 18.dp)
-                .sportsPanel().clubBackdrop(tint).padding(horizontal = 18.dp, vertical = 24.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    detail.team?.let { Text(it.name, color = Sand, style = TimeStyle) }
-                    Text(player.name, color = Ivory, style = SpotlightStyle)
-                    player.position?.let { Text(it, color = Sand, style = IdjType.action) }
+        item(key = "identity") {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                val compact = maxWidth < 360.dp || LocalDensity.current.fontScale > 1.2f
+                val height = if (number == null) 0.dp else (maxWidth * .5f).coerceIn(175.dp, 248.dp)
+                val inset = if (compact) 14.dp else 20.dp
+                val shirtWidth = (maxWidth - (Gutter + inset) * 2) * if (compact) .35f else .39f
+                Row(Modifier.fillMaxWidth().padding(horizontal = Gutter).sportsPanel().clubBackdrop(tint)
+                    .heightIn(min = height).padding(horizontal = inset, vertical = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        detail.team?.let { Text(it.name, color = Muted, style = SubtitleStyle) }
+                        Text(player.name, color = Ivory, style = SpotlightStyle)
+                        player.position?.let { Text(it, color = Sand, style = IdjType.action) }
+                    }
+                    if (number != null) {
+                        Jersey(number, tint, Modifier.width(minOf(shirtWidth, 158.dp)))
+                    } else player.avatar?.let { AsyncImage(it, null, Modifier.size(88.dp)) }
                 }
-                if (number != null) Box(Modifier.fillMaxWidth(.39f), contentAlignment = Alignment.Center) {
-                    Jersey(number, tint, Modifier.widthIn(max = 158.dp).fillMaxWidth())
-                }
-                else player.avatar?.let { AsyncImage(it, null, Modifier.size(88.dp)) }
             }
+            notice()
         }
-        if (detail.stats.isNotEmpty()) {
+        if (highlights.isNotEmpty()) {
             item {
-                SectionTitle(common ?: "主要数据")
-                ProfileMetrics(detail.stats.take(3).map { StatItem(it.label, it.value, it.sub?.takeUnless { label -> label == common }) }, player = true)
+                val title = when {
+                    !averages -> "主要数据"
+                    common == "赛季场均" -> common
+                    else -> "场均数据"
+                }
+                SectionTitle(title)
+                if (common != null && common != title) {
+                    Text(common, Modifier.padding(horizontal = Gutter).padding(bottom = 12.dp), color = Sand, style = SubtitleStyle)
+                }
+                ProfileMetrics(highlights.map { stat ->
+                    StatItem(if (averages) stat.label.removePrefix("场均") else stat.label, stat.value, stat.sub?.takeUnless { it == common })
+                }, player = true)
             }
-            items(detail.stats.drop(3)) { ProfileFact(it.label, it.value, it.sub?.takeUnless { label -> label == common }) }
+            items(detail.stats - highlights.toSet()) { ProfileFact(it.label, it.value, it.sub?.takeUnless { label -> label == common }) }
         }
         if (detail.description != null) item { SectionTitle("个人资料") }
         profileBlocks(blocks, detail.description)

@@ -79,9 +79,7 @@ internal fun SportsMatchStateScreen(
     }
     SportsPage(if (replay) "录像详情" else "比赛详情", onBack, onRetry, section.loading && match != null) {
         if (match == null) {
-            LazyColumn { item {
-                if (section.error != null) SportsNotice(section.error, onAction = onRetry) else HomePlaceholder()
-            } }
+            SportsDetailState("比赛详情", section.error, onRetry)
             return@SportsPage
         }
         SportsPanes(tabs) { active, list, controls ->
@@ -99,7 +97,6 @@ internal fun SportsMatchStateScreen(
                             PeriodTable(match, periods)
                         }
                         if (stats.isNotEmpty()) item {
-                            if (periods.isNotEmpty()) Spacer(Modifier.height(16.dp))
                             SectionTitle("技术统计")
                         }
                         items(stats) { Comparison(it, teamTint(match.home), teamTint(match.away)) }

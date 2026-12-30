@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
@@ -200,7 +199,7 @@ internal fun ScheduleBody(sources: List<SportsHomeSource>, date: String, filter:
                     DayTab(target, today, target == day, step, true) { selectDate(target.toString()) }
                 }
             }
-            SportsTabs(filters, filter, ::selectFilter)
+            SportsTabs(filters, filter, select = ::selectFilter)
         }
         SportsPage(title, back, retry, busy && games.isNotEmpty(), sections, actions = {
             if (showToday) SportsAction("今天") { selectDate(today.toString()) }
@@ -218,7 +217,7 @@ internal fun ScheduleBody(sources: List<SportsHomeSource>, date: String, filter:
                 sources.forEach { source ->
                     item { SportsSectionNotice(source.pluginName, source.leagues, source.matches, onRetry = retry) }
                 }
-                if (busy && games.isEmpty()) item { HomePlaceholder() }
+                if (busy && games.isEmpty()) item { SportsPlaceholder("赛程") }
                 if (!busy && live.isEmpty() && others.isEmpty()) item {
                     val raw = sources.flatMap { it.matches.data.orEmpty() }
                     when {
@@ -249,7 +248,7 @@ private fun LiveTicket(match: SportsMatch, info: String, first: Boolean, last: B
     val top = if (first) 22.dp else 0.dp
     val bottom = if (last) 22.dp else 0.dp
     val shape = RoundedCornerShape(top, top, bottom, bottom)
-    Box(Modifier.fillMaxWidth().padding(horizontal = Gutter).clip(shape).background(IdjThemeColors.surface)
+    Box(Modifier.fillMaxWidth().padding(horizontal = Gutter).sportsPanel(hero = false, shape = shape)
         .teamWash(match.home, match.away, ticket = true).drawBehind {
         if (!first) {
             drawLine(rule, Offset(15.dp.toPx(), 0f), Offset(size.width - 15.dp.toPx(), 0f), 1.dp.toPx(),
@@ -330,7 +329,7 @@ internal fun SportsSectionNotice(title: String, vararg sections: SportsSection<*
     val updated = affected.mapNotNull { it.fetchedAtMs }.minOrNull()?.let(::sportsUpdateTime)
     Row(Modifier.fillMaxWidth().padding(start = Gutter).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         val status = when {
-            failed && affected.any { it.data != null } -> "更新失败，保留上次内容"
+            affected.any { it.error != null && it.data != null && it.fetchedAtMs != null } -> "更新失败，保留上次内容"
             failed -> "加载失败"
             affected.any { it.offline } -> "离线内容"
             else -> "内容待更新"

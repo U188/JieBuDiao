@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.ui.sports
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -40,9 +41,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
+import com.iduanju.jiebudiao.ui.LocalBottomInset
 import com.iduanju.jiebudiao.ui.components.EditorialSectionHeader
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.components.GlassPullToRefresh
@@ -60,11 +63,13 @@ internal val Gutter @Composable get() = HomeGutter
 internal val Ink: Color @Composable get() = IdjThemeColors.bg
 internal val Ivory: Color @Composable get() = IdjThemeColors.text
 internal val Sand: Color @Composable get() = IdjThemeColors.secondary
+internal val Muted: Color @Composable get() = IdjThemeColors.tertiary
 internal val Gold: Color @Composable get() = IdjThemeColors.accent
 internal val Rule: Color @Composable get() = IdjThemeColors.hairline
 internal val TeamNameStyle = IdjType.body.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
 internal val SpotlightStyle = IdjType.heroTitle.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold)
 internal val ReadingStyle = IdjType.body.copy(lineHeight = 25.sp)
+internal val SubtitleStyle = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 18.sp)
 internal val DataStyle = IdjType.action.copy(fontFeatureSettings = "tnum")
 internal val TimeStyle = IdjType.meta.copy(fontFeatureSettings = "tnum")
 
@@ -88,7 +93,7 @@ internal fun SportsPage(
         Column(Modifier.fillMaxSize().background(Ink).graphicsLayer {
             translationX = 16.dp.toPx() * entrance.value
             alpha = 1f - kotlin.math.abs(entrance.value) * .32f
-        }.windowInsetsPadding(WindowInsets.safeDrawing)
+        }.windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(bottom = LocalBottomInset.current)))
             .wrapContentWidth().widthIn(max = 620.dp).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = Gutter - 12.dp, vertical = 6.dp).semantics {
                 if (refresh != null) customActions = listOf(CustomAccessibilityAction("刷新") { refresh(); true })
@@ -123,13 +128,16 @@ internal fun SportsPage(
 }
 
 @Composable
-internal fun SportsTabs(options: Map<String, String>, active: String?, select: (String) -> Unit) {
+internal fun SportsTabs(
+    options: Map<String, String>, active: String?, scroll: ScrollState = rememberScrollState(),
+    inset: Dp = Gutter, select: (String) -> Unit,
+) {
     if (options.size < 2) return
     val style = IdjType.action.copy(fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
-    BoxWithConstraints(Modifier.fillMaxWidth().background(Ink).padding(horizontal = Gutter)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Ink).padding(horizontal = inset)) {
         val slot = maxWidth / options.size
-        Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) {
+        Row(Modifier.horizontalScroll(scroll).selectableGroup()) {
             options.forEach { (key, label) ->
                 val selected = active == key
                 val textWidth = measurer.measure(label, style, softWrap = false).size.width
@@ -158,17 +166,18 @@ internal fun SportsPanes(tabs: List<String>, content: @Composable (String?, Lazy
     var selected by rememberSaveable { mutableStateOf(tabs.firstOrNull().orEmpty()) }
     val active = selected.takeIf { it in tabs } ?: tabs.firstOrNull()
     val positions = rememberSaveableStateHolder()
+    val tabScroll = rememberScrollState()
     var anchor by remember { mutableStateOf(0 to 0) }
     positions.SaveableStateProvider(active ?: "identity") {
         val list = rememberLazyListState(anchor.first, anchor.second)
         content(active, list) {
             if (tabs.size > 1) stickyHeader {
-                SportsTabs(tabs.associateWith { it }, active) {
+                SportsTabs(tabs.associateWith { it }, active, tabScroll) {
                     anchor = if (list.firstVisibleItemIndex == 0) 0 to list.firstVisibleItemScrollOffset else 1 to 0
                     selected = it
                 }
             }
-            if (active != null) item { Spacer(Modifier.height(12.dp)) }
+            if (tabs.size > 1) item { Spacer(Modifier.height(12.dp)) }
         }
     }
 }
@@ -191,9 +200,9 @@ internal fun SportsAction(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun SectionTitle(label: String, action: String? = null, onClick: () -> Unit = {}) {
+internal fun SectionTitle(label: String, action: String? = null, onClick: (() -> Unit)? = null) {
     EditorialSectionHeader(label, Modifier.padding(horizontal = Gutter), action = action.orEmpty(),
-        largeTargets = true, onMore = if (action == null) null else onClick)
+        largeTargets = true, onMore = onClick)
 }
 
 @Composable
@@ -212,9 +221,9 @@ internal fun MatchStatus(match: SportsMatch, extra: String? = null) {
 }
 
 @Composable
-internal fun Modifier.sportsPanel(hero: Boolean = true): Modifier {
+internal fun Modifier.sportsPanel(hero: Boolean = true, shape: RoundedCornerShape = RoundedCornerShape(if (hero) 22.dp else 17.dp)): Modifier {
     val shade = Color(0xFF1B3C60)
-    return shadow(if (hero) 11.dp else 6.dp, RoundedCornerShape(if (hero) 22.dp else 17.dp),
+    return shadow(if (hero) 11.dp else 6.dp, shape,
         ambientColor = shade, spotColor = shade).background(IdjThemeColors.surface)
 }
 

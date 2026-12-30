@@ -158,7 +158,7 @@ internal fun ReplayPreview(models: List<ReplayViewModel>, more: () -> Unit,
     val feeds = models.map { it.feed }
     Column {
         if (rows.isNotEmpty()) {
-            HomeSection("精彩回放", "全部录像", onMore = more)
+            SectionTitle("精彩回放", "全部录像", more)
             Row(Modifier.fillMaxWidth().padding(horizontal = HomeGutter), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 rows.forEach { row ->
                     val match = row.match
@@ -173,7 +173,7 @@ internal fun ReplayPreview(models: List<ReplayViewModel>, more: () -> Unit,
                             fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Ivory)
                         val day = match.recordedDay()?.let { "${it.monthValue} 月 ${it.dayOfMonth} 日" }
                         val info = listOfNotNull(day, row.source.name.takeIf { models.size > 1 }).joinToString(" · ")
-                        if (info.isNotEmpty()) Text(info, Modifier.padding(top = 4.dp), style = TimeStyle, color = Sand)
+                        if (info.isNotEmpty()) Text(info, Modifier.padding(top = 4.dp), style = TimeStyle, color = Muted)
                     }
                 }
                 if (rows.size == 1) Spacer(Modifier.weight(1f))
@@ -221,7 +221,7 @@ private fun ReplayItem(row: ReplayRow, lead: Boolean, multi: Boolean, open: () -
     @Composable fun Caption(modifier: Modifier) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, color = if (lead) Color.White else Ivory, style = if (lead) SpotlightStyle else TeamNameStyle)
-            if (detail.isNotBlank()) Text(detail, color = if (lead) Color(0xFFE2EAF1) else Sand, style = TimeStyle)
+            if (detail.isNotBlank()) Text(detail, color = if (lead) Color(0xFFE2EAF1) else Muted, style = TimeStyle)
         }
     }
     if (lead) {

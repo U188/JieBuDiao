@@ -124,7 +124,7 @@ internal fun SportsHomeStateScreen(
                         item(key = "status") {
                             when {
                                 enabled.isEmpty() -> HomeEmpty("${if (installed.isEmpty()) "安装" else "启用"}赛事插件，查看赛程", "插件中心", onClick = onInstall)
-                                loading -> HomePlaceholder()
+                                loading -> SportsPlaceholder("赛程")
                                 failed -> HomeEmpty("赛程加载失败", "重试", failed = true, onClick = vm::reloadHome)
                                 else -> HomeEmpty("当前赛事源未提供联赛", "插件中心", onClick = onInstall)
                             }
@@ -135,10 +135,8 @@ internal fun SportsHomeStateScreen(
                         FeaturedGames(featured, index, { focused = featured[it].focusKey }, { openGame(current) }, action(current))
                     }
                     item(key = "dates") {
-                        Column(Modifier.padding(top = if (featured.size == 1) 18.dp else 0.dp)) {
-                            if (featured.size > 1) FocusMarks(featured.size, index)
-                            HomeSection(if (date == today) "今日赛程" else "${date.sportsDayName(today)}赛程", "全部赛程", true, openSchedule)
-                        }
+                        if (featured.size > 1) FocusMarks(featured.size, index)
+                        SectionTitle(if (date == today) "今日赛程" else "${date.sportsDayName(today)}赛程", "全部赛程", openSchedule)
                         HomeDates(date, today, changeDay, home.schedule)
                         if (!noSnapshot) sources.forEach { source ->
                             SportsSectionNotice(source.pluginName, source.leagues, source.matches, onRetry = vm::reloadHome)
@@ -159,7 +157,7 @@ internal fun SportsHomeStateScreen(
                     }
                     home.standings?.let { table ->
                         item(key = "standings") {
-                            HomeSection(if (table.groups.size > 1) "分区排名" else "联赛排名", "完整榜单") {
+                            SectionTitle(if (table.groups.size > 1) "分区排名" else "联赛排名", "完整榜单") {
                                 onOpenStandings(table.pluginId, table.leagueId)
                             }
                             val source = sources.first { it.pluginId == table.pluginId }
@@ -171,7 +169,7 @@ internal fun SportsHomeStateScreen(
                     }
                     if (home.news.isNotEmpty()) {
                         item(key = "news") {
-                            HomeSection("赛事资讯", "全部资讯") {
+                            SectionTitle("赛事资讯", "全部资讯") {
                                 onOpenNewsList(ids.filter { (plugin, league) -> sources.any { source ->
                                     source.pluginId == plugin && source.leagues.data.orEmpty().any { it.id == league && "news" in it.tabs }
                                 } })

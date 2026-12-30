@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -17,7 +16,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -35,7 +33,6 @@ import com.iduanju.jiebudiao.core.plugin.SportsSide
 import com.iduanju.jiebudiao.core.plugin.SportsStandingGroup
 import com.iduanju.jiebudiao.core.plugin.SportsStandingRow
 import com.iduanju.jiebudiao.core.plugin.SportsTeam
-import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
 private data class RankingColumn(val metric: RankingMetric, val width: Dp)
@@ -53,7 +50,8 @@ internal fun RankingTable(table: SportsRanking, preview: Boolean, onOpenTeam: (S
     val rankStyle = if (preview) numberStyle else IdjType.matchScore.copy(fontSize = 23.sp, fontFamily = scoreFace, fontWeight = FontWeight.Bold)
     val rankWidth = remember(groups, preview, density, measurer) {
         val rank = if (preview) "3" else groups.maxOf { group -> group.rows.maxOf { it.rank ?: 0 } }.toString()
-        maxOf(if (preview) 18.dp else 36.dp, with(density) { measurer.measure(rank, rankStyle).size.width.toDp() } + 6.dp)
+        val heading = if (preview) 18.dp else with(density) { measurer.measure("排名", TimeStyle).size.width.toDp() + 8.dp }
+        maxOf(heading, with(density) { measurer.measure(rank, rankStyle).size.width.toDp() } + 6.dp)
     }
     val columns = remember(groups, preview, density, measurer) {
         groups.map { group ->
@@ -65,9 +63,9 @@ internal fun RankingTable(table: SportsRanking, preview: Boolean, onOpenTeam: (S
             }
         }
     }
-    val panel = if (preview) Modifier.shadow(6.dp, RoundedCornerShape(17.dp)).background(IdjThemeColors.surface)
+    val panel = if (preview) Modifier.sportsPanel(false)
         .padding(horizontal = 16.dp).padding(top = 2.dp, bottom = 8.dp) else Modifier
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (preview) HomeGutter else Gutter).then(panel)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Gutter).then(panel)) {
         val scale = density.fontScale.coerceAtLeast(1f)
         val paired = !preview && comparison.size == 2
         val choices = buildMap {
@@ -95,7 +93,7 @@ internal fun RankingTable(table: SportsRanking, preview: Boolean, onOpenTeam: (S
                     }
                     columns[choice.toInt()].firstOrNull()?.let { Text(it.metric.label, style = IdjType.meta, color = Sand) }
                 }
-            } else SportsTabs(choices, choice) { selected = it }
+            } else if (choices.size > 1) SportsTabs(choices, choice, inset = 0.dp) { selected = it }
             val available = this@BoxWithConstraints.maxWidth
             positions.SaveableStateProvider(choice) {
                 if (choice == "both") {
@@ -106,8 +104,9 @@ internal fun RankingTable(table: SportsRanking, preview: Boolean, onOpenTeam: (S
                 val group = groups[index]
                 val metrics = columns[index]
                 val lines = remember(group, preview) { rankingLines(listOf(group), preview).mapNotNull { it.single() } }
-                val required = metrics.fold(rankWidth + (if (preview) 52.dp else 76.dp) * scale) { sum, column -> sum + column.width }
-                val showLogo = available >= required + 36.dp
+                val textWidth = metrics.fold(rankWidth + (if (preview) 52.dp else 76.dp) * scale) { sum, column -> sum + column.width }
+                val showLogo = !preview || available >= textWidth + 36.dp
+                val required = if (showLogo) textWidth + 36.dp else textWidth
                 val scroll = if (required > available) Modifier.horizontalScroll(rememberScrollState()) else Modifier
                 Column(scroll.width(maxOf(available, required))) {
                     @Composable fun Line(row: SportsStandingRow?) {
@@ -198,8 +197,8 @@ private fun RankingCell(
         verticalArrangement = Arrangement.Center) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (row == null) {
-                Text("排名", Modifier.width(rankWidth), style = TimeStyle, color = Sand)
-                Text("球队", Modifier.weight(1f), style = TimeStyle, color = Sand)
+                Text("排名", Modifier.width(rankWidth).padding(end = 5.dp), style = TimeStyle, color = Muted, textAlign = TextAlign.Center)
+                Text("球队", Modifier.weight(1f), style = TimeStyle, color = Muted)
             } else {
                 Text(row.rank?.toString() ?: "—", Modifier.width(rankWidth).padding(end = 5.dp),
                     style = rankStyle, textAlign = TextAlign.Center,
@@ -214,7 +213,7 @@ private fun RankingCell(
             }
             columns.forEach { column ->
                 Text(if (row == null) column.metric.label else column.metric.value(row), Modifier.width(column.width),
-                    style = if (row == null) TimeStyle else numberStyle, textAlign = TextAlign.End, color = if (row == null) Sand else Ivory)
+                    style = if (row == null) TimeStyle else numberStyle, textAlign = TextAlign.End, color = if (row == null) Muted else Ivory)
             }
         }
     }
@@ -233,23 +232,25 @@ internal fun ConferenceTeams(teams: List<SportsTeam>, canOpenTeam: Boolean, open
                     Row(Modifier.fillMaxWidth().background(Ink).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, Modifier.weight(1f), style = IdjType.sectionTitle, color = Ivory)
                         val fields = listOfNotNull("排名".takeIf { clubs.any { it.rank != null } }, "战绩".takeIf { clubs.any { it.record != null } })
-                        if (fields.isNotEmpty()) Text(fields.joinToString(" · "), style = TimeStyle, color = Sand)
+                        if (fields.isNotEmpty()) Text(fields.joinToString(" · "), style = TimeStyle, color = Muted)
                     }
                 }
                 items(clubs.chunked(columns)) { line ->
-                    Row(Modifier.fillMaxWidth().padding(bottom = if (small) 20.dp else 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = if (small) 20.dp else 24.dp).height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         line.forEach { team ->
                             val tint = teamTint(team.name)
-                            Column(Modifier.weight(1f).teamLink(teamAction(team.id, canOpenTeam, open)),
+                            Column(Modifier.weight(1f).fillMaxHeight().teamLink(teamAction(team.id, canOpenTeam, open)),
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Box(Modifier.fillMaxWidth().drawBehind {
                                     drawRect(Brush.radialGradient(listOf(tint.copy(.22f), Color.Transparent)))
                                 }.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                                     SportsCrest(SportsSide(team.name, logo = team.logo), team.name, badge, hero = true)
                                 }
-                                Text(team.name, style = IdjType.workTitle, fontSize = 15.sp, color = Ivory, textAlign = TextAlign.Center)
+                                Text(team.name, Modifier.weight(1f), style = IdjType.workTitle, fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold, color = Ivory, textAlign = TextAlign.Center)
                                 val summary = listOfNotNull(team.rank?.let { "第 $it" }, team.record).joinToString(" · ")
-                                if (summary.isNotEmpty()) Text(summary, style = TimeStyle, color = Sand, textAlign = TextAlign.Center)
+                                if (summary.isNotEmpty()) Text(summary, style = TimeStyle, color = Muted, textAlign = TextAlign.Center)
                             }
                         }
                         repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }

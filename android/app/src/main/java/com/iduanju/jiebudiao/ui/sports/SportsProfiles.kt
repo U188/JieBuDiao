@@ -100,6 +100,7 @@ internal fun TeamProfile.mergeRefresh(previous: SportsSection<TeamProfile>, nowM
 
 internal data class TeamProfile(val detail: SportsTeamDetail, val leagueId: String?, val capabilities: Set<String>, val leagueName: String? = null) {
     val matches = detail.matches.filter { it.leagueId == null || leagueId == null || it.leagueId == leagueId }
+        .sortedBy { match -> match.kickoffMs.takeIf { it > 0 } ?: Long.MAX_VALUE }
     val news = detail.news.forLeague(leagueId)
     val roster = detail.roster.uniquePlayers()
     val summary = buildList {

@@ -155,7 +155,7 @@ private fun SportsLeagueStateScreen(
         SportsPage(title, ::back, refresh, section.loading && section.data != null, sections) {
             SportsSectionNotice(sourceName, section, onRetry = refresh)
             if (section.loading && section.data == null) {
-                LazyColumn { item { HomePlaceholder() } }
+                LazyColumn { item { SportsPlaceholder(title) } }
                 return@SportsPage
             }
             val showEmpty = section.error == null
@@ -223,7 +223,7 @@ private fun SportsBulletin(title: String, feeds: List<BulletinSource>, back: () 
     fun refresh() { if (!busy) feeds.forEach { it.load(1) } }
     SportsPage(title, back, ::refresh, feeds.any { it.news.loading && it.requested == 1 && it.news.data != null }, sections) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
-            if (busy && articles.isEmpty()) item { HomePlaceholder() }
+            if (busy && articles.isEmpty()) item { SportsPlaceholder(title) }
             feeds.filter { it.requested == 1 }.forEach { feed ->
                 item(key = "status:${feed.plugin}") { SportsSectionNotice(feed.name, feed.news) { feed.load(1) } }
             }

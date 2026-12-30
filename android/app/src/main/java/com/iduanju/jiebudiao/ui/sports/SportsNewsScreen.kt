@@ -3,7 +3,6 @@ package com.iduanju.jiebudiao.ui.sports
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -24,13 +23,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.SportsNews
 import com.iduanju.jiebudiao.plugin.PluginStore
-import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import java.time.Instant
 import java.time.ZoneId
@@ -70,14 +67,16 @@ internal fun NewsRow(
     val metadata = listOfNotNull(article.source?.takeIf(String::isNotBlank), published).joinToString(" · ")
     var cover by remember(article.cover) { mutableStateOf(article.cover?.takeIf(String::isNotBlank)) }
     val image = cover
+    val largeText = LocalDensity.current.fontScale >= 1.5f
     @Composable fun Caption(modifier: Modifier) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(if (lead) 8.dp else 6.dp)) {
             Text(article.title, color = Ivory, style = if (lead) SpotlightStyle else TeamNameStyle,
-                maxLines = if (lead) Int.MAX_VALUE else if (home) 3 else 2, overflow = TextOverflow.Ellipsis)
-            if (!home && !lead) article.excerpt?.let {
-                Text(it, color = Sand, style = IdjType.meta, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                maxLines = if (lead) Int.MAX_VALUE else if (home || largeText) 3 else 2, overflow = TextOverflow.Ellipsis)
+            if (!home && (!lead || image == null)) article.excerpt?.let {
+                Text(it, color = Sand, style = if (lead) IdjType.body else SubtitleStyle,
+                    maxLines = if (lead) 3 else 2, overflow = TextOverflow.Ellipsis)
             }
-            if (metadata.isNotBlank()) Text(metadata, color = Sand, style = TimeStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (metadata.isNotBlank()) Text(metadata, color = Muted, style = TimeStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
     if (lead) {
@@ -88,10 +87,11 @@ internal fun NewsRow(
                 .background(Ink, RoundedCornerShape(topEnd = 18.dp)).padding(top = 14.dp, end = 16.dp))
         }
     } else Row(Modifier.fillMaxWidth().then(link).heightIn(min = 48.dp).padding(horizontal = Gutter,
-        vertical = if (home) 10.dp else 15.dp), verticalAlignment = Alignment.CenterVertically) {
+        vertical = if (home) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Caption(Modifier.weight(1f))
-        if (image != null && LocalDensity.current.fontScale < 1.5f) {
-            ArticleCover(image, Modifier.padding(start = 16.dp).fillMaxWidth(.31f).aspectRatio(1.52f)) { cover = null }
+        if (image != null) {
+            ArticleCover(image, Modifier.padding(start = if (largeText) 12.dp else 16.dp)
+                .fillMaxWidth(if (largeText) .26f else .31f).aspectRatio(1.52f)) { cover = null }
         }
     }
     if (!home) HorizontalDivider(Modifier.padding(horizontal = Gutter), color = Rule, thickness = .5.dp)
@@ -114,8 +114,7 @@ fun SportsNewsScreen(pluginId: String, newsId: String, leagueId: String?, onBack
         val article = section.data
         SportsPage("文章详情", onBack, model::refresh, section.loading && article != null) {
             if (article == null) {
-                if (section.loading) LazyColumn { item { HomePlaceholder() } }
-                else SportsNotice(section.error ?: "资讯不可用", onAction = model::refresh)
+                SportsDetailState("文章详情", section.error, model::refresh)
                 return@SportsPage
             }
             ArticleContent(article, section, model::refresh)
@@ -132,15 +131,14 @@ private fun ArticleContent(article: SportsNews, section: SportsSection<SportsNew
     val metadata = listOfNotNull(article.source?.takeIf(String::isNotBlank), published).joinToString(" · ")
     val scroll = rememberScrollState()
     val accent = Gold
-    val reduce = LocalReduceMotion.current
     Spacer(Modifier.fillMaxWidth().height(2.dp).drawBehind {
-        if (!reduce && scroll.maxValue > 0) drawRect(accent, size = Size(size.width * scroll.value / scroll.maxValue, size.height))
+        if (scroll.maxValue > 0) drawRect(accent, size = Size(size.width * scroll.value / scroll.maxValue, size.height))
     })
     var image by remember(article.cover) { mutableStateOf(article.cover?.takeIf(String::isNotBlank)) }
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 14.dp, bottom = 32.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = 32.dp)) {
         Column(Modifier.padding(horizontal = Gutter + 2.dp)) {
             SelectionContainer { Text(article.title, color = Ivory, style = SpotlightStyle) }
-            if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 12.dp), color = Sand, style = TimeStyle)
+            if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 12.dp), color = Muted, style = TimeStyle)
             Spacer(Modifier.height(20.dp))
             image?.let { cover ->
                 ArticleCover(cover, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16) { image = null }
