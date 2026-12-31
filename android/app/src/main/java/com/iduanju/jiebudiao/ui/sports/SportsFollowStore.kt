@@ -17,6 +17,11 @@ data class SportsEntityKey(
         require(pluginId.isNotBlank()) { "pluginId must not be blank" }
         require(entityId.isNotBlank()) { "entityId must not be blank" }
     }
+
+    internal val syncId: String get() = JSONArray().put(pluginId).put(entityId).put(leagueId.orEmpty()).toString()
+
+    internal fun toJson(): JSONObject = JSONObject().put("pluginId", pluginId)
+        .put("entityId", entityId).put("leagueId", leagueId)
 }
 
 internal fun Set<SportsEntityKey>.follows(key: SportsEntityKey): Boolean =
@@ -30,23 +35,51 @@ class SportsFollowStore(
         context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE), kind,
     )
 
-    @Synchronized
     fun isFollowing(key: SportsEntityKey): Boolean = load().follows(key)
 
     fun toggle(key: SportsEntityKey): Boolean = key in update { keys ->
         if (keys.follows(key)) keys - key - key.copy(leagueId = null) else keys + key
     }
 
-    @Synchronized
     internal fun update(transform: (Set<SportsEntityKey>) -> Set<SportsEntityKey>): Set<SportsEntityKey> =
-        transform(load()).also(::save)
+        synchronized(Companion) { transform(load()).also { edit(it).apply() } }
 
-    @Synchronized
+    internal fun merge(restored: Set<SportsEntityKey>, before: Set<String>?, deleted: Set<String>): Boolean =
+        synchronized(Companion) {
+            val current = load()
+            val merged = current.filterTo(linkedSetOf()) { it.syncId !in (before ?: deleted) }
+            restored.filterTo(merged) { before == null || it.syncId !in before || it in current }
+            edit(merged).commit()
+        }
+
     fun followedKeys(): Set<SportsEntityKey> = load()
 
+    internal fun observe(onChange: (Set<SportsEntityKey>) -> Unit): () -> Unit {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == preferenceKey || key == null) onChange(load())
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onChange(load())
+        return { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     private fun load(): Set<SportsEntityKey> = runCatching {
-        val rows = JSONArray(preferences.getString(preferenceKey, "[]") ?: "[]")
-        buildSet {
+        decode(JSONArray(preferences.getString(preferenceKey, "[]") ?: "[]"))
+    }.getOrDefault(emptySet())
+
+    private fun edit(keys: Set<SportsEntityKey>): SharedPreferences.Editor {
+        val rows = JSONArray()
+        keys.sortedWith(compareBy<SportsEntityKey> { it.pluginId }.thenBy { it.entityId }.thenBy { it.leagueId })
+            .forEach { rows.put(it.toJson()) }
+        return preferences.edit().putString(preferenceKey, rows.toString())
+    }
+
+    internal companion object {
+        const val PREFERENCES_NAME = "idj_sports"
+        const val DEFAULT_KEY = "followed_entities"
+        val kinds = setOf(DEFAULT_KEY, "matches", "leagues")
+
+        fun decode(rows: JSONArray): Set<SportsEntityKey> = buildSet {
             for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
                 val pluginId = row.optString("pluginId").trim()
@@ -55,25 +88,6 @@ class SportsFollowStore(
                 add(SportsEntityKey(pluginId, entityId, (row.opt("leagueId") as? String)?.takeIf(String::isNotBlank)))
             }
         }
-    }.getOrDefault(emptySet())
-
-    private fun save(keys: Set<SportsEntityKey>) {
-        val rows = JSONArray()
-        keys.sortedWith(compareBy<SportsEntityKey> { it.pluginId }.thenBy { it.entityId })
-            .forEach { key ->
-                rows.put(
-                    JSONObject()
-                        .put("pluginId", key.pluginId)
-                        .put("leagueId", key.leagueId)
-                        .put("entityId", key.entityId),
-                )
-            }
-        preferences.edit().putString(preferenceKey, rows.toString()).apply()
-    }
-
-    private companion object {
-        const val PREFERENCES_NAME = "idj_sports"
-        const val DEFAULT_KEY = "followed_entities"
     }
 }
 

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal fun List<SportsNews>.forLeague(leagueId: String?) = filter {
     leagueId == null || it.leagueId == null || it.leagueId == leagueId
@@ -30,18 +31,34 @@ internal data class ArticleKey(
 internal val SportsNews.excerpt: String?
     get() = summary?.trim()?.takeUnless { it.isBlank() || it == title.trim() }
 
-internal fun SportsNews.paragraphs(): List<String> {
+internal sealed interface ArticlePart {
+    data class Paragraph(val text: String) : ArticlePart
+    data class Image(val url: String, val alt: String? = null) : ArticlePart
+}
+
+internal fun SportsNews.articleParts(): List<ArticlePart> {
     val preview = excerpt?.lineSequence()?.map(String::trim)?.filter(String::isNotBlank)?.toSet().orEmpty()
-    val paragraphs = mutableListOf<String>()
+    val parts = mutableListOf<ArticlePart>()
     for (block in blocks) {
-        if (block.type != "text" || block.version != 1) continue
-        val content = firstString(block.raw, "text", "content", "body", "value") ?: continue
-        for (line in content.lineSequence().map(String::trim)) {
-            if (line.isBlank() || line == title.trim() || line == cover || line == paragraphs.lastOrNull()) continue
-            paragraphs.add(line)
+        if (block.version != 1) continue
+        when (block.type) {
+            "text" -> {
+                val content = firstString(block.raw, "text", "content", "body", "value") ?: continue
+                for (line in content.lineSequence().map(String::trim)) {
+                    if (line.isBlank() || line == title.trim() || line == cover) continue
+                    val paragraph = ArticlePart.Paragraph(line)
+                    if (paragraph != parts.lastOrNull()) parts.add(paragraph)
+                }
+            }
+            "image" -> {
+                val url = firstString(block.raw, "url")?.toHttpUrlOrNull() ?: continue
+                if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) continue
+                val image = ArticlePart.Image(url.toString(), firstString(block.raw, "alt"))
+                if (image.url != (parts.lastOrNull() as? ArticlePart.Image)?.url) parts.add(image)
+            }
         }
     }
-    return paragraphs.takeUnless { lines -> lines.all { it in preview } }.orEmpty()
+    return parts.takeIf { it.any { part -> part is ArticlePart.Paragraph && part.text !in preview } }.orEmpty()
 }
 
 internal fun SportsCache.loadArticle(
@@ -50,12 +67,13 @@ internal fun SportsCache.loadArticle(
 ): SportsSection<SportsNews> {
     val article = preview?.let { key.select(listOf(it)) } ?: key.select(list()) ?: error("资讯不存在或已下线")
     val detailId = article.detailId?.takeIf(String::isNotBlank) ?: article.id
-    if (article.paragraphs().isNotEmpty() && !refresh) return SportsSection(data = article)
+    val hasBody = article.articleParts().isNotEmpty()
+    if (hasBody && !refresh) return SportsSection(data = article)
     val result = loadSection(key.cacheKey(detailId), refresh) {
         val blocks = detail(detailId)
         if (blocks == null) article else {
             val full = article.copy(blocks = blocks)
-            if (full.paragraphs().isEmpty() && article.paragraphs().isNotEmpty()) article else full
+            if (hasBody && full.articleParts().isEmpty()) article else full
         }
     }
     val cached = result.data

@@ -63,6 +63,7 @@ class PluginHost(
     val log: (String) -> Unit = {},
 ) {
     val id get() = manifest.id
+    @Volatile internal var retired = false
     private val extraDomainsSet = LinkedHashSet(extraDomains.mapNotNull { DomainRule.parse(it)?.text })
     private val cookiesFile = File(dir, "cookies.json")
     private val cookies = HashMap<String, MutableList<Cookie>>()
@@ -181,6 +182,7 @@ class PluginHost(
     }
 
     private fun persistCookiesLocked() {
+        if (retired) return
         val now = System.currentTimeMillis()
         val arr = JSONArray()
         for (list in cookies.values) {
@@ -208,7 +210,7 @@ class PluginHost(
     fun clearCookies() {
         synchronized(cookies) {
             cookies.clear()
-            runCatching { cookiesFile.delete() }
+            if (!retired) runCatching { cookiesFile.delete() }
         }
     }
 
@@ -344,6 +346,7 @@ class PluginHost(
     }
 
     fun handle(name: String, argsJSON: String): String? {
+        if (retired) throw PluginException("E_INTERNAL", "插件已重载，请重试")
         val a = try { JSONTokener(argsJSON).nextValue() as? JSONObject } catch (_: Exception) { null } ?: JSONObject()
         fun str(k: String) = if (a.has(k) && !a.isNull(k)) a.get(k).toString() else ""
         fun out(v: Any?): String = when (v) {

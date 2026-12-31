@@ -36,6 +36,7 @@ import com.iduanju.jiebudiao.music.AppAudioArbiter
 import com.iduanju.jiebudiao.ui.UiEvidence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -48,7 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A resolved video queue whose owner manages chapter loading and the player lifetime. */
-class VideoQueueSession(val player: ExoPlayer, val detail: HGSeriesDetail, val index: Int,
+class VideoQueueSession(val player: ExoPlayer, val transport: Player, val detail: HGSeriesDetail, val index: Int,
     val loading: Boolean, val failure: String?, val select: (Int) -> Unit)
 
 /** High-frequency playback state. Read it in lambdas / draw blocks only, never in a screen's composition. */
@@ -297,7 +298,7 @@ class PlayerSession internal constructor(
     val fixture = BuildConfig.DEBUG && PlayerFixture.isFixture(seriesId)
     /** Chapters of a video book: the owner loads them and keeps the player. */
     val queued = queue != null
-    private var queue: VideoQueueSession? = queue
+    private var queue by mutableStateOf(queue)
     /**
      * Resume-buffer kind classified at construction from [seriesId] alone (detail
      * has not loaded, so channelList/replay cannot speak yet): a live channel
@@ -327,7 +328,7 @@ class PlayerSession internal constructor(
     }
     private val playerWithPreload: PlayerFactory.PlayerWithPreload? =
         if (queue == null) PlayerFactory.createWithPreload(ctx, initialResumeBufferKind) { resumeBufferKind } else null
-    val player: ExoPlayer = queue?.player ?: playerWithPreload!!.player.also { it.playWhenReady = true }
+    val player: ExoPlayer = queue?.player ?: playerWithPreload!!.player
     /** Next-episode preload manager sharing [player]'s components; null when a queue owns the player. */
     val preloadManager: androidx.media3.exoplayer.source.preload.DefaultPreloadManager? get() = playerWithPreload?.preloadManager
     /** Episodes handed to [preloadManager], by episode index: vid to the item that was added. */
@@ -346,7 +347,7 @@ class PlayerSession internal constructor(
     }
     @Volatile private var released = false
     /** The ExoPlayer shared by the UI, clock and controls. */
-    val active: Player get() = player
+    val active: Player get() = queue?.transport ?: player
     val clock = PlaybackClock()
     val seekExtractor = SeekPreviewExtractor()
 
@@ -479,6 +480,15 @@ class PlayerSession internal constructor(
     private var pollJob: Job? = null
     private var completedJob: Job? = null
     private var mediaReady = false
+    private var mediaSession: PlayerMediaSession? = null
+    private enum class PauseReason { User, Timer, Background, Handoff, Cast, Account }
+    private var pauseReason by mutableStateOf<PauseReason?>(null)
+    private var resolving by mutableStateOf(false)
+    @Volatile private var loadGeneration = 0L
+    internal val playRequested: Boolean get() = pauseReason == null && error == null && !ended &&
+        (resolving || queue?.loading == true || playing || active.playWhenReady && (buffering || active.playbackState == Player.STATE_READY))
+    internal val canContinue: Boolean get() = pauseReason == null && !released && ownsAudio && inForeground()
+    private val backgroundPlay = PlayerPrefs.getBackgroundPlay(ctx)
     /** Segmented startup timing of the current load attempt (observation only). */
     private var startupTrace: StartupLog.Trace? = null
     private var startupGen = 0L
@@ -512,6 +522,12 @@ class PlayerSession internal constructor(
     private fun wakePoll() { pollWake.value = pollWake.value + 1 }
 
     private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
+                    Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_TIMELINE_CHANGED)) syncMediaSession()
+        }
+
         override fun onPlaybackStateChanged(state: Int) {
             buffering = state == Player.STATE_BUFFERING
             // Spell edges come from the gate's own previous state and open-spell
@@ -569,6 +585,11 @@ class PlayerSession internal constructor(
             wakePoll()
         }
         override fun onPlayerError(e: PlaybackException) = onFailed(e)
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!queued && !playWhenReady && pauseReason == null &&
+                (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) pausePlayback()
+        }
         override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; wakePoll() }
         override fun onTracksChanged(tracks: Tracks) {
             tags = currentTechTags()
@@ -631,14 +652,55 @@ class PlayerSession internal constructor(
     private val ownsAudio: Boolean
         get() = current === this && AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.VIDEO
 
-    private fun pauseForHandoff() {
-        watchJob?.cancel()
-        stallJob?.cancel()
-        active.pause()
+    private fun syncMediaSession() {
+        val media = mediaSession ?: return
+        val series = detail ?: return
+        if (current !== this || released) return
+        val title = if (channelList) episode?.title?.ifBlank { null } ?: series.title else series.title
+        val subtitle = if (channelList) replay?.title ?: series.title else episodeLabel(startEp)
+        val requested = ownsAudio && playRequested
+        val position = if (mediaReady) active.currentPosition else startedAt
+        media.updateMetadata(title, subtitle, series.cover, if (mediaReady) active.duration else 0L)
+        media.updatePlaybackState(requested && active.isPlaying, requested && !active.isPlaying,
+            position, active.playbackParameters.speed, hasPrev, hasNext)
+        if (!requested || resolving || !mediaReady || !backgroundPlay) return
+        if (VideoPlaybackService.active != null) {
+            VideoPlaybackService.finishPreparation()
+        } else if (!VideoPlaybackService.preparing) {
+            scope.launch {
+                if (ownsAudio && active.playWhenReady && VideoPlaybackService.prepare(ctx)) {
+                    VideoPlaybackService.finishPreparation()
+                }
+            }
+        }
     }
 
+    private fun pausePlayback(reason: PauseReason = PauseReason.User) {
+        pauseReason = reason
+        loadGeneration++
+        loadJob?.cancel()
+        watchJob?.cancel()
+        stallJob?.cancel()
+        status = ""
+        if (!queued) {
+            resolving = false
+            shade = false
+            handoff = null
+        }
+        active.pause()
+        syncMediaSession()
+    }
+
+    internal fun pauseForBackground() {
+        if (!queued) pausePlayback(PauseReason.Background)
+    }
+
+    private fun pauseForHandoff() = pausePlayback(PauseReason.Handoff)
+
     private fun claimAudio() {
-        if (current === this) AppAudioArbiter.claim(AppAudioArbiter.Owner.VIDEO)
+        if (current !== this || released) return
+        pauseReason = null
+        AppAudioArbiter.claim(AppAudioArbiter.Owner.VIDEO)
     }
 
     internal fun start() {
@@ -647,6 +709,9 @@ class PlayerSession internal constructor(
             if (previous.player !== player) previous.pauseForHandoff()
         }
         current = this
+        if (!tvPlayback || backgroundPlay) {
+            mediaSession = PlayerMediaSession(ctx, ::togglePlay, ::next, ::prev, ::seekTo) { pausePlayback() }
+        }
         AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.VIDEO to ::pauseForHandoff
         claimAudio()
         player.addListener(listener)
@@ -672,6 +737,8 @@ class PlayerSession internal constructor(
         listOf(loadJob, watchJob, stallJob, prefetchJob, streamsJob, pollJob, completedJob).forEach { it?.cancel() }
         rangePlayback?.reset()
         player.removeListener(listener)
+        mediaSession?.release()
+        mediaSession = null
         seekExtractor.release()
         // the next player may be loading already
         if (current === this) {
@@ -700,8 +767,9 @@ class PlayerSession internal constructor(
         if (changed) { firstFrame = false; clock.reset() }
         error = q.failure
         canSwitchSource = false
-        status = if (q.loading) "正在打开章节…" else ""
+        status = if (q.loading && pauseReason == null) "正在打开章节…" else ""
         mediaReady = !q.loading && q.failure == null
+        syncMediaSession()
     }
 
     // ── detail ──────────────────────────────────────────────────────────────────────────────────────────
@@ -709,7 +777,9 @@ class PlayerSession internal constructor(
     private fun loadDetail() {
         error = null; status = "加载中…"
         loadJob?.cancel()
-        loadJob = scope.launch {
+        resolving = true
+        val generation = ++loadGeneration
+        loadJob = scope.launch(start = CoroutineStart.LAZY) {
             if (fixture) {
                 detail = PlayerFixture.detailProvider?.invoke(seriesId) ?: HGSeriesDetail(seriesId = seriesId, title = "本地彩条测试 · 非真实片源", totalEps = 48, source = "本地测试",
                     episodes = (1..48).map { HGEpisode(it, "fixture-$it", 60, "彩条第 $it 段") })
@@ -721,6 +791,7 @@ class PlayerSession internal constructor(
                 // 播完连刷推荐 may have warmed this drama's detail while the previous one was on its last episodes.
                 val d = PlayerNextDrama.takeDetail(seriesId) ?: com.iduanju.jiebudiao.data.Catalog.load(seriesId)
                 currentCoroutineContext().ensureActive()
+                if (generation != loadGeneration) return@launch
                 if (sportsIdentity != null && startLineId != null && d.lines.none { it.id == startLineId && it.episodes.isNotEmpty() }) {
                     throw com.iduanju.jiebudiao.core.util.ProviderException.unsupported("所选赛事线路已不可用，请返回重新选线")
                 }
@@ -749,10 +820,12 @@ class PlayerSession internal constructor(
             catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 android.util.Log.w("IDJ", "Player detail load failed", e)
+                resolving = false
                 status = ""; canSwitchSource = false
                 error = (e as? com.iduanju.jiebudiao.core.util.ProviderException)?.message?.takeIf { it.isNotBlank() } ?: "无法加载节目详情"
             }
         }
+        loadJob?.start()
     }
 
     private fun chooseStartLine(d: HGSeriesDetail) {
@@ -882,13 +955,17 @@ class PlayerSession internal constructor(
         load(positionMs = at.takeIf { episode?.ep == beforeNumber })
     }
 
-    private fun switchLine(index: Int) {
-        val previousVid = episode?.vid
-        val number = episode?.ep
-        // The episode list changes with the line: preloaded items of the old line are meaningless now.
+    private fun clearPreloads() {
+        prefetchJob?.cancel()
         preloadManager?.reset()
         preloadByIndex.clear()
         preloadWarmStates.clear()
+    }
+
+    private fun switchLine(index: Int) {
+        val previousVid = episode?.vid
+        val number = episode?.ep
+        clearPreloads()
         lineIndex = index
         epIndex = episodeIndexOnLine(index, number).takeIf { it >= 0 }
             ?: epIndex.coerceIn(0, (episodes.size - 1).coerceAtLeast(0))
@@ -966,10 +1043,22 @@ class PlayerSession internal constructor(
         rangePlayback?.reset()
         rangePlayback = null
         val ep = episode ?: return
+        val generation = ++loadGeneration
+        val startAt = if (channelList) positionMs?.takeIf { !live } ?: 0L else positionMs ?: resumeFor(epIndex)
+        startedAt = startAt
+        if (!canContinue) {
+            stream = forced
+            mediaReady = false
+            firstFrame = false
+            pausePlayback(pauseReason ?: PauseReason.Background)
+            return
+        }
         val trace = StartupLog.begin(ep.vid, startupPluginLabel(ep.vid), resniffed)
         startupTrace = trace
         startupGen = trace.generation
         EpisodeCache.abandon(ep.vid)
+        resolving = true
+        val preparation = if (backgroundPlay) VideoPlaybackService.beginPreparation(ctx) else null
         mediaReady = false
         steadyMs = 0L; stillMs = 0L
         error = null
@@ -979,9 +1068,13 @@ class PlayerSession internal constructor(
         seekExtractor.setSource(null)
         // Pause instead of stop(): the decoder stays allocated and is reused for the next media.
         active.pause()
-        val startAt = if (channelList) positionMs?.takeIf { !live } ?: 0L else positionMs ?: resumeFor(epIndex)
-        startedAt = startAt
-        loadJob = scope.launch {
+        syncMediaSession()
+        loadJob = scope.launch(start = CoroutineStart.LAZY) {
+            if (preparation != null && !VideoPlaybackService.prepare(ctx, preparation) && canContinue) {
+                hint = "系统暂不允许后台播放，请保持应用在前台"
+            }
+            currentCoroutineContext().ensureActive()
+            if (generation != loadGeneration) return@launch
             // Flipping through channels: only the one the user stops at is opened.
             if (live && switching) delay(220)
             try {
@@ -1019,6 +1112,7 @@ class PlayerSession internal constructor(
                 val r = if (program != null) withContext(Dispatchers.IO) { IdjApp.instance.tvbox.catchup(ep, program) } ?: throw IllegalStateException("这个频道不支持回看")
                     else resolvedHit ?: EpisodeCache.resolve(ep, refresh).await()
                 currentCoroutineContext().ensureActive()
+                if (generation != loadGeneration) return@launch
                 liveDanmaku = if (live && current === this@PlayerSession && !released) r.liveDanmaku else null
                 trace.resolveMs = StartupLog.now() - resolveStart
                 streams = r.streams
@@ -1040,7 +1134,11 @@ class PlayerSession internal constructor(
                 openedAt = System.currentTimeMillis()
                 // r.duration (seconds) lets open() estimate the stream bitrate from size
                 // over duration when the source declares none (D2/D3 startup tiering).
-                val p = prepared?.takeIf { it.quality == s.quality } ?: EpisodeCache.open(ep.vid, s, channelList, forceSniff, r.duration.toInt()) { status = it }
+                val p = prepared?.takeIf { it.quality == s.quality } ?: EpisodeCache.open(ep.vid, s, channelList, forceSniff, r.duration.toInt()) { message ->
+                    if (generation == loadGeneration) status = message
+                }
+                currentCoroutineContext().ensureActive()
+                if (generation != loadGeneration) return@launch
                 if (trace.sniffMs == null) trace.sniffMs = p.sniffMs ?: -1L
                 if (trace.plMs == null) trace.plMs = p.plMs ?: if (p.kind == MediaKind.Hls || p.hls) -1L else null
                 trace.sniffed = p.sniffed; trace.kind = startupKindLabel(p)
@@ -1050,6 +1148,8 @@ class PlayerSession internal constructor(
                 throw e
             }
             catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (generation != loadGeneration || !canContinue) return@launch
                 val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
                 trace.http = StartupLog.httpClass(http)
                 trace.fail = when {
@@ -1063,7 +1163,7 @@ class PlayerSession internal constructor(
                     EpisodeCache.forget(ep)
                     status = "重新取流中…"
                     delay(350L)
-                    load(positionMs = startAt.takeIf { it > 0L }, forced = null, forceResolve = true)
+                    if (generation == loadGeneration && canContinue) load(positionMs = startAt, forced = null, forceResolve = true)
                     return@launch
                 }
                 status = ""
@@ -1072,6 +1172,7 @@ class PlayerSession internal constructor(
                 if (!failover("当前线路取流失败")) fail(reason ?: "无法打开这条播放线路")
             }
         }
+        loadJob?.start()
     }
 
     /**
@@ -1143,7 +1244,7 @@ class PlayerSession internal constructor(
         active.setPlaybackSpeed(if (live) 1f else if (holding || holdLocked) holdSpeed else speed)
         beforePrepare()
         active.prepare()
-        active.playWhenReady = ownsAudio && inForeground()
+        startResolvedPlayback()
         if (active.playWhenReady) watchFirstFrame()
         prefetch(ep)
         if (channelList) recordProgress(force = true)
@@ -1163,10 +1264,17 @@ class PlayerSession internal constructor(
         beforePrepare()
         status = ""
         active.prepare()
-        active.playWhenReady = ownsAudio && inForeground()
+        startResolvedPlayback()
+    }
+
+    private fun startResolvedPlayback() {
+        active.playWhenReady = canContinue
+        resolving = false
+        syncMediaSession()
     }
 
     private fun frameShown(src: String = "rendered") {
+        if (!mediaReady || released) return
         // Buffered-ahead at first frame, read through the Player interface;
         // TIME_UNSET or any read failure records null ("-"), never a guess.
         val bufferedMs = runCatching {
@@ -1253,11 +1361,12 @@ class PlayerSession internal constructor(
 
     private fun watchFirstFrame() {
         watchJob?.cancel()
-        if (queued || fixture) return
+        if (queued || fixture || !canContinue) return
+        val generation = loadGeneration
         watchJob = scope.launch {
             // opening (container check, playlist) is part of the limit
             delay(((if (live) LIVE_FIRST_FRAME_MS else FIRST_FRAME_MS) - (System.currentTimeMillis() - openedAt)).coerceAtLeast(MIN_FIRST_FRAME_MS))
-            if (firstFrame || !mediaReady || playsUnseen()) return@launch
+            if (generation != loadGeneration || !canContinue || firstFrame || !mediaReady || playsUnseen()) return@launch
             // Some OEM codecs reuse the surface across back-to-back episodes without firing onRenderedFirstFrame again.
             if (active.playbackState == Player.STATE_READY && active.isPlaying && active.currentPosition > startedAt + 400L) {
                 frameShown("reuse")
@@ -1277,7 +1386,7 @@ class PlayerSession internal constructor(
             if (failover(if (live) "信号较慢" else "加载较慢")) return@launch
             // Nothing else to try: give the only source more time before giving up.
             delay(LAST_CHANCE_MS)
-            if (!firstFrame && mediaReady && !playsUnseen()) {
+            if (generation == loadGeneration && canContinue && !firstFrame && mediaReady && !playsUnseen()) {
                 active.pause()
                 fail(if (live) "信号源暂时不可用" else if (streams.size > 1 || multiLine) "长时间没有画面，请换一个画质或线路" else "加载超时，请检查网络后重试")
             }
@@ -1288,11 +1397,13 @@ class PlayerSession internal constructor(
     private fun playsUnseen(): Boolean = !hasSurface() && active.playbackState == Player.STATE_READY
 
     private fun watchStall() {
-        if (!ownsAudio || stallJob?.isActive == true || queued || fixture) return
+        if (!canContinue || stallJob?.isActive == true || queued || fixture) return
+        val generation = loadGeneration
+        fun stalled() = generation == loadGeneration && canContinue && mediaReady && active.playbackState == Player.STATE_BUFFERING
         stallJob = scope.launch {
             if (live) {
                 delay(8_000)
-                if (active.playbackState != Player.STATE_BUFFERING || !mediaReady) return@launch
+                if (!stalled()) return@launch
                 // The watchdog is cutting this spell short, whichever recovery follows.
                 flushRebufferSpell("watchdog")
                 if (!failover("信号中断")) reconnect()
@@ -1303,7 +1414,7 @@ class PlayerSession internal constructor(
             var stalledMs = 0L
             while (stalledMs < 15_000L) {
                 delay(1_000L)
-                if (active.playbackState != Player.STATE_BUFFERING || !mediaReady) return@launch
+                if (!stalled()) return@launch
                 val curBuffered = active.bufferedPosition
                 if (curBuffered > lastBuffered + 1_500L) {
                     lastBuffered = curBuffered
@@ -1312,7 +1423,7 @@ class PlayerSession internal constructor(
                     stalledMs += 1_000L
                 }
             }
-            if (active.playbackState != Player.STATE_BUFFERING || !mediaReady) return@launch
+            if (!stalled()) return@launch
             // 15s without buffered progress: the watchdog ends this spell with its reading
             // before the failover / reconnect load / terminal fail it is about to trigger.
             flushRebufferSpell("watchdog")
@@ -1330,6 +1441,7 @@ class PlayerSession internal constructor(
     }
 
     private fun reconnect() {
+        if (!canContinue) return
         if (liveRetries >= 3) { fail("信号源暂时不可用"); return }
         liveRetries++
         hint = "正在重新连接…"
@@ -1338,7 +1450,7 @@ class PlayerSession internal constructor(
 
     /** Next quality of this line, then the next line; at most three automatic switches per episode. */
     private fun failover(reason: String, preferLowerQuality: Boolean = false): Boolean {
-        if (queued || fixture || autoSwitches >= MAX_AUTO_SWITCHES) return false
+        if (!canContinue || queued || fixture || autoSwitches >= MAX_AUTO_SWITCHES) return false
         val at = resumeAnchor()
         val failed = stream
         failed?.let { triedStreams.add(streamKey(it)) }
@@ -1378,7 +1490,7 @@ class PlayerSession internal constructor(
      * announced end. Not the next episode: the rest is fetched again, from a fresh address.
      */
     private fun brokeOff(): Boolean {
-        if (live || queued || fixture || !mediaReady) return false
+        if (!canContinue || live || queued || fixture || !mediaReady) return false
         val pos = active.currentPosition
         val dur = active.duration
         if (dur <= 0 || dur - pos < maxOf(15_000L, dur / 20) || autoSwitches >= MAX_AUTO_SWITCHES) return false
@@ -1421,6 +1533,8 @@ class PlayerSession internal constructor(
             lines.indices.any { it != lineIndex && episodeIndexOnLine(it, episode?.ep) >= 0 }
         } else multiLine
         error = message
+        resolving = false
+        syncMediaSession()
     }
 
     /** 重试: a fresh address for the same episode, from where it stopped. */
@@ -1449,7 +1563,7 @@ class PlayerSession internal constructor(
     }
 
     private fun onFailed(e: PlaybackException) {
-        if (!ownsAudio) return
+        if (!canContinue || !mediaReady) return
         if (e.errorCode in 7000..7009 && onEffectFailure()) {
             val at = active.currentPosition.coerceAtLeast(0L)
             val go = active.playWhenReady
@@ -1459,8 +1573,7 @@ class PlayerSession internal constructor(
             hint = "当前设备不支持 GPU 画质增强，已自动回退"
             return
         }
-        // A late error of the previous episode while the next one is still being resolved.
-        if (queued || !mediaReady) return
+        if (queued) return
         android.util.Log.w("IDJ", "playback error ${e.errorCodeName}", e)
         if (live && e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             active.seekToDefaultPosition(); active.prepare(); return
@@ -1564,10 +1677,10 @@ class PlayerSession internal constructor(
     }
 
     private fun onEnded() {
-        if (!ownsAudio || brokeOff()) return
+        if (!canContinue || brokeOff()) return
         if (sleepMode == -1) {
             setSleep(0, quiet = true)
-            active.pause()
+            pausePlayback(PauseReason.Timer)
             hint = "本集已播完，定时暂停"
             return
         }
@@ -1607,27 +1720,38 @@ class PlayerSession internal constructor(
     // ── transport ───────────────────────────────────────────────────────────────────────────────────────
 
     fun togglePlay() {
-        // what the player still holds is the previous episode
-        if (current !== this || !mediaReady) return
-        if (active.isPlaying) active.pause()
-        else {
-            claimAudio()
-            if (live && mediaReady && active.playbackState != Player.STATE_IDLE) active.seekToDefaultPosition()
-            if (active.playbackState == Player.STATE_IDLE && mediaReady && error == null) active.prepare()
-            active.play()
-            if (!firstFrame) watchFirstFrame()
-            else if (active.playbackState == Player.STATE_BUFFERING) watchStall()
+        if (current !== this || released) return
+        if (playRequested) {
+            pausePlayback()
+            return
         }
+        if (!inForeground()) return
+        if (!mediaReady || error != null) {
+            retry()
+            return
+        }
+        claimAudio()
+        resumePrepared()
     }
 
-    internal fun pauseForDlna(): Boolean {
-        val wasPlaying = active.isPlaying || active.playWhenReady
-        active.playWhenReady = false
-        return wasPlaying
+    private fun resumePrepared() {
+        if (live && active.playbackState != Player.STATE_IDLE) active.seekToDefaultPosition()
+        if (active.playbackState == Player.STATE_IDLE) active.prepare()
+        active.play()
+        if (!firstFrame) watchFirstFrame()
+        else if (active.playbackState == Player.STATE_BUFFERING) watchStall()
     }
+
+    internal fun pauseForDlna() {
+        if (pauseReason == null) pausePlayback(PauseReason.Cast)
+    }
+
     internal fun resumeAfterDlna(positionMs: Long, wasPlaying: Boolean) {
-        if (positionMs > 0) active.seekTo(positionMs)
-        active.playWhenReady = ownsAudio && Dlna.shouldResumeAfterCast(wasPlaying)
+        if (pauseReason != PauseReason.Cast || released || current !== this || expireSleep()) return
+        if (positionMs > 0 && !live) active.seekTo(positionMs)
+        if (!ownsAudio || !inForeground() || !Dlna.shouldResumeAfterCast(wasPlaying)) return
+        pauseReason = null
+        if (mediaReady) resumePrepared() else load(positionMs, forced = stream, forceResolve = true)
     }
 
     fun seekBy(deltaMs: Long) {
@@ -1750,6 +1874,14 @@ class PlayerSession internal constructor(
 
     // ── clock / progress ────────────────────────────────────────────────────────────────────────────────
 
+    private fun expireSleep(): Boolean {
+        if (sleepMode <= 0 || sleepEndMs <= 0L || System.currentTimeMillis() < sleepEndMs) return false
+        pausePlayback(PauseReason.Timer)
+        setSleep(0, quiet = true)
+        hint = "定时关闭已暂停"
+        return true
+    }
+
     private suspend fun poll() {
         var tick = 0
         while (currentCoroutineContext().isActive) {
@@ -1770,11 +1902,7 @@ class PlayerSession internal constructor(
                 frameShown("reuse")
             }
             if (isPlaying) { watchedMs[0] += 250L; if (firstFrame) { refill(); watchRendering() } }
-            if (sleepMode > 0 && sleepEndMs > 0L && System.currentTimeMillis() >= sleepEndMs) {
-                active.pause()
-                setSleep(0, quiet = true)
-                hint = "定时关闭已暂停"
-            }
+            expireSleep()
             UiEvidence.playerPositionMs = clock.pos; UiEvidence.playerPlaying = isPlaying
             if (++tick % 20 == 0 && isPlaying && !channelList) recordProgress(force = false)
             if (isPlaying || active.playbackState == Player.STATE_BUFFERING) {
@@ -1823,6 +1951,17 @@ class PlayerSession internal constructor(
         /** Started last: while one screen fades into the next, both sessions are there for a moment. */
         @Volatile private var current: PlayerSession? = null
         val hasActiveSession: Boolean get() = current != null
+        internal fun invalidatePlugin(pluginId: String) {
+            val session = current ?: return
+            if (session.queued) return
+            val source = com.iduanju.jiebudiao.data.Catalog.accountPluginId(session.episode?.vid ?: session.seriesId)
+            if (source != pluginId) return
+            session.clearPreloads()
+            session.streamsJob?.cancel()
+            session.streams = emptyList()
+            session.stream = null
+            if (session.resolving || session.detail == null) session.pausePlayback(PauseReason.Account)
+        }
         private const val MIN_FIRST_FRAME_MS = 2_000L
         private const val FIRST_FRAME_MS = 8_000L
         private const val LIVE_FIRST_FRAME_MS = 6_000L

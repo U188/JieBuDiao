@@ -21,13 +21,26 @@ class NovelCache(private val root: File) {
     )
     // Fixed stripes bound memory while sharing foreground/download/speculative fetches.
     private val chapterLocks = Array(64) { java.util.concurrent.locks.ReentrantLock() }
-    fun load(source: String, book: String, url: String, checkActive: () -> Unit = {}, fetch: () -> String): String {
+    private val revisions = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Long>()
+    fun revision(source: String, book: String) = revisions[source to book] ?: 0L
+
+    fun load(source: String, book: String, url: String, checkActive: () -> Unit = {},
+             expectedRevision: Long = revision(source, book), fetch: () -> String): String {
+        fun checkCurrent() {
+            checkActive()
+            if (expectedRevision != revision(source, book)) throw java.util.concurrent.CancellationException("书籍已删除")
+        }
         val lock = chapterLocks[((source + "\n" + book + "\n" + url).hashCode() and Int.MAX_VALUE) % chapterLocks.size]
-        checkActive()
+        checkCurrent()
         lock.lock()
         try {
-            checkActive()
-            return read(source, book, url) ?: fetch().also { checkActive(); save(source, book, url, it) }
+            checkCurrent()
+            return read(source, book, url) ?: fetch().also { text ->
+                synchronized(this) {
+                    checkCurrent()
+                    save(source, book, url, text)
+                }
+            }
         } finally { lock.unlock() }
     }
     private fun hash(value: String): String {
@@ -148,7 +161,10 @@ class NovelCache(private val root: File) {
         atomic(file, cur.toString())
     }
 
-    @Synchronized fun removeBook(source: String, book: String) {
-        dir(source, book).deleteRecursively()
+    @Synchronized fun removeBook(source: String, book: String): Boolean {
+        val directory = dir(source, book)
+        if (directory.exists() && !directory.deleteRecursively()) return false
+        revisions[source to book] = revision(source, book) + 1
+        return true
     }
 }

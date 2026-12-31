@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -32,26 +31,26 @@ import com.iduanju.jiebudiao.ui.theme.IdjType
 internal data class HomeGameAction(val label: String, val icon: ImageVector, val reminder: Boolean, val run: () -> Unit)
 
 @Composable
-internal fun rememberFollowedTeams(): Set<SportsEntityKey> {
-    val context = LocalContext.current
-    val store = remember(context) { SportsFollowStore(context) }
-    var followed by remember(store) { mutableStateOf(store.followedKeys()) }
-    LifecycleResumeEffect(store) {
-        followed = store.followedKeys()
-        onPauseOrDispose { }
+private fun SportsFollowStore.observeKeys(): Set<SportsEntityKey> {
+    var followed by remember(this) { mutableStateOf(followedKeys()) }
+    DisposableEffect(this) {
+        val unsubscribe = observe { followed = it }
+        onDispose(unsubscribe)
     }
     return followed
+}
+
+@Composable
+internal fun rememberFollowedTeams(): Set<SportsEntityKey> {
+    val context = LocalContext.current
+    return remember(context) { SportsFollowStore(context) }.observeKeys()
 }
 
 @Composable
 internal fun TeamFollow(identity: SportsEntityKey, teamName: String, filled: Boolean = false) {
     val context = LocalContext.current
     val store = remember(context) { SportsFollowStore(context) }
-    var following by remember(identity) { mutableStateOf(store.isFollowing(identity)) }
-    LifecycleResumeEffect(identity) {
-        following = store.isFollowing(identity)
-        onPauseOrDispose { }
-    }
+    val following = store.observeKeys().follows(identity)
     val color = when {
         filled && !following -> IdjThemeColors.onAccent
         !filled && following -> Sand
@@ -61,7 +60,7 @@ internal fun TeamFollow(identity: SportsEntityKey, teamName: String, filled: Boo
         .padding(horizontal = 16.dp) else Modifier
     Row(Modifier.sizeIn(minWidth = if (filled) 90.dp else 48.dp, minHeight = 48.dp)
         .pressClick(label = (if (following) "取消关注" else "关注") + teamName) {
-            following = store.toggle(identity)
+            store.toggle(identity)
             SportsReminderScheduler(context).rescheduleStored()
         }.then(pill), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
@@ -75,19 +74,14 @@ internal fun rememberHomeActions(now: Long, play: (SportsCluster) -> Unit): (Spo
     val context = LocalContext.current
     val store = remember(context) { SportsFollowStore(context, "matches") }
     val scheduler = remember(context) { SportsReminderScheduler(context) }
-    var stars by remember(store) { mutableStateOf(store.followedKeys()) }
-    LifecycleResumeEffect(store) {
-        stars = store.followedKeys()
-        onPauseOrDispose { }
-    }
+    val stars = store.observeKeys()
     var pending by remember { mutableStateOf<SportsCluster?>(null) }
     fun notify(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     fun toggle(game: SportsCluster) {
-        val removing = game.isStarred(stars)
-        stars = store.update(game::toggleStar)
+        val removing = !game.isStarred(store.update(game::toggleStar))
         if (removing) scheduler.rescheduleStored() else scheduler.scheduleMatch(game.primary)
         if (!removing && !scheduler.scheduled(game.primary.key)) {
-            stars = store.update { it - game.primary.key }
+            store.update { it - game.primary.key }
             notify("暂时无法添加开赛提醒")
         } else if (removing && game.members.any { scheduler.scheduled(it.key) }) {
             notify("已取消单场提醒，仍会收到关注提醒")

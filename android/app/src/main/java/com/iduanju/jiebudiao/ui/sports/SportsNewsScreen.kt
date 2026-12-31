@@ -12,10 +12,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -49,6 +49,13 @@ private fun ArticleCover(url: String, modifier: Modifier, radius: Int = 11, onEr
     val shade = SportsShadow
     AsyncImage(url, null, modifier.shadow(if (radius > 12) 8.dp else 3.dp, RoundedCornerShape(radius.dp),
         ambientColor = shade, spotColor = shade), contentScale = ContentScale.Crop, onError = { onError() })
+}
+
+@Composable
+private fun ArticlePhoto(image: ArticlePart.Image) {
+    var failed by remember(image.url) { mutableStateOf(false) }
+    if (!failed) AsyncImage(image.url, image.alt, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
+        contentScale = ContentScale.FillWidth, onError = { failed = true })
 }
 
 @Composable
@@ -124,7 +131,7 @@ fun SportsNewsScreen(pluginId: String, newsId: String, leagueId: String?, onBack
 
 @Composable
 private fun ArticleContent(article: SportsNews, section: SportsSection<SportsNews>, retry: () -> Unit) {
-    val paragraphs = remember(article) { article.paragraphs() }
+    val parts = remember(article) { article.articleParts() }
     val published = article.publishedAt?.takeIf { it > 0 }?.let {
         Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
     }
@@ -140,18 +147,23 @@ private fun ArticleContent(article: SportsNews, section: SportsSection<SportsNew
             SelectionContainer { Text(article.title, color = Ivory, style = SpotlightStyle) }
             if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 12.dp), color = Muted, style = TimeStyle)
             Spacer(Modifier.height(20.dp))
-            image?.let { cover ->
+            image?.takeIf { parts.none { it is ArticlePart.Image } && (!section.loading || parts.isNotEmpty()) }?.let { cover ->
                 ArticleCover(cover, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16) { image = null }
                 Spacer(Modifier.height(24.dp))
             }
         }
-        if (section.error != null && paragraphs.isEmpty()) SportsNotice("正文加载失败", onAction = retry)
+        if (section.error != null && parts.isEmpty()) SportsNotice("正文加载失败", onAction = retry)
         else SportsSectionNotice("正文", section, onRetry = retry)
         SelectionContainer {
             Column(Modifier.padding(horizontal = Gutter + 2.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 val summary = article.excerpt
                 when {
-                    paragraphs.isNotEmpty() -> paragraphs.forEach { Text(it, color = Ivory, style = ReadingStyle) }
+                    parts.isNotEmpty() -> parts.forEach { part ->
+                        when (part) {
+                            is ArticlePart.Paragraph -> Text(part.text, color = Ivory, style = ReadingStyle)
+                            is ArticlePart.Image -> ArticlePhoto(part)
+                        }
+                    }
                     summary != null -> {
                         Text("摘要", color = Gold, style = IdjType.action, fontWeight = FontWeight.SemiBold)
                         Text(summary, color = Ivory, style = ReadingStyle)

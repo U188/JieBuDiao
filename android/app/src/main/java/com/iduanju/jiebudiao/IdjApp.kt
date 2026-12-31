@@ -26,6 +26,8 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
     lateinit var pluginAccounts: com.iduanju.jiebudiao.plugin.PluginAccountManager
         private set
     val manga by lazy { com.iduanju.jiebudiao.manga.MangaStore(this) }
+    val novelCache by lazy { com.iduanju.jiebudiao.core.novel.NovelCache(java.io.File(filesDir, "novel-cache-v2")) }
+    val localBooks by lazy { com.iduanju.jiebudiao.core.novel.LocalNovelLibrary(java.io.File(filesDir, "local-novels")) }
     lateinit var huangguo: com.iduanju.jiebudiao.core.huangguo.HuangguoClient
         private set
     lateinit var updater: com.iduanju.jiebudiao.update.AppUpdater

@@ -145,8 +145,8 @@ fun NovelScreen(
     var sourceRevision by remember { mutableIntStateOf(0) }
     var sourceFile by remember { mutableStateOf(false) }
     val cacheRoot = remember { File(context.filesDir,"novel-cache-v2") }
-    val cache = remember { NovelCache(cacheRoot) }
-    val localLib = remember { LocalNovelLibrary(File(context.filesDir, "local-novels")) }
+    val cache = com.iduanju.jiebudiao.IdjApp.instance.novelCache
+    val localLib = com.iduanju.jiebudiao.IdjApp.instance.localBooks
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val sourceState = remember { derivedStateOf { val id = if (currentBook == null) selected else bookSource; sources.firstOrNull { it.id == id } } }
@@ -265,21 +265,19 @@ fun NovelScreen(
     val shelfState = remember { NovelShelfState() }
     var shelfEntries by remember { mutableStateOf(emptyList<ShelfEntry>()) }
     // 云端书架里、本机还没加入的插件书（`PluginAccountManager.cloudShelf`），点一下补目录并入架。
-    var cloudShelfRows by remember { mutableStateOf<List<Pair<String, com.iduanju.jiebudiao.core.plugin.PluginNovelShelfItem>>>(emptyList()) }
-    LaunchedEffect(shelfRevision, shelf, sourcesReady) {
+    val accounts = com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts
+    val shelfSessions = sources.mapNotNull { source ->
+        val pluginId = source.pluginId ?: return@mapNotNull null
+        accounts.session(pluginId)?.let { pluginId to it }
+    }.toMap()
+    var cloudShelfRows by remember(shelfSessions) { mutableStateOf<List<Pair<String, com.iduanju.jiebudiao.core.plugin.PluginNovelShelfItem>>>(emptyList()) }
+    LaunchedEffect(shelfRevision, shelf, sourcesReady, shelfSessions) {
         if (!shelf || !sourcesReady) return@LaunchedEffect
-        val accounts = com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts
-        val pids = sources.mapNotNull { it.pluginId }
-        for (pid in pids) {
-            if (accounts.isLoggedIn(pid)) {
-                runCatching { accounts.syncNovelShelf(pid) }
-            }
+        for ((pid, expected) in shelfSessions) {
+            if (accounts.session(pid) == expected) accounts.syncNovelShelf(pid)
         }
         cloudShelfRows = withContext(Dispatchers.IO) {
-            pids.flatMap { pid ->
-                runCatching { accounts.cloudShelf(pid).map { pid to it } }
-                    .getOrDefault(emptyList())
-            }
+            shelfSessions.keys.flatMap { pid -> accounts.cloudShelf(pid).map { pid to it } }
         }
     }
     var shelfLoading by remember { mutableStateOf(true) }
@@ -409,22 +407,22 @@ fun NovelScreen(
     suspend fun openChapter(sc: NovelSource, book: NovelHit, toc: List<NovelChapter>, index: Int, beforeOpen: suspend () -> Unit = {}) {
         val token = readGeneration
         val resolve = { position: Int -> LegadoMedia.resolve(sc, toc[position].copy(index = position), book.url, toc.getOrNull(position + 1)?.url) }
-        val media = if (sc.isMedia) runInterruptible(Dispatchers.IO) { resolve(index) } else null
-        val body = if (media == null) loadText(sc, book, toc, index) else ""
+        val video = if (sc.isMedia && sc.bookSourceType == 4) runInterruptible(Dispatchers.IO) { resolve(index) } else null
+        val body = if (sc.isMedia) "" else loadText(sc, book, toc, index)
         if (token != readGeneration) throw CancellationException("Reading session changed")
         beforeOpen()
         if (token != readGeneration) throw CancellationException("Reading session changed")
         val key = "${sc.id}|${book.url}"
-        if (media != null) {
+        if (sc.isMedia) {
             val queue = NovelPlayback.Queue(key, book.name, sc.bookSourceType, toc.map { it.title }, book.cover, resolve)
-            NovelPlayback.start(context, queue, index, media)
+            NovelPlayback.start(context, queue, index, video)
         }
         prefetchJob?.cancel()
         chapterIndex = index
         localBook = false
-        readerOpen = media == null
+        readerOpen = !sc.isMedia
         text = body
-        if (media != null) return
+        if (sc.isMedia) return
         val chapter = toc[index]
         val last = JSONObject().put("source", sc.id).put("name", book.name).put("author", book.author).put("url", book.url).put("chapter", index)
         val savedOffset = NovelProgressStore.offset(prefs, key, index)
@@ -733,7 +731,9 @@ fun NovelScreen(
                 cloud = cloudShelfRows,
                 onAdopt = { pid, row ->
                     vm.launchTask {
-                        val added = com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.adoptCloudShelfItem(pid, row)
+                        val expected = shelfSessions[pid] ?: return@launchTask
+                        val added = accounts.adoptCloudShelfItem(pid, row, expected)
+                        if (accounts.session(pid) != expected) return@launchTask
                         if (added) {
                             error = null
                             cloudShelfRows = cloudShelfRows.filterNot { it.first == pid && it.second.id == row.id }
@@ -768,7 +768,9 @@ fun NovelScreen(
                     val gone = targets.mapTo(HashSet()) { it.key }
                     shelfEntries = shelfEntries.filterNot { it.key in gone }
                     vm.launchTask {
+                        vm.stopBookTasks(gone)
                         NovelProgressStore.flushForBackup()
+                        var failed = 0
                         // A cached book is one file per chapter.
                         withContext(NonCancellable + Dispatchers.IO) {
                             val last = runCatching { JSONObject(prefs.getString("last", "{}")!!) }.getOrDefault(JSONObject())
@@ -777,9 +779,10 @@ fun NovelScreen(
                             var clearLast = false
                             for (entry in targets) {
                                 if (entry.isLocal) {
-                                    localLib.remove(entry.book.url)
-                                    val legacy = File(context.filesDir, "novel-local.txt")
-                                    if (legacy.isFile) legacy.delete()
+                                    if (!localLib.remove(entry.book.url)) {
+                                        failed++
+                                        continue
+                                    }
                                     val sameTitleLeft = localLib.list().any { it.title == entry.book.name }
                                     if (!sameTitleLeft) {
                                         if (prefs.getString("localName", null) == entry.book.name) {
@@ -790,7 +793,10 @@ fun NovelScreen(
                                         entry.addedAt, "local|${entry.book.url}", sameTitleLeft)
                                     if (lastSrc == "local" && (lastUrl == entry.book.url || lastUrl == "local")) clearLast = true
                                 } else {
-                                    cache.removeBook(entry.sourceId, entry.book.url)
+                                    if (!cache.removeBook(entry.sourceId, entry.book.url)) {
+                                        failed++
+                                        continue
+                                    }
                                     NovelProgressStore.markDeleted(prefs, "${entry.sourceId}|${entry.book.url}", "web|${entry.sourceId}|${entry.book.url}", entry.addedAt)
                                     com.iduanju.jiebudiao.core.plugin.PluginNovelSource.pluginIdOf(entry.sourceId)?.let { pid ->
                                         com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.syncNovelShelfItemAsync(pid, entry.book.url, false)
@@ -800,6 +806,8 @@ fun NovelScreen(
                             }
                             if (clearLast) prefs.edit().remove("last").apply()
                         }
+                        if (failed > 0) error = "有 $failed 本书删除失败，已保留阅读进度"
+                        ShelfMemo.invalidate()
                         shelfRevision++
                     }
                 },

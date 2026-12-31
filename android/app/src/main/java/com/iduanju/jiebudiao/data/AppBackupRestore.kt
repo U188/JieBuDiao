@@ -18,6 +18,8 @@ import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.plugin.DomainRule
 import com.iduanju.jiebudiao.core.plugin.PluginBundle
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
+import com.iduanju.jiebudiao.core.sync.SyncDocument
+import com.iduanju.jiebudiao.core.sync.SyncDocumentJson
 import com.iduanju.jiebudiao.core.tvbox.LenientJson
 import com.iduanju.jiebudiao.core.tvbox.TVBoxState
 import com.iduanju.jiebudiao.manga.MangaStore
@@ -45,6 +47,7 @@ import com.iduanju.jiebudiao.ui.home.toFingerprint
 import com.iduanju.jiebudiao.ui.profile.invalidateActorRanking
 import com.iduanju.jiebudiao.ui.search.clearSearchHotCache
 import com.iduanju.jiebudiao.ui.sports.SportsReminderScheduler
+import com.iduanju.jiebudiao.ui.sports.SportsFollowStore
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +64,7 @@ import com.iduanju.jiebudiao.data.AppBackup.RestoreSummary
 
 
 /** 恢复已解析的归档；WebDAV 同步传入写回了合并结果的 R'。 */
-internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): RestoreSummary {
+internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syncSnapshot: SyncDocument? = null): RestoreSummary {
     val app = IdjApp.instance
     // 恢复前的首页结构：收尾时比对，只有真的变了才重建首页缓存。主线程只读状态，文件摘要走 IO。
     homeRefreshGate.begin(homeFingerprint(app))
@@ -80,7 +83,8 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
         val androidPrefsB64 = obj.optString("androidPrefsBase64", "")
         if (androidPrefsB64.isNotEmpty()) {
             val prefsJson = JSONObject(String(unb64(androidPrefsB64), Charsets.UTF_8))
-            mergeAndroidPrefs(ctx, prefsJson)
+            val tombstones = SyncDocumentJson.parseTombstones(obj.optJSONObject(ConfigSyncNames.PORTABLE)?.optJSONObject(ConfigSyncNames.TOMBSTONES))
+            mergeAndroidPrefs(ctx, prefsJson, syncSnapshot, tombstones)
         }
 
         // 2. Restore plugin directories (native Android bundle.idjplugin OR reconstructed from iOS manifest.json + entry.js)
@@ -197,7 +201,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
             }
         }
         if (novelFiles != null) {
-            val novelCache = NovelCache(File(ctx.filesDir, "novel-cache-v2"))
+            val novelCache = app.novelCache
             val nfKeys = novelFiles.keys()
             while (nfKeys.hasNext()) {
                 val rel = nfKeys.next()
@@ -266,8 +270,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
         app.plugins.reloadFromDisk()
         app.pluginAccounts.reloadFromPrefs()
         app.cms.reloadFromPrefs()
-        app.library.reloadFromPrefs()
-        app.manga.reloadFromPrefs()
+        app.library.reloadChoices()
         app.settings.reloadFromPrefs()
         app.musicStore.reloadFromPrefs()
         app.contentFilter.reloadFromPrefs()
@@ -319,7 +322,7 @@ private fun AppBackup.resetHomeCaches() {
 }
 
 internal fun AppBackup.countShelfBooks(ctx: Context): Int =
-    NovelCache(File(ctx.filesDir, "novel-cache-v2")).listBookJsonFiles().size + localBooks(ctx).list().size +
+    IdjApp.instance.novelCache.listBookJsonFiles().size + IdjApp.instance.localBooks.list().size +
         if (File(ctx.filesDir, "novel-local.txt").isFile) 1 else 0
 
 private fun AppBackup.mergePluginCookiesFile(file: File, incArr: JSONArray) {
@@ -374,7 +377,9 @@ private fun AppBackup.upsertPluginIndex(
     val mergedExtra = incomingExtraDomains ?: prevExtra
     val rec = PluginStore.Installed(m.id, m.name, m.typeRaw, m.adult, m.version, enabled, origin, mergedExtra)
     if (idx >= 0) list[idx] = rec else list += rec
-    sp.edit().putString(PluginStore.KEY, JSONArray(list.map { it.toJSON() }).toString()).commit()
+    if (!sp.edit().putString(PluginStore.KEY, JSONArray(list.map { it.toJSON() }).toString()).commit()) {
+        throw BackupException("无法保存插件列表")
+    }
 }
 
 /** 合并便携数据；返回这次从云端真正拉下来的进度（合并后仍在资料库里的远端更新记录）。 */
@@ -722,7 +727,7 @@ private fun AppBackup.mergePortableNovels(
     incMeta: JSONObject?,
 ) = synchronized(NovelProgressStore) {
     val novelSp = ctx.getSharedPreferences("novel", Context.MODE_PRIVATE)
-    val cache = NovelCache(File(ctx.filesDir, "novel-cache-v2"))
+    val cache = IdjApp.instance.novelCache
     val deletedBooks = NovelProgressStore.readDeletedBooks(novelSp)
     incMeta?.optJSONObject("deletedBooks")?.let { delObj ->
         delObj.keys().forEach { k ->
@@ -815,7 +820,7 @@ private fun AppBackup.mergePortableNovels(
         if (delTs > 0L) {
             val latestMs = maxOf(saved.addedAt, progMap[pKey]?.updatedAt ?: 0L)
             if (latestMs <= delTs) {
-                cache.removeBook(saved.source, saved.book.url)
+                if (!cache.removeBook(saved.source, saved.book.url)) throw BackupException("无法移除已删除书籍的缓存")
                 entries.remove()
                 progMap.remove(pKey)
             }
@@ -834,7 +839,7 @@ private fun AppBackup.mergePortableNovels(
             val src = k.substring(0, sep)
             val url = k.substring(sep + 1)
             val matched = existingByKey["web|$k"]
-            val local = if (src == "local") localBooks(ctx).list().find { it.id == url } else null
+            val local = if (src == "local") IdjApp.instance.localBooks.list().find { it.id == url } else null
             val lastJson = JSONObject()
                 .put("source", src)
                 .put("name", matched?.book?.name ?: local?.title.orEmpty())
@@ -848,15 +853,33 @@ private fun AppBackup.mergePortableNovels(
 }
 
 
-private suspend fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
+private suspend fun AppBackup.mergeAndroidPrefs(
+    ctx: Context,
+    allPrefs: JSONObject,
+    syncSnapshot: SyncDocument?,
+    tombstones: Map<String, Map<String, Long>>,
+) {
     for (name in BACKUP_PREFS) {
+        if (name == SportsFollowStore.PREFERENCES_NAME) {
+            for (kind in SportsFollowStore.kinds) {
+                val collection = ConfigSyncNames.sportsCollection(kind)
+                val deleted = tombstones[collection].orEmpty()
+                val rows = ArchiveCodec.nativeArray(allPrefs, name, kind)
+                if (rows == null && deleted.isEmpty()) continue
+                val restored = SportsFollowStore.decode(rows ?: JSONArray())
+                val before = syncSnapshot?.let { it.collections[collection].orEmpty().keys }
+                if (!SportsFollowStore(ctx, kind).merge(restored, before, deleted.keys)) {
+                    throw BackupException("无法保存赛事关注")
+                }
+            }
+        }
         val incoming = allPrefs.optJSONObject(name) ?: continue
         val sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
         val ed = sp.edit()
         val keys = incoming.keys()
         while (keys.hasNext()) {
             val k = keys.next()
-            if (!shouldBackupPrefKey(name, k)) continue
+            if (!shouldBackupPrefKey(name, k) || SyncPrefKeys.isSportsFollow(name, k)) continue
             if (name == AudiobookLibraryState.PREFS && k in AudiobookLibraryState.KEYS) continue
             val entry = incoming.optJSONObject(k) ?: continue
             val type = entry.optString("t")
@@ -925,68 +948,27 @@ private suspend fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObje
             }
         }
         if (name == "library") {
-            if (incoming.has("history") || incoming.has("historyMeta")) {
-                val localList = parseHistoryJson(sp.getString("history", "[]") ?: "[]")
-                val localMeta = WatchHistoryMeta.fromJSON(sp.getString("historyMeta", null))
-                val incList = parseHistoryJson(incoming.optJSONObject("history")?.optString("v", "[]") ?: "[]")
-                val incMeta = WatchHistoryMeta.fromJSON(incoming.optJSONObject("historyMeta")?.optString("v", null))
-                val (merged, mergedMeta) = LibraryStore.mergeWatchHistoryState(localList, localMeta, incList, incMeta)
-                val outArr = JSONArray()
-                merged.forEach {
-                    outArr.put(JSONObject().put("sid", it.seriesId).put("title", it.title).put("cover", it.cover).put("idx", it.episodeIndex)
-                        .put("ep", it.episodeNumber).put("sec", it.seconds).put("dur", it.duration).put("at", it.updatedAt).put("epTitle", it.episodeTitle).put("epGroup", it.episodeGroup))
-                }
-                ed.putString("history", outArr.toString())
-                ed.putString("historyMeta", mergedMeta.toJSON().toString())
-            }
-            if (incoming.has("fav") || incoming.has("favMeta")) {
-                val localMap = parseFavJson(sp.getString("fav", "{}") ?: "{}")
-                val localMeta = FavoritesMeta.fromJSON(sp.getString("favMeta", null))
-                val incMap = parseFavJson(incoming.optJSONObject("fav")?.optString("v", "{}") ?: "{}")
-                val incMeta = FavoritesMeta.fromJSON(incoming.optJSONObject("favMeta")?.optString("v", null))
-                val (merged, mergedMeta) = LibraryStore.mergeFavoritesState(localMap, localMeta, incMap, incMeta)
-                val outObj = JSONObject()
-                merged.forEach { (k, v) -> outObj.put(k, JSONObject().put("title", v.first).put("cover", v.second).put("at", v.third)) }
-                ed.putString("fav", outObj.toString())
-                ed.putString("favMeta", mergedMeta.toJSON().toString())
-            }
-            if (incoming.has("search") || incoming.has("searchMeta")) {
-                val localItems = parseStringArrayJson(sp.getString("search", "[]") ?: "[]")
-                val localMeta = SearchHistoryMeta.fromJSON(sp.getString("searchMeta", null))
-                val incItems = parseStringArrayJson(incoming.optJSONObject("search")?.optString("v", "[]") ?: "[]")
-                val incMeta = SearchHistoryMeta.fromJSON(incoming.optJSONObject("searchMeta")?.optString("v", null))
-                val (mergedItems, mergedMeta) = LibraryStore.mergeSearchHistoryState(
-                    localItems = localItems,
-                    localMeta = localMeta,
-                    incomingItems = incItems,
-                    incomingMeta = incMeta,
-                    limit = LibraryStore.SEARCH_HISTORY_LIMIT,
-                )
-                ed.putString("search", JSONArray(mergedItems).toString())
-                ed.putString("searchMeta", mergedMeta.toJSON().toString())
+            val history = parseHistoryJson(incoming.optJSONObject("history")?.optString("v") ?: "[]")
+            val historyMeta = WatchHistoryMeta.fromJSON(incoming.optJSONObject("historyMeta")?.optString("v"))
+            val favorites = parseFavJson(incoming.optJSONObject("fav")?.optString("v") ?: "{}")
+                .map { (id, entry) -> Triple(id, entry.first to entry.second, entry.third) }
+            val favoriteMeta = FavoritesMeta.fromJSON(incoming.optJSONObject("favMeta")?.optString("v"))
+            val searches = parseStringArrayJson(incoming.optJSONObject("search")?.optString("v") ?: "[]")
+            val searchMeta = SearchHistoryMeta.fromJSON(incoming.optJSONObject("searchMeta")?.optString("v"))
+            withContext(Dispatchers.Main.immediate) {
+                IdjApp.instance.library.mergePortable(history, favorites, searches, searchMeta, historyMeta, favoriteMeta)
             }
         }
         if (name == "idj") {
             if (incoming.has("stv.manga.favorites") || incoming.has("stv.manga.favMeta")) {
-                val localFavs = parseMangaItemsJson(sp.getString("stv.manga.favorites", "[]") ?: "[]")
-                val localMeta = MangaStore.FavMeta.fromJSON(sp.getString("stv.manga.favMeta", null))
-                val incFavs = parseMangaItemsJson(incoming.optJSONObject("stv.manga.favorites")?.optString("v", "[]") ?: "[]")
-                val incMeta = MangaStore.FavMeta.fromJSON(incoming.optJSONObject("stv.manga.favMeta")?.optString("v", null))
-                val (merged, mergedMeta) = MangaStore.mergeFavoritesState(localFavs, localMeta, incFavs, incMeta)
-                ed.putString("stv.manga.favorites", JSONArray(merged.map { it.json() }).toString())
-                ed.putString("stv.manga.favMeta", mergedMeta.toJSON().toString())
+                val favorites = parseMangaItemsJson(incoming.optJSONObject("stv.manga.favorites")?.optString("v") ?: "[]")
+                val meta = MangaStore.FavMeta.fromJSON(incoming.optJSONObject("stv.manga.favMeta")?.optString("v"))
+                withContext(Dispatchers.Main.immediate) { IdjApp.instance.manga.mergePortableFavorites(favorites, meta) }
             }
             if (incoming.has("stv.manga.progress") || incoming.has("stv.manga.progressMeta")) {
-                val localProg = parseMangaProgressJson(sp.getString("stv.manga.progress", "[]") ?: "[]")
-                val localPMeta = MangaStore.ProgressMeta.fromJSON(sp.getString("stv.manga.progressMeta", null))
-                val incProg = parseMangaProgressJson(incoming.optJSONObject("stv.manga.progress")?.optString("v", "[]") ?: "[]")
-                val incPMeta = MangaStore.ProgressMeta.fromJSON(incoming.optJSONObject("stv.manga.progressMeta")?.optString("v", null))
-                val (merged, mergedMeta) = MangaStore.mergeProgressState(localProg, localPMeta, incProg, incPMeta)
-                ed.putString("stv.manga.progress", JSONArray(merged.map { p ->
-                    JSONObject().put("item", p.item.json()).put("chapterId", p.chapterId).put("chapterTitle", p.chapterTitle)
-                        .put("page", p.page).put("pages", p.pages).put("at", p.at)
-                }).toString())
-                ed.putString("stv.manga.progressMeta", mergedMeta.toJSON().toString())
+                val progress = parseMangaProgressJson(incoming.optJSONObject("stv.manga.progress")?.optString("v") ?: "[]")
+                val meta = MangaStore.ProgressMeta.fromJSON(incoming.optJSONObject("stv.manga.progressMeta")?.optString("v"))
+                withContext(Dispatchers.Main.immediate) { IdjApp.instance.manga.mergePortableProgress(progress, meta) }
             }
             if (incoming.has(MusicStore.FAVORITES_KEY) || incoming.has(MusicStore.RECENTS_KEY) ||
                 incoming.has(MusicStore.PLAYLISTS_KEY) || incoming.has(MusicStore.NAS_KEY) ||
@@ -1070,7 +1052,7 @@ private suspend fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObje
                     incoming.optJSONObject("last")?.optString("v")?.takeIf { it.isNotBlank() }?.let { ed.putString("last", it) }
                 }
             }
-            ed.apply()
+            if (!ed.commit()) throw BackupException("无法写入小说设置")
         } else if (!ed.commit()) throw BackupException("无法写入本地设置：$name")
         if (name == AudiobookLibraryState.PREFS) {
             val values = AudiobookLibraryState.KEYS.associateWith { key -> incoming.optJSONObject(key)?.optString("v") }
@@ -1204,7 +1186,7 @@ private fun AppBackup.mergeLegadoSources(ctx: Context, incRaw: String) {
     }
     addAll(incRaw)
     addAll(curRaw)
-    if (out.length() > 0) sp.edit().putString("sources", out.toString()).commit()
+    if (out.length() > 0 && !sp.edit().putString("sources", out.toString()).commit()) throw BackupException("无法保存书源")
 }
 
 private fun AppBackup.parsePortableMusic(mObj: JSONObject): MusicStore.Companion.MergedMusicState {

@@ -182,8 +182,16 @@ internal suspend fun AppBackup.createBackupJsonImpl(
                 preserving?.extraPluginFiles?.get(dir.name)?.entries?.sortedBy { it.key }?.forEach { (k, v) ->
                     if (isSafeSingleName(k) && k != "plugin.log") filesMap.put(k, v)
                 }
-                dir.listFiles()?.filter { it.isFile && it.name != "plugin.log" && isSafeSingleName(it.name) && it.length() <= (4 shl 20) }?.sortedBy { it.name }?.forEach { f ->
-                    runCatching { filesMap.put(f.name, b64(f.readBytes())) }
+                val files = dir.listFiles() ?: throw BackupException("无法读取插件目录，备份未完成")
+                files.filter { it.isFile && it.name != "plugin.log" && isSafeSingleName(it.name) }.sortedBy { it.name }.forEach { file ->
+                    val required = file.name in setOf("bundle.idjplugin", "storage.json", "cookies.json")
+                    if (file.length() > (4 shl 20)) {
+                        if (required) throw BackupException("插件数据超过 4 MB，备份未完成")
+                    } else {
+                        runCatching { filesMap.put(file.name, b64(file.readBytes())) }.onFailure {
+                            if (required) throw BackupException("无法读取插件数据，备份未完成")
+                        }
+                    }
                 }
                 if (filesMap.length() > 0) pluginFiles.put(dir.name, filesMap)
             }
@@ -298,7 +306,7 @@ internal suspend fun AppBackup.createBackupJsonImpl(
                     novelBytes += bytes.size
                 }
             }
-            val novelCache = NovelCache(File(ctx.filesDir, "novel-cache-v2"))
+            val novelCache = app.novelCache
             for ((dirName, bookJsonFile) in novelCache.listBookJsonFiles()) {
                 if (!isSafeSingleName(dirName)) continue
                 val sz = bookJsonFile.length().toInt()
@@ -493,7 +501,7 @@ private fun AppBackup.addPortablePlugins(ctx: Context, out: JSONObject, plugins:
 private fun AppBackup.addPortableNovels(ctx: Context, out: JSONObject) {
     // Novels: shelf books + per-book reading progress + readTime + deletion tombstones
     val novelSp = ctx.getSharedPreferences("novel", Context.MODE_PRIVATE)
-    val novelCache = NovelCache(File(ctx.filesDir, "novel-cache-v2"))
+    val novelCache = IdjApp.instance.novelCache
     val savedBooks = runCatching { novelCache.books() }.getOrDefault(emptyList())
     val progMap = NovelProgressStore.readAll(novelSp)
     val lastObj = runCatching { JSONObject(novelSp.getString("last", "{}") ?: "{}") }.getOrDefault(JSONObject())
@@ -772,7 +780,8 @@ internal fun AppBackup.exportAndroidPrefs(ctx: Context, forDocOnly: Boolean = fa
         val entries = JSONObject()
         val all = sp.all
         for (k in all.keys.sorted()) {
-            if (forDocOnly && !SyncPrefKeys.isThreeWayScalar(name, k) && !(name == "idj" && k == LegacyChannelPrefs.RULES)) continue
+            if (forDocOnly && !SyncPrefKeys.isThreeWayScalar(name, k) && !SyncPrefKeys.isSportsFollow(name, k) &&
+                !(name == "idj" && k == LegacyChannelPrefs.RULES)) continue
             val v = all[k]
             if (!shouldBackupPrefKey(name, k) || v == null) continue
             val entry = JSONObject()

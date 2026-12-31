@@ -6,6 +6,8 @@ import com.iduanju.jiebudiao.novel.NovelProgressStore
 import com.iduanju.jiebudiao.plugin.PluginSettingsStore
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.player.PlaybackSettingsStore
+import com.iduanju.jiebudiao.ui.sports.SportsFollowStore
+import com.iduanju.jiebudiao.ui.sports.SportsReminderScheduler
 
 /**
  * 原生设置（归档里的 `androidPrefsBase64`）中各键在 WebDAV 同步里的归属：
@@ -33,6 +35,9 @@ internal object SyncPrefKeys {
             PlaybackSettingsStore.KEY_MAX_PREBUFFER_MB,
         ),
         PREFS_NOVEL to setOf("rankSource"),
+        SportsFollowStore.PREFERENCES_NAME to setOf(
+            SportsReminderScheduler.KEY_MATCHES, SportsReminderScheduler.KEY_ALARM_IDS, SportsReminderScheduler.KEY_SENT,
+        ),
     )
     private val deviceLocalPrefixes = mapOf(
         // 插件设置（含 secret）与文件夹锁守卫只存本机：备份导出、恢复与三方同步都不带出。
@@ -72,9 +77,13 @@ internal object SyncPrefKeys {
 
     fun isTimestampMerged(prefName: String, key: String): Boolean = matches(prefName, key, timestampKeys, timestampPrefixes)
 
+    fun isSportsFollow(prefName: String, key: String): Boolean =
+        prefName == SportsFollowStore.PREFERENCES_NAME && key in SportsFollowStore.kinds
+
     /** 参与三方合并的普通设置键。 */
     fun isThreeWayScalar(prefName: String, key: String): Boolean =
-        !isDeviceLocal(prefName, key) && !isTimestampMerged(prefName, key) && key !in portableOwnedKeys[prefName].orEmpty()
+        !isDeviceLocal(prefName, key) && !isTimestampMerged(prefName, key) && !isSportsFollow(prefName, key) &&
+            key !in portableOwnedKeys[prefName].orEmpty()
 
     private fun matches(
         prefName: String,

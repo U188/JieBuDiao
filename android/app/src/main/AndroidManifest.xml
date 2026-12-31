@@ -92,6 +92,10 @@
             </intent-filter>
         </service>
         <service
+            android:name=".ui.player.VideoPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <service
             android:name=".ui.player.DlnaCastService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />

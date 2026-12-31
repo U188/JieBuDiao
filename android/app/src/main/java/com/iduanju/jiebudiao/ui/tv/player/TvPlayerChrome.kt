@@ -132,7 +132,7 @@ private fun TvPlayerBottom(session: PlayerSession, handlers: TvPlayerHandlers, d
 private fun TvTransportRow(session: PlayerSession, handlers: TvPlayerHandlers, danmakuEnabled: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceMd)) {
         TvTransportButton("player:back10", TvIcon.Replay, "后退 10 秒") { session.seekBy(-SEEK_STEP_MS) }
-        TvTransportButton("player:toggle", if (session.playing) TvIcon.Pause else TvIcon.Play, "播放 / 暂停") { session.togglePlay() }
+        TvTransportButton("player:toggle", if (session.playRequested) TvIcon.Pause else TvIcon.Play, "播放 / 暂停") { session.togglePlay() }
         TvTransportButton("player:forward10", TvIcon.Forward, "前进 10 秒") { session.seekBy(SEEK_STEP_MS) }
         Spacer(Modifier.width(TvDimens.spaceMd))
         TvPillButton("player:episodes", TvIcon.Episodes, "选集", handlers.onEpisodes)

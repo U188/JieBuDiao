@@ -5,6 +5,7 @@ import com.iduanju.jiebudiao.core.sync.SyncDocument
 import com.iduanju.jiebudiao.core.sync.SyncDocumentJson
 import com.iduanju.jiebudiao.core.sync.SyncItem
 import com.iduanju.jiebudiao.plugin.PluginStore
+import com.iduanju.jiebudiao.ui.sports.SportsFollowStore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -106,6 +107,14 @@ internal object ConfigDocWriter {
             val entries = JSONObject()
             remoteNative?.optJSONObject(prefName)?.let { copyPassThrough(prefName, it, entries, bundledPluginIds, merged) }
             merged.groups[ConfigSyncNames.nativeGroup(prefName)]?.values?.forEach { (key, value) -> CanonicalJson.putInto(entries, key, value) }
+            if (prefName == SportsFollowStore.PREFERENCES_NAME) {
+                for (kind in SportsFollowStore.kinds) {
+                    val name = ConfigSyncNames.sportsCollection(kind)
+                    if (name in merged.collections || name in merged.tombstones || remoteNative?.optJSONObject(prefName)?.has(kind) == true) {
+                        entries.put(kind, ArchiveCodec.stringEntry(toArray(merged.collections[name]).toString()))
+                    }
+                }
+            }
             if (entries.length() > 0) out.put(prefName, entries)
         }
         root.put(ConfigSyncNames.NATIVE_PREFS, ArchiveCodec.encodeText(out.toString()))

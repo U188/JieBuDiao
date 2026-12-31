@@ -101,8 +101,7 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
                     val pipNow = PipHost.isInPip.value || activity.isInPipMode()
                     if (!pipNow && !PlayerPrefs.getBackgroundPlay(ctx)) {
-                        session.active.playWhenReady = false
-                        session.active.pause()
+                        session.pauseForBackground()
                     }
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> session.syncPlayingState()
@@ -114,7 +113,6 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
     }
     LaunchedEffect(inPip) { if (!inPip) session.syncPlayingState() }
     PlayerWindowEffects(session, ui, enhance, activity, ctx, dims.landscape, dims.tablet)
-    PlayerMediaSessionEffects(session, ctx, label)
     pip.Effects(inPip)
     nextDrama.Effects(paused = ui.panel != null)
 

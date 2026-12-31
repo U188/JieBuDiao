@@ -53,19 +53,17 @@ class MangaStore(ctx: Context) {
     private val progressDeleted = LinkedHashMap<String, Long>()
     /** Items handed between screens by id (nav routes carry only the id). */
     val cache = HashMap<String, MangaItem>()
-    private val builtins: List<MangaProvider> = emptyList()
-    private val pluginProviders = HashMap<String, MangaProvider>()
     /** Enabled comic plugins only (zero built-in third-party manga sources; adult ones behind adult gate). */
     val providers: List<MangaProvider> get() {
         val app = com.iduanju.jiebudiao.IdjApp.instance
         return app.plugins.visible(app.cms.adultUnlocked).filter { it.type == "comic" }.mapNotNull { p ->
-            pluginProviders["p." + p.id] ?: runCatching { app.plugins.comic(p.id) }.getOrNull()?.also { pluginProviders["p." + p.id] = it }
+            app.plugins.comic(p.id)
         }
     }
     fun providerOrNull(source: String): MangaProvider? = providers.firstOrNull { it.source == source }
     fun provider(source: String): MangaProvider = providerOrNull(source) ?: MissingMangaProvider(source)
 
-    private class MissingMangaProvider(override val source: String) : MangaProvider {
+    private data class MissingMangaProvider(override val source: String) : MangaProvider {
         override val label: String = "未安装插件"
         override val note: String = "请先在「插件管理」安装或启用对应漫画插件"
         override val categories: List<MangaCategory> = emptyList()
@@ -87,7 +85,6 @@ class MangaStore(ctx: Context) {
         favDeleted.clear()
         progress.clear()
         progressDeleted.clear()
-        pluginProviders.clear()
         runCatching { val a = JSONArray(sp.getString("stv.manga.favorites", "[]")); for (i in 0 until a.length()) favorites.add(MangaItem.from(a.getJSONObject(i))) }
         val meta = FavMeta.fromJSON(sp.getString("stv.manga.favMeta", null))
         favAdded.putAll(meta.added)

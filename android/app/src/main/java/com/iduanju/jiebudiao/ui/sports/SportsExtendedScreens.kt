@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -219,15 +220,24 @@ private fun SportsBulletin(title: String, feeds: List<BulletinSource>, back: () 
         feeds.flatMapIndexed { index, feed -> feed.news.data?.items.orEmpty().forLeague(feed.league).map { index to it } }
             .distinctBy { it.first to it.second.id }.sortedByDescending { it.second.publishedAt }
     }
+    val sources = remember(articles) { articles.mapNotNull { it.second.source?.takeIf(String::isNotBlank) }.distinct().sorted() }
+    var selected by rememberSaveable { mutableStateOf("") }
+    val active = selected.takeIf { sources.size > 1 && it in sources }.orEmpty()
+    val visible = if (active.isEmpty()) articles else articles.filter { it.second.source == active }
+    val list = rememberLazyListState()
     val busy = feeds.any { it.news.loading }
     fun refresh() { if (!busy) feeds.forEach { it.load(1) } }
     SportsPage(title, back, ::refresh, feeds.any { it.news.loading && it.requested == 1 && it.news.data != null }, sections) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+        if (sources.size > 1) SportsTabs(mapOf("" to "全部") + sources.associateWith { it }, active) {
+            selected = it
+            list.requestScrollToItem(0)
+        }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
             if (busy && articles.isEmpty()) item { SportsPlaceholder(title) }
             feeds.filter { it.requested == 1 }.forEach { feed ->
                 item(key = "status:${feed.plugin}") { SportsSectionNotice(feed.name, feed.news) { feed.load(1) } }
             }
-            itemsIndexed(articles, key = { _, row -> "story:${feeds[row.first].plugin}:${row.second.id}" }) { index, row ->
+            itemsIndexed(visible, key = { _, row -> "story:${feeds[row.first].plugin}:${row.second.id}" }) { index, row ->
                 val feed = feeds[row.first]
                 NewsRow(row.second, feed.plugin, feed.league, open, lead = index == 0)
             }

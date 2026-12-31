@@ -112,7 +112,7 @@ internal class DlnaCastState(private val context: Context, private val session: 
             return
         }
         val startAt = if (session.live) 0L else session.clock.pos
-        val wasPlayingBeforeCast = session.active.isPlaying || session.active.playWhenReady
+        val wasPlayingBeforeCast = if (active == null) session.playRequested else wasPlaying
         val previousDevice = active
         val previousGeneration = activeGeneration
         pendingObsolete?.set(true)
@@ -168,7 +168,6 @@ internal class DlnaCastState(private val context: Context, private val session: 
                 error = result.warning
                 result.warning?.let { session.hint = it }
                 session.pauseForDlna()
-                wasPlaying = wasPlayingBeforeCast
             } catch (t: CancellationException) {
                 ownedProxy?.stop()
                 if (proxy === ownedProxy) proxy = null

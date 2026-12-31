@@ -74,8 +74,9 @@ object PluginMedia {
  * Covers and page images always become idjimg refs (headers/transform carrier)
  * with the address passed through unchanged — no whitelist/endpoint filtering.
  */
-class PluginComic(private val inst: PluginInstance, override val label: String, override val note: String) : MangaProvider {
-    private val pid get() = inst.bundle.manifest.id
+class PluginComic(private val pid: String, override val label: String, private val instance: () -> PluginInstance) : MangaProvider {
+    override val note get() = description ?: "JS 插件"
+    private var description: String? = null
     override val source get() = "p.$pid"
     override val imageHeaders = emptyMap<String, String>()
     var cats: List<MangaCategory> = emptyList(); private set
@@ -95,7 +96,11 @@ class PluginComic(private val inst: PluginInstance, override val label: String, 
             PluginOut.s(o.opt("author"), 80), tags, PluginOut.s(o.opt("remarks"), 40))
     }
     private fun page(v: Any?): MangaPage { val o = v as? JSONObject ?: JSONObject(); val items = PluginOut.objs(o.opt("items"), 500).mapNotNull(::item); return MangaPage(items, o.optBoolean("hasMore") && items.isNotEmpty()) }
-    private fun call(fn: String, a: JSONObject) = try { inst.call(fn, a) } catch (e: PluginException) { throw ProviderException(e.friendly) }
+    private fun call(fn: String, a: JSONObject) = try {
+        val runtime = instance()
+        description = runtime.bundle.manifest.description
+        runtime.call(fn, a)
+    } catch (e: PluginException) { throw ProviderException(e.friendly) }
 
     override fun list(c: MangaCategory, page: Int): MangaPage {
         if (c.id == HOME) {

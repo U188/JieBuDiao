@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.ui.components
 
+import com.iduanju.jiebudiao.diagnosticText
+
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -257,11 +259,10 @@ object StartupCrashLog {
                         appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
                         appendLine("sdk=${Build.VERSION.SDK_INT} release=${Build.VERSION.RELEASE}")
                         appendLine("display=${Build.DISPLAY}")
-                        appendLine("fingerprint=${Build.FINGERPRINT}")
                         append("renderSafeMode=${GlassRenderSafety.hardwareBlurDisabled} agslDisabled=${GlassRenderSafety.agslDisabled}")
                     },
                 )
-                Log.e(TAG, "Uncaught exception on ${thread.name}", throwable)
+                Log.e(TAG, "Uncaught exception: ${throwable.javaClass.name}")
             }
             previous?.uncaughtException(thread, throwable)
         }
@@ -287,7 +288,7 @@ object StartupCrashLog {
         if (deviceInfo.isNotEmpty()) appendLine(deviceInfo)
         append(throwable.stackTraceToString())
         if (!endsWith("\n")) appendLine()
-    }
+    }.let(::diagnosticText)
 
     /**
      * Caps [content] at [maxBytes] UTF-8 bytes, dropping the oldest entries first. The result
@@ -328,18 +329,17 @@ object StartupCrashLog {
 
     /** Full `crash.log` text for UI display; empty string when the file is missing or unreadable. */
     fun readCrashLog(dir: File): String = runCatching {
-        val file = crashLogFile(dir)
-        if (file.isFile) file.readText(Charsets.UTF_8) else ""
+        val file = crashLogFile(dir).takeIf { it.isFile && it.length() > 0 } ?: File(dir, LAST_CRASH_FILE_NAME)
+        if (file.isFile) diagnosticText(file.readText(Charsets.UTF_8)) else ""
     }.getOrDefault("")
 
     fun readCrashLog(context: Context): String =
         readCrashLog((context.applicationContext ?: context).filesDir)
 
-    /** Removes `crash.log` under [dir]. Returns true when no log remains (including already-absent). */
-    fun clearCrashLog(dir: File): Boolean = runCatching {
-        val file = crashLogFile(dir)
-        if (file.exists()) file.delete() else true
-    }.getOrDefault(false)
+    @Synchronized fun clearCrashLog(dir: File): Boolean {
+        fun remove(file: File) = runCatching { !file.exists() || file.delete() }.getOrDefault(false)
+        return remove(crashLogFile(dir)) and remove(File(dir, LAST_CRASH_FILE_NAME))
+    }
 
     fun clearCrashLog(context: Context): Boolean =
         clearCrashLog((context.applicationContext ?: context).filesDir)
@@ -348,7 +348,7 @@ object StartupCrashLog {
      * Records one crash: overwrites the legacy `last_crash.txt` and appends a formatted entry to
      * `crash.log`. Each write is isolated so a failure never propagates and masks the original crash.
      */
-    fun recordCrash(
+    @Synchronized fun recordCrash(
         dir: File,
         threadName: String,
         throwable: Throwable,
@@ -366,7 +366,7 @@ object StartupCrashLog {
                 appendLine()
                 append(throwable.stackTraceToString())
             }
-            File(dir, LAST_CRASH_FILE_NAME).writeText(legacy)
+            File(dir, LAST_CRASH_FILE_NAME).writeText(diagnosticText(legacy))
         }
         runCatching {
             appendCrashEntry(

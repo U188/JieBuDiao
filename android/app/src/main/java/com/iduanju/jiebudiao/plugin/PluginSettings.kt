@@ -82,10 +82,3 @@ class PluginSettingsStore(private val sp: SharedPreferences) {
         fun key(id: String) = KEY_PREFIX + id
     }
 }
-
-/** Removes [id] from [live] and closes it; returns false when no live instance exists. */
-internal fun <T> invalidateLive(live: MutableMap<String, T>, id: String, close: (T) -> Unit): Boolean {
-    val removed = live.remove(id) ?: return false
-    runCatching { close(removed) }
-    return true
-}

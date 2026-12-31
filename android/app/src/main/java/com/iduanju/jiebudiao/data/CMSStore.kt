@@ -78,6 +78,7 @@ class CMSStore(ctx: Context) {
     fun remove(key: String) {
         onMainSync {
             sites.removeAll { it.key == key }
+            Catalog.invalidateCms(key)
             com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate("cms:$key")
             save()
         }

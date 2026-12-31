@@ -31,8 +31,13 @@ internal class SyncMergeSession(
 
     override suspend fun applyMerged(remoteRoot: JSONObject, local: SyncDocument, merged: SyncDocument): AppBackup.RestoreSummary {
         withContext(Dispatchers.IO) { ConfigDocWriter.apply(remoteRoot, merged) }
-        ConfigLocalApplier.apply(ctx, local, merged)
-        return AppBackup.restore(ctx, remoteRoot)
+        return try {
+            AppBackup.restore(ctx, remoteRoot, local, merged)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            throw AppBackup.BackupException("本机可能仅应用了部分内容，请重试：${failure.message.orEmpty()}")
+        }
     }
 
     override suspend fun stampTombstones(

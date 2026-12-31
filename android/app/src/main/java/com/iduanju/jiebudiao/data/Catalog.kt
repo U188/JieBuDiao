@@ -128,14 +128,20 @@ object Catalog {
         return runCatching { store.video(rec.id) }.getOrNull()
     }
 
+    internal fun accountPluginId(key: String): String? = PluginVideo.pluginId(key)
+        ?: if (isHongguo(key)) "com.iduanju.hongguo" else null
+
     /** Clears cached details for a plugin (and legacy Hongguo keys when the Hongguo plugin changes). */
-    fun invalidatePlugin(pluginId: String) {
-        fun belongsToPlugin(key: String) = PluginVideo.pluginId(key) == pluginId ||
-            (pluginId == "com.iduanju.hongguo" && isHongguo(key))
+    fun invalidatePlugin(pluginId: String) = invalidateDetails { accountPluginId(it) == pluginId }
+    fun invalidatePluginDetails() = invalidateDetails { accountPluginId(it) != null }
+    fun invalidateCms(key: String) = invalidateDetails { MacCMS.parseSid(it)?.first == key }
+    fun invalidateTVBox(sites: Set<String>) = invalidateDetails { TVBoxId.parseVod(it)?.uid in sites }
+
+    private fun invalidateDetails(matches: (String) -> Boolean) {
         synchronized(details) {
-            details.keys.removeAll(::belongsToPlugin)
+            details.keys.removeAll(matches)
             synchronized(previewHints) {
-                previewHints.snapshot().keys.filter(::belongsToPlugin).forEach { key ->
+                previewHints.snapshot().keys.filter(matches).forEach { key ->
                     previewHints.remove(key)
                     coverAlternatives.remove(key)
                 }

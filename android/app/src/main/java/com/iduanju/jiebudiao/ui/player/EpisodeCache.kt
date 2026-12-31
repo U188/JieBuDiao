@@ -7,6 +7,7 @@ import com.iduanju.jiebudiao.core.hongguo.HGStream
 import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
 import com.iduanju.jiebudiao.core.hongguo.HGSubtitle
 import com.iduanju.jiebudiao.core.tvbox.TVBoxId
+import com.iduanju.jiebudiao.data.Catalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -369,7 +370,7 @@ object EpisodeCache {
                     cf == null || cf.isClosed -> ready.remove(vid)
                     cf.complete && cf.target.length() > 0 -> {
                         val local = Playable(cf.target.absolutePath, p.quality, p.codec, true, subtitles = p.subtitles, sniffMs = p.sniffMs, plMs = p.plMs, preview = p.preview, bitrateBps = p.bitrateBps)
-                        ready[vid] = Stamped(local)
+                        ready.replace(vid, hit, Stamped(local))
                         return local
                     }
                     cf.isFailed || !hit.fresh(RESOLVE_TTL_MS) -> {
@@ -422,8 +423,11 @@ object EpisodeCache {
         }
         resolving[k]?.task?.takeIf { it.isActive } ?: scope.async(start = CoroutineStart.LAZY) {
             val r = if (TVBoxId.isTVBox(ep.vid)) runInterruptible { com.iduanju.jiebudiao.data.Catalog.resolve(ep, force) } else com.iduanju.jiebudiao.data.Catalog.resolve(ep, force)
-            ensureActive()
-            r.also { if (it.streams.isNotEmpty()) resolved[k] = Stamped(it) }
+            synchronized(resolving) {
+                ensureActive()
+                if (r.streams.isNotEmpty()) resolved[k] = Stamped(r)
+            }
+            r
         }.also { task ->
             val entry = Resolving(ep.vid, task)
             resolving[k] = entry
@@ -561,7 +565,6 @@ object EpisodeCache {
         CencStore.open(id, urls, endpointPluginId, lan) {
             CencFile(id, urls, mapOf("User-Agent" to "com.phoenix.read/73932"), s.key, f, endpointPluginId, lan) { file ->
                 disk[safeName(vid)] = file
-                ready[vid] = Stamped(Playable(file.absolutePath, s.quality, s.codec, true, subtitles = s.subtitles, preview = s.preview))
                 trim(file)
                 scope.launch { cacheFirstFrame(vid, file.absolutePath) }
                 done.tryEmit(vid)
@@ -572,6 +575,24 @@ object EpisodeCache {
 
     /** Remembers what the player opened, so coming back to the episode is instant. */
     fun remember(vid: String, p: Playable) { if (!p.live) ready[vid] = Stamped(p) }
+
+    internal fun invalidatePlugin(pluginId: String) {
+        fun matches(vid: String) = Catalog.accountPluginId(vid) == pluginId
+        synchronized(inflight) {
+            inflight.keys.filter(::matches).forEach { inflight.remove(it)?.cancel() }
+            ready.keys.filter(::matches).forEach {
+                ready.remove(it)
+                warmTracker.reset(it)
+            }
+            synchronized(resolving) {
+                resolving.entries.filter { matches(it.value.vid) }.forEach { resolving.remove(it.key)?.task?.cancel() }
+                resolved.keys.removeAll { matches(it.substringBeforeLast('|')) }
+            }
+        }
+        PlayerNextDrama.invalidatePlugin(pluginId)
+        PlayerSession.invalidatePlugin(pluginId)
+    }
+
     fun forget(ep: HGEpisode) {
         warmTracker.reset(ep.vid)
         val prev = ready.remove(ep.vid)?.value
@@ -621,8 +642,10 @@ object EpisodeCache {
             val r = resolve(ep).await()
             val s = DecoderCaps.pick(r.streams, prefer) ?: throw Exception(r.err ?: "无可用流")
             open(ep.vid, s, durationSec = ep.duration.takeIf { it > 0 } ?: r.duration.toInt()).also { p ->
-                ensureActive()
-                remember(ep.vid, p)
+                synchronized(inflight) {
+                    ensureActive()
+                    remember(ep.vid, p)
+                }
                 if (p.uri.startsWith("$CENC_SCHEME://")) CencStore.get(p.uri.removePrefix("$CENC_SCHEME://"))?.prefetch(CENC_WARM_BYTES)
                 else if (p.uri.startsWith("/") && !p.hls) scope.launch { cacheFirstFrame(ep.vid, p.uri) }
             }

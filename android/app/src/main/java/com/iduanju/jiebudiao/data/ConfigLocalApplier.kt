@@ -58,7 +58,7 @@ internal object ConfigLocalApplier {
             if (stale.isEmpty()) continue
             val editor = ctx.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit()
             stale.forEach { editor.remove(it) }
-            editor.commit()
+            if (!editor.commit()) throw AppBackup.BackupException("无法更新本地设置：$prefName")
         }
     }
 
@@ -76,14 +76,15 @@ internal object ConfigLocalApplier {
             for (index in 0 until items.length()) items.optJSONObject(index)?.let(target.normalize)?.let { normalized.put(it) }
             editor.putString(target.prefsKey, normalized.toString())
         }
-        editor.commit()
+        if (!editor.commit()) throw AppBackup.BackupException("无法写入采集站与订阅设置")
     }
 
     private fun writeLegadoSources(ctx: Context, local: SyncDocument, merged: SyncDocument) {
         val name = ConfigSyncNames.LEGADO_SOURCES.name
         if (local.collections[name] == merged.collections[name]) return
         val sources = ConfigDocWriter.toArray(merged.collections[name]).toString()
-        ctx.getSharedPreferences(NOVEL_PREFS, Context.MODE_PRIVATE).edit().putString(LEGADO_SOURCES_KEY, sources).commit()
+        val editor = ctx.getSharedPreferences(NOVEL_PREFS, Context.MODE_PRIVATE).edit()
+        if (!editor.putString(LEGADO_SOURCES_KEY, sources).commit()) throw AppBackup.BackupException("无法写入书源设置")
     }
 
     private const val NOVEL_PREFS = "novel"

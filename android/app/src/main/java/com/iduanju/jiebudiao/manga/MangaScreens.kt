@@ -129,9 +129,8 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     val store = IdjApp.instance.manga
     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
     val adult = IdjApp.instance.cms.adultUnlocked
-    val pluginSig = IdjApp.instance.plugins.plugins.joinToString(",") { "${it.id}:${it.enabled}:${it.type}" }
-    val providers = remember(pluginSig, adult) { store.providers }
-    val adultSourceIds = remember(pluginSig) {
+    val providers = store.providers
+    val adultSourceIds = remember(IdjApp.instance.plugins.plugins.toList()) {
         IdjApp.instance.plugins.plugins.filter { it.adult }.mapTo(HashSet()) { "p." + it.id }
     }
     val recentAll by remember(adult, adultSourceIds) {
@@ -172,15 +171,17 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     val vm: MangaHomeState = androidx.lifecycle.viewmodel.compose.viewModel()
     val source = vm.source.value.takeIf { id -> providers.any { it.source == id } } ?: providers[0].source
     LaunchedEffect(source) { vm.selectSource(source) }
-    val p = store.providerOrNull(source) ?: providers[0]
+    val p = providers.first { it.source == source }
     // Only reuse a selected category for its own provider, including during source fallback.
     var cat by vm.category
-    val activeCat = cat.takeIf { vm.source.value == source } ?: p.categories.firstOrNull() ?: MangaCategory("home", "首页")
+    val categories = p.categories
+    val activeCat = categories.firstOrNull { vm.source.value == source && it.id == cat?.id }
+        ?: categories.firstOrNull() ?: MangaCategory("home", "首页")
     var query by vm.query
     var searching by vm.searching
-    val feed = vm.feed(source, activeCat, searching)
+    val feed = vm.feed(p, activeCat, searching)
     val items = feed.items
-    var hasMore by feed.hasMore
+    val hasMore by feed.hasMore
     val loading by feed.loading
     var error by feed.error
     fun more() = vm.loadMore(feed, p, activeCat, searching)
@@ -213,7 +214,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { searching = query.trim().ifEmpty { null } }),
                     trailing = if (searching == null) null else ({ MiniButton("取消") { query = ""; searching = null } }))
                 if (searching == null) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(p.categories, contentType = { "category" }) { k -> OptionChip(k.title, k.id == activeCat.id, minHeight = 36.dp) { cat = k } }
+                    items(categories, contentType = { "category" }) { k -> OptionChip(k.title, k.id == activeCat.id, minHeight = 36.dp) { cat = k } }
                 }
                 if (recent.isNotEmpty() && searching == null) {
                     MangaContinueSection(recent = recent, totalCount = recentAll.size, allIds = recentAll.map { it.item.id }, store = store, onOpen = onOpen)
@@ -232,8 +233,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val failure = error
                 when {
-                    failure != null && items.isEmpty() -> ErrorState(failure) { error = null; hasMore = true; more() }
-                    failure != null -> Text(failure, color = c.accentWarm, fontSize = 12.sp)
+                    failure != null -> ErrorState(failure) { error = null; more() }
                     loading && items.isNotEmpty() -> GlassSpinner(size = 22.dp, color = c.secondary, stroke = 2.dp)
                 }
                 Text("来源：${p.note}", color = c.secondary, style = IdjType.meta, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -349,12 +349,17 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, Int, Int)
     val c = IdjThemeColors
     val store = IdjApp.instance.manga
     val item = store.cache[id] ?: store.progress[id]?.item ?: store.favorites.firstOrNull { it.id == id } ?: run { onBack(); return }
-    val p = remember(item.source) { store.provider(item.source) }
-    var detail by remember { mutableStateOf<MangaDetail?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val p = store.provider(item.source)
+    var detail by remember(id, p) { mutableStateOf<MangaDetail?>(null) }
+    var error by remember(id, p) { mutableStateOf<String?>(null) }
     var asc by remember { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(id, attempt) { runCatching { withContext(Dispatchers.IO) { p.detail(item) } }.onSuccess { detail = it; store.cache[id] = it.item; MangaReaderState.detail = it }.onFailure { error = it.message } }
+    LaunchedEffect(id, p, attempt) {
+        val result = withContext(Dispatchers.IO) { runCatching { p.detail(item) } }
+        if (store.provider(item.source) != p) return@LaunchedEffect
+        result.onSuccess { detail = it; store.cache[id] = it.item; MangaReaderState.detail = it }
+            .onFailure { error = it.message ?: "加载失败" }
+    }
     val shown = detail?.item ?: item
     val prog = store.progress[id]
     val list = rememberLazyListState()
@@ -466,54 +471,56 @@ fun MangaReaderScreen(id: String, startIndex: Int, startPage: Int, onBack: () ->
         onDispose { IdjApp.instance.musicPlayer.leaveImmersive("mangaReader") }
     }
     val d = MangaReaderState.detail?.takeIf { it.item.id == id } ?: run { onBack(); return }
-    val p = remember(d.item.source) { store.provider(d.item.source) }
+    val p = store.provider(d.item.source)
     val ctx = LocalContext.current
     val sp = remember { ctx.getSharedPreferences("idj", android.content.Context.MODE_PRIVATE) }
     var vertical by remember { mutableStateOf(sp.getBoolean("stv.manga.vertical", true)) }
     var index by remember { mutableIntStateOf(startIndex) }
-    var pages by remember(index) { mutableStateOf<List<String>>(emptyList()) }
-    var error by remember(index) { mutableStateOf<String?>(null) }
+    var pages by remember(p, index) { mutableStateOf<List<String>>(emptyList()) }
+    var error by remember(p, index) { mutableStateOf<String?>(null) }
     var attempt by remember(index) { mutableIntStateOf(0) }
     var chrome by remember { mutableStateOf(true) }
     var current by remember(index) { mutableIntStateOf(0) }
     val ratios = remember(index) { HashMap<String, Float>() }
-    val chapterPagesCache = remember(id) { mutableStateMapOf<String, List<String>>() }
-    val warmedPages = remember(id) { HashSet<String>() }
+    val chapterPagesCache = remember(id, p) { mutableStateMapOf<String, List<String>>() }
+    val warmedPages = remember(id, p) { mutableMapOf<String, coil.request.Disposable>() }
+    DisposableEffect(warmedPages) {
+        onDispose { warmedPages.values.forEach { it.dispose() } }
+    }
     val chapter = d.chapters[index]
-    LaunchedEffect(index, attempt) {
+    LaunchedEffect(p, index, attempt) {
         val cached = chapterPagesCache[chapter.chapterId]
         if (!cached.isNullOrEmpty() && attempt == 0) {
             pages = cached
         } else {
-            runCatching { withContext(Dispatchers.IO) { p.pages(d.item, chapter) } }
+            withContext(Dispatchers.IO) { runCatching { p.pages(d.item, chapter) } }
                 .onSuccess {
                     chapterPagesCache[chapter.chapterId] = it
                     pages = it
                 }
-                .onFailure { error = it.message }
+                .onFailure { error = it.message ?: "加载失败" }
         }
     }
     LaunchedEffect(current, pages.size, index) {
         if (pages.isNotEmpty()) store.record(d.item, chapter, current, pages.size)
     }
     val nextChapter = d.chapters.getOrNull(index + 1)?.takeIf { pages.isNotEmpty() && pages.size - current <= 6 }
-    LaunchedEffect(nextChapter?.chapterId) {
+    LaunchedEffect(p, nextChapter?.chapterId) {
         val next = nextChapter ?: return@LaunchedEffect
         if (!chapterPagesCache[next.chapterId].isNullOrEmpty()) return@LaunchedEffect
         val urls = withContext(Dispatchers.IO) { runCatching { p.pages(d.item, next) }.getOrNull() }
         if (!urls.isNullOrEmpty()) chapterPagesCache[next.chapterId] = urls
     }
     val nextPages = nextChapter?.let { chapterPagesCache[it.chapterId] }
-    LaunchedEffect(current, pages, nextPages) {
-        if (pages.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(p, current, pages, nextPages) {
         val window = buildSet {
             for (page in current + 1 until minOf(pages.size, current + 7)) add(pages[page])
             addAll(nextPages.orEmpty().take(4))
         }
-        warmedPages.retainAll(window)
+        (warmedPages.keys - window).forEach { warmedPages.remove(it)?.dispose() }
         val pageSize = mangaPageTargetSize(ctx)
-        for (url in window) if (warmedPages.add(url)) {
-            ctx.imageLoader.enqueue(
+        for (url in window) if (url !in warmedPages) {
+            warmedPages[url] = ctx.imageLoader.enqueue(
                 ImageRequest.Builder(ctx).data(url).size(pageSize).apply {
                     p.imageHeaders.forEach { (name, value) -> addHeader(name, value) }
                 }.build()

@@ -134,7 +134,7 @@ internal class NextDramaController(private val ctx: Context, private val session
                 countdownMs = (countdownMs - (now - last)).coerceAtLeast(0L)
                 last = now
             }
-            play(p)
+            if (session.canContinue) play(p) else onReplayed()
         }
     }
 

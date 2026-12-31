@@ -44,6 +44,7 @@ object AppAudioArbiter {
 
     var activeOwner by mutableStateOf(Owner.NONE)
         private set
+    private var activeSpeaker: Any? = null
 
     var appInForeground: Boolean = true
         internal set
@@ -94,12 +95,15 @@ object AppAudioArbiter {
         }
     }
 
-    fun claim(owner: Owner, nowMs: Long = System.currentTimeMillis()) {
+    fun claim(owner: Owner, nowMs: Long = System.currentTimeMillis(), speaker: Any? = null) {
         val previous = activeOwner
-        if (previous == owner) return
-        clearPendingResume()
+        if (previous == owner && activeSpeaker === speaker) return
+        if (previous != owner) clearPendingResume()
         activeOwner = owner
-        interruptionHooks.values.toList().forEach { (other, pause) -> if (other != owner) pause() }
+        activeSpeaker = speaker
+        interruptionHooks.toMap().forEach { (key, hook) ->
+            if (hook.first != owner || speaker != null && key !== speaker) hook.second()
+        }
 
         if (previous == Owner.MUSIC && musicHooks?.isPlaying() == true) {
             musicInterruptedAtMs = nowMs
@@ -109,8 +113,9 @@ object AppAudioArbiter {
         }
     }
 
-    fun release(owner: Owner, nowMs: Long = System.currentTimeMillis(), inForeground: Boolean = appInForeground) {
-        if (activeOwner != owner) return
+    fun release(owner: Owner, nowMs: Long = System.currentTimeMillis(), inForeground: Boolean = appInForeground, speaker: Any? = null) {
+        if (activeOwner != owner || activeSpeaker !== speaker) return
+        activeSpeaker = null
         val started = musicInterruptedAtMs
         val shouldResume = if (started != null && musicInterruptedBy == owner) {
             val res = shouldAutoResumeMusic(
@@ -137,6 +142,9 @@ object AppAudioArbiter {
     fun handleHeadphoneUnplugged() {
         headphoneUnpluggedDuringInterrupt = true
         clearPendingResume()
+        if (activeOwner == Owner.VIDEO) {
+            interruptionHooks.values.filter { it.first == Owner.VIDEO }.forEach { it.second() }
+        } else activeSpeaker?.let { interruptionHooks[it]?.second?.invoke() }
     }
 
     fun clearPendingResume() {

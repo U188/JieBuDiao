@@ -175,7 +175,7 @@ private fun ShuttleButton(icon: ImageVector, label: String, enabled: Boolean, si
 
 @Composable
 private fun ShuttlePlay(session: PlayerSession, enabled: Boolean, size: Dp) {
-    val playing = session.playing
+    val playing = session.playRequested
     ShuttleButton(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "暂停" else "播放",
         enabled, size, size * .58f) { session.togglePlay() }
 }

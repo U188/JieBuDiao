@@ -179,10 +179,11 @@ internal object PlayerHttp {
 
     /** Proxy requests need manual redirect hops so stream credentials cannot cross origins. */
     fun proxyClient(lan: Boolean, targetUrl: String?, endpointPluginId: String?, pythonProxyOrigin: String?): OkHttpClient {
-        val origin = pythonProxyOrigin?.let { PythonProxyOrigin.parse(it) ?: throw IOException("Invalid Python proxy origin") }
-        return client(lan, targetUrl, endpointPluginId, pythonProxyOrigin).newBuilder()
+        val base = client(lan, targetUrl, endpointPluginId, pythonProxyOrigin)
+        if (endpointPluginId != null || pythonProxyOrigin != null) return base
+        return base.newBuilder()
             .followRedirects(false).followSslRedirects(false)
-            .addInterceptor(StreamRedirects(origin)).build()
+            .addInterceptor(StreamRedirects()).build()
     }
 
     /**

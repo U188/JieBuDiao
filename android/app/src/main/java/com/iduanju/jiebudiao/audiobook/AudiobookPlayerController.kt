@@ -114,20 +114,12 @@ class AudiobookPlayerController(private val context: Context, private val store:
         exo = p
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying && !ownsAudio) {
+                if (isPlaying && (!ownsAudio || loadedChapterId == null)) {
                     p.pause()
                     return
                 }
                 playing = isPlaying
-                if (isPlaying) {
-                    try {
-                        context.startService(Intent(context, AudiobookPlaybackService::class.java))
-                    } catch (_: IllegalStateException) {
-                        p.pause()
-                        error = "系统暂不允许启动后台播放，请返回听书页面后重试"
-                    }
-                    startTicker()
-                } else saveProgress()
+                if (isPlaying) startTicker() else saveProgress()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -175,7 +167,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
                     launchLoad(current, chapterId, directory, positionMs, continueAfterCompleted = false, resetRetry = false)
                 } else {
                     loading = false
-                    playing = false
+                    pausePlayer()
                     error = "本章播放失败，请重试：${failure.errorCodeName}"
                     AppAudioArbiter.release(AppAudioArbiter.Owner.AUDIOBOOK)
                 }
@@ -252,11 +244,10 @@ class AudiobookPlayerController(private val context: Context, private val store:
     ) {
         job?.cancel()
         val token = ++generation
+        val autoAdvance = completed && exo?.playWhenReady == true
         loading = true // Keep the foreground service across chapter-resolution gaps.
         loadedChapterId = null
         lastProgress = null
-        exo?.pause()
-        exo?.clearMediaItems()
         book = requestedBook
         chapterId = target
         directory = initial
@@ -270,6 +261,11 @@ class AudiobookPlayerController(private val context: Context, private val store:
         AppAudioArbiter.claim(AppAudioArbiter.Owner.AUDIOBOOK)
         job = scope.launch {
             try {
+                val p = player()
+                if (!AudiobookPlaybackService.prepare(context)) {
+                    throw IllegalStateException("系统暂不允许启动后台播放，请返回听书页面后重试")
+                }
+                if (!autoAdvance) pausePlayer()
                 val provider = io { IdjApp.instance.plugins.audiobook(requestedBook.pluginId) }
                 var dir = initial
                 while (dir.hasMore && (if (target == null) dir.chapters.isEmpty() else dir.chapters.none { it.id == target })) {
@@ -326,7 +322,6 @@ class AudiobookPlayerController(private val context: Context, private val store:
                     .apply {
                         if (audio.format == "hls" || audio.url.substringBefore('?').endsWith(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
                     }.build()
-                val p = player()
                 completionTracker.begin(chosen.id)
                 p.setMediaSource(DefaultMediaSourceFactory(OkHttpDataSource.Factory(mediaClient)
                     .setDefaultRequestProperties(audio.headers)).createMediaSource(item), if (advance) 0 else position)
@@ -341,7 +336,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
             } catch (e: Exception) {
                 if (token == generation) {
                     loading = false
-                    playing = false
+                    pausePlayer()
                     error = (e as? PluginException)?.friendly ?: e.message ?: "加载失败，请重试"
                     AppAudioArbiter.release(AppAudioArbiter.Owner.AUDIOBOOK)
                 }
@@ -363,9 +358,15 @@ class AudiobookPlayerController(private val context: Context, private val store:
         job?.cancel()
         generation++
         loading = false
-        exo?.pause()
-        playing = false
+        pausePlayer()
         saveProgress()
+    }
+
+    private fun pausePlayer() {
+        exo?.pause()
+        if (loadedChapterId == null) exo?.clearMediaItems()
+        playing = false
+        if (!loading) AudiobookPlaybackService.cancelPreparation()
     }
 
     fun stop() {

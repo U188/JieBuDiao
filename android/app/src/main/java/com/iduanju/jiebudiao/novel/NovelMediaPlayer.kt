@@ -187,11 +187,11 @@ fun NovelMediaPlayer(state: NovelPlayback.State, onClose: () -> Unit) {
                 }
                 val loading = state.media == null && state.failure == null
                 val session = remember(player, detail, state.index, loading, state.failure) {
-                    VideoQueueSession(player, detail, state.index, loading, state.failure, NovelPlayback::select)
+                    VideoQueueSession(player, requireNotNull(NovelPlayback.player), detail, state.index, loading, state.failure, NovelPlayback::select)
                 }
                 PlayerScreen(detail.seriesId, state.index + 1, onClose, session)
             } else {
-                AudioBookPlayer(state, { position }, { duration }, { playing }, onClose, onSeek = { player.seekTo(it); position = it })
+                AudioBookPlayer(state, { position }, { duration }, { NovelPlayback.audioRequested }, onClose, onSeek = { player.seekTo(it); position = it })
             }
         }
     }
@@ -301,7 +301,7 @@ private fun AudioControls(
     onSeek: (Long) -> Unit,
 ) {
     val c = IdjThemeColors
-    val loading = state.media == null && state.failure == null
+    val loading = state.media == null && NovelPlayback.audioRequested
     Column(Modifier.fillMaxWidth()) {
         Text(state.title, color = c.text, fontSize = 22.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(state.queue.book, color = c.secondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -316,7 +316,7 @@ private fun AudioControls(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlainIconButton(Icons.Rounded.SkipPrevious, "上一章", Modifier.size(56.dp), iconSize = 36.dp, enabled = state.hasPrevious, onClick = NovelPlayback::previous)
-            AudioPlayButton(loading, state.media != null && state.failure == null, playing, backdrop) {
+            AudioPlayButton(loading, state.failure == null, playing, backdrop) {
                 if (playing()) player.pause() else {
                     if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
                     player.play()
@@ -360,11 +360,9 @@ private fun AudioPlayButton(loading: Boolean, enabled: Boolean, playing: () -> B
             .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        if (loading) GlassSpinner(size = 28.dp, color = c.onAccent)
-        else {
-            val on = playing()
-            Icon(if (on) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (on) "暂停" else "播放", Modifier.size(38.dp), tint = c.onAccent)
-        }
+        if (loading) GlassSpinner(size = 54.dp, color = c.onAccent, stroke = 2.dp)
+        val on = playing()
+        Icon(if (on) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (on) "暂停" else "播放", Modifier.size(38.dp), tint = c.onAccent)
     }
 }
 

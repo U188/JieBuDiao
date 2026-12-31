@@ -6,6 +6,7 @@ import com.iduanju.jiebudiao.core.sync.SyncDocumentJson
 import com.iduanju.jiebudiao.core.sync.SyncGroup
 import com.iduanju.jiebudiao.core.sync.SyncItem
 import com.iduanju.jiebudiao.core.util.Base64Codec
+import com.iduanju.jiebudiao.ui.sports.SportsFollowStore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -66,6 +67,7 @@ internal object ConfigSyncNames {
     )
 
     fun nativeGroup(prefName: String): String = NATIVE_GROUP_PREFIX + prefName
+    fun sportsCollection(kind: String): String = nativeGroup(SportsFollowStore.PREFERENCES_NAME) + "/$kind"
 }
 
 /** 归档 JSON → 三方合并文档。只读，不修改传入的归档。 */
@@ -106,6 +108,12 @@ internal object ConfigDocExtractor {
         }
         ArchiveCodec.nativeArray(native, SyncPrefKeys.PREFS_IDJ, LegacyChannelPrefs.RULES)?.let {
             collections[ConfigSyncNames.TG_RULES.name] = itemsOf(it, ConfigSyncNames.TG_RULES)
+        }
+        for (kind in SportsFollowStore.kinds) {
+            val rows = ArchiveCodec.nativeArray(native, SportsFollowStore.PREFERENCES_NAME, kind) ?: continue
+            collections[ConfigSyncNames.sportsCollection(kind)] = SportsFollowStore.decode(rows).associate { key ->
+                key.syncId to valuesOf(key.toJson(), emptySet())
+            }
         }
     }
 

@@ -66,7 +66,7 @@ internal class SyncV2Flow(
         val remoteDoc = gateway.docOf(remote.root)
         val merged = gateway.merge(local, null, remoteDoc)
         val summary = gateway.applyMerged(remote.root, local, merged)
-        gateway.saveBase(remoteDoc, remoteDoc.tombstones)
+        afterApply { gateway.saveBase(remoteDoc, remoteDoc.tombstones) }
         return summary
     }
 
@@ -80,9 +80,19 @@ internal class SyncV2Flow(
         // Complete merge + restore in a dedicated frame so `remote.root` (multi-MB Base64 blobs) is GC-eligible
         // before local export and segment splitting begin.
         val stage = mergeAndApplyRemote() ?: return createFirstGeneration()
-        val staged = exportAndSplit(stage.preserved, stage.tombstones)
-        commitStaged(stage.meta, staged) ?: return null
+        afterApply {
+            val staged = exportAndSplit(stage.preserved, stage.tombstones)
+            commitStaged(stage.meta, staged) ?: return null
+        }
         return SyncOutcome(hasMergedRemote = true, books = stage.summary.books, pulled = stage.summary.pulled)
+    }
+
+    private inline fun <Result> afterApply(block: () -> Result): Result = try {
+        block()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        throw WebDAVSync.SyncException("已应用云端内容，同步未完成：${failure.message.orEmpty()}")
     }
 
     private suspend fun mergeAndApplyRemote(): MergedRemoteStage? {
@@ -92,9 +102,11 @@ internal class SyncV2Flow(
         val merged = gateway.merge(local, gateway.baseDoc(requireV2 = remote.meta.manifest != null), remoteDoc)
         val summary = gateway.applyMerged(remote.root, local, merged)
         // 恢复后先保存云端基线，避免重试时把已拉取的改动误判为本机改动。
-        gateway.saveBase(remoteDoc, merged.tombstones)
-        val preserved = extractUploadCarryover(remote.root)
-        return MergedRemoteStage(remote.meta, preserved, merged.tombstones, summary)
+        return afterApply {
+            gateway.saveBase(remoteDoc, merged.tombstones)
+            val preserved = extractUploadCarryover(remote.root)
+            MergedRemoteStage(remote.meta, preserved, merged.tombstones, summary)
+        }
     }
 
     private suspend fun pushRound(): Int? {

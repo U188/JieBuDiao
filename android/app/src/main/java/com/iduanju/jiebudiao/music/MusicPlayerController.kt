@@ -250,6 +250,10 @@ class MusicPlayerController(
 
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
+                if (playing && activeStream == null) {
+                    p.pause()
+                    return
+                }
                 isPlaying = playing
                 if (playing) {
                     startPoller()
@@ -326,18 +330,27 @@ class MusicPlayerController(
                     return
                 }
                 if (track.libraryLocal) {
+                    MusicPlaybackService.cancelPreparation()
                     isLoading = false
                     isPlaying = false
                     statusMessage = "本地音乐无法播放，请检查原文件和读取权限"
-                } else if (store.settings.autoFallback && failureRetryCount < 2) {
+                } else if (p.playWhenReady && store.settings.autoFallback && failureRetryCount < 2) {
                     failureRetryCount++
+                    isLoading = true
                     statusMessage = "主源异常，正在自动换源…"
                     val failedUrl = currentStreamUrl
                     val generation = loadGeneration
                     fallbackJob?.cancel()
                     fallbackJob = scope.launch {
-                        val fb = store.forCurrentAccount {
-                            MusicProviderHub.resolveFallbackStream(track, failedUrl, store.cookieMap())
+                        if (!preparePlayback()) return@launch
+                        val fb = try {
+                            store.forCurrentAccount {
+                                MusicProviderHub.resolveFallbackStream(track, failedUrl, store.cookieMap())
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
                         }
                         ensureActive()
                         if (generation != loadGeneration || AppAudioArbiter.activeOwner != AppAudioArbiter.Owner.MUSIC) return@launch
@@ -351,6 +364,7 @@ class MusicPlayerController(
                         }
                     }
                 } else {
+                    MusicPlaybackService.cancelPreparation()
                     isLoading = false
                     isPlaying = false
                     statusMessage = "当前流播放异常，请点「换源」或在「音乐设置 → 音源与账号」登录音源"
@@ -451,8 +465,7 @@ class MusicPlayerController(
     }
 
     fun togglePlayPause() {
-        if (isLoading) return
-        if (exo?.isPlaying == true) pausePlayback() else resumePlayback()
+        if (isLoading || exo?.isPlaying == true) pausePlayback() else resumePlayback()
     }
 
     private fun pausePlayback() {
@@ -475,7 +488,7 @@ class MusicPlayerController(
         player.volume = sleepVolume
         player.playbackParameters = PlaybackParameters(playbackRate)
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
-        if (MusicPlaybackService.connected) {
+        if (MusicPlaybackService.active != null) {
             player.play()
         } else {
             isLoading = true
@@ -496,7 +509,7 @@ class MusicPlayerController(
         if (queue.isEmpty()) return
         val nextIdx = nextPlan?.index ?: nextIndex()
         currentIndex = nextIdx
-        startTrack(queue[nextIdx])
+        startTrack(queue[nextIdx], autoAdvance = !userInitiated)
     }
 
     fun previousTrack(restartIfPastIntro: Boolean = true) {
@@ -722,15 +735,15 @@ class MusicPlayerController(
         }
     }
 
-    private suspend fun preparePlayback(): Boolean {
+    private suspend fun preparePlayback(ticket: Long = MusicPlaybackService.beginPreparation(appCtx)): Boolean {
         ensurePlayer()
-        if (MusicPlaybackService.prepare(appCtx)) return true
+        if (MusicPlaybackService.prepare(appCtx, ticket)) return true
         isLoading = false
         statusMessage = "无法启动音乐播放服务，请返回应用后重试"
         return false
     }
 
-    private fun startTrack(track: MusicTrack) {
+    private fun startTrack(track: MusicTrack, autoAdvance: Boolean = false) {
         val prepared = nextPlan?.takeIf {
             it.id == track.id && it.nasRevision == store.nasRevision &&
                 System.nanoTime() - it.startedAt < 60_000_000_000L && it.quality == store.settings.preferredQuality &&
@@ -742,8 +755,8 @@ class MusicPlayerController(
         store.cacheCapture = null
         activeStream = null
         isLoading = true
-        pauseImmediate()
-        exo?.clearMediaItems()
+        val preparation = MusicPlaybackService.beginPreparation(appCtx)
+        if (!autoAdvance) pauseImmediate()
         previewUpgradedTrackId = null
         currentTrack = track
         signalPath = null
@@ -759,7 +772,7 @@ class MusicPlayerController(
 
         activeLoadJob = scope.launch {
             val resolved = try {
-                if (!preparePlayback()) return@launch
+                if (!preparePlayback(preparation)) return@launch
                 if (track.libraryLocal) resolveTrack(track) else store.forCurrentAccount {
                     prepared?.await()?.takeUnless { it.isCached } ?: resolveTrack(track)
                 }
@@ -773,6 +786,7 @@ class MusicPlayerController(
             if (resolved != null) {
                 loadResolved(resolved, track)
             } else {
+                pauseImmediate()
                 MusicPlaybackService.cancelPreparation()
                 isLoading = false
                 isPlaying = false
@@ -1013,6 +1027,7 @@ class MusicPlayerController(
     private fun pauseImmediate() {
         fadeJob?.cancel()
         exo?.pause()
+        if (activeStream == null) exo?.clearMediaItems()
         isPlaying = false
     }
 

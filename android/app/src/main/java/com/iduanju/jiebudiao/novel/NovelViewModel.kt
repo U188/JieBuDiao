@@ -41,6 +41,13 @@ class NovelViewModel : ViewModel() {
     var downloadPlan by mutableStateOf(emptyList<Int>())
     var downloadJob by mutableStateOf<Job?>(null)
     var prefetchJob by mutableStateOf<Job?>(null)
+    private var prefetchKey = ""
+
+    suspend fun stopBookTasks(keys: Set<String>) {
+        val jobs = listOfNotNull(downloadJob?.takeIf { downloadKey in keys }, prefetchJob?.takeIf { prefetchKey in keys })
+        jobs.forEach { it.cancel() }
+        jobs.forEach { it.join() }
+    }
 
     var shelfRevision by mutableIntStateOf(0)
     internal val searchResults = NovelSearchResults()
@@ -57,6 +64,7 @@ class NovelViewModel : ViewModel() {
         downloadRange = range
         downloadPlan = emptyList()
         downloadDone = 0
+        val revision = cache.revision(source.id, book.url)
         downloadJob = viewModelScope.launch {
             try {
                 save()
@@ -74,7 +82,7 @@ class NovelViewModel : ViewModel() {
                         }.getOrDefault(emptyMap()) else emptyMap()
                         for (index in indices) {
                             val chapter = chapters[index]
-                            fun load() = cache.load(source.id, book.url, chapter.url, { active.ensureActive() }) {
+                            fun load() = cache.load(source.id, book.url, chapter.url, { active.ensureActive() }, revision) {
                                 fetched[chapter.url] ?: NovelSources.content(source, chapter, chapters.getOrNull(index + 1)?.url, book.url, book.name)
                             }
                             try { load() } catch (exception: Exception) {
@@ -100,12 +108,14 @@ class NovelViewModel : ViewModel() {
     fun prefetchFrom(cache: NovelCache, s: NovelSource, book: NovelHit, toc: List<NovelChapter>, index: Int, count: Int) {
         prefetchJob?.cancel()
         if (count <= 0) return
+        prefetchKey = "${s.id}|${book.url}"
+        val revision = cache.revision(s.id, book.url)
         prefetchJob = viewModelScope.launch(Dispatchers.IO) {
             val active = currentCoroutineContext()
             for (i in NovelPrefetchPlan.indices(index, toc.size, count)) {
                 active.ensureActive()
                 try {
-                    cache.load(s.id, book.url, toc[i].url, checkActive = { active.ensureActive() }) {
+                    cache.load(s.id, book.url, toc[i].url, { active.ensureActive() }, revision) {
                         NovelSources.content(s, toc[i], toc.getOrNull(i + 1)?.url, book.url, book.name)
                     }
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { }

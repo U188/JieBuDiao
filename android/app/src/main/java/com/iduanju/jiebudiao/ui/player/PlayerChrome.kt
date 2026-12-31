@@ -59,22 +59,20 @@ private val titleShadow = TextStyle(shadow = Shadow(Color.Black.copy(0.65f), blu
 /** "第 3 集 / 共 80 集", "第 2 章 · 标题", or the source's own episode title. */
 @Composable
 internal fun rememberEpisodeLabel(session: PlayerSession, startEp: Int): String {
-    val d = session.detail
-    val ep = session.episode
-    val n = session.episodes.size
-    return remember(d, ep, n, session.epIndex) {
-        val shifted = !session.live && !session.queued && n > 1 &&
-            (session.episodes.firstOrNull()?.ep ?: 1) > 1 && (session.episodes.lastOrNull()?.ep ?: 0) > n
-        val safeEp = if (shifted) session.epIndex + 1 else (ep?.ep ?: startEp)
-        when {
-            d == null -> ""
-            session.queued -> "第 ${session.epIndex + 1} 章 · ${ep?.title.orEmpty()}"
-            ep == null -> "第 $startEp 集"
-            n <= 1 -> ep.title.ifBlank { "第 $safeEp 集" }
-            shifted -> "第 $safeEp 集 / 共 ${maxOf(if (d.lines.size > 1) 0 else d.totalEps, n)} 集"
-            else -> "${EpisodeNames.full(ep)} / 共 ${maxOf(if (d.lines.size > 1) 0 else d.totalEps, n)} 集"
-        }
+    return remember(session.detail, session.episode, session.episodes.size, session.epIndex) {
+        session.episodeLabel(startEp)
     }
+}
+
+internal fun PlayerSession.episodeLabel(startEp: Int): String {
+    val series = detail ?: return ""
+    val current = episode ?: return "第 $startEp 集"
+    if (queued) return "第 ${epIndex + 1} 章 · ${current.title}"
+    val count = episodes.size
+    if (count <= 1) return current.title.ifBlank { "第 ${current.ep} 集" }
+    val shifted = !live && episodes.first().ep > 1 && episodes.last().ep > count
+    val label = if (shifted) "第 ${epIndex + 1} 集" else EpisodeNames.full(current)
+    return "$label / 共 ${maxOf(if (series.lines.size > 1) 0 else series.totalEps, count)} 集"
 }
 
 /** Dark gradients behind the top bar and the console; alpha is read in the layer block. */
@@ -182,10 +180,10 @@ internal fun CenterTransport(session: PlayerSession, dims: PlayerDimens, visible
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.46f))
                     .border(0.6.dp, Color.White.copy(alpha = 0.10f), CircleShape)
-                    .pressClick(0.92f, label = if (session.playing) "暂停" else "播放") { session.togglePlay() },
+                    .pressClick(0.92f, label = if (session.playRequested) "暂停" else "播放") { session.togglePlay() },
                 contentAlignment = Alignment.Center,
             ) {
-                Crossfade(session.playing, label = "pp") { p -> Icon(if (p) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(dims.main * 0.46f)) }
+                Crossfade(session.playRequested, label = "pp") { p -> Icon(if (p) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(dims.main * 0.46f)) }
             }
             if (session.live) CircleBtn(Icons.Filled.SkipNext, "下一个频道", session.hasNext, dims.side, dims.side * 0.52f) { session.next() }
             else CircleBtn(Icons.Filled.Forward10, "前进10秒", true, dims.side, dims.side * 0.52f) { session.seekBy(10_000L) }
@@ -234,13 +232,13 @@ internal fun BottomConsole(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(36.dp).clip(CircleShape)
-                            .pressClick(0.88f, enabled = enabled, label = if (session.playing) "暂停" else "播放") {
+                            .pressClick(0.88f, enabled = enabled, label = if (session.playRequested) "暂停" else "播放") {
                                 session.togglePlay()
                                 ui.showChrome = true
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Crossfade(session.playing, label = "barPP") { p ->
+                        Crossfade(session.playRequested, label = "barPP") { p ->
                             Icon(if (p) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp))
                         }
                     }
@@ -290,7 +288,7 @@ private fun PortraitDock(session: PlayerSession, ui: PlayerUi, enabled: Boolean,
         (session.episodes.firstOrNull()?.ep ?: 1) > 1 && (session.episodes.lastOrNull()?.ep ?: 0) > session.episodes.size
     val epPillText = portraitEpisodePillText(session.queued, session.epIndex, ep?.ep, total, shifted)
     PortraitDockRow(
-        playing = session.playing,
+        playing = session.playRequested,
         epPillText = epPillText,
         episodesActive = ui.panel == PlayerPanel.Episodes,
         speedLabel = speedText(activeSpeed),
@@ -474,7 +472,8 @@ private fun LinePill(session: PlayerSession, enabled: Boolean, onClick: () -> Un
 /** Loading caption, error card, 2× badge and the short hint. */
 @Composable
 internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdropState?) {
-    val waiting = session.error == null && session.status.isEmpty() && session.handoff == null && (session.buffering || !session.firstFrame)
+    val waiting = session.playRequested && session.status.isEmpty() &&
+        session.handoff == null && (session.buffering || !session.firstFrame)
     var slow by remember { mutableStateOf(false) }
     // Short grace period so locally cached instant switches never flash a spinner.
     LaunchedEffect(waiting) { slow = false; if (waiting) { kotlinx.coroutines.delay(280); slow = true } }

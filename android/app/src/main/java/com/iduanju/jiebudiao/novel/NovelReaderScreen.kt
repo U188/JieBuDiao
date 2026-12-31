@@ -3,6 +3,8 @@ package com.iduanju.jiebudiao.novel
 import android.app.Activity
 import android.content.ContextWrapper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.iduanju.jiebudiao.music.AppAudioArbiter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -112,7 +114,7 @@ internal fun NovelReaderScreen(
     val pluginHasComments = pluginId != null && ("paragraphComments" in pluginCaps || "reviews" in pluginCaps)
     val pluginHasAudio = pluginId != null && "audioPlay" in pluginCaps
     val pluginAudioState = remember(bookKey, pluginHasAudio) {
-        if (pluginHasAudio) PluginNovelAudioState(context.applicationContext) else null
+        if (pluginHasAudio) PluginNovelAudioState(context.applicationContext, scope) else null
     }
     DisposableEffect(pluginAudioState) {
         onDispose { pluginAudioState?.release() }
@@ -204,14 +206,60 @@ internal fun NovelReaderScreen(
         }
     }
     SideEffect {activity?.window?.let{w->val c=WindowCompat.getInsetsController(w,w.decorView);c.isAppearanceLightStatusBars=settings.theme!=3;c.isAppearanceLightNavigationBars=settings.theme!=3;w.statusBarColor=pal.bg;w.navigationBarColor=pal.bg;if(menu)c.show(WindowInsetsCompat.Type.statusBars()) else c.hide(WindowInsetsCompat.Type.statusBars())}}
+    var speechGeneration by remember { mutableLongStateOf(0) }
+    var lastUtterance by remember { mutableStateOf("") }
+    fun endSpeech(manual: Boolean = false) {
+        if (!speaking) return
+        speaking = false
+        speechGeneration++
+        speech?.stop()
+        AppAudioArbiter.release(AppAudioArbiter.Owner.NOVEL_TTS,
+            inForeground = !manual && AppAudioArbiter.appInForeground, speaker = speech)
+    }
+    fun startSpeech() {
+        val engine = speech ?: return
+        val chunks = (texts[current] ?: body).chunked(TextToSpeech.getMaxSpeechInputLength())
+        if (chunks.isEmpty()) return
+        if (engine.setLanguage(Locale.SIMPLIFIED_CHINESE) < 0) {
+            listenError = "当前设备未安装中文语音，可在系统文字转语音设置中安装"
+            return
+        }
+        listenError = null
+        AppAudioArbiter.claim(AppAudioArbiter.Owner.NOVEL_TTS, speaker = engine)
+        engine.setSpeechRate(rate)
+        speechGeneration++
+        lastUtterance = "$speechGeneration:${chunks.lastIndex}"
+        speaking = true
+        for ((index, part) in chunks.withIndex()) {
+            val mode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            if (engine.speak(part, mode, null, "$speechGeneration:$index") == TextToSpeech.ERROR) {
+                listenError = "朗读失败，请重试"
+                endSpeech()
+                break
+            }
+        }
+    }
     DisposableEffect(Unit) {
-        val t = TextToSpeech(context) { status -> if (status != TextToSpeech.SUCCESS) listenError = "朗读引擎不可用" }
-        speech = t
-        com.iduanju.jiebudiao.music.AppAudioArbiter.interruptionHooks[t] = com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_TTS to { t.stop(); speaking = false }
+        val engine = TextToSpeech(context) { status -> if (status != TextToSpeech.SUCCESS) listenError = "朗读引擎不可用" }
+        speech = engine
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String) = Unit
+            override fun onDone(id: String) {
+                scope.launch { if (id == lastUtterance) endSpeech() }
+            }
+            override fun onError(id: String) {
+                scope.launch {
+                    if (!speaking || !id.startsWith("$speechGeneration:")) return@launch
+                    listenError = "朗读失败，请重试"
+                    endSpeech()
+                }
+            }
+        })
+        AppAudioArbiter.interruptionHooks[engine] = AppAudioArbiter.Owner.NOVEL_TTS to { endSpeech(manual = true) }
         onDispose {
-            com.iduanju.jiebudiao.music.AppAudioArbiter.interruptionHooks.remove(t)
-            t.stop(); t.shutdown()
-            if (speaking) com.iduanju.jiebudiao.music.AppAudioArbiter.release(com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_TTS)
+            AppAudioArbiter.interruptionHooks.remove(engine)
+            endSpeech()
+            engine.shutdown()
         }
     }
     LaunchedEffect(body,chapterIndex){
@@ -435,7 +483,15 @@ internal fun NovelReaderScreen(
                                     Spacer(Modifier.height(6.dp))
                                     Text("设备朗读（离线 TTS）",color=secondary,fontSize=11.sp)
                                 }
-                                listenError?.let{Text(it,color=colors.danger,fontSize=12.sp)};ReaderPillSlider((rate-.5f)/1.5f,{rate=.5f+it*1.5f;speech?.setSpeechRate(rate)},settings,"语速","慢","快");Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){pill(if(speaking)"暂停朗读" else "开始朗读"){val t=speech;if(speaking){t?.stop();speaking=false;com.iduanju.jiebudiao.music.AppAudioArbiter.release(com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_TTS)}else if(t!=null){val result=t.setLanguage(Locale.SIMPLIFIED_CHINESE);if(result<0)listenError="当前设备未安装中文语音，可在系统文字转语音设置中安装" else{com.iduanju.jiebudiao.music.AppAudioArbiter.claim(com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_TTS);t.setSpeechRate(rate);val value=texts[current]?:body;val chunks=value.chunked(TextToSpeech.getMaxSpeechInputLength());chunks.forEachIndexed{i,part->t.speak(part,if(i==0)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,"$bookKey:$current:$i")};speaking=true}}};pill("停止"){val was=speaking;speech?.stop();speaking=false;if(was)com.iduanju.jiebudiao.music.AppAudioArbiter.release(com.iduanju.jiebudiao.music.AppAudioArbiter.Owner.NOVEL_TTS)}}}
+                                listenError?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
+                                ReaderPillSlider((rate-.5f)/1.5f,{rate=.5f+it*1.5f;speech?.setSpeechRate(rate)},settings,"语速","慢","快")
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    pill(if (speaking) "暂停朗读" else "开始朗读") {
+                                        if (speaking) endSpeech(manual = true) else startSpeech()
+                                    }
+                                    pill("停止") { endSpeech(manual = true) }
+                                }
+                            }
                         }
                     }
                     }

@@ -1,8 +1,11 @@
 package com.iduanju.jiebudiao.plugin
 
 import android.content.Context
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateSetOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.PluginException
 import com.iduanju.jiebudiao.core.plugin.PluginNovelShelfItem
@@ -11,8 +14,11 @@ import com.iduanju.jiebudiao.core.plugin.PluginVideo
 import com.iduanju.jiebudiao.core.util.ContentFilter
 import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.novel.NovelProgressStore
+import com.iduanju.jiebudiao.ui.player.EpisodeCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,7 +55,6 @@ sealed class PluginQrStatus {
 class PluginAccountManager(ctx: Context) {
     private val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
     private val novelPrefs = ctx.getSharedPreferences("novel", Context.MODE_PRIVATE)
-    private val filesDir = ctx.filesDir
     /** `<pluginId>|<bookId>|<index>` → chapter id, learned when the reader pulls a plugin chapter. */
     private val lastChapters = HashMap<String, String>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -60,14 +65,48 @@ class PluginAccountManager(ctx: Context) {
 
     private val lastReportedAt = HashMap<String, Long>()
     private val lastPullAt = HashMap<String, Long>()
+    private val generations = mutableStateMapOf<String, Long>()
+    private val anonymousSession = java.util.UUID.randomUUID().toString()
+    internal var restoring by mutableStateOf(false)
+        private set
 
     init {
         loadProfiles()
     }
 
-    fun reloadFromPrefs() {
+    internal fun generation(pluginId: String): Long = generations[pluginId] ?: 0L
+
+    @Synchronized
+    internal fun session(pluginId: String): Long? = if (isLoggedIn(pluginId)) generation(pluginId) else null
+
+    private inline fun <Result> ifCurrent(pluginId: String, expected: Long, write: () -> Result): Result? =
+        synchronized(this) { if (session(pluginId) == expected) write() else null }
+
+    private fun shouldPull(pluginId: String, expected: Long, key: String, force: Boolean): Boolean =
+        ifCurrent(pluginId, expected) {
+            val now = System.currentTimeMillis()
+            if (!force && now - (lastPullAt[key] ?: 0L) < PULL_THROTTLE_MS) return false
+            lastPullAt[key] = now
+            true
+        } ?: false
+
+    internal fun beginRestore() {
+        synchronized(this) { restoring = true }
+        (generations.keys + profiles.keys + syncing).forEach { rotate(it) }
+    }
+
+    internal fun endRestore() {
+        synchronized(this) { restoring = false }
+    }
+
+    internal fun reloadFromPrefs() {
+        val previous = profiles.toMap()
         profiles.clear()
         loadProfiles()
+        for (pluginId in previous.keys + profiles.keys) {
+            val id = profiles[pluginId]?.id
+            if (id.isNullOrBlank() || id != previous[pluginId]?.id) advance(pluginId)
+        }
     }
 
     fun mergePortableProfiles(obj: JSONObject) {
@@ -76,6 +115,7 @@ class PluginAccountManager(ctx: Context) {
             val p = obj.optJSONObject(k) ?: continue
             val nick = p.optString("nickname").trim()
             if (nick.isNotEmpty() && profiles[k] == null) {
+                advance(k)
                 profiles[k] = PluginAccountProfile(
                     id = p.optString("id"),
                     nickname = nick,
@@ -118,7 +158,7 @@ class PluginAccountManager(ctx: Context) {
     }
 
     fun profile(pluginId: String): PluginAccountProfile? = profiles[pluginId]
-    fun isLoggedIn(pluginId: String): Boolean = profiles[pluginId] != null
+    fun isLoggedIn(pluginId: String): Boolean = !restoring && profiles[pluginId] != null
 
     fun supportsQrLogin(pluginId: String): Boolean {
         val plugins = IdjApp.instance.plugins
@@ -135,28 +175,34 @@ class PluginAccountManager(ctx: Context) {
         return "https://$host/"
     }
 
-    internal fun onPluginsRemoved(pluginIds: Set<String>) {
-        val editor = novelPrefs.edit()
-        for (pluginId in pluginIds) {
-            profiles.remove(pluginId)
-            lastSyncNote.remove(pluginId)
-            syncing.remove(pluginId)
-            synchronized(lastPullAt) { lastPullAt.remove(pluginId); lastPullAt.remove("novel:$pluginId") }
-            editor.remove("cloudShelf.$pluginId")
+    @Synchronized
+    private fun rotate(pluginId: String) {
+        generations[pluginId] = generation(pluginId) + 1L
+        lastSyncNote.remove(pluginId)
+        syncing.remove(pluginId)
+        lastPullAt.remove(pluginId)
+        lastPullAt.remove("novel:$pluginId")
+        lastReportedAt.keys.removeAll { it.startsWith("$pluginId:") || it.startsWith("novel:$pluginId:") }
+        synchronized(lastChapters) { lastChapters.keys.removeAll { it.startsWith("$pluginId|") } }
+    }
+
+    private fun advance(pluginId: String, removeProfile: Boolean = false) {
+        synchronized(this) {
+            rotate(pluginId)
+            if (removeProfile) profiles.remove(pluginId)
+            novelPrefs.edit().remove("cloudShelf.$pluginId").apply()
         }
-        editor.apply()
-        IdjApp.instance.musicStore.invalidateCloudPlaylists(pluginIds)
+        IdjApp.instance.musicStore.invalidateCloudPlaylists(pluginId)
+        invalidatePluginCaches(pluginId)
+    }
+
+    internal fun onPluginsRemoved(pluginIds: Set<String>) {
+        pluginIds.forEach { advance(it, removeProfile = true) }
         saveProfiles()
     }
 
     fun onPluginDataCleared(pluginId: String) {
-        profiles.remove(pluginId)
-        lastSyncNote.remove(pluginId)
-        synchronized(lastPullAt) { lastPullAt.remove(pluginId); lastPullAt.remove("novel:$pluginId") }
-        novelPrefs.edit().remove("cloudShelf.$pluginId").apply()
-        IdjApp.instance.musicStore.invalidateCloudPlaylists(pluginId)
-        invalidatePluginCaches(pluginId)
-        saveProfiles()
+        onPluginsRemoved(setOf(pluginId))
     }
 
     suspend fun startQrLogin(pluginId: String): PluginQrSession = withContext(Dispatchers.IO) {
@@ -208,26 +254,23 @@ class PluginAccountManager(ctx: Context) {
         pluginId: String,
         pullAfter: Boolean = true,
         fresh: Boolean = false,
-    ): PluginAccountProfile? {
+    ): PluginAccountProfile? = withContext(Dispatchers.Main.immediate) {
+        if (restoring) return@withContext null
         val ia = IdjApp.instance
-        val m = ia.plugins.manifest(pluginId) ?: return null
-        if (!m.login) return null
-        if (!ia.plugins.hasCapability(pluginId, "accountProfile")) {
-            if (fresh) {
-                withContext(Dispatchers.IO) { ia.plugins.clearCookies(pluginId) }
-                withContext(Dispatchers.Main) { onPluginDataCleared(pluginId) }
-            }
-            return null
-        }
-        withContext(Dispatchers.Main) { syncing.add(pluginId) }
+        if (ia.plugins.manifest(pluginId)?.login != true) return@withContext null
+        if (fresh) onPluginDataCleared(pluginId)
+        val expected = generation(pluginId)
+        syncing.add(pluginId)
         try {
             val o = withContext(Dispatchers.IO) {
+                if (!ia.plugins.hasCapability(pluginId, "accountProfile")) return@withContext JSONObject()
                 ia.plugins.video(pluginId).callRaw(
                     "accountProfile",
                     JSONObject().put("fresh", fresh),
                     15.0,
                 )
             }
+            if (generation(pluginId) != expected || restoring) return@withContext null
             val loggedIn = o.opt("loggedIn") == true
             val nick = PluginOut.s(o.opt("nickname") ?: o.opt("name"), 80)
             val identity = listOf("id", "uid", "userId")
@@ -235,67 +278,43 @@ class PluginAccountManager(ctx: Context) {
                 .firstOrNull { it.isNotEmpty() }
                 .orEmpty()
             if (loggedIn && (identity.isNotEmpty() || nick.isNotEmpty())) {
-                val existing = profiles[pluginId]
-                if (!fresh && identity.isEmpty() && !existing?.id.isNullOrEmpty()) return existing
                 val prof = PluginAccountProfile(
                     id = identity,
                     nickname = nick.ifEmpty { identity },
                     avatarUrl = PluginOut.url(o.opt("avatar") ?: o.opt("avatarUrl")),
                     subtitle = PluginOut.s(o.opt("subtitle"), 120),
                 )
-                withContext(Dispatchers.Main) {
-                    val prev = profiles[pluginId]
-                    if (prev == null || prev.id != prof.id || (prof.id.isEmpty() && prev.nickname != prof.nickname)) {
-                        ia.musicStore.invalidateCloudPlaylists(pluginId)
-                        synchronized(lastPullAt) { lastPullAt.remove(pluginId) }
-                    }
-                    profiles[pluginId] = prof
-                    saveProfiles()
-                    if (prev == null || prev.id != prof.id) invalidatePluginCaches(pluginId)
-                }
-                if (pullAfter) scope.launch { syncAccount(pluginId, force = false) }
-                return prof
-            } else if (o.opt("loggedIn") == false) {
-                withContext(Dispatchers.IO) { ia.plugins.clearCookies(pluginId) }
-                withContext(Dispatchers.Main) {
-                    val had = profiles.remove(pluginId) != null
-                    ia.musicStore.invalidateCloudPlaylists(pluginId)
-                    saveProfiles()
-                    if (had) invalidatePluginCaches(pluginId)
-                }
-                return null
+                if (identity.isBlank() || profiles[pluginId]?.id != identity) advance(pluginId, removeProfile = true)
+                profiles[pluginId] = prof
+                saveProfiles()
+                val accepted = generation(pluginId)
+                if (pullAfter) scope.launch { syncAccount(pluginId, force = false, expected = accepted) }
+                return@withContext prof
             }
-            if (fresh) {
-                withContext(Dispatchers.IO) { ia.plugins.clearCookies(pluginId) }
-                withContext(Dispatchers.Main) {
-                    val had = profiles.remove(pluginId) != null
-                    ia.musicStore.invalidateCloudPlaylists(pluginId)
-                    saveProfiles()
-                    if (had) invalidatePluginCaches(pluginId)
-                }
-            }
+            if (!fresh && o.opt("loggedIn") != false) return@withContext null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             ia.plugins.log(pluginId, "账号状态刷新失败：${e.message}")
-            if (fresh) {
-                withContext(Dispatchers.IO) { ia.plugins.clearCookies(pluginId) }
-                withContext(Dispatchers.Main) { onPluginDataCleared(pluginId) }
-            }
+            if (!fresh) return@withContext null
         } finally {
-            withContext(Dispatchers.Main) { syncing.remove(pluginId) }
+            if (generation(pluginId) == expected) syncing.remove(pluginId)
         }
-        return null
+        if (generation(pluginId) == expected && !restoring) {
+            onPluginDataCleared(pluginId)
+            clearCookies(pluginId, generation(pluginId))
+        }
+        null
     }
 
     suspend fun syncAccount(pluginId: String, force: Boolean = false) {
-        if (!isLoggedIn(pluginId)) return
-        val now = System.currentTimeMillis()
-        synchronized(lastPullAt) {
-            val prev = lastPullAt[pluginId] ?: 0L
-            if (!force && now - prev < PULL_THROTTLE_MS) return
-            lastPullAt[pluginId] = now
-        }
+        syncAccount(pluginId, force, session(pluginId) ?: return)
+    }
+
+    private suspend fun syncAccount(pluginId: String, force: Boolean, expected: Long) {
+        if (!shouldPull(pluginId, expected, pluginId, force)) return
         val ia = IdjApp.instance
-        withContext(Dispatchers.Main) { syncing.add(pluginId) }
+        withContext(Dispatchers.Main) { ifCurrent(pluginId, expected) { syncing.add(pluginId) } } ?: return
         var syncedHist = 0
         var syncedFav = 0
         var firstErr: String? = null
@@ -328,8 +347,8 @@ class PluginAccountManager(ctx: Context) {
                     }
                     if (list.isNotEmpty()) {
                         syncedHist = withContext(Dispatchers.Main) {
-                            ia.library.mergeCloudWatchHistory(list, restoreCleared = force)
-                        }
+                            ifCurrent(pluginId, expected) { ia.library.mergeCloudWatchHistory(list, restoreCleared = force) }
+                        } ?: return
                     }
                 } catch (e: Exception) {
                     firstErr = (e as? PluginException)?.friendly ?: e.message
@@ -337,6 +356,7 @@ class PluginAccountManager(ctx: Context) {
                 }
             }
 
+            if (session(pluginId) != expected) return
             if (ia.plugins.hasCapability(pluginId, "accountFavorites") || ia.plugins.hasCapability(pluginId, "account")) {
                 try {
                     val o = withContext(Dispatchers.IO) {
@@ -352,7 +372,7 @@ class PluginAccountManager(ctx: Context) {
                         Triple(PluginVideo.sid(pluginId, rawSid), title to cover, upd)
                     }
                     if (list.isNotEmpty()) {
-                        withContext(Dispatchers.Main) { ia.library.mergeCloudFavorites(list) }
+                        withContext(Dispatchers.Main) { ifCurrent(pluginId, expected) { ia.library.mergeCloudFavorites(list) } } ?: return
                         syncedFav = list.size
                     }
                 } catch (e: Exception) {
@@ -362,17 +382,19 @@ class PluginAccountManager(ctx: Context) {
             }
 
             var syncedPlaylists = 0
+            if (session(pluginId) != expected) return
             if (ia.plugins.hasCapability(pluginId, "accountPlaylists")) {
                 syncedPlaylists = runCatching { ia.musicStore.syncCloudPlaylists() }.getOrDefault(0)
             }
 
             var syncedNovel = 0
             if (ia.plugins.hasCapability(pluginId, "accountBookshelf")) {
-                syncedNovel = syncNovelShelf(pluginId, force = force)
+                syncedNovel = syncNovelShelf(pluginId, force, expected)
             }
             val novelNote = if (syncedNovel > 0) null else lastSyncNote[pluginId]
 
             withContext(Dispatchers.Main) {
+                if (session(pluginId) != expected) return@withContext
                 if (syncedHist > 0 || syncedFav > 0 || syncedPlaylists > 0 || syncedNovel > 0) {
                     val parts = ArrayList<String>()
                     if (syncedHist > 0) parts += "历史 $syncedHist 条"
@@ -389,7 +411,7 @@ class PluginAccountManager(ctx: Context) {
                 }
             }
         } finally {
-            withContext(Dispatchers.Main) { syncing.remove(pluginId) }
+            withContext(NonCancellable + Dispatchers.Main) { ifCurrent(pluginId, expected) { syncing.remove(pluginId) } }
         }
     }
 
@@ -403,18 +425,20 @@ class PluginAccountManager(ctx: Context) {
         accumulatedMs: Long,
         force: Boolean = false,
     ) {
-        if (!isLoggedIn(pluginId) || seriesId.isEmpty() || episodeNumber <= 0 || positionMs <= 0L) return
+        val expected = session(pluginId) ?: return
+        if (seriesId.isEmpty() || episodeNumber <= 0 || positionMs <= 0L) return
         val plugins = IdjApp.instance.plugins
         if (!plugins.hasCapability(pluginId, "accountReportProgress") && !plugins.hasCapability(pluginId, "account")) return
         val key = "$pluginId:$seriesId:$episodeId"
         val now = System.currentTimeMillis()
-        synchronized(lastReportedAt) {
+        ifCurrent(pluginId, expected) {
             val prev = lastReportedAt[key] ?: 0L
             if (!force && now - prev < REPORT_THROTTLE_MS) return
             lastReportedAt[key] = now
-        }
+        } ?: return
         scope.launch {
             try {
+                if (session(pluginId) != expected) return@launch
                 val o = plugins.video(pluginId).callRaw(
                     "accountReportProgress",
                     JSONObject()
@@ -429,6 +453,7 @@ class PluginAccountManager(ctx: Context) {
                 val ok = o.optBoolean("ok", false)
                 val msg = PluginOut.s(o.opt("message"), 120)
                 withContext(Dispatchers.Main) {
+                    if (session(pluginId) != expected) return@withContext
                     if (ok) lastSyncNote[pluginId] = msg.ifEmpty { "已同步第 $episodeNumber 集" }
                     else if (msg.isNotEmpty()) lastSyncNote[pluginId] = "同步未生效（$msg）"
                 }
@@ -439,11 +464,13 @@ class PluginAccountManager(ctx: Context) {
     }
 
     fun syncFavoriteAsync(pluginId: String, seriesId: String, favorite: Boolean) {
-        if (!isLoggedIn(pluginId) || seriesId.isEmpty()) return
+        val expected = session(pluginId) ?: return
+        if (seriesId.isEmpty()) return
         val plugins = IdjApp.instance.plugins
         if (!plugins.hasCapability(pluginId, "accountSetFavorite") && !plugins.hasCapability(pluginId, "account")) return
         scope.launch {
             try {
+                if (session(pluginId) != expected) return@launch
                 plugins.video(pluginId).callRaw(
                     "accountSetFavorite",
                     JSONObject().put("seriesId", seriesId).put("favorite", favorite),
@@ -464,17 +491,14 @@ class PluginAccountManager(ctx: Context) {
     }
 
     suspend fun syncNovelShelf(pluginId: String, force: Boolean = false): Int {
-        if (!isLoggedIn(pluginId)) return 0
+        return syncNovelShelf(pluginId, force, session(pluginId) ?: return 0)
+    }
+
+    private suspend fun syncNovelShelf(pluginId: String, force: Boolean, expected: Long): Int {
         val plugins = IdjApp.instance.plugins
         if (!plugins.hasCapability(pluginId, "accountBookshelf")) return 0
-        val key = "novel:$pluginId"
-        val now = System.currentTimeMillis()
-        synchronized(lastPullAt) {
-            val prev = lastPullAt[key] ?: 0L
-            if (!force && now - prev < PULL_THROTTLE_MS) return 0
-            lastPullAt[key] = now
-        }
-        withContext(Dispatchers.Main) { syncing.add(pluginId) }
+        if (!shouldPull(pluginId, expected, "novel:$pluginId", force)) return 0
+        val started = withContext(Dispatchers.Main) { ifCurrent(pluginId, expected) { syncing.add(pluginId) } } ?: return 0
         try {
             val allItems = withContext(Dispatchers.IO) {
                 val novel = plugins.novel(pluginId)
@@ -482,6 +506,7 @@ class PluginAccountManager(ctx: Context) {
                 val seen = HashSet<String>()
                 var p = 1
                 while (p <= 20) {
+                    if (session(pluginId) != expected) return@withContext null
                     val pageShelf = novel.bookshelf(page = p)
                     var added = 0
                     for (item in pageShelf.items) {
@@ -491,32 +516,33 @@ class PluginAccountManager(ctx: Context) {
                     p++
                 }
                 acc
-            }
-            val applied = withContext(Dispatchers.IO) { mergeNovelShelf(pluginId, allItems) }
-            val cloudOnly = runCatching {
-                org.json.JSONArray(novelPrefs.getString("cloudShelf.$pluginId", "[]")).length()
-            }.getOrDefault(0)
+            } ?: return 0
+            val (applied, cloudOnly) = withContext(Dispatchers.IO) { mergeNovelShelf(pluginId, expected, allItems) } ?: return 0
             withContext(Dispatchers.Main) {
+                if (session(pluginId) != expected) return@withContext
                 val parts = ArrayList<String>()
                 if (applied > 0) parts += "进度 $applied 本"
                 if (cloudOnly > 0) parts += "云端待加入 $cloudOnly 本"
                 lastSyncNote[pluginId] = if (parts.isEmpty()) "云端书架已是最新" else "已同步 " + parts.joinToString(" · ")
             }
             return applied
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             val msg = (e as? com.iduanju.jiebudiao.core.util.ProviderException)?.message ?: e.message ?: "同步失败"
-            withContext(Dispatchers.Main) { lastSyncNote[pluginId] = "同步未生效：$msg" }
+            withContext(Dispatchers.Main) { ifCurrent(pluginId, expected) { lastSyncNote[pluginId] = "同步未生效：$msg" } }
             plugins.log(pluginId, "拉取云端书架失败：$msg")
             return 0
         } finally {
-            withContext(Dispatchers.Main) { syncing.remove(pluginId) }
+            if (started) withContext(NonCancellable + Dispatchers.Main) { ifCurrent(pluginId, expected) { syncing.remove(pluginId) } }
         }
     }
 
     /** LWW merge of `accountBookshelf` rows onto the local shelf; unknowns are kept for the shelf UI to offer. */
-    private fun mergeNovelShelf(pluginId: String, items: List<PluginNovelShelfItem>): Int {
+    private fun mergeNovelShelf(pluginId: String, expected: Long, items: List<PluginNovelShelfItem>): Pair<Int, Int>? {
+        if (session(pluginId) != expected) return null
         val source = com.iduanju.jiebudiao.core.plugin.PluginNovelSource.key(pluginId)
-        val cache = com.iduanju.jiebudiao.core.novel.NovelCache(java.io.File(filesDir, "novel-cache-v2"))
+        val cache = IdjApp.instance.novelCache
         val shelf = runCatching { cache.books() }.getOrDefault(emptyList()).filter { it.source == source }
         val progress = NovelProgressStore.readAll(novelPrefs)
         val changes = mutableMapOf<String, NovelProgressStore.Record>()
@@ -529,7 +555,9 @@ class PluginAccountManager(ctx: Context) {
             if (deletedAt > 0L && maxOf(row.readAtMs, row.updatedAtMs, row.addedAtMs) <= deletedAt) continue
             val saved = shelf.firstOrNull { it.book.url == row.id }
             if (saved == null) { cloudOnly += row; continue }
-            cache.updateShelfMeta(source, row.id, row.groupName, row.pinned, row.sortOrder)
+            ifCurrent(pluginId, expected) {
+                cache.updateShelfMeta(source, row.id, row.groupName, row.pinned, row.sortOrder)
+            } ?: return null
             if (saved.chapters.isEmpty()) continue
             val rawIndex = row.chapterIndex
                 ?: row.chapterId?.let { cid -> saved.chapters.indexOfFirst { it.url == cid }.takeIf { it >= 0 } }
@@ -549,24 +577,25 @@ class PluginAccountManager(ctx: Context) {
                 applied++
             }
         }
-        if (applied > 0) NovelProgressStore.mergeRecords(novelPrefs, changes)
-        val arr = org.json.JSONArray()
-        cloudOnly.forEach { arr.put(it.toJSON()) }
-        novelPrefs.edit().putString("cloudShelf.$pluginId", arr.toString()).apply()
-        return applied
+        return ifCurrent(pluginId, expected) {
+            if (applied > 0) NovelProgressStore.mergeRecords(novelPrefs, changes)
+            saveCloudShelf(pluginId, cloudOnly)
+            applied to cloudOnly.size
+        }
     }
 
     /** Mirrors a local add/remove to the site bookshelf. Local state wins; failures leave a visible sync note. */
-    fun syncNovelShelfItemAsync(pluginId: String, bookId: String, inShelf: Boolean, groupId: String? = null) {
-        if (!isLoggedIn(pluginId) || bookId.isEmpty()) return
+    fun syncNovelShelfItemAsync(pluginId: String, bookId: String, inShelf: Boolean, groupId: String? = null, expected: Long = generation(pluginId)) {
+        if (session(pluginId) != expected || bookId.isEmpty()) return
         val plugins = IdjApp.instance.plugins
         if (!plugins.hasCapability(pluginId, "accountSetBookshelf")) return
         scope.launch {
             try {
+                if (session(pluginId) != expected) return@launch
                 val msg = plugins.novel(pluginId).setBookshelf(bookId, inShelf, groupId)
-                withContext(Dispatchers.Main) { if (msg.isNotEmpty()) lastSyncNote[pluginId] = msg }
+                if (msg.isNotEmpty()) withContext(Dispatchers.Main) { ifCurrent(pluginId, expected) { lastSyncNote[pluginId] = msg } }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { lastSyncNote[pluginId] = "云端书架未同步：${e.message}" }
+                withContext(Dispatchers.Main) { ifCurrent(pluginId, expected) { lastSyncNote[pluginId] = "云端书架未同步：${e.message}" } }
                 plugins.log(pluginId, "同步书架失败：${e.message}")
             }
         }
@@ -581,7 +610,8 @@ class PluginAccountManager(ctx: Context) {
         chapterIdOverride: String? = null,
         force: Boolean = false,
     ) {
-        if (!isLoggedIn(pluginId) || bookId.isEmpty() || chapterIndex < 0) return
+        val expected = session(pluginId) ?: return
+        if (bookId.isEmpty() || chapterIndex < 0) return
         val plugins = IdjApp.instance.plugins
         if (!plugins.hasCapability(pluginId, "accountReportNovelProgress")) return
         val now = System.currentTimeMillis()
@@ -591,56 +621,66 @@ class PluginAccountManager(ctx: Context) {
             var total = totalChapters
             if (chapterId.isNullOrBlank() || total <= 0) {
                 val source = com.iduanju.jiebudiao.core.plugin.PluginNovelSource.key(pluginId)
-                val cache = com.iduanju.jiebudiao.core.novel.NovelCache(java.io.File(filesDir, "novel-cache-v2"))
+                val cache = IdjApp.instance.novelCache
                 val saved = runCatching { cache.books().firstOrNull { it.source == source && it.book.url == bookId } }.getOrNull()
                 if (saved != null && saved.chapters.isNotEmpty()) {
                     if (total <= 0) total = saved.chapters.size
                     if (chapterId.isNullOrBlank() && chapterIndex in saved.chapters.indices) {
                         chapterId = saved.chapters[chapterIndex].url
-                        notePluginChapter(pluginId, bookId, chapterIndex, chapterId)
+                        ifCurrent(pluginId, expected) { notePluginChapter(pluginId, bookId, chapterIndex, chapterId) }
                     }
                 }
             }
             val resolvedId = chapterId?.takeIf { it.isNotBlank() } ?: return@launch
             val key = "novel:$pluginId:$bookId:$resolvedId"
-            synchronized(lastReportedAt) {
+            ifCurrent(pluginId, expected) {
                 val prev = lastReportedAt[key] ?: 0L
                 if (!force && now - prev < REPORT_THROTTLE_MS) return@launch
                 lastReportedAt[key] = now
-            }
+            } ?: return@launch
             val ratio = if (total > 0) (chapterIndex + 1).toDouble() / total else 0.0
             try {
                 val msg = plugins.novel(pluginId).reportProgress(bookId, resolvedId, chapterIndex, ratio, now)
                 withContext(Dispatchers.Main) {
+                    if (session(pluginId) != expected) return@withContext
                     lastSyncNote[pluginId] = msg.ifEmpty { "已同步第 ${chapterIndex + 1} 章" }
                 }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { lastSyncNote[pluginId] = "同步未生效（${e.message}）" }
+                withContext(Dispatchers.Main) { ifCurrent(pluginId, expected) { lastSyncNote[pluginId] = "同步未生效（${e.message}）" } }
                 plugins.log(pluginId, "上报阅读进度失败：${e.message}")
             }
         }
     }
 
     /** 云端书架里、本机还没加入的书（拉取时写入 `cloudShelf.<pluginId>`）。 */
+    @Synchronized
     fun cloudShelf(pluginId: String): List<PluginNovelShelfItem> {
-        val raw = novelPrefs.getString("cloudShelf.$pluginId", "[]") ?: "[]"
+        if (!isLoggedIn(pluginId)) return emptyList()
+        val raw = novelPrefs.getString("cloudShelf.$pluginId", null) ?: return emptyList()
         return runCatching {
-            val arr = org.json.JSONArray(raw)
+            val snapshot = JSONObject(raw)
+            if (snapshot.optString("owner") != shelfOwner(pluginId)) return emptyList()
+            val arr = snapshot.getJSONArray("items")
             (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { PluginNovelShelfItem.of(it) } }
         }.getOrDefault(emptyList())
     }
 
+    private fun shelfOwner(pluginId: String): String = profiles.getValue(pluginId).id.takeIf { it.isNotBlank() }
+        ?.let { "account:$it" } ?: "session:$anonymousSession:${generation(pluginId)}"
+
     private fun saveCloudShelf(pluginId: String, rows: List<PluginNovelShelfItem>) {
         val arr = org.json.JSONArray()
         rows.forEach { arr.put(it.toJSON()) }
-        novelPrefs.edit().putString("cloudShelf.$pluginId", arr.toString()).apply()
+        val snapshot = JSONObject().put("owner", shelfOwner(pluginId)).put("items", arr)
+        novelPrefs.edit().putString("cloudShelf.$pluginId", snapshot.toString()).apply()
     }
 
     /**
      * 云端行 → 本机书架：补目录、写入 [com.iduanju.jiebudiao.core.novel.NovelCache]、按云端章节位置写阅读进度，
      * 然后把该书从「待加入」里移除。返回是否成功。
      */
-    suspend fun adoptCloudShelfItem(pluginId: String, row: PluginNovelShelfItem): Boolean = withContext(Dispatchers.IO) {
+    suspend fun adoptCloudShelfItem(pluginId: String, row: PluginNovelShelfItem, expected: Long): Boolean = withContext(Dispatchers.IO) {
+        if (session(pluginId) != expected) return@withContext false
         val plugins = IdjApp.instance.plugins
         val novel = runCatching { plugins.novel(pluginId) }.getOrNull() ?: return@withContext false
         return@withContext try {
@@ -651,24 +691,23 @@ class PluginAccountManager(ctx: Context) {
             val details = novel.detail(hit)
             val chapters = details.chapters
             if (chapters.isEmpty()) return@withContext false
-            val cache = com.iduanju.jiebudiao.core.novel.NovelCache(java.io.File(filesDir, "novel-cache-v2"))
-            cache.saveBook(source, hit, chapters, details)
-            cache.updateShelfMeta(source, row.id, row.groupName, row.pinned, row.sortOrder)
-            val canonical = "web|$source|${row.id}"
-            NovelProgressStore.clearDeletedBook(novelPrefs, canonical)
-            val resolvedIndex = row.chapterIndex
-                ?: row.chapterId?.let { cid -> chapters.indexOfFirst { it.url == cid }.takeIf { it >= 0 } }
-                ?: 0
-            val index = resolvedIndex.coerceIn(0, chapters.lastIndex)
-            if (index > 0) {
-                notePluginChapter(pluginId, row.id, index, chapters[index].url)
-                NovelProgressStore.record(
-                    novelPrefs, "$source|${row.id}", canonical, index, 0,
-                    chapters[index].title,
-                )
-            }
-            saveCloudShelf(pluginId, cloudShelf(pluginId).filterNot { it.id == row.id })
-            syncNovelShelfItemAsync(pluginId, row.id, true, row.groupId)
+            val cache = IdjApp.instance.novelCache
+            ifCurrent(pluginId, expected) {
+                cache.saveBook(source, hit, chapters, details)
+                cache.updateShelfMeta(source, row.id, row.groupName, row.pinned, row.sortOrder)
+                val canonical = "web|$source|${row.id}"
+                NovelProgressStore.clearDeletedBook(novelPrefs, canonical)
+                val resolvedIndex = row.chapterIndex
+                    ?: row.chapterId?.let { cid -> chapters.indexOfFirst { it.url == cid }.takeIf { it >= 0 } }
+                    ?: 0
+                val index = resolvedIndex.coerceIn(0, chapters.lastIndex)
+                if (index > 0) {
+                    notePluginChapter(pluginId, row.id, index, chapters[index].url)
+                    NovelProgressStore.record(novelPrefs, "$source|${row.id}", canonical, index, 0, chapters[index].title)
+                }
+                saveCloudShelf(pluginId, cloudShelf(pluginId).filterNot { it.id == row.id })
+            } ?: return@withContext false
+            syncNovelShelfItemAsync(pluginId, row.id, true, row.groupId, expected)
             true
         } catch (e: Exception) {
             plugins.log(pluginId, "加入云端书籍失败：${e.message}")
@@ -678,28 +717,38 @@ class PluginAccountManager(ctx: Context) {
 
     /** 登录态变化后清掉该插件的首页分类与榜单缓存（含失败记录），让「官方关注」等依赖登录的列表重新请求。须在主线程调用。 */
     private fun invalidatePluginCaches(pluginId: String) {
+        EpisodeCache.invalidatePlugin(pluginId)
         com.iduanju.jiebudiao.data.Catalog.invalidatePlugin(pluginId)
         com.iduanju.jiebudiao.ui.home.PluginEditorialCache.invalidate(pluginId)
         IdjApp.instance.plugins.log(pluginId, "登录状态变化，已刷新首页分类与榜单缓存")
     }
 
+    private suspend fun clearCookies(pluginId: String, expected: Long) {
+        withContext(Dispatchers.IO) {
+            if (!restoring && generation(pluginId) == expected) IdjApp.instance.plugins.clearCookies(pluginId)
+        }
+        withContext(Dispatchers.Main.immediate) {
+            if (!restoring && generation(pluginId) == expected) invalidatePluginCaches(pluginId)
+        }
+    }
+
     suspend fun logout(pluginId: String) {
         val ia = IdjApp.instance
-        withContext(Dispatchers.IO) {
-            if (ia.plugins.hasCapability(pluginId, "accountLogout")) {
-                runCatching { ia.plugins.video(pluginId).callRaw("accountLogout", JSONObject(), 10.0) }
+        val expected = withContext(Dispatchers.Main.immediate) {
+            if (restoring) return@withContext null
+            onPluginDataCleared(pluginId)
+            generation(pluginId)
+        } ?: return
+        try {
+            withContext(Dispatchers.IO) {
+                if (generation(pluginId) == expected && ia.plugins.hasCapability(pluginId, "accountLogout")) {
+                    runCatching { ia.plugins.video(pluginId).callRaw("accountLogout", JSONObject(), 10.0) }
+                }
             }
-            ia.plugins.clearCookies(pluginId)
+        } finally {
+            withContext(NonCancellable) { clearCookies(pluginId, expected) }
         }
-        withContext(Dispatchers.Main) {
-            profiles.remove(pluginId)
-            lastSyncNote.remove(pluginId)
-            synchronized(lastPullAt) { lastPullAt.remove(pluginId); lastPullAt.remove("novel:$pluginId") }
-            novelPrefs.edit().remove("cloudShelf.$pluginId").apply()
-            ia.musicStore.invalidateCloudPlaylists(pluginId)
-            saveProfiles()
-            invalidatePluginCaches(pluginId)
-        }
+        if (generation(pluginId) != expected || restoring) return
         if (ia.plugins.manifest(pluginId)?.typeRaw == "music") {
             runCatching { ia.musicStore.syncCloudPlaylists() }
         }

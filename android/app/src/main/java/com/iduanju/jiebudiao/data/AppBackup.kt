@@ -10,14 +10,13 @@ import com.iduanju.jiebudiao.core.manga.MangaItem
 import com.iduanju.jiebudiao.core.novel.LegadoCookies
 import com.iduanju.jiebudiao.core.novel.LegadoLogin
 import com.iduanju.jiebudiao.core.novel.LegadoReplaceStore
-import com.iduanju.jiebudiao.core.novel.LocalNovelLibrary
-import com.iduanju.jiebudiao.core.novel.NovelCache
 import com.iduanju.jiebudiao.core.novel.NovelChapter
 import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.util.replaceAtomically
 import com.iduanju.jiebudiao.core.plugin.DomainRule
 import com.iduanju.jiebudiao.core.plugin.PluginBundle
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
+import com.iduanju.jiebudiao.core.sync.SyncDocument
 import com.iduanju.jiebudiao.core.tvbox.LenientJson
 import com.iduanju.jiebudiao.core.tvbox.TVBoxState
 import com.iduanju.jiebudiao.manga.MangaStore
@@ -50,6 +49,7 @@ import com.google.gson.Gson
 import com.google.gson.stream.JsonWriter
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -164,12 +164,10 @@ object AppBackup {
 
     internal val BACKUP_PREFS = listOf("idj", "library", "novel", "danmaku", "player", "stv_music_fx_v1", "idj_player_prefs", "idj_audiobook", "idj_sports")
 
-    internal fun localBooks(ctx: Context) = LocalNovelLibrary(File(ctx.filesDir, "local-novels"))
-
     suspend fun createBackupData(ctx: Context, preserving: RemoteCarryover? = null): ByteArray = operations.withLock {
         val root = createBackupJson(ctx, preserving)
         withContext(Dispatchers.IO) {
-            val books = localBooks(ctx).backupBooks()
+            val books = IdjApp.instance.localBooks.backupBooks()
             if (books.length() > 0) root.put(LOCAL_BOOKS, books)
             encodeArchive(root)
         }
@@ -192,7 +190,7 @@ object AppBackup {
         val parsed = withContext(Dispatchers.IO) {
             parse().also { root ->
                 if (root.has(LOCAL_BOOKS)) {
-                    localBooks(ctx).restoreBooks(root.getJSONArray(LOCAL_BOOKS))
+                    IdjApp.instance.localBooks.restoreBooks(root.getJSONArray(LOCAL_BOOKS))
                     root.remove(LOCAL_BOOKS)
                 }
             }
@@ -202,7 +200,16 @@ object AppBackup {
 
     internal fun parseArchive(rawData: ByteArray): JSONObject = readArchive { rawData.inputStream() }
 
-    internal suspend fun restore(ctx: Context, parsed: JSONObject): RestoreSummary = restoreImpl(ctx, parsed)
+    internal suspend fun restore(ctx: Context, parsed: JSONObject, local: SyncDocument? = null, merged: SyncDocument? = null): RestoreSummary {
+        val accounts = IdjApp.instance.pluginAccounts
+        try {
+            withContext(Dispatchers.Main.immediate) { accounts.beginRestore() }
+            if (local != null && merged != null) ConfigLocalApplier.apply(ctx, local, merged)
+            return restoreImpl(ctx, parsed, local)
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) { accounts.endRestore() }
+        }
+    }
 
     internal fun encodeArchive(root: JSONObject): ByteArray {
         val output = ByteArrayOutputStream()

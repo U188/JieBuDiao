@@ -7,6 +7,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A JavaScript engine the runtime can drive (QuickJS on Android; a fake in JVM tests). All calls happen on the
@@ -141,37 +142,43 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, engineFacto
     @Volatile var broken: String? = null; private set
 
     init {
-        run(15.0) {
-            val e = engineFactory()
-            e.install { n, a ->
-                try { host.handle(n, a) } catch (x: PluginException) { PluginGlue.ERR + x.json() }
-                catch (x: Exception) { PluginGlue.ERR + PluginException("E_INTERNAL", x.message ?: x.toString()).json() }
+        try {
+            run(15.0) {
+                val runtime = engineFactory()
+                engine = runtime
+                runtime.install { name, args ->
+                    try { host.handle(name, args) } catch (failure: PluginException) { PluginGlue.ERR + failure.json() }
+                    catch (failure: Exception) { PluginGlue.ERR + PluginException("E_INTERNAL", failure.message ?: failure.toString()).json() }
+                }
+                runtime.eval(PluginGlue.prelude, "prelude.js")
+                runtime.eval(PluginGlue.script(bundle.source), bundle.manifest.entry)
             }
-            e.eval(PluginGlue.prelude, "prelude.js")
-            e.eval(PluginGlue.script(bundle.source), bundle.manifest.entry)
-            engine = e
+        } catch (failure: Exception) {
+            retire()
+            throw failure
         }
     }
 
-    @Volatile private var abandoned = false
-
     private fun <T> run(timeout: Double, f: () -> T): T {
-        broken?.let { throw PluginException("E_INTERNAL", it) }
-        val fut = thread.submit(Callable {
-            try {
-                f()
-            } finally {
-                if (abandoned) {
-                    runCatching { engine?.close() }
-                    engine = null
-                }
-            }
-        })
+        val claimed = AtomicBoolean()
+        val fut = synchronized(thread) {
+            broken?.let { throw PluginException("E_INTERNAL", it) }
+            thread.submit(Callable {
+                if (!claimed.compareAndSet(false, true)) throw PluginException("E_TIMEOUT", "排队超时")
+                broken?.let { throw PluginException("E_INTERNAL", it) }
+                val result = f()
+                broken?.let { throw PluginException("E_INTERNAL", it) }
+                result
+            })
+        }
         return try { fut.get((timeout * 1000).toLong(), TimeUnit.MILLISECONDS) }
         catch (_: TimeoutException) {
-            abandoned = true
-            broken = "插件执行超时，已停用（重新打开 App 后恢复）"; fut.cancel(true); thread.shutdownNow()
+            if (!claimed.compareAndSet(false, true)) retire("插件执行超时")
+            fut.cancel(true)
             throw PluginException("E_TIMEOUT", "${timeout.toInt()}s")
+        } catch (interrupted: InterruptedException) {
+            fut.cancel(true)
+            throw interrupted
         } catch (e: java.util.concurrent.ExecutionException) {
             val c = e.cause
             throw if (c is PluginException) c else PluginException("E_INTERNAL", c?.message ?: c.toString())
@@ -196,9 +203,16 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, engineFacto
         } finally { host.endCall() }
     }
 
+    fun retire(reason: String = "插件已重载") = synchronized(thread) {
+        if (thread.isShutdown) return@synchronized
+        broken = reason
+        host.retired = true
+        thread.execute { runCatching { engine?.close() }; engine = null }
+        thread.shutdown()
+    }
+
     fun close() {
-        abandoned = true
-        try { thread.submit { engine?.close(); engine = null }.get(2, TimeUnit.SECONDS) } catch (_: Exception) {}
-        thread.shutdownNow()
+        retire()
+        thread.awaitTermination(2, TimeUnit.SECONDS)
     }
 }

@@ -166,7 +166,7 @@ private fun TvPlayerStage(
                         stageFocus.requestFocus()
                     }
                 }
-                val status = session.status.ifEmpty { if (session.buffering || !session.firstFrame) "缓冲中…" else "" }
+                val status = session.status.ifEmpty { if (session.playRequested && (session.buffering || !session.firstFrame)) "缓冲中…" else "" }
                 if (status.isNotEmpty()) {
                     Text(status, color = Color.White, fontSize = TvDimens.textBody, modifier = Modifier.align(Alignment.Center))
                 }
@@ -227,8 +227,7 @@ private fun PlayerLifecycle(session: PlayerSession) {
                     val inPip = PipHost.isInPip.value ||
                         (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
                     if (!inPip && !PlayerPrefs.getBackgroundPlay(ctx)) {
-                        session.player.playWhenReady = false
-                        session.player.pause()
+                        session.pauseForBackground()
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> session.syncPlayingState()

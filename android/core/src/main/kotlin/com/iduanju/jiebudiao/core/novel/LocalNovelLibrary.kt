@@ -148,8 +148,7 @@ class LocalNovelLibrary(private val root: File) {
     fun remove(id: String): Boolean {
         if (!isSafeId(id)) return false
         val dir = File(root, id)
-        if (!dir.exists()) return false
-        return dir.deleteRecursively()
+        return !dir.exists() || dir.deleteRecursively()
     }
 
     private fun saveNormalized(
@@ -171,6 +170,7 @@ class LocalNovelLibrary(private val root: File) {
             null
         }
         val addedAt = existingAddedAt ?: nowMs
+        val newBook = !textFile.isFile
         textFile.replaceAtomically { it.writeText(normalizedText) }
         val meta = JSONObject()
             .put("id", id)
@@ -185,7 +185,15 @@ class LocalNovelLibrary(private val root: File) {
                     }
                 },
             )
-        metaFile.replaceAtomically { it.writeText(meta.toString()) }
+        try {
+            metaFile.replaceAtomically { it.writeText(meta.toString()) }
+        } catch (failure: Exception) {
+            if (newBook) {
+                textFile.delete()
+                dir.delete()
+            }
+            throw failure
+        }
         return Loaded(Entry(id, title, author, chapters, addedAt), normalizedText)
     }
 

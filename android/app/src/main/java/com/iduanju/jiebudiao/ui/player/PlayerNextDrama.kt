@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.data.Catalog
 import com.iduanju.jiebudiao.core.hongguo.HGRankGenre
 import com.iduanju.jiebudiao.core.hongguo.HGRankSub
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
@@ -79,6 +80,11 @@ object PlayerNextDrama {
     private val pools = ConcurrentHashMap<HGRankGenre, Pool>()
     private val details = ConcurrentHashMap<String, Pair<HGSeriesDetail, Long>>()
     private val streams = ConcurrentHashMap<String, Pair<Deferred<Playable>, Long>>()
+
+    internal fun invalidatePlugin(pluginId: String) {
+        details.keys.removeAll { Catalog.accountPluginId(it) == pluginId }
+        streams.keys.removeAll { Catalog.accountPluginId(it) == pluginId }
+    }
 
     /** 换一部: never offer [seriesId] again in this session. */
     fun skip(seriesId: String) { skipped.add(seriesId) }
@@ -193,10 +199,13 @@ object PlayerNextDrama {
 
     /** Warm the picked drama's detail so the next PlayerScreen opens without a detail round-trip. */
     suspend fun prefetchDetail(seriesId: String): HGSeriesDetail? {
+        val pluginId = Catalog.accountPluginId(seriesId)
+        val generation = pluginId?.let { IdjApp.instance.pluginAccounts.generation(it) }
         details[seriesId]?.takeIf { System.currentTimeMillis() - it.second < DETAIL_TTL_MS }?.let { return it.first }
         return withContext(Dispatchers.IO) {
-            try { com.iduanju.jiebudiao.data.Catalog.detail(seriesId, web = false) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        }?.also { details[seriesId] = it to System.currentTimeMillis() }
+            try { Catalog.detail(seriesId, web = false) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        }?.takeIf { pluginId == null || IdjApp.instance.pluginAccounts.generation(pluginId) == generation }
+            ?.also { details[seriesId] = it to System.currentTimeMillis() }
     }
 
     /** Consumed once by PlayerScreen when it opens [seriesId]. */

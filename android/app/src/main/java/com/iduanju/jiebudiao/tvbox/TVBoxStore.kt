@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.iduanju.jiebudiao.core.cms.CMSSite
+import com.iduanju.jiebudiao.data.Catalog
 import com.iduanju.jiebudiao.core.hongguo.HGEpisode
 import com.iduanju.jiebudiao.core.hongguo.HGResolvedVideo
 import com.iduanju.jiebudiao.core.hongguo.HGSeriesDetail
@@ -447,6 +448,7 @@ class TVBoxStore(private val ctx: Context) {
         jar.invalidate()
         pushEngine()
         if (changed) withContext(Dispatchers.IO) {
+            Catalog.invalidateTVBox((old?.sites.orEmpty() + repo.sites).mapTo(HashSet()) { it.uid })
             old?.sites?.forEach { engine.clearCache(it.uid) }
             old?.lives?.forEach { engine.clearCache("live-" + it.uid) }
             repo.sites.forEach { engine.clearCache(it.uid) }
@@ -464,6 +466,7 @@ class TVBoxStore(private val ctx: Context) {
         if (keepActive.isNotEmpty()) select(keepActive)
         withContext(Dispatchers.IO) {
             engine.restart(id)
+            Catalog.invalidateTVBox(r.sites.mapTo(HashSet()) { it.uid })
             r.sites.forEach { engine.clearCache(it.uid) }
             r.lives.forEach { engine.clearCache("live-" + it.uid) }
         }
@@ -484,6 +487,7 @@ class TVBoxStore(private val ctx: Context) {
             s.copy(repos = left, active = if (s.active == id) left.firstOrNull()?.id.orEmpty() else s.active, lastSite = s.lastSite - id, lastLive = s.lastLive - id, depots = s.depots.filter { d -> left.any { it.depot == d.id } || d.id != gone.record.depot })
         }
         pushEngine()
+        Catalog.invalidateTVBox(gone.sites.mapTo(HashSet()) { it.uid })
         scope.launch(disk) {
             repoFile(id).delete()
             collectOrphanPythonFiles(excludedRepo = repoFile(id))

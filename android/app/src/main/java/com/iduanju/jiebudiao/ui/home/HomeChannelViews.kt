@@ -61,6 +61,9 @@ import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 「筛选」 and the channel chevron open the same 频道 sheet. */
 internal val HomeChannelSheetOpen = mutableStateOf(false)
@@ -89,6 +92,7 @@ internal fun ChannelMasthead(
     onFolderEnableLock: (com.iduanju.jiebudiao.data.HomeFolder, () -> Unit) -> Unit,
 ) {
     val app = IdjApp.instance
+    val scope = rememberCoroutineScope()
     val settings = app.settings
     val colors = IdjThemeColors
     val haptics = rememberHaptics()
@@ -200,7 +204,13 @@ internal fun ChannelMasthead(
                                         DropdownMenuItem(
                                             text = { Text("彻底卸载插件", color = colors.danger) },
                                             leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = colors.danger, modifier = Modifier.size(18.dp)) },
-                                            onClick = { menuToken = null; app.plugins.remove(pl.id); onToast("已卸载「${pl.name}」") },
+                                            onClick = {
+                                                menuToken = null
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) { app.plugins.remove(pl.id) }
+                                                    onToast("已卸载「${pl.name}」")
+                                                }
+                                            },
                                         )
                                     }
                                     is CMSSite -> {

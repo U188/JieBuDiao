@@ -869,7 +869,7 @@ class MusicStore(private val ctx: Context) {
         val app = com.iduanju.jiebudiao.IdjApp.instance
         app.plugins.musicPlugins().mapNotNull { plugin ->
             val profile = app.pluginAccounts.profile(plugin.id) ?: return@mapNotNull null
-            "${plugin.id}:${profile.id}:${profile.nickname}"
+            "${plugin.id}:${profile.id}:${app.pluginAccounts.generation(plugin.id)}"
         }.joinToString("|")
     }
 
@@ -902,6 +902,7 @@ class MusicStore(private val ctx: Context) {
 
     suspend fun syncCloudPlaylists(): Int = withContext(Dispatchers.Main.immediate) {
         val ia = com.iduanju.jiebudiao.IdjApp.instance
+        if (ia.pluginAccounts.restoring) return@withContext 0
         val loggedIn = ia.plugins.musicPlugins("accountPlaylists").filter { ia.pluginAccounts.isLoggedIn(it.id) }
         val activeIds = loggedIn.mapTo(HashSet()) { it.id }
         cloudSyncFailures = cloudSyncFailures.intersect(activeIds)

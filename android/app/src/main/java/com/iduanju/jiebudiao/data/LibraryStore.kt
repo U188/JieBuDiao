@@ -148,8 +148,6 @@ class LibraryStore(ctx: Context) {
         favAdded.clear()
         favDeleted.clear()
         favClearedAt = 0L
-        lineChoice.clear()
-        qualityChoice.clear()
         searchHistory.clear()
         searchAdded.clear()
         searchDeleted.clear()
@@ -185,8 +183,7 @@ class LibraryStore(ctx: Context) {
         }
         fMeta.deleted.forEach { (k, v) -> favDeleted[normalizePortableSid(k)] = v }
         favClearedAt = fMeta.clearedAt
-        runCatching { readMap("lineChoice", lineChoice) }
-        runCatching { readMap("qualityChoice", qualityChoice) }
+        reloadChoices()
         val meta = SearchHistoryMeta.fromJSON(sp.getString("searchMeta", null))
         searchAdded.putAll(meta.added)
         searchDeleted.putAll(meta.deleted)
@@ -476,13 +473,16 @@ class LibraryStore(ctx: Context) {
         val saved = favorites.toMap()
         val historyMeta = watchHistoryMeta()
         val favoriteMeta = favoritesMeta()
-        withContext(disk) { writeSnapshotSync(items, saved, historyMeta, favoriteMeta) }
+        if (!withContext(disk) { writeSnapshotSync(items, saved, historyMeta, favoriteMeta) }) {
+            throw AppBackup.BackupException("无法保存观看记录与收藏")
+        }
     }
 
-    /** Reload all library state from SharedPreferences on Main thread after backup restore. */
-    fun reloadFromPrefs() {
-        pendingSave?.cancel()
-        loadFromPrefsLocked()
+    fun reloadChoices() {
+        lineChoice.clear()
+        qualityChoice.clear()
+        runCatching { readMap("lineChoice", lineChoice) }
+        runCatching { readMap("qualityChoice", qualityChoice) }
     }
 
     /** Smart-merge incoming progress, favorites, and search history (all tombstone-aware) on Main thread. */
@@ -573,13 +573,13 @@ class LibraryStore(ctx: Context) {
         fav: Map<String, Triple<String, String, Long>>,
         hMeta: WatchHistoryMeta,
         fMeta: FavoritesMeta,
-    ) {
+    ): Boolean {
         val a = JSONArray()
         h.forEach { a.put(JSONObject().put("sid", it.seriesId).put("title", it.title).put("cover", it.cover).put("idx", it.episodeIndex)
             .put("ep", it.episodeNumber).put("sec", it.seconds).put("dur", it.duration).put("at", it.updatedAt).put("epTitle", it.episodeTitle).put("epGroup", it.episodeGroup)) }
         val f = JSONObject()
         fav.forEach { (k, v) -> f.put(k, JSONObject().put("title", v.first).put("cover", v.second).put("at", v.third)) }
-        sp.edit()
+        return sp.edit()
             .putString("history", a.toString())
             .putString("historyMeta", hMeta.toJSON().toString())
             .putString("fav", f.toString())

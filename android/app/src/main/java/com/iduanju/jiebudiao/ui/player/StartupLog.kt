@@ -594,8 +594,9 @@ internal object StartupLog {
      * Callers already hold [lock].
      */
     private fun emitLine(line: String) {
-        logSink(line)
-        buffer.addLast(line)
+        val message = com.iduanju.jiebudiao.diagnosticText(line)
+        logSink(message)
+        buffer.addLast(message)
         while (buffer.size > 100) buffer.removeFirst()
     }
 

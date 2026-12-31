@@ -239,7 +239,7 @@ private fun CommentRow(row: PluginNovelReview) {
  */
 @Stable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal class PluginNovelAudioState(private val appContext: Context) {
+internal class PluginNovelAudioState(private val appContext: Context, private val scope: CoroutineScope) {
     var playing by mutableStateOf(false); private set
     var busy by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
@@ -254,12 +254,12 @@ internal class PluginNovelAudioState(private val appContext: Context) {
 
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
-        return ExoPlayer.Builder(appContext).build().apply {
+        return ExoPlayer.Builder(appContext).setHandleAudioBecomingNoisy(true).build().apply {
             addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    playing = isPlaying
-                    if (isPlaying) AppAudioArbiter.claim(AppAudioArbiter.Owner.NOVEL_AUDIO)
-                    else AppAudioArbiter.release(AppAudioArbiter.Owner.NOVEL_AUDIO)
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                        AppAudioArbiter.handleHeadphoneUnplugged()
+                    }
                 }
 
                 override fun onPlaybackStateChanged(state: Int) {
@@ -268,13 +268,13 @@ internal class PluginNovelAudioState(private val appContext: Context) {
                         if (d > 0) this@PluginNovelAudioState.duration = d
                         busy = false
                     } else if (state == Player.STATE_ENDED) {
-                        playing = false
+                        finish()
                     }
                 }
 
                 override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
                     error = e.message ?: "音频播放失败"
-                    busy = false
+                    finish()
                 }
             })
             player = this
@@ -310,11 +310,25 @@ internal class PluginNovelAudioState(private val appContext: Context) {
             }.build()
     }
 
-    fun load(scope: CoroutineScope, pluginId: String, bookId: String, chapterId: String, toneId: String?, force: Boolean = false) {
-        AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.NOVEL_AUDIO to { stop() }
-        AppAudioArbiter.claim(AppAudioArbiter.Owner.NOVEL_AUDIO)
+    fun toggle(pluginId: String, bookId: String, chapterId: String, toneId: String?) {
         val key = "$pluginId|$bookId|$chapterId|${toneId.orEmpty()}"
-        if (!force && key == loadedKey && player != null && error == null) return
+        val current = player
+        if (key == loadedKey && playing) {
+            if (busy) stop() else {
+                current?.pause()
+                finish(manual = true)
+            }
+            return
+        }
+        AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.NOVEL_AUDIO to { stop() }
+        AppAudioArbiter.claim(AppAudioArbiter.Owner.NOVEL_AUDIO, speaker = this)
+        playing = true
+        if (key == loadedKey && current != null && error == null) {
+            if (current.playbackState == Player.STATE_ENDED) current.seekTo(0)
+            current.play()
+            return
+        }
+        current?.stop()
         loadJob?.cancel()
         val gen = ++loadGen
         loadedKey = key
@@ -323,13 +337,12 @@ internal class PluginNovelAudioState(private val appContext: Context) {
         duration = 0L
         position = 0L
         loadJob = scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
+            try {
+                val audio = withContext(Dispatchers.IO) {
                     val plugin = PluginNovelBridge.of(pluginId) ?: throw ProviderException.upstream("插件未启用")
                     plugin.audio(bookId, chapterId, toneId)
                 }
-            }.onSuccess { audio ->
-                if (gen != loadGen) return@onSuccess
+                if (gen != loadGen) return@launch
                 tones = audio.tones.map { it.id to it.name }
                 duration = audio.durationMs.coerceAtLeast(0L)
                 val factory = OkHttpDataSource.Factory(mediaClient())
@@ -341,17 +354,21 @@ internal class PluginNovelAudioState(private val appContext: Context) {
                 p.setMediaSource(source)
                 p.prepare()
                 p.play()
-            }.onFailure {
-                if (gen != loadGen) return@onFailure
-                error = (it as? ProviderException)?.message ?: it.message ?: "取音频失败"
-                busy = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (gen != loadGen) return@launch
+                error = failure.message ?: "取音频失败"
+                finish()
             }
         }
     }
 
-    fun toggle() {
-        val p = player ?: return
-        if (playing) p.pause() else p.play()
+    private fun finish(manual: Boolean = false) {
+        playing = false
+        busy = false
+        AppAudioArbiter.release(AppAudioArbiter.Owner.NOVEL_AUDIO,
+            inForeground = !manual && AppAudioArbiter.appInForeground, speaker = this)
     }
 
     fun stop() {
@@ -359,9 +376,7 @@ internal class PluginNovelAudioState(private val appContext: Context) {
         loadGen++
         loadedKey = ""
         runCatching { player?.stop() }
-        playing = false
-        busy = false
-        AppAudioArbiter.release(AppAudioArbiter.Owner.NOVEL_AUDIO)
+        finish(manual = true)
     }
 
     fun pollPosition() {
@@ -375,8 +390,7 @@ internal class PluginNovelAudioState(private val appContext: Context) {
         AppAudioArbiter.interruptionHooks.remove(this)
         loadJob?.cancel()
         loadGen++
-        runCatching { player?.stop() }
-        AppAudioArbiter.release(AppAudioArbiter.Owner.NOVEL_AUDIO)
+        finish()
         runCatching { player?.release() }
         player = null
         playing = false
@@ -399,10 +413,7 @@ internal fun PluginNovelListenPanel(
     modifier: Modifier = Modifier,
 ) {
     val c = IdjThemeColors
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(pluginId, bookId, chapterId, toneId) {
-        state.load(scope, pluginId, bookId, chapterId, toneId)
-    }
+    val selected = state.loadedKey == "$pluginId|$bookId|$chapterId|${toneId.orEmpty()}"
     LaunchedEffect(state) {
         while (true) {
             state.pollPosition()
@@ -418,20 +429,17 @@ internal fun PluginNovelListenPanel(
                     .size(48.dp)
                     .clip(CircleShape)
                     .background(c.accentSoft)
-                    .clickable(enabled = !state.busy) {
-                        if (state.error != null) state.load(scope, pluginId, bookId, chapterId, toneId, force = true)
-                        else state.toggle()
-                    }
+                    .clickable { state.toggle(pluginId, bookId, chapterId, toneId) }
                     .testTag("novel.plugin.audio.toggle"),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (state.playing) "暂停" else "播放",
+                    if (selected && state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (selected && state.playing) "暂停" else "播放",
                     tint = c.accent,
                 )
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (selected) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (state.busy) GlassLoadingBar()
                 state.error?.let { Text(it, color = c.danger, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 if (state.duration > 0) {
@@ -457,7 +465,10 @@ internal fun PluginNovelListenPanel(
         if (state.tones.size > 1) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((id, name) in state.tones) {
-                    ToneChip(name, id == toneId, small = true) { onToneChange(id) }
+                    ToneChip(name, id == toneId, small = true) {
+                        if (id != toneId && state.playing) state.toggle(pluginId, bookId, chapterId, id)
+                        onToneChange(id)
+                    }
                 }
             }
         }
