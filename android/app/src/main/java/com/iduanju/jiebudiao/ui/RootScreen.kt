@@ -1,7 +1,9 @@
 package com.iduanju.jiebudiao.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.RouteRequest
 import com.iduanju.jiebudiao.music.AppAudioArbiter
@@ -52,6 +54,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.iduanju.jiebudiao.ui.category.CategoryScreen
 import com.iduanju.jiebudiao.ui.components.GlassNavigationRail
+import com.iduanju.jiebudiao.ui.components.GlassToast
 import com.iduanju.jiebudiao.ui.components.GlassToastHost
 import com.iduanju.jiebudiao.ui.components.LayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalAnimatedVisibilityScope
@@ -142,6 +145,24 @@ fun decideNavigate(route: String, tabRoutes: List<String>): NavigateAction = whe
 
 /** Lets deep rows (继续观看 · 全部) open a route without threading callbacks through every page. */
 val LocalNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
+
+@Composable
+private fun HomeExitGuard(enabled: Boolean) {
+    val hint = remember { GlassToast.Message("再返回一次退出戒不掉", null, 2_000L) }
+    val confirming = enabled && GlassToast.current === hint
+    BackHandler(enabled = enabled && !confirming) {
+        GlassToast.current = hint
+    }
+    if (!confirming) return
+    fun reset() {
+        if (GlassToast.current === hint) GlassToast.current = null
+    }
+    LifecycleResumeEffect(hint) { onPauseOrDispose { reset() } }
+    LaunchedEffect(hint) {
+        kotlinx.coroutines.delay(hint.durationMs)
+        reset()
+    }
+}
 
 @Composable
 internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Unit) {
@@ -314,6 +335,10 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                     ((route == "home" || route == "novel") && novelImmersive) ||
                     Routes.isPlayer(route) ||
                     (!metrics.useRail && ime)
+                HomeExitGuard(
+                    enabled = back?.destination?.route == "home" && nav.previousBackStackEntry == null &&
+                        !blocked && !ime && com.iduanju.jiebudiao.IdjApp.instance.settings.doubleBackToExit,
+                )
                 val audiobookBar = audiobookPlayer.visible && when (AppAudioArbiter.activeOwner) {
                     AppAudioArbiter.Owner.AUDIOBOOK -> true
                     AppAudioArbiter.Owner.NONE -> !musicPlayer.isPlaying

@@ -43,6 +43,8 @@ class SettingsStore(ctx: Context) {
 
     var showMangaTab by mutableStateOf(sp.getBoolean("stv.home.showManga", true))
         private set
+    var doubleBackToExit by mutableStateOf(sp.getBoolean(KEY_DOUBLE_BACK_TO_EXIT, true))
+        private set
     var showNovelTab by mutableStateOf(sp.getBoolean("stv.home.showNovel", true))
         private set
     var showMusicTab by mutableStateOf(sp.getBoolean("stv.home.showMusic", true))
@@ -78,6 +80,10 @@ class SettingsStore(ctx: Context) {
         private set
 
     fun updateShowMangaTab(on: Boolean) { showMangaTab = on; sp.edit().putBoolean("stv.home.showManga", on).apply() }
+    fun updateDoubleBackToExit(on: Boolean) {
+        doubleBackToExit = on
+        sp.edit().putBoolean(KEY_DOUBLE_BACK_TO_EXIT, on).apply()
+    }
     fun updateShowNovelTab(on: Boolean) { showNovelTab = on; sp.edit().putBoolean("stv.home.showNovel", on).apply() }
     fun updateShowMusicTab(on: Boolean) { showMusicTab = on; sp.edit().putBoolean("stv.home.showMusic", on).apply() }
     fun updateShowAudiobookTab(on: Boolean) { showAudiobookTab = on; sp.edit().putBoolean("stv.home.showAudiobook", on).apply() }
@@ -150,6 +156,7 @@ class SettingsStore(ctx: Context) {
         skinId = readSkinId()
         prefetch = sp.getBoolean("prefetchEnabled", true)
         showMangaTab = sp.getBoolean("stv.home.showManga", true)
+        doubleBackToExit = sp.getBoolean(KEY_DOUBLE_BACK_TO_EXIT, true)
         showNovelTab = sp.getBoolean("stv.home.showNovel", true)
         showMusicTab = sp.getBoolean("stv.home.showMusic", true)
         showAudiobookTab = sp.getBoolean("stv.home.showAudiobook", true)
@@ -487,6 +494,7 @@ class SettingsStore(ctx: Context) {
 
     companion object {
         internal const val KEY_SKIN_ID = "appearance_skin_id"
+        private const val KEY_DOUBLE_BACK_TO_EXIT = "stv.home.doubleBackToExit"
         private const val KEY_HOME_ORDER = "stv.home.sourceOrder"
         private const val KEY_HOME_HIDDEN = "stv.home.hiddenSources"
         private const val KEY_HOME_FOLDERS = "stv.home.folders"

@@ -250,7 +250,7 @@ private fun EntryRow(title: String, tags: List<String>, action: String?, sub: St
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f, fill = false), color = c.text, style = profileRowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (recommended) DSStatus("推荐", StatusTone.SolidAccent)
+                if (recommended) DSStatus("推荐", StatusTone.SolidRed)
             }
             val detail = (tags + listOfNotNull(sub?.takeIf { it.isNotBlank() })).joinToString(" · ")
             if (detail.isNotEmpty()) Text(detail, color = c.secondary, style = profileSubtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)

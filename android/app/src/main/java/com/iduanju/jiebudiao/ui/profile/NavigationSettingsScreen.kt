@@ -58,7 +58,11 @@ internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) 
                 SwitchRow("赛事", Icons.Filled.SportsSoccer, null, settings.showSportsTab, settings::updateShowSportsTab)
             }
             ProfileSection("视频首页")
-            ProfileCard { SwitchRow("漫画入口", ProfileIcons.manga, null, settings.showMangaTab, settings::updateShowMangaTab) }
+            ProfileCard {
+                SwitchRow("漫画入口", ProfileIcons.manga, null, settings.showMangaTab, settings::updateShowMangaTab)
+                RowDivider()
+                SwitchRow("首页双次返回退出", null, "2 秒内连续返回两次退出应用", settings.doubleBackToExit, settings::updateDoubleBackToExit)
+            }
         } else {
             ProvideColors(homeSkin.base) { SkinPicker(dock, settings::selectSkin) }
             TvModeSwitch()
