@@ -319,7 +319,7 @@ private fun DiscoverSong(queue: List<MusicTrack>, index: Int, count: Int, narrow
     val colors = IdjThemeColors
     val player = IdjApp.instance.musicPlayer
     val active = player.hasActiveSession && player.currentTrack?.id == track.id
-    val playing = active && player.isPlaying
+    val playing = active && player.canPause
     var menu by remember(track.id) { mutableStateOf(false) }
     val top = if (index == 0) 20.dp else 0.dp
     val bottom = if (index == count - 1) 20.dp else 0.dp

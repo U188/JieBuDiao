@@ -148,14 +148,19 @@ internal fun clearSearchHotCache() = HotCache.clear()
 
 internal fun videoSearchPermits() = Semaphore(8)
 
-internal data class VideoSearchRequest(val source: String, val page: Int = 1, val cursor: String? = null) {
+internal data class VideoSearchRequest(
+    val source: String, val page: Int = 1, val cursor: String? = null,
+    private val stalledCursors: Set<String> = emptySet(),
+) {
     fun next(result: HGPage, added: Boolean): VideoSearchRequest? {
         if (!result.hasMore) return null
         val nextCursor = result.nextCursor?.takeIf { it.isNotBlank() }
         if (nextCursor != null || cursor != null) {
             if (nextCursor == null || nextCursor == cursor) return null
+            if (!added && nextCursor in stalledCursors) return null
         } else if (!added || source == "hongguo") return null
-        return copy(page = page + 1, cursor = nextCursor)
+        val stalled = if (added || cursor == null) emptySet() else stalledCursors + cursor
+        return copy(page = page + 1, cursor = nextCursor, stalledCursors = stalled)
     }
 }
 

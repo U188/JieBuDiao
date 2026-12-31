@@ -227,10 +227,15 @@ class LibraryStore(ctx: Context) {
         clearedAt = searchClearedAt,
     )
 
+    private fun nextSearchTime(): Long {
+        val latest = maxOf(searchClearedAt, searchAdded.values.maxOrNull() ?: 0L, searchDeleted.values.maxOrNull() ?: 0L)
+        return maxOf(System.currentTimeMillis(), latest + 1L)
+    }
+
     fun addSearch(q: String) {
         val term = q.trim()
         if (term.isEmpty()) return
-        val now = System.currentTimeMillis()
+        val now = nextSearchTime()
         searchHistory.remove(term)
         searchHistory.add(0, term)
         while (searchHistory.size > SEARCH_HISTORY_LIMIT) searchHistory.removeAt(SEARCH_HISTORY_LIMIT)
@@ -243,7 +248,7 @@ class LibraryStore(ctx: Context) {
     fun removeSearch(q: String) {
         val term = q.trim()
         if (term.isEmpty()) return
-        val now = System.currentTimeMillis()
+        val now = nextSearchTime()
         searchHistory.removeAll { it == q || it.trim() == term }
         searchAdded.remove(q)
         searchAdded.remove(term)
@@ -253,7 +258,7 @@ class LibraryStore(ctx: Context) {
     }
 
     fun clearSearch() {
-        val now = System.currentTimeMillis()
+        val now = nextSearchTime()
         for (term in searchHistory) {
             val t = term.trim()
             if (t.isNotEmpty()) searchDeleted[t] = now

@@ -132,7 +132,7 @@ fun TvHistoryScreen() {
 @Composable
 private fun ClearHistoryButton(count: Int, host: com.iduanju.jiebudiao.ui.tv.components.TvOverlayHost, toast: com.iduanju.jiebudiao.ui.tv.focus.TvToast, onCleared: () -> Unit) {
     val onConfirm: () -> Unit = { com.iduanju.jiebudiao.IdjApp.instance.library.clearHistory(); toast.show("已清空观看记录"); onCleared() }
-    TvButton("history:clear", "清空", { host.confirm("清空全部观看记录？", "只删除本机的观看进度，收藏不受影响。", "清空 $count 条记录", onConfirm) },
+    TvButton("history:clear", "清空", { host.confirm("清空全部观看记录？", "将删除观看进度，收藏不受影响。同步后，其他设备上的对应记录也可能被删除。", "清空 $count 条记录", onConfirm) },
         icon = { com.iduanju.jiebudiao.ui.tv.components.TvIconView(TvIcon.Delete, tint = IdjThemeColors.secondary) })
 }
 

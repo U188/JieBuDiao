@@ -1064,8 +1064,10 @@ private suspend fun AppBackup.mergeAndroidPrefs(
         if (name == AudiobookLibraryState.PREFS) {
             val values = AudiobookLibraryState.KEYS.associateWith { key -> incoming.optJSONObject(key)?.optString("v") }
             withContext(Dispatchers.Main.immediate) {
-                IdjApp.instance.audiobookStore.mergeBackup(values)
-                IdjApp.instance.audiobookStore.reload()
+                val app = IdjApp.instance
+                app.audiobookStore.mergeBackup(values)
+                app.audiobookStore.reload()
+                app.audiobookPlayer.applyStoredSpeed()
             }
         }
     }

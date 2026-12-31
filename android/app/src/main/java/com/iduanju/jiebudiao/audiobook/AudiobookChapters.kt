@@ -178,7 +178,7 @@ internal fun AudiobookChapters(
                 AudiobookChapterRow(chapter, currentId == chapter.id, last?.takeIf { it.chapterId == chapter.id },
                     chapter.id in listened, index == 0, index == shown.lastIndex, Modifier.padding(horizontal = edge)) {
                     cancelRequest()
-                    if (chapter.id == currentId && (player.playing || player.loading)) player.showPlayer = true
+                    if (chapter.id == currentId && player.canPause) player.showPlayer = true
                     else player.start(book, chapter, directory)
                     target = chapter.id
                     onSelected()

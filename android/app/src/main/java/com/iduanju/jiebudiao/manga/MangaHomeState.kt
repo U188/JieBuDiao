@@ -29,8 +29,12 @@ class MangaHomeState : ViewModel() {
         if (source.value == next) return
         source.value = next
         category.value = null
-        query.value = ""
-        searching.value = null
+        updateQuery("")
+    }
+
+    fun updateQuery(text: String) {
+        query.value = text
+        if (text.isBlank()) searching.value = null
     }
 
     internal fun feed(provider: MangaProvider, category: MangaCategory, query: String?): MangaHomeFeed {

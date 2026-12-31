@@ -23,13 +23,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.ui.CompactDockHeight
 import com.iduanju.jiebudiao.ui.DockHeight
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
@@ -49,18 +47,11 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
     val mediaKey = "music-${track.id}"
     val scrub = remember(mediaKey, player.playRequestId) { mutableStateOf<AudioScrub?>(null) }
     val secondary = listOf(track.artist, track.sourceDisplayLabel).filter(String::isNotBlank).joinToString(" · ")
-    val showLyric = with(LocalDensity.current) {
-        MusicType.cover.lineHeight.roundToPx() + MiniLyricHeight.roundToPx() <= CompactDockHeight.roundToPx()
-    }
     AudioMiniPlayerBar(mediaKey, track.title, track.coverURL, { player.showFullPlayer = true }, player::dismissMiniBar, modifier,
-        collapse, width, shift, tag = "musicMini", subtitle = {
-            if (showLyric) key(track.id) {
-                val preview = scrub.value
-                if (preview == null) MiniLyric(player, secondary)
-                else MiniScrubPreview(preview, player.duration)
-            }
+        collapse, width, shift, tag = "musicMini", scrub = scrub, duration = player.duration, subtitle = {
+            key(track.id) { MiniLyric(player, secondary) }
         }, actions = { previous, next ->
-            MiniTransport(mediaKey, "musicMini", player.isPlaying, player.isLoading, player::togglePlayPause,
+            MiniTransport(mediaKey, "musicMini", player.canPause, player.isLoading, player::togglePlayPause,
                 onPrevious = if (previous && !reader) ({ player.previousTrack() }) else null,
                 onNext = if (next) ({ player.nextTrack() }) else null)
         }, progress = if (player.seekableDuration(track, player.musicM2Failed(track)) <= 0) null else ({ controls ->

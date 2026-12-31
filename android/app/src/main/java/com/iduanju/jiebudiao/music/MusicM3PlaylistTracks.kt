@@ -170,7 +170,7 @@ internal fun M3PlaylistRow(tracks: List<MusicTrack>, index: Int, local: Boolean,
     }
     val verb = when {
         picking -> if (rank > 0) "移除串听第 $rank 首" else "选入串听"
-        playing -> "暂停"
+        active && player.canPause -> "暂停"
         active -> "继续播放"
         else -> "从这首播放"
     }
@@ -214,7 +214,7 @@ internal fun M3TrackInfo(
     track: MusicTrack, position: String, active: Boolean, dismiss: () -> Unit, actions: () -> Unit, play: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    val playing = active && IdjApp.instance.musicPlayer.isPlaying
+    val playing = active && IdjApp.instance.musicPlayer.canPause
     PlayerBottomSheet("歌曲信息", dismiss) {
         M3PlaylistSummary(track.coverURL, track.m3Title, track.artist)
         if (track.album.isNotBlank()) Text("专辑　${track.album}", style = MusicType.body, color = colors.secondary)

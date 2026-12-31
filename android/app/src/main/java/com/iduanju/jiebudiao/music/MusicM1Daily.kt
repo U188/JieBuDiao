@@ -252,7 +252,7 @@ private fun DailyList(
                 val song = tracks[focus]
                 Box(Modifier.padding(horizontal = pad)) {
                     MusicM1DailyCover(song, page.date, page.hook.takeIf { song.id == first.id }, focus, tracks.size,
-                        playing = sameQueue && currentId == song.id && player.isPlaying,
+                        playing = sameQueue && currentId == song.id && player.canPause,
                         loading = currentId == song.id && player.isLoading,
                         onBrowse = { step -> page.focusId = tracks[(focus + step + tracks.size) % tracks.size].id },
                         onPlay = { listen(song) })
@@ -291,7 +291,7 @@ private fun DailyActions(
 ) {
     val colors = IdjThemeColors
     val player = IdjApp.instance.musicPlayer
-    val playing = sameQueue && player.isPlaying
+    val playing = sameQueue && player.canPause
     val busy = sameQueue && player.isLoading
     val shuffled = page.shuffled != null
     val save = if (page.saved) "已存歌单" else "存为歌单"

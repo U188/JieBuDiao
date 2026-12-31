@@ -79,7 +79,6 @@ internal fun ColumnScope.NovelSearchPage(
     val submitted = results.total > 0
     val stopped = submitted && !results.running && results.finished < results.total
     var versions by remember { mutableStateOf<BookMatches?>(null) }
-    var confirm by remember { mutableStateOf(false) }
     NovelHeader("搜书", onBack) {
         if (sources.isNotEmpty()) Box(Modifier.fillMaxWidth(.55f).padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
             NovelSourceSwitch(sources, selected, true, onScope, onSources)
@@ -127,7 +126,7 @@ internal fun ColumnScope.NovelSearchPage(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 24.dp)) {
         if (term.isBlank()) {
             if (recent.isNotEmpty()) item("history") {
-                SearchHistorySection(recent, "novel", onSubmit, history::remove, { confirm = true }, chipColor = colors.surface)
+                SearchHistorySection(recent, "novel", onSubmit, history::remove, history::clear, chipColor = colors.surface)
             }
             item("picks") { SearchPicks(books, discoveries, recent, onSubmit) }
         } else if (!submitted) {
@@ -149,7 +148,6 @@ internal fun ColumnScope.NovelSearchPage(
             }
         }
     }
-    if (confirm) GlassConfirm({ confirm = false }, "清空搜索历史？", "清空", { history.clear(); confirm = false }, destructive = true)
     versions?.let { match ->
         GlassBottomSheet({ versions = null }, title = match.first.book.name) {
             LazyColumn { items(match.editions) { edition ->

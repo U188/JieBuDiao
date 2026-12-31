@@ -224,7 +224,7 @@ private fun NowPlayingMetaAndTransport(
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     MusicM2Progress(player, track, failed, scrub) { browsing.value = false }
-    AudioTransport("music-${track.id}", compact, height, player.isPlaying, player.isLoading,
+    AudioTransport("music-${track.id}", compact, height, player.canPause, player.isLoading,
         onToggle = { if (failed) player.play(track) else player.togglePlayPause() },
         onPrevious = { player.previousTrack() }, onNext = { player.nextTrack() }, failed = failed,
         leading = {

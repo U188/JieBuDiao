@@ -10,11 +10,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -22,8 +19,6 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.PluginManifest
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.plugin.PluginStore
-import com.iduanju.jiebudiao.ui.player.PlayerPrefs
-import com.iduanju.jiebudiao.ui.player.speedText
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.tv.TvRoutes
 import com.iduanju.jiebudiao.ui.tv.components.LocalTvOverlayHost
@@ -31,7 +26,6 @@ import com.iduanju.jiebudiao.ui.tv.components.TvChip
 import com.iduanju.jiebudiao.ui.tv.components.TvGroupHeader
 import com.iduanju.jiebudiao.ui.tv.components.TvHealthCard
 import com.iduanju.jiebudiao.ui.tv.components.TvIcon
-import com.iduanju.jiebudiao.ui.tv.components.TvIconView
 import com.iduanju.jiebudiao.ui.tv.components.TvListRow
 import com.iduanju.jiebudiao.ui.tv.components.TvListGroup
 import com.iduanju.jiebudiao.ui.tv.components.TvMenuOption
@@ -44,7 +38,6 @@ import com.iduanju.jiebudiao.ui.tv.theme.TvDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.platform.LocalContext
 
 private const val ASIDE_WIDTH_DP = 240
 private const val VERSION_PREFIX = "v"
@@ -52,7 +45,6 @@ private val KIND_ORDER = listOf("短剧", "长视频", "直播", "采集站", "�
 
 private val KIND_ICONS = mapOf("短剧" to TvIcon.Bolt, "长视频" to TvIcon.Movie, "采集站" to TvIcon.Dns, "video" to TvIcon.Movie, "shortdrama" to TvIcon.Bolt, "novel" to TvIcon.File, "comic" to TvIcon.File, "music" to TvIcon.Play)
 
-/** 片源管理（原型 sources.js）：健康概览、按类型分组的开关（整组全开 / 全停）、从网址添加、播放设置。 */
 @Composable
 fun TvSourcesScreen() {
     val app = IdjApp.instance
@@ -82,7 +74,6 @@ fun TvSourcesScreen() {
     }
 }
 
-/** 右栏：按类型分组的开关、已导入订阅、添加片源、成人内容开关、播放设置。 */
 @Composable
 private fun SourcesMain(
     plugins: List<PluginStore.Installed>,
@@ -95,17 +86,13 @@ private fun SourcesMain(
 ) {
     val toast = LocalTvToast.current
     val host = LocalTvOverlayHost.current
-    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val speed = remember { mutableStateOf(PlayerPrefs.getSpeed(ctx)) }
-    val autoNext = remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
     val onInstall: (String) -> Unit = { url -> scope.launch { install(url, host, scope, toast) } }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
         pluginGroups(plugins).forEach { (kind, list) -> KindGroup(kind, list, updates, toast) }
         if (subscriptions.isNotEmpty()) SubscriptionsSection(subscriptions, host, scope, toast)
         AddSection(host, onInstall)
         AdultSection(adult, adultPluginCount, adultSubCount, host, toast)
-        PlaybackSection(speed, autoNext, ctx, host, toast)
     }
 }
 
@@ -385,32 +372,5 @@ private fun AdultSection(
                 trailing = { TvToggleSwitch(adult) },
             )
         }
-    }
-}
-
-/** 播放设置：默认倍速（菜单）与自动连播（行内开关）。 */
-@Composable
-private fun PlaybackSection(speed: androidx.compose.runtime.MutableState<Float>, autoNext: androidx.compose.runtime.MutableState<Boolean>, ctx: android.content.Context, host: com.iduanju.jiebudiao.ui.tv.components.TvOverlayHost, toast: com.iduanju.jiebudiao.ui.tv.focus.TvToast) {
-    Column {
-        TvGroupHeader("播放设置")
-        TvListGroup {
-            TvListRow("sources:speed", "默认倍速", { openSpeedMenu(host, speed, ctx) }, icon = TvIcon.Speed, trailing = { ValueTrailing(speedText(speed.value)) })
-            TvListRow("sources:autonext", "自动连播", { autoNext.value = !autoNext.value; PlayerPrefs.setAutoNext(ctx, autoNext.value); toast.show(if (autoNext.value) "已开启自动连播" else "已关闭自动连播") },
-                icon = TvIcon.SkipNext, subtitle = "播完自动进入下一集", trailing = { TvToggleSwitch(autoNext.value) })
-        }
-    }
-}
-
-private fun openSpeedMenu(host: com.iduanju.jiebudiao.ui.tv.components.TvOverlayHost, speed: androidx.compose.runtime.MutableState<Float>, ctx: android.content.Context) {
-    host.menu("默认倍速", "选 1.0× 即恢复原速", com.iduanju.jiebudiao.ui.tv.player.PLAYER_SPEEDS.map { s ->
-        TvMenuOption("speed:$s", speedText(s), isSelected = s == speed.value) { speed.value = s; PlayerPrefs.setSpeed(ctx, s) }
-    })
-}
-
-@Composable
-private fun ValueTrailing(text: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceMd), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, color = IdjThemeColors.secondary, fontSize = TvDimens.textMeta)
-        TvIconView(TvIcon.ChevronRight, tint = IdjThemeColors.secondary)
     }
 }

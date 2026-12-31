@@ -130,10 +130,10 @@ internal data class BottomChromeMetrics(
     val showMiniBar: Boolean,
     val audiobook: Boolean,
     val rail: Boolean,
-    val compactHeight: Dp,
     val useCompactInset: Boolean,
 ) {
-    val barHeight = maxOf(DockHeight, compactHeight)
+    val compactHeight = CompactDockHeight
+    val barHeight = DockHeight
     val margin = if (rail) 16.dp else 6.dp
     val travel = if (dock) DockHeight + BarGap else 0.dp
     val height = when {
@@ -146,8 +146,7 @@ internal data class BottomChromeMetrics(
 
 @Composable
 internal fun rememberBottomChrome(dock: Boolean, showMiniBar: Boolean, audiobook: Boolean, rail: Boolean, scroll: DockScroll): BottomChromeMetrics {
-    val compactHeight = if (audiobook) maxOf(CompactDockHeight, (37 * LocalDensity.current.fontScale).dp + 10.dp) else CompactDockHeight
-    return BottomChromeMetrics(dock, showMiniBar, audiobook, rail, compactHeight, showMiniBar && scroll.useCompactInset)
+    return BottomChromeMetrics(dock, showMiniBar, audiobook, rail, showMiniBar && scroll.useCompactInset)
 }
 
 internal typealias DockItem = Pair<String, @Composable (Boolean) -> Unit>
@@ -197,7 +196,7 @@ internal fun BottomChrome(
         val barWidth = if (metrics.rail) 360.dp else navigation.widthFor(maxWidth)
         Box(Modifier.width(barWidth).heightIn(min = metrics.height), contentAlignment = Alignment.BottomStart) {
             if (metrics.dock) {
-                Box(Modifier.fillMaxWidth().height(maxOf(DockHeight, metrics.compactHeight)), contentAlignment = Alignment.BottomStart) {
+                Box(Modifier.fillMaxWidth().height(DockHeight), contentAlignment = Alignment.BottomStart) {
                     Box(Modifier.layout { measurable, constraints ->
                         val amount = ((progress.value - .22f) / .78f).coerceIn(0f, 1f)
                         val edge = metrics.compactHeight.roundToPx()

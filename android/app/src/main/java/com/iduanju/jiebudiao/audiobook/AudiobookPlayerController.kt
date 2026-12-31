@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import com.iduanju.jiebudiao.playback.SleepTimer
+import com.iduanju.jiebudiao.playback.audioPlayRequested
 import androidx.compose.runtime.*
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
@@ -44,6 +45,8 @@ class AudiobookPlayerController(private val context: Context, private val store:
     var chapterId by mutableStateOf<String?>(null); private set
     var playing by mutableStateOf(false); private set
     var loading by mutableStateOf(false); private set
+    private var mediaRequested by mutableStateOf(false)
+    internal val canPause: Boolean get() = loading || mediaRequested
     var error by mutableStateOf<String?>(null); private set
     var positionMs by mutableLongStateOf(0); private set
     var durationMs by mutableLongStateOf(0); private set
@@ -124,12 +127,14 @@ class AudiobookPlayerController(private val context: Context, private val store:
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                mediaRequested = p.audioPlayRequested
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
                     AppAudioArbiter.handleHeadphoneUnplugged()
                 }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                mediaRequested = p.audioPlayRequested
                 if (loadedChapterId == null || loadedChapterId != chapterId || p.currentMediaItem?.mediaId != chapterId) return
                 if (state == Player.STATE_READY) {
                     loading = false
@@ -328,7 +333,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
                     .setDefaultRequestProperties(audio.headers)).createMediaSource(item), if (advance) 0 else position)
                 loadedChapterId = chosen.id
                 positionMs = if (advance) 0 else position
-                p.setPlaybackSpeed(store.speed)
+                applyStoredSpeed()
                 p.prepare()
                 p.play()
                 startTicker()
@@ -345,7 +350,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
         }
     }
 
-    fun toggle() { if (playing || loading) pause() else resume() }
+    fun toggle() { if (canPause) pause() else resume() }
 
     fun resume() {
         val b = book ?: return
@@ -409,7 +414,14 @@ class AudiobookPlayerController(private val context: Context, private val store:
         captureProgress()
     }
 
-    fun setSpeed(speed: Float) { store.updateSpeed(speed); exo?.setPlaybackSpeed(store.speed) }
+    fun setSpeed(speed: Float) {
+        store.updateSpeed(speed)
+        applyStoredSpeed()
+    }
+
+    internal fun applyStoredSpeed() {
+        exo?.setPlaybackSpeed(store.speed)
+    }
 
     /** null cancels, 0 means end of current chapter, otherwise minutes on a monotonic clock. */
     fun setSleep(minutes: Int?) {

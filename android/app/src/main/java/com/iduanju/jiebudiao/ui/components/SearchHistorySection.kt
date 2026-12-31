@@ -25,6 +25,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
+@Composable
+internal fun rememberClearSearchHistory(onClear: () -> Unit): () -> Unit {
+    var confirming by remember { mutableStateOf(false) }
+    if (confirming) GlassConfirm({ confirming = false }, "清空搜索历史？", "清空", {
+        confirming = false
+        onClear()
+    }, destructive = true)
+    return { confirming = true }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SearchHistorySection(
@@ -42,10 +52,11 @@ internal fun SearchHistorySection(
 ) {
     if (entries.isEmpty()) return
     var editing by rememberSaveable(tag) { mutableStateOf(false) }
+    val requestClear = rememberClearSearchHistory { onClear(); editing = false }
     Column(modifier.fillMaxWidth().testTag("${tag}History")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("搜索历史", color = textColor, style = headingStyle, modifier = Modifier.weight(1f))
-            if (editing) TextButton(onClick = { onClear(); editing = false }, modifier = Modifier.heightIn(min = 48.dp).testTag("${tag}HistoryClear")) {
+            if (editing) TextButton(onClick = requestClear, modifier = Modifier.heightIn(min = 48.dp).testTag("${tag}HistoryClear")) {
                 Text("清空", color = secondaryColor)
             }
             TextButton(onClick = { editing = !editing }, modifier = Modifier.heightIn(min = 48.dp).testTag("${tag}HistoryEdit")) {

@@ -3,6 +3,8 @@ package com.iduanju.jiebudiao.ui.home
 import android.content.Context
 import android.util.Base64
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -76,9 +78,13 @@ internal fun FolderFallbackPasswordDialog(context: Context, setup: Boolean, onDi
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis(); guard = FolderFallbackPassword.guard(context, now) } }
     GlassDialog(onDismiss, title = if (setup) "设置兜底密码" else "验证兜底密码") {
         Text(if (setup) "全局密码，对所有已锁文件夹生效。请牢记，忘记无法找回。" else "输入兜底密码", color = c.secondary)
-        if (setup && FolderFallbackPassword.isSet(context)) GlassTextField(old, { old = it.take(32) }, placeholder = "原兜底密码", enabled = !busy)
-        GlassTextField(first, { first = it.take(32) }, placeholder = if (setup) "新密码（至少 6 位字母或数字）" else "密码", enabled = !busy)
-        if (setup) GlassTextField(second, { second = it.take(32) }, placeholder = "再次输入新密码", enabled = !busy)
+        val passwordKeyboard = KeyboardOptions(keyboardType = KeyboardType.Password)
+        if (setup && FolderFallbackPassword.isSet(context)) GlassTextField(old, { old = it.take(32) }, placeholder = "原兜底密码",
+            enabled = !busy, secure = true, keyboardOptions = passwordKeyboard)
+        GlassTextField(first, { first = it.take(32) }, placeholder = if (setup) "新密码（至少 6 位字母或数字）" else "密码",
+            enabled = !busy, secure = true, keyboardOptions = passwordKeyboard)
+        if (setup) GlassTextField(second, { second = it.take(32) }, placeholder = "再次输入新密码",
+            enabled = !busy, secure = true, keyboardOptions = passwordKeyboard)
         if (guard.lockedUntil > now) message = "请等待 ${((guard.lockedUntil - now + 999) / 1000)} 秒后重试"
         if (message.isNotEmpty()) Text(message, color = c.danger)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

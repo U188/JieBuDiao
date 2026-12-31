@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.iduanju.jiebudiao.ui.CompactDockHeight
 import com.iduanju.jiebudiao.ui.components.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -150,6 +151,7 @@ internal fun AudioMiniPlayerBar(
     mediaKey: String, title: String, cover: String,
     onOpen: () -> Unit, onDismiss: () -> Unit, modifier: Modifier,
     collapse: State<Float>, width: Dp, shift: Dp, tag: String,
+    scrub: State<AudioScrub?>, duration: Double, format: (Double) -> String = ::fmtSec,
     subtitle: @Composable () -> Unit, actions: @Composable RowScope.(Boolean, Boolean) -> Unit,
     dismissLabel: String = "暂停并关闭播放条",
     progress: (@Composable (MiniControls) -> Unit)? = null,
@@ -158,6 +160,9 @@ internal fun AudioMiniPlayerBar(
     val colors = IdjThemeColors
     val compact by remember(collapse) { derivedStateOf { collapse.value > .5f } }
     val timeline = if (compact) null else progress
+    val twoLines = with(LocalDensity.current) {
+        MusicType.cover.lineHeight.roundToPx() + MusicType.credit.lineHeight.roundToPx() <= CompactDockHeight.roundToPx()
+    }
     val available = width - (if (compact) shift else 0.dp) - 48.dp
     var dragX by remember(mediaKey) { mutableFloatStateOf(0f) }
     var widthPx by remember { mutableIntStateOf(0) }
@@ -177,9 +182,13 @@ internal fun AudioMiniPlayerBar(
                     YMCoverImage(artwork, Modifier.fillMaxSize(), isCircle = true)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MusicType.cover, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.continuitySharedElement("$mediaKey-title"))
-                    subtitle()
+                    val preview = if (timeline == null) null else scrub.value
+                    if (twoLines || preview == null) {
+                        Text(title, style = MusicType.cover, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.continuitySharedElement("$mediaKey-title"))
+                    }
+                    if (preview != null) MiniScrubPreview(preview, duration, format)
+                    else if (twoLines) subtitle()
                 }
             }
             actions(!compact && available >= 280.dp, available >= 208.dp)
@@ -203,23 +212,22 @@ private fun MiniDismissButton(dismiss: () -> Unit, label: String) {
 
 @Composable
 internal fun MiniTransport(
-    mediaKey: String, tag: String, playing: Boolean, loading: Boolean, onToggle: () -> Unit,
+    mediaKey: String, tag: String, canPause: Boolean, loading: Boolean, onToggle: () -> Unit,
     onPrevious: (() -> Unit)?, onNext: (() -> Unit)?, hasPrevious: Boolean = true, hasNext: Boolean = true,
-    previousLabel: String = "上一首", nextLabel: String = "下一首", canCancelLoading: Boolean = false,
+    previousLabel: String = "上一首", nextLabel: String = "下一首",
 ) {
     if (onPrevious != null) IconButton(onClick = onPrevious, enabled = hasPrevious && !loading,
         modifier = Modifier.size(48.dp).testTag("${tag}Previous")) {
         Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasPrevious && !loading) 1f else .35f))
     }
     val label = when {
-        loading && canCancelLoading -> "取消加载"
-        loading -> "正在加载"
-        playing -> "暂停"
+        loading -> "取消加载"
+        canPause -> "暂停"
         else -> "播放"
     }
-    AudioPlayPauseButton(playing, loading, label,
+    AudioPlayPauseButton(canPause, loading, label,
         Modifier.testTag("${tag}Toggle").continuitySharedElement("$mediaKey-play"),
-        background = IdjThemeColors.selectionFill, enabled = !loading || canCancelLoading, onClick = onToggle)
+        background = IdjThemeColors.selectionFill, onClick = onToggle)
     if (onNext != null) IconButton(onClick = onNext, enabled = hasNext && !loading,
         modifier = Modifier.size(48.dp).testTag("${tag}Next")) {
         Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasNext && !loading) 1f else .35f))
@@ -228,10 +236,10 @@ internal fun MiniTransport(
 
 @Composable
 internal fun AudioTransport(
-    mediaKey: String, compact: Boolean, height: Dp, playing: Boolean, loading: Boolean, onToggle: () -> Unit,
+    mediaKey: String, compact: Boolean, height: Dp, canPause: Boolean, loading: Boolean, onToggle: () -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, hasPrevious: Boolean = true, hasNext: Boolean = true,
     previousLabel: String = "上一首", nextLabel: String = "下一首",
-    failed: Boolean = false, canCancelLoading: Boolean = false,
+    failed: Boolean = false,
     leading: @Composable RowScope.() -> Unit = {}, trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val reduced = LocalReduceMotion.current
@@ -248,12 +256,11 @@ internal fun AudioTransport(
             Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(32.dp), tint = if (hasPrevious) ink else ink.copy(alpha = .35f))
         }
         Box(Modifier.size(playSize).continuitySharedElement("$mediaKey-play")
-            .pressClick(.9f, enabled = !loading || canCancelLoading,
-                label = if (!loading) null else if (canCancelLoading) "取消加载" else "正在加载", onClick = onToggle)
+            .pressClick(.9f, label = if (loading) "取消加载" else null, onClick = onToggle)
             .spreadShadow(CircleShape, 10.dp, 24.dp, .18f).background(fill, CircleShape), contentAlignment = Alignment.Center) {
             if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = onFill, strokeWidth = 2.5.dp)
             else if (failed) Icon(Icons.Default.Refresh, "重试", Modifier.size(28.dp), tint = onFill)
-            else Crossfade(playing, animationSpec = tween(if (reduced) 0 else 150), label = "transport") { active ->
+            else Crossfade(canPause, animationSpec = tween(if (reduced) 0 else 150), label = "transport") { active ->
                 Icon(if (active) Icons.Default.Pause else Icons.Default.PlayArrow, if (active) "暂停" else "播放",
                     Modifier.size(30.dp), tint = onFill)
             }

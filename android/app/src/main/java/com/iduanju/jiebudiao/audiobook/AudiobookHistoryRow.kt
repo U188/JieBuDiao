@@ -120,7 +120,7 @@ private fun HistoryPlay(entry: ListeningEntry, latest: Boolean) {
     val colors = IdjThemeColors
     val player = IdjApp.instance.audiobookPlayer
     val current = player.isCurrent(entry.record)
-    val playing = current && player.playing
+    val playing = current && player.canPause
     val loading = current && player.loading
     val action = when {
         loading -> "取消加载"
@@ -132,7 +132,7 @@ private fun HistoryPlay(entry: ListeningEntry, latest: Boolean) {
     AudioPlayPauseButton(playing, loading, action + entry.name,
         background = if (highlight) colors.accent else colors.selectionFill,
         tint = if (highlight) colors.onAccent else colors.accent) {
-        if (playing || loading) player.pause() else player.start(entry.record, rewind = false)
+        if (playing) player.pause() else player.start(entry.record, rewind = false)
     }
 }
 

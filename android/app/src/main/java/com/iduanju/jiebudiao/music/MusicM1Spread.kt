@@ -200,7 +200,7 @@ private fun SpreadControls(track: MusicTrack, queue: List<MusicTrack>, layout: M
     val player = app.musicPlayer
     val current = player.currentTrack?.id == track.id
     val matches = current && player.hasActiveSession
-    val playing = matches && player.isPlaying
+    val playing = matches && player.canPause
     val loading = current && player.isLoading
     Box(Modifier.size(48.dp).spreadShadow(CircleShape, 8.dp, 22.dp, .18f).background(colors.accent, CircleShape)
         .pressClick(enabled = !loading, label = (if (playing) "暂停" else "播放") + track.title) {

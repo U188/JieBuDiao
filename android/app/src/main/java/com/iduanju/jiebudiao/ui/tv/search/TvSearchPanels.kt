@@ -86,7 +86,7 @@ fun SearchLanding(vm: TvSearchState, onPick: (String) -> Unit, onOpen: (String) 
     val discover = rememberDiscover(vm.hot)
     if (history.isNotEmpty()) TvSectionTitle("历史搜索", Modifier.padding(top = TvDimens.spaceSm))
     if (history.isNotEmpty()) SearchChipRow(Modifier.fillMaxWidth()) {
-        history.forEach { term -> TvChip("search:history:$term", term, { onPick(term) }, zone = "search:history") }
+        history.forEach { term -> TvChip("search:history:term:$term", term, { onPick(term) }, zone = "search:history") }
         TvChip("search:history:clear", "全部删除", onClearHistory, zone = "search:history", modifier = Modifier.padding(start = TvDimens.spaceSm))
     }
     if (discover.isNotEmpty()) TvSectionTitle("搜索发现", Modifier.padding(top = TvDimens.spaceXl))

@@ -243,7 +243,7 @@ private fun PlaylistHeading(
                 Text(if (saved) "已保存" else "存歌单", color = colors.accent, style = IdjType.meta)
             }
             val same = player.matchesQueue(tracks)
-            val playing = same && player.isPlaying
+            val playing = same && player.canPause
             val label = when { playing -> "暂停播放"; same -> "继续播放"; partial -> "播放这 ${tracks.size} 首"; else -> "全部播放" }
             Box(Modifier.size(50.dp).spreadShadow(CircleShape, 8.dp, 22.dp, .16f).background(colors.accent, CircleShape).pressClick(label = label) {
                 if (same) player.togglePlayPause() else player.playInOrder(tracks)

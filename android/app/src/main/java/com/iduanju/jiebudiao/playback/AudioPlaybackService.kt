@@ -14,6 +14,9 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
 
+internal val Player.audioPlayRequested: Boolean
+    get() = playWhenReady && playbackState in Player.STATE_BUFFERING..Player.STATE_READY
+
 internal open class AudioForeground(
     service: Class<out AudioPlaybackService>, notificationId: Int,
 ) : PlaybackForeground<AudioPlaybackService>(service, notificationId) {
@@ -74,8 +77,7 @@ internal abstract class AudioPlaybackService(
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         if (session !== this.session) return
-        if (foreground.preparing && (!startInForegroundRequired || !session.player.playWhenReady ||
-                session.player.playbackState !in Player.STATE_BUFFERING..Player.STATE_READY)) return
+        if (foreground.preparing && (!startInForegroundRequired || !session.player.audioPlayRequested)) return
         super.onUpdateNotification(session, startInForegroundRequired)
         foreground.foregroundChanged(this, startInForegroundRequired)
     }
@@ -83,7 +85,7 @@ internal abstract class AudioPlaybackService(
     fun refreshNotification() {
         val current = session
         val player = current?.player
-        val playing = player != null && player.playWhenReady && player.playbackState in Player.STATE_BUFFERING..Player.STATE_READY
+        val playing = player?.audioPlayRequested == true
         if (!playing) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             foreground.foregroundChanged(this, false)

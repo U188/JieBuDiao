@@ -147,7 +147,7 @@ internal fun M3DetailActions(tracks: List<MusicTrack>, play: String, saveName: S
     val colors = IdjThemeColors
     val player = IdjApp.instance.musicPlayer
     val same = player.matchesQueue(tracks)
-    val pause = same && player.isPlaying
+    val pause = same && player.canPause
     val label = when { pause -> "暂停播放"; same -> "继续播放"; else -> play }
     var saved by rememberSaveable(saveName) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

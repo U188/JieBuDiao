@@ -32,7 +32,15 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 原版倍速预设。 */
-val PLAYER_SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f, 3f)
+private val PLAYER_SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f, 3f)
+
+internal fun tvSpeedOptions(current: Float, onSelect: (Float) -> Unit): List<TvMenuOption> {
+    val speeds = if (current in PLAYER_SPEEDS) PLAYER_SPEEDS else (PLAYER_SPEEDS + current).sorted()
+    return speeds.map { speed ->
+        TvMenuOption("speed:$speed", speedText(speed), isSelected = speed == current) { onSelect(speed) }
+    }
+}
+
 val TV_DANMAKU_OPACITIES = listOf(0.40f, 0.60f, 0.75f, 0.85f, 1.00f)
 private const val EPISODE_PREFIX = "player-ep"
 
@@ -74,9 +82,7 @@ internal class TvPlayerPanels(private val host: TvOverlayHost, private val sessi
     }
 
     fun speed() {
-        val options = PLAYER_SPEEDS.map { speed ->
-            TvMenuOption("speed:$speed", speedText(speed), isSelected = speed == session.speed) { session.applySpeed(speed) }
-        }
+        val options = tvSpeedOptions(session.speed, session::applySpeed)
         open(TvOverlaySpec(
             "倍速", "选 1.0× 即恢复原速", autofocusKey = SPEED_MENU_FOCUS_KEY,
             animateTransitions = false, returnFocusKey = "player:speed",

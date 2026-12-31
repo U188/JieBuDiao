@@ -257,7 +257,7 @@ internal fun SearchLandingContent(
                     }
                 }
                 if (editing) {
-                    GlassTextButton("全部删除", color = c.danger, onClick = onClearHistory)
+                    GlassTextButton("全部删除", color = c.danger, onClick = rememberClearSearchHistory(onClearHistory))
                     GlassTextButton("完成") { onEditToggle(false) }
                 } else PlainIconButton(Icons.Outlined.Delete, "管理搜索历史", tint = c.secondary, iconSize = 17.dp) { onEditToggle(true) }
             }

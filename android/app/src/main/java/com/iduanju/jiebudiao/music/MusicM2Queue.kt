@@ -146,7 +146,7 @@ internal fun MusicM2Queue(player: MusicPlayerController, onDismiss: () -> Unit) 
         val next = tracks[(player.currentIndex + 1) % tracks.size]
         val message = when {
             tracks.size == 1 -> "这是最后一首。移除后将停止播放并关闭队列。"
-            player.isPlaying || player.isLoading -> "继续播放《${next.title}》。"
+            player.canPause -> "继续播放《${next.title}》。"
             else -> "切到《${next.title}》并保持暂停。"
         }
         GlassAlert({ removing = false }, title = "移除《${current.title}》？", message = message, actions = listOf(

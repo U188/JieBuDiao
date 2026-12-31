@@ -726,7 +726,7 @@ fun <T> SegmentedTabs(items: List<T>, selected: T, label: (T) -> String, onSelec
                 val activeInk = if (liquid) c.text else c.bg
                 val col by animateColorAsState(if (on) activeInk else c.secondary, label = "segc")
                 Box(Modifier.weight(1f).fillMaxHeight().selectable(on, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(it) }
-                    .semantics { contentDescription = "seg.${label(it)}" }, contentAlignment = Alignment.Center) {
+                    .testTag("seg.${label(it)}"), contentAlignment = Alignment.Center) {
                     Text(label(it), color = col, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                 }
             }

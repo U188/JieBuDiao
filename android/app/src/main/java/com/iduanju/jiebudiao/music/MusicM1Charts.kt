@@ -65,7 +65,7 @@ private fun ChartsList(
         val queue = remember(charts) { charts.map { it.tracks.first() }.distinctBy { it.id } }
         val same = page.seriesRequest == player.playRequestId && player.matchesQueue(queue)
         MusicM1ChartLeaders(charts.size, queue, player.currentIndex.takeIf { same },
-            same && player.isPlaying, same && player.isLoading) {
+            same && player.canPause, same && player.isLoading) {
             if (same) player.togglePlayPause() else {
                 player.playInOrder(queue)
                 page.seriesRequest = player.playRequestId

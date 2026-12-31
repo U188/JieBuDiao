@@ -135,7 +135,7 @@ internal fun MusicM2QueueRow(
                         else {
                             val (icon, label) = when {
                                 failed -> Icons.Filled.Refresh to "重试播放"
-                                player.isPlaying -> Icons.Filled.Pause to "暂停"
+                                player.canPause -> Icons.Filled.Pause to "暂停"
                                 else -> Icons.Filled.PlayArrow to "继续播放"
                             }
                             Icon(icon, label, tint = colors.onAccent)

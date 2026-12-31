@@ -301,12 +301,15 @@ internal fun FavoriteManageCell(
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
         Column(
-            Modifier.pressLongClick(
+            if (editing) {
+                val checked = selected
+                Modifier.semantics { this.selected = checked }.pressClick(0.97f, label = title, onClick = onOpenDetail)
+            } else Modifier.pressLongClick(
                 scale = 0.97f,
                 label = title,
                 longLabel = "收藏操作",
-                onLongClick = { if (!editing) menu = true },
-                onClick = if (live && !editing) onPlay else onOpenDetail,
+                onLongClick = { menu = true },
+                onClick = if (live) onPlay else onOpenDetail,
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {

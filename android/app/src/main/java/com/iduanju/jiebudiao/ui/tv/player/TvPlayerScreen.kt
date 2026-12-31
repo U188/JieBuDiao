@@ -163,7 +163,7 @@ private fun TvPlayerStage(
                         stageFocus.requestFocus()
                     }
                 }
-                val status = session.status.ifEmpty { if (session.playRequested && (session.buffering || !session.firstFrame)) "缓冲中…" else "" }
+                val status = session.status.ifEmpty { if (session.playRequested && session.waitingForVideo) "缓冲中…" else "" }
                 if (status.isNotEmpty()) {
                     Text(status, color = Color.White, fontSize = TvDimens.textBody, modifier = Modifier.align(Alignment.Center))
                 }

@@ -118,7 +118,7 @@ private fun ChartPoster(
         if (track != null) {
             val player = IdjApp.instance.musicPlayer
             val current = player.hasActiveSession && player.currentTrack?.id == track.id
-            val playing = current && player.isPlaying
+            val playing = current && player.canPause
             val loading = current && player.isLoading
             val colors = IdjThemeColors
             val ink = if (playing) colors.onAccent else Color(0xFF21394B)

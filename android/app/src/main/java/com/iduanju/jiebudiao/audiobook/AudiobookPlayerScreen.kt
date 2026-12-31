@@ -35,17 +35,14 @@ internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, wid
     val key = "audiobook-${book.key}"
     val scrub = remember(key, player.chapterId, player.durationMs) { mutableStateOf<AudioScrub?>(null) }
     AudioMiniPlayerBar(key, book.title, book.cover, { player.showPlayer = true }, player::stop, modifier,
-        collapse, width, shift, "audiobookMini", dismissLabel = "停止收听",
+        collapse, width, shift, "audiobookMini", scrub, player.durationMs / 1000.0, ::listeningTime, dismissLabel = "停止收听",
         subtitle = {
-            val preview = scrub.value
-            if (preview != null) MiniScrubPreview(preview, player.durationMs / 1000.0, ::listeningTime)
-            else Text(player.error ?: player.chapter?.title ?: "正在加载…", fontSize = 12.sp, lineHeight = 17.sp,
+            Text(player.error ?: player.chapter?.title ?: "正在加载…", fontSize = 12.sp, lineHeight = 17.sp,
                 color = IdjThemeColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }, actions = { previous, next ->
-            MiniTransport(key, "audiobookMini", player.playing, player.loading, player::toggle,
+            MiniTransport(key, "audiobookMini", player.canPause, player.loading, player::toggle,
                 if (previous) player::previous else null, if (next) player::next else null,
-                player.hasPrevious, player.hasNext, "上一章", "下一章",
-                canCancelLoading = true)
+                player.hasPrevious, player.hasNext, "上一章", "下一章")
         }, progress = if (!player.canSeek) null else ({ controls -> ChapterProgress(player, scrub, controls) }))
 }
 
@@ -109,9 +106,9 @@ fun AudiobookPlayerOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
                 color = colors.secondary, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
             player.error?.let { Text(it, color = colors.danger, style = MusicType.credit, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             ChapterProgress(player, scrub)
-            AudioTransport(mediaKey, compact, height, player.playing, player.loading, player::toggle, player::previous, player::next,
+            AudioTransport(mediaKey, compact, height, player.canPause, player.loading, player::toggle, player::previous, player::next,
                 player.hasPrevious && !player.loading, player.hasNext && !player.loading, "上一章", "下一章",
-                failed = player.error != null, canCancelLoading = true,
+                failed = player.error != null,
                 leading = { ChapterSkip(player, forward = false, enabled = canSeek) },
                 trailing = { ChapterSkip(player, forward = true, enabled = canSeek) })
             AudioPlayerTools {

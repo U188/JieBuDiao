@@ -178,8 +178,9 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     val categories = p.categories
     val activeCat = categories.firstOrNull { vm.source.value == source && it.id == cat?.id }
         ?: categories.firstOrNull() ?: MangaCategory("home", "首页")
-    var query by vm.query
+    val query by vm.query
     var searching by vm.searching
+    fun clearSearch() = vm.updateQuery("")
     val feed = vm.feed(p, activeCat, searching)
     val items = feed.items
     val hasMore by feed.hasMore
@@ -211,9 +212,9 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {
                 MangaSourceStrip(providers.map { it.source to it.label }, source, vm::selectSource)
-                GlassTextField(query, { query = it }, placeholder = "搜索${p.label}", icon = Icons.Rounded.Search, capsule = true, minHeight = 44.dp,
+                GlassTextField(query, vm::updateQuery, placeholder = "搜索${p.label}", icon = Icons.Rounded.Search, capsule = true, minHeight = 44.dp,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { searching = query.trim().ifEmpty { null } }),
-                    trailing = if (searching == null) null else ({ MiniButton("取消") { query = ""; searching = null } }))
+                    trailing = if (searching == null) null else ({ MiniButton("取消", onClick = ::clearSearch) }))
                 if (searching == null) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(categories, contentType = { "category" }) { k -> OptionChip(k.title, k.id == activeCat.id, minHeight = 36.dp) { cat = k } }
                 }
@@ -236,6 +237,15 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
                 when {
                     failure != null -> ErrorState(failure) { error = null; more() }
                     loading && items.isNotEmpty() -> GlassSpinner(size = 22.dp, color = c.secondary, stroke = 2.dp)
+                    !loading && !hasMore && items.isEmpty() -> {
+                        if (searching != null) {
+                            EmptyState("未找到相关漫画", actionText = "清空搜索", onAction = ::clearSearch)
+                        } else {
+                            EmptyState("该分类暂无漫画", actionText = if (categories.size > 1) "换个分类" else null) {
+                                cat = categories[(categories.indexOf(activeCat) + 1) % categories.size]
+                            }
+                        }
+                    }
                 }
                 Text("来源：${p.note}", color = c.secondary, style = IdjType.meta, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
@@ -276,7 +286,7 @@ private fun MangaContinueSection(
     if (confirmClear) GlassConfirm(
         onDismissRequest = { confirmClear = false },
         title = "清空漫画观看历史？",
-        message = "只删除本机的漫画阅读记录，收藏不受影响。",
+        message = "将删除漫画阅读记录，收藏不受影响。同步后，其他设备上的对应记录也可能被删除。",
         confirmText = "清空 $totalCount 条记录",
         destructive = true,
         onConfirm = {

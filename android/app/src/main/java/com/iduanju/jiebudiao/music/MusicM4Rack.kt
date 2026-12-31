@@ -46,7 +46,7 @@ internal fun MusicM4Rack(
     val song = songs[index]
     val track = song.track
     val active = player.hasActiveSession && player.currentTrack?.id == track.id
-    val playing = active && player.isPlaying
+    val playing = active && player.canPause
     val reduce = LocalReduceMotion.current
     val current by rememberUpdatedState(index)
     val change by rememberUpdatedState(select)

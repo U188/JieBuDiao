@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import com.iduanju.jiebudiao.playback.SleepTimer
+import com.iduanju.jiebudiao.playback.audioPlayRequested
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -144,7 +145,8 @@ class MusicPlayerController(
 
     private var activeStream: MusicProviderHub.ResolvedAudio? = null
     private val currentStreamUrl get() = activeStream?.url.orEmpty()
-    private val playbackRequested: Boolean get() = if (activeStream == null) isLoading else exo?.playWhenReady == true
+    private var mediaRequested by mutableStateOf(false)
+    internal val canPause: Boolean get() = isLoading || mediaRequested
     private data class StreamSwitch(val original: MusicProviderHub.ResolvedAudio?, val success: String)
     private var pendingSwitch: StreamSwitch? = null
     private var failureRetryCount = 0
@@ -267,7 +269,12 @@ class MusicPlayerController(
                 }
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                mediaRequested = p.audioPlayRequested
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
+                mediaRequested = p.audioPlayRequested
                 if (p.currentMediaItem?.mediaId != currentTrack?.id || currentStreamUrl.isBlank()) return
                 if (playbackState == Player.STATE_READY) {
                     pendingSwitch?.let { statusMessage = it.success }
@@ -465,7 +472,7 @@ class MusicPlayerController(
     }
 
     fun togglePlayPause() {
-        if (isLoading || exo?.isPlaying == true) pausePlayback() else resumePlayback()
+        if (canPause) pausePlayback() else resumePlayback()
     }
 
     private fun pausePlayback() {
@@ -633,7 +640,7 @@ class MusicPlayerController(
         if (index !in queue.indices) return
         invalidateNext()
         val removingCurrent = (index == currentIndex)
-        val wasPlaying = AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.MUSIC && playbackRequested
+        val wasPlaying = AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.MUSIC && (resolvingTrack || mediaRequested)
         val next = queue.toMutableList()
         next.removeAt(index)
         queue = next
@@ -1014,7 +1021,6 @@ class MusicPlayerController(
             p.volume = sleepVolume * 0.05f
             p.playbackParameters = PlaybackParameters(playbackRate)
             p.play()
-            isPlaying = true
             val steps = 10
             for (i in 1..steps) {
                 p.volume = sleepVolume * (i / steps.toFloat())

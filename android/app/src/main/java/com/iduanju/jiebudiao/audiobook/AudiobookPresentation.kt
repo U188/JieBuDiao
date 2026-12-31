@@ -190,14 +190,14 @@ internal fun AudiobookListen(
     val current = if (progress != null && directory == null) player.isCurrent(progress) else player.visible && player.book?.key == book.key
     val label = when {
         current && player.loading -> "取消加载"
-        current && player.playing -> "暂停"
+        current && player.canPause -> "暂停"
         current && player.error != null -> "重试"
         current || progress != null || app.audiobookStore.progress(book) != null -> "继续听"
         else -> "开始听"
     }
     M3ListenButton(label, modifier.dropShadow(CircleShape, coverShadow).semantics {
         contentDescription = "$label《${book.title}》${book.narrator}"
-    }, compact = compact, pause = current && (player.playing || player.loading), capsule = true) {
+    }, compact = compact, pause = current && player.canPause, capsule = true) {
         when {
             current -> player.toggle()
             directory != null -> player.start(book, directory = directory)

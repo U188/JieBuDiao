@@ -135,7 +135,7 @@ internal fun M3SongRow(
 ) {
     val colors = IdjThemeColors
     val current = record.current()
-    val playing = current && IdjApp.instance.musicPlayer.isPlaying
+    val playing = current && IdjApp.instance.musicPlayer.canPause
     val size = if (LocalDensity.current.fontScale > 1.25f) 48.dp else 56.dp
     val label = when {
         pinned -> "取消参照"
@@ -212,7 +212,7 @@ private fun M3Play(record: MusicM3Recording, queue: List<MusicTrack>, modifier: 
         !record.current() -> "播放"
         loading -> "正在加载"
         player.musicM2Failed(record.track) -> "重试播放"
-        player.isPlaying -> "暂停"
+        player.canPause -> "暂停"
         else -> "继续"
     }
     val label = "$action，${record.label}，${record.source.name}"

@@ -473,7 +473,7 @@ private fun LinePill(session: PlayerSession, enabled: Boolean, onClick: () -> Un
 @Composable
 internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdropState?) {
     val waiting = session.playRequested && session.status.isEmpty() &&
-        session.handoff == null && (session.buffering || !session.firstFrame)
+        session.handoff == null && session.waitingForVideo
     var slow by remember { mutableStateOf(false) }
     // Short grace period so locally cached instant switches never flash a spinner.
     LaunchedEffect(waiting) { slow = false; if (waiting) { kotlinx.coroutines.delay(280); slow = true } }
