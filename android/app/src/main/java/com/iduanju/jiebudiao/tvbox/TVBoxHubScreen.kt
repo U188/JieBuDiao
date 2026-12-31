@@ -162,12 +162,13 @@ private fun VodSection(model: TVBoxHubModel, repo: TVBoxRepo, site: TVBoxSiteRef
     val focus = LocalFocusManager.current
     val search = model.search
     val pane = model.site(site.uid)
+    val folders = pane.folders.toList()
     val searchable = remember(sites, repo.trusted) { sites.filter { it.site.searchable && it.site.kind != SiteKind.Unsupported && (!it.site.kind.isCode || repo.trusted) } }
     val blocked = site.site.kind.isCode && !repo.trusted
     LaunchedEffect(pane, blocked) { if (!blocked) pane.ensure() }
     val submit = { focus.clearFocus(); search.submit(site.uid, searchable) }
     BackHandler(search.active) { search.clear() }
-    BackHandler(!search.active && pane.folders.isNotEmpty()) { pane.folders.removeAt(pane.folders.lastIndex) }
+    BackHandler(!search.active && folders.isNotEmpty()) { pane.folders.removeLastOrNull() }
 
     Column(Modifier.fillMaxSize()) {
         TvSearchField(
@@ -189,7 +190,7 @@ private fun VodSection(model: TVBoxHubModel, repo: TVBoxRepo, site: TVBoxSiteRef
         when {
             search.active -> SearchResults(search, site, open)
             blocked -> TvEmpty("${site.site.kind.badge} 站点尚未启用", "这个站点的代码需要你先信任「${repo.name}」才会运行。", "信任配置", onAction = onTrust)
-            pane.folders.isNotEmpty() -> FolderList(pane, open)
+            folders.isNotEmpty() -> FolderList(pane, folders, open)
             else -> SiteContent(model, pane, site, open, onPlay)
         }
     }
@@ -227,22 +228,25 @@ private fun SiteContent(model: TVBoxHubModel, pane: SitePane, site: TVBoxSiteRef
 
 @Composable
 private fun PagedList(list: VodListState, open: (VodItem) -> Unit) {
+    val items = list.items.toList()
     LaunchedEffect(list) { list.ensure() }
     LoadMore(list.grid, !list.loading && list.error == null) { list.load() }
-    PosterGrid(list.grid, list.items, landscape = list.items.firstOrNull()?.landscape == true, open = open, footer = { ListStatus(list.loading, list.items.isEmpty(), list.error, "这里还没有内容", { if (list.items.isEmpty()) list.load(true) else list.load() }) })
+    PosterGrid(list.grid, items, landscape = items.firstOrNull()?.landscape == true, open = open) {
+        ListStatus(list.loading, items.isEmpty(), list.error, "这里还没有内容") { list.load(refresh = list.items.isEmpty()) }
+    }
 }
 
 @Composable
-private fun FolderList(pane: SitePane, open: (VodItem) -> Unit) {
+private fun FolderList(pane: SitePane, folders: List<VodItem>, open: (VodItem) -> Unit) {
     val c = IdjThemeColors
-    val current = pane.folders.last()
+    val current = folders.last()
     val list = pane.list(current.id)
     LaunchedEffect(list) { pane.show(list) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        MoreLink("返回", Icons.Rounded.Folder) { pane.folders.removeAt(pane.folders.lastIndex) }
-        pane.folders.forEachIndexed { i, f ->
+        MoreLink("返回", Icons.Rounded.Folder) { pane.folders.removeLastOrNull() }
+        folders.forEachIndexed { i, f ->
             Icon(Icons.Rounded.ChevronRight, null, Modifier.size(14.dp), tint = c.tertiary)
-            Text(f.title, color = if (i == pane.folders.lastIndex) c.text else c.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).clickable { while (pane.folders.size > i + 1) pane.folders.removeAt(pane.folders.lastIndex) })
+            Text(f.title, color = if (i == folders.lastIndex) c.text else c.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).clickable { while (pane.folders.size > i + 1) pane.folders.removeAt(pane.folders.lastIndex) })
         }
     }
     key(list) { PagedList(list, open) }
@@ -250,26 +254,29 @@ private fun FolderList(pane: SitePane, open: (VodItem) -> Unit) {
 
 @Composable
 private fun SearchResults(search: SearchPane, site: TVBoxSiteRef, open: (VodItem) -> Unit) {
-    val groups = remember(search.sites.toMap()) { listOf("" to ("全部" to search.items.size)) + search.sites.entries.map { it.key to it.value } }
+    val items = search.items.toList()
+    val sites = search.sites.toMap()
+    val only = search.only
     if (search.all) {
+        val groups = remember(sites, items.size) { listOf("" to ("全部" to items.size)) + sites.toList() }
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            if (groups.size > 1) ChipRow(groups, groups.firstOrNull { it.first == search.only } ?: groups.first(), { "${it.second.first} ${if (it.first.isEmpty()) search.items.size else it.second.second}" }, { search.only = it.first }, small = true)
+            if (groups.size > 1) ChipRow(groups, groups.firstOrNull { it.first == only } ?: groups.first(), { "${it.second.first} ${it.second.second}" }, { search.only = it.first }, small = true)
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("已返回 ${search.done} / ${search.total} 个站点" + if (search.failed > 0) " · ${search.failed} 个失败" else "", color = IdjThemeColors.secondary, fontSize = 12.sp)
                 if (search.loading) TvSpinner(12)
             }
         }
     }
-    val shown = if (search.only.isEmpty()) search.items else search.items.filter { it.uid == search.only }
+    val shown = if (only.isEmpty()) items else items.filter { it.uid == only }
     if (!search.all) LoadMore(search.grid, !search.loading && search.error == null) { search.more(site.uid) }
-    PosterGrid(search.grid, shown, landscape = false, open = open, label = if (search.all) { item -> search.sites[item.uid]?.first.orEmpty() } else null,
+    PosterGrid(search.grid, shown, landscape = false, open = open, label = if (search.all) { item -> sites[item.uid]?.first.orEmpty() } else null,
         footer = {
             if (search.all && !search.loading && (search.canAppend || search.retryable)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
                     if (search.canAppend) MiniButton("加载更多") { search.moreSites() }
                     if (search.retryable) MiniButton("重试失败站点") { search.moreSites(retry = true) }
                 }
-            } else ListStatus(search.loading && (!search.all || search.items.isEmpty()), shown.isEmpty(), search.error,
+            } else ListStatus(search.loading && (!search.all || items.isEmpty()), shown.isEmpty(), search.error,
                 "没有找到「${search.submitted}」") { if (search.all) search.moreSites() else search.more(site.uid) }
         })
 }

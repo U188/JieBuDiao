@@ -198,30 +198,37 @@ internal fun ChannelSheet(
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = searching), state = list,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            val rows = order.toList()
             item("top-heading") {
-                if (order.isNotEmpty()) Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (rows.isNotEmpty()) Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (query.isEmpty()) "首页顶栏" else "首页匹配", Modifier.weight(1f), color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     if (!searching) GlassTextButton("新建文件夹", icon = Icons.Outlined.CreateNewFolder, fontSize = 14.sp) { onCreate(emptyList()) }
                 }
             }
-            items(order, key = { it.token }) { entry ->
+            items(rows, key = { it.token }) { entry ->
                 val token = entry.token
                 val locked = entry is HomeTopEntry.Folder && entry.folder.requiresUnlock
                 val open = !locked && entry !is HomeTopEntry.Source && (query.isNotEmpty() || token in expanded)
                 val lifted = dragging == token
-                val head = if (lifted || order.first().token == token) 20.dp else 0.dp
-                val foot = if (lifted || order.last().token == token) 20.dp else 0.dp
+                val head = if (lifted || rows.first().token == token) 20.dp else 0.dp
+                val foot = if (lifted || rows.last().token == token) 20.dp else 0.dp
                 val shape = RoundedCornerShape(topStart = head, topEnd = head, bottomStart = foot, bottomEnd = foot)
-                val fixed = firstMovable > 0 && token == order.first().token
-                val drag = if (searching || fixed || order.size - firstMovable < 2) null else Modifier.pointerInput(token, filtered) {
+                val fixed = firstMovable > 0 && token == rows.first().token
+                val drag = if (searching || fixed || rows.size - firstMovable < 2) null else Modifier.pointerInput(token, filtered) {
                     detectVerticalDragGestures(
-                        onDragStart = {
-                            dragTop = list.layoutInfo.visibleItemsInfo.first { it.key == token }.offset.toFloat()
+                        onDragStart = start@{
+                            val item = list.layoutInfo.visibleItemsInfo.find { it.key == token } ?: return@start
+                            dragTop = item.offset.toFloat()
                             dragging = token
                             haptics.select()
                         },
                         onDragCancel = { dragging = null; order.clear(); order.addAll(filtered) },
-                        onDragEnd = { dragging = null; settings.updateHomeOrder(order.map { it.token }) },
+                        onDragEnd = {
+                            if (dragging == token) {
+                                dragging = null
+                                settings.updateHomeOrder(order.map { it.token })
+                            }
+                        },
                     ) { change, delta -> change.consume(); moveDrag(delta) }
                 }
                 Column(Modifier.fillMaxWidth().zIndex(if (lifted) 1f else 0f).graphicsLayer {
@@ -270,7 +277,7 @@ internal fun ChannelSheet(
                     if (open) Spacer(Modifier.height(8.dp))
                 }
             }
-            if (order.isEmpty() && folded.isEmpty()) item("empty") {
+            if (rows.isEmpty() && folded.isEmpty()) item("empty") {
                 val empty = query.isEmpty()
                 Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(9.dp)) {

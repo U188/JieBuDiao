@@ -467,7 +467,6 @@ internal fun SearchGroupDialog(
 @Composable
 internal fun SearchResultsContent(
     vm: SearchState,
-    items: List<com.iduanju.jiebudiao.core.hongguo.HGSeries>,
     source: String,
     groupSameTitle: Boolean,
     pinnedSet: Set<String>,
@@ -489,11 +488,12 @@ internal fun SearchResultsContent(
 ) {
     val c = IdjThemeColors
     val grid = vm.grid
+    val items = vm.items.toList()
     val isMultiSource = source == "__all__" || source.startsWith("folder:")
-    val groups = remember(items.toList(), isMultiSource, groupSameTitle, pinnedSet) {
+    val groups = remember(items, isMultiSource, groupSameTitle, pinnedSet, submitted) {
         if (isMultiSource && groupSameTitle) {
             SearchResultGrouper.group(
-                items = items.toList(),
+                items = items,
                 sourceOf = { vm.itemSources[it.seriesId] ?: SearchResultGrouper.inferSourceId(it.seriesId) },
                 pinnedSourceIds = pinnedSet,
                 query = submitted,

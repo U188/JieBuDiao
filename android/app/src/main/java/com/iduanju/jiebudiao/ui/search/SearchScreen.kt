@@ -112,7 +112,6 @@ fun SearchScreen(
     var reelSlot by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf(false) }
 
-    val items = vm.items
     val hasMore by vm.hasMore
     val loading by vm.loading
     val err by vm.err
@@ -304,7 +303,6 @@ fun SearchScreen(
         if (sources.isNotEmpty() && !validSpecial && sources.none { it.first == source }) {
             source = initialSource.takeIf { s -> s.isNotEmpty() && sources.any { it.first == s } }
                 ?: if (sources.size > 1) "__all__" else sources.first().first
-            items.clear()
             if (submitted.isNotEmpty()) loadMore(true)
         } else if (submitted.isNotEmpty()) {
             loadMore(false, refreshVersionsOnly = true)
@@ -337,7 +335,6 @@ fun SearchScreen(
         query = q
         lib.addSearch(q)
         submitted = q
-        items.clear()
         vm.grid.requestScrollToItem(0)
         loadMore(true)
     }
@@ -417,7 +414,6 @@ fun SearchScreen(
                 submitted.isNotEmpty() -> {
                     SearchResultsContent(
                         vm = vm,
-                        items = items,
                         source = source,
                         groupSameTitle = groupSameTitle,
                         pinnedSet = ia.settings.pinnedSearchSources.toSet(),
@@ -538,7 +534,7 @@ fun SearchScreen(
                     if (entry.opensPicker) {
                         showSourcePicker = true
                     } else if (!entry.selected) {
-                        source = entry.token; items.clear()
+                        source = entry.token
                         if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(query)
                     }
                 },
@@ -560,7 +556,7 @@ fun SearchScreen(
                     isStarred = { ia.settings.isPinnedSearch(it) },
                     onToggleStarred = { ia.settings.togglePinnedSearch(it) },
                     onSelect = { id ->
-                        source = id; showSourcePicker = false; items.clear()
+                        source = id; showSourcePicker = false
                         if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(query)
                     },
                     onDismiss = { showSourcePicker = false },

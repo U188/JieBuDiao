@@ -87,7 +87,7 @@ private fun SearchChipRow(modifier: Modifier = Modifier, content: @Composable ()
 /** 落地页（查询串为空）：历史搜索、搜索发现、搜索实时排行。 */
 @Composable
 fun SearchLanding(vm: TvSearchState, onPick: (String) -> Unit, onOpen: (String) -> Unit, onClearHistory: () -> Unit) {
-    val history = com.iduanju.jiebudiao.IdjApp.instance.library.searchHistory
+    val history = com.iduanju.jiebudiao.IdjApp.instance.library.searchHistory.toList()
     val discover = rememberDiscover(vm.hot)
     if (history.isNotEmpty()) TvSectionTitle("历史搜索", Modifier.padding(top = TvDimens.spaceSm))
     if (history.isNotEmpty()) SearchChipRow(Modifier.fillMaxWidth()) {
@@ -184,7 +184,8 @@ private fun medalColor(rank: Int): Color = when (rank) { 1 -> IdjThemeColors.gol
 fun SearchResults(vm: TvSearchState, sources: List<com.iduanju.jiebudiao.ui.tv.source.TvSource>, onOpen: (String) -> Unit, onMore: () -> Unit) {
     val activeSource = vm.activeSource(sources)
     val sourceLabel = activeSource?.name ?: ALL_SOURCES_LABEL
-    val ready = vm.isCurrent(sources) && (vm.items.isNotEmpty() || (!vm.loading && vm.error == null && !vm.hasMore))
+    val items = vm.items.toList()
+    val ready = vm.isCurrent(sources) && (items.isNotEmpty() || (!vm.loading && vm.error == null && !vm.hasMore))
     val reveal = rememberTvResultReveal(Triple(vm.query.trim(), activeSource?.let(::listOf) ?: sources, vm.submitVersion), ready)
     Row(
         Modifier.fillMaxWidth().padding(vertical = TvDimens.spaceSm),
@@ -194,11 +195,10 @@ fun SearchResults(vm: TvSearchState, sources: List<com.iduanju.jiebudiao.ui.tv.s
         TvEllipsis("搜索「${vm.query}」", IdjThemeColors.text, TvDimens.textTitle, FontWeight.ExtraBold, Modifier.weight(2f))
         TvEllipsis("当前片源：$sourceLabel", IdjThemeColors.secondary, TvDimens.textMeta, modifier = Modifier.weight(1f, fill = false))
     }
-    if (!vm.isCurrent(sources) || (vm.loading && vm.items.isEmpty())) {
+    if (!vm.isCurrent(sources) || (vm.loading && items.isEmpty())) {
         TvPosterSkeletonRow(Modifier.padding(top = TvDimens.spaceMd), maxColumns = RESULT_COLUMNS)
         return
     }
-    val items = vm.items
     if (items.isEmpty()) {
         if (vm.error != null) TvEmptyState(title = "搜索失败", message = vm.error)
         else if (!vm.hasMore) TvEmptyState(title = "无搜索结果", message = "换个关键词，或切换到其他片源试试", modifier = reveal)

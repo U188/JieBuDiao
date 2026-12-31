@@ -182,7 +182,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     var searching by vm.searching
     fun clearSearch() = vm.updateQuery("")
     val feed = vm.feed(p, activeCat, searching)
-    val items = feed.items
+    val items = feed.items.toList()
     val hasMore by feed.hasMore
     val loading by feed.loading
     var error by feed.error

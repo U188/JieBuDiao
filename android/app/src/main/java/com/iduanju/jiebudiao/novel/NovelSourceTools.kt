@@ -314,7 +314,7 @@ internal fun NovelSourceDebugSheet(
     androidx.compose.runtime.DisposableEffect(vm) { onDispose { if (hostActivity?.isChangingConfigurations != true) vm.reset() } }
     remember(vm, source.id) { vm.bind(source.id) }
     val busy = vm.busy
-    val events = vm.events
+    val events = vm.events.toList()
     val succeeded = vm.succeeded
     fun runDebug() = vm.run(source, query)
     LaunchedEffect(source.id) { vm.startOnce(source, query) }
@@ -370,7 +370,7 @@ internal fun NovelSourceCheckSheet(
     val busy = vm.busy
     val done = vm.done
     val total = if (vm.started) vm.total else sources.size
-    val results = vm.results
+    val results = vm.results.toList()
     fun startCheck() = vm.start(sources, keyword.trim().ifBlank { "我的" })
     val dismiss: () -> Unit = { vm.reset(); onDismiss() }
 

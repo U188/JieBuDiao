@@ -183,12 +183,13 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
                         },
                 )
             }
-            itemsIndexed(items, key = { _, s -> s.seriesId }, contentType = { _, _ -> "poster" }) { i, s ->
+            val posters = items.toList()
+            itemsIndexed(posters, key = { _, s -> s.seriesId }, contentType = { _, _ -> "poster" }) { i, s ->
                 Box(Modifier.animateItem()) {
                     NumberedPosterCell(s, if (board.isRank) i + 1 else null, onOpenDetail)
                 }
             }
-            if (items.isEmpty()) {
+            if (posters.isEmpty()) {
                 if (err != null) item("error", full, "state") { ErrorState("加载失败", note = err) { load() } }
                 else items(cols * 4, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton(Modifier.padding(bottom = 16.dp)) }
             } else item("footer", full, "footer") {

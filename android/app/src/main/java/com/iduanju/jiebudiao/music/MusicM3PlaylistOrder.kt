@@ -38,8 +38,9 @@ internal fun M3PlaylistOrder(tracks: List<MusicTrack>, choices: M3PlaylistSelect
     val order = choices.order
     val colors = IdjThemeColors
     val list = rememberLazyListState()
-    var drag by remember { mutableStateOf<OrderDrag?>(null) }
+    var drag by remember(order) { mutableStateOf<OrderDrag?>(null) }
     fun move(from: Int, to: Int) {
+        if (choices.order != order) return
         val target = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == to }
         when {
             target == null || target.offset < 0 -> list.requestScrollToItem(to)
@@ -57,6 +58,7 @@ internal fun M3PlaylistOrder(tracks: List<MusicTrack>, choices: M3PlaylistSelect
                 val row = list.layoutInfo.visibleItemsInfo.firstOrNull {
                     down.position.y >= it.offset && down.position.y < it.offset + it.size
                 } ?: return@awaitEachGesture
+                if (order.getOrNull(row.index) != row.key) return@awaitEachGesture
                 down.consume()
                 val edge = 24.dp.toPx()
                 val step = 10.dp.toPx()
@@ -79,6 +81,7 @@ internal fun M3PlaylistOrder(tracks: List<MusicTrack>, choices: M3PlaylistSelect
                         val target = list.layoutInfo.visibleItemsInfo.minByOrNull {
                             abs(it.offset + it.size / 2f - top - row.size / 2f)
                         } ?: break
+                        if (order.getOrNull(target.index) != target.key) break
                         drag = OrderDrag(row.index, target.index, top.roundToInt())
                     }
                 } finally {

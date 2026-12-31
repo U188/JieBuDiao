@@ -90,6 +90,7 @@ private fun PlaylistContent(
     val choices = remember { M3PlaylistSelection() }
     val currentTracks = rememberUpdatedState(tracks)
     val find = remember { M3PlaylistFind(list, currentTracks) }
+    val visible = find.visible
     var group by rememberSaveable { mutableIntStateOf(0) }
     var showOrder by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
@@ -149,7 +150,7 @@ private fun PlaylistContent(
             stickyHeader(key = "tools") {
                 M3PlaylistTools(tracks, choices, find, { focus.clearFocus(); showOrder = true }, ::listen)
             }
-            items(find.visible, key = { it }, contentType = { "track" }) { index ->
+            items(visible, key = { it }, contentType = { "track" }) { index ->
                 M3PlaylistRow(tracks, index, !playlist.isCloud, choices, index == playingIndex)
             }
             if (pager != null && pager.items.isNotEmpty()) item("playlist-footer") {
