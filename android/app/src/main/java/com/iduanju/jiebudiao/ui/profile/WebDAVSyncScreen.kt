@@ -58,7 +58,7 @@ fun WebDAVSyncScreen(onBack: () -> Unit) {
                     panel = SyncPanel.Server
                 }
                 RowDivider()
-                SwitchRow("自动同步", ProfileIcons.sync, "启动和切到后台时双向合并", sync.autoSync, available) { automatic ->
+                SwitchRow("自动同步", ProfileIcons.sync, "启动或返回前台后双向合并", sync.autoSync, available) { automatic ->
                     runCatching { sync.saveConfig(automatic = automatic) }
                         .onFailure { GlassToast.show(it.message ?: "无法保存自动同步设置") }
                 }

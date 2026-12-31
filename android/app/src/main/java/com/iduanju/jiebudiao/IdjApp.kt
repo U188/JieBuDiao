@@ -48,6 +48,15 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
     lateinit var audiobookPlayer: com.iduanju.jiebudiao.audiobook.AudiobookPlayerController
         private set
 
+    @Volatile private var coverCache: coil.memory.MemoryCache? = null
+
+    internal fun newCoverMemoryCache(): coil.memory.MemoryCache {
+        val manager = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        return coil.memory.MemoryCache.Builder(this)
+            .maxSizePercent(if (manager.isLowRamDevice) 0.075 else 0.10)
+            .build()
+    }
+
     /**
      * Covers: 黄果 CDNs obfuscate images (AES / XOR) — decoded in an OkHttp interceptor; TVBox covers carry request headers.
      * Plugin images arrive as `idjimg://` refs and are fetched by PluginImageFetcher on its
@@ -57,6 +66,7 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
      * original TVBoxPictureGuard unchanged — the guard itself is not loosened.
      */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .memoryCache { newCoverMemoryCache().also { coverCache = it } }
         .okHttpClient {
             okhttp3.OkHttpClient.Builder()
                 .addInterceptor(com.iduanju.jiebudiao.huangguo.CoverDecryptInterceptor)
@@ -67,6 +77,31 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
             add(com.iduanju.jiebudiao.plugin.PluginImageFetcher.Factory())
         }
         .crossfade(true).build()
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            coverCache?.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+            com.iduanju.jiebudiao.music.DirectMusicCoil.cached?.memoryCache
+                ?.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        }
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) trimCaches()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimCaches()
+    }
+
+    private fun trimCaches() {
+        com.iduanju.jiebudiao.ui.home.BoardCache.trim(8)
+        com.iduanju.jiebudiao.ui.home.FeedGridCache.trim(6)
+        com.iduanju.jiebudiao.ui.player.EpisodeCache.trimMemory()
+        com.iduanju.jiebudiao.ui.player.PlayerNextDrama.trimMemory()
+        com.iduanju.jiebudiao.core.novel.LegadoFiles.trimMemory()
+        plugins.trimMemory()
+        tvbox.engine.trimMemory()
+    }
 
     override fun onCreate() {
         super.onCreate()

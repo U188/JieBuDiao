@@ -3,7 +3,6 @@ package com.iduanju.jiebudiao.core.tvbox
 import com.iduanju.jiebudiao.core.util.Bytes
 import com.iduanju.jiebudiao.core.util.replaceAtomically
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /** Stale-while-revalidate store for home / category / live texts: one folder per owner, plain files, bounded. */
@@ -11,7 +10,10 @@ class TVBoxCache(private val dir: File, private val maxBytes: Long = 48L shl 20)
     class Hit(val text: String, val at: Long) { val age: Long get() = System.currentTimeMillis() - at }
 
     private val memory = object : LinkedHashMap<String, Hit>(32, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Hit>) = size > 24 }
-    private val locks = ConcurrentHashMap<String, Any>()
+    private val locks = Array(64) { Any() }
+    private fun lock(owner: String) = locks[owner.hashCode() and locks.lastIndex]
+
+    fun trimMemory() = synchronized(memory) { memory.clear() }
     private val written = AtomicLong()
     private val trimInterval = (maxBytes / 12).coerceIn(1L, 4L shl 20)
 
@@ -19,7 +21,7 @@ class TVBoxCache(private val dir: File, private val maxBytes: Long = 48L shl 20)
 
     fun get(owner: String, key: String): Hit? {
         val id = "$owner|$key"
-        return synchronized(locks.getOrPut(owner) { Any() }) {
+        return synchronized(lock(owner)) {
             synchronized(memory) { memory[id] }?.let { return@synchronized it }
             val f = file(owner, key)
             val hit = if (f.isFile) runCatching { Hit(f.readText(), f.lastModified()) }.getOrNull() else null
@@ -34,7 +36,7 @@ class TVBoxCache(private val dir: File, private val maxBytes: Long = 48L shl 20)
     fun put(owner: String, key: String, text: String) {
         val hit = Hit(text, System.currentTimeMillis())
         val f = file(owner, key)
-        val bytes = synchronized(locks.getOrPut(owner) { Any() }) {
+        val bytes = synchronized(lock(owner)) {
             synchronized(memory) { if (small(text)) memory["$owner|$key"] = hit else memory.remove("$owner|$key") }
             runCatching { f.replaceAtomically { it.writeText(text) }; f.length() }.getOrDefault(0L)
         }
@@ -42,7 +44,7 @@ class TVBoxCache(private val dir: File, private val maxBytes: Long = 48L shl 20)
     }
 
     fun clear(owner: String) {
-        synchronized(locks.getOrPut(owner) { Any() }) {
+        synchronized(lock(owner)) {
             synchronized(memory) { memory.keys.removeAll { it.startsWith("$owner|") } }
             file(owner, "").parentFile?.deleteRecursively()
         }

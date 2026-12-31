@@ -3,11 +3,9 @@ package com.iduanju.jiebudiao.ui.profile
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.util.Base64
 import androidx.webkit.WebViewFeature
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,17 +43,26 @@ import kotlinx.coroutines.withContext
  * Universal login dialog for ANY idj1 plugin declaring `permissions.login: true`.
  * Supports plugin QR login and manually imported cookies verified by accountProfile.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PluginLoginDialog(
     pluginId: String,
     onDismiss: () -> Unit,
     onLoggedIn: (String) -> Unit = {},
 ) {
+    androidx.compose.runtime.key(pluginId) { PluginLoginContent(pluginId, onDismiss, onLoggedIn) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PluginLoginContent(pluginId: String, onDismiss: () -> Unit, onLoggedIn: (String) -> Unit) {
     val c = IdjThemeColors
     val ctx = LocalContext.current
     val ia = IdjApp.instance
     val accounts = ia.pluginAccounts
+    androidx.compose.runtime.DisposableEffect(pluginId) {
+        ia.plugins.loginActive(pluginId, true)
+        onDispose { ia.plugins.loginActive(pluginId, false) }
+    }
     val scope = rememberCoroutineScope()
     val pluginName = remember(pluginId) { ia.plugins.manifest(pluginId)?.name ?: "插件" }
     val supportsQr = remember(pluginId) { accounts.supportsQrLogin(pluginId) }
@@ -88,14 +95,21 @@ fun PluginLoginDialog(
         if (raw.isEmpty() || savingCookie) return
         savingCookie = true
         scope.launch {
-            val count = withContext(Dispatchers.IO) { ia.plugins.importManualCookies(pluginId, raw) }
-            if (count <= 0) {
-                savingCookie = false
-                errorText = "未解析出有效 Cookie，请检查格式"
+            val prof = try {
+                val count = withContext(Dispatchers.IO) { ia.plugins.importManualCookies(pluginId, raw) }
+                if (count <= 0) {
+                    errorText = "未解析出有效 Cookie，请检查格式"
+                    return@launch
+                }
+                accounts.refreshProfile(pluginId, pullAfter = true, fresh = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                errorText = "登录验证失败，请重试"
                 return@launch
+            } finally {
+                savingCookie = false
             }
-            val prof = accounts.refreshProfile(pluginId, pullAfter = true, fresh = true)
-            savingCookie = false
             if (prof != null) {
                 onLoggedIn(prof.nickname)
                 onDismiss()
@@ -105,8 +119,8 @@ fun PluginLoginDialog(
         }
     }
 
-    LaunchedEffect(pluginId, generation, supportsQr, useManualCookie) {
-        if (!supportsQr || useManualCookie) return@LaunchedEffect
+    LaunchedEffect(pluginId, generation, supportsQr, useManualCookie, showWebLogin) {
+        if (!supportsQr || useManualCookie || showWebLogin) return@LaunchedEffect
         loading = true
         expired = false
         errorText = null
@@ -114,14 +128,22 @@ fun PluginLoginDialog(
         qrBitmap = null
         val session: PluginQrSession = try {
             accounts.startQrLogin(pluginId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             loading = false
-            errorText = e.message ?: "获取二维码失败"
+            errorText = e.message?.let { com.iduanju.jiebudiao.diagnosticText(it) } ?: "获取二维码失败"
             return@LaunchedEffect
         }
-        qrBitmap = session.qrImageBase64?.let { decodeBase64Bitmap(it) }
-            ?: session.qrUrl?.let { com.iduanju.jiebudiao.music.LocalQrCode.encodeBitmap(it, 384) }
+        qrBitmap = withContext(Dispatchers.Default) {
+            session.qrImageBase64?.let(::decodeQrBitmap)
+                ?: session.qrUrl?.let { com.iduanju.jiebudiao.music.LocalQrCode.encodeBitmap(it, 384) }
+        }
         loading = false
+        if (qrBitmap == null) {
+            errorText = "二维码无法显示，请刷新或改用其他登录方式"
+            return@LaunchedEffect
+        }
         statusText = "请扫码并在手机上确认登录"
         val deadline = System.currentTimeMillis() + session.expiresIn * 1000L
         while (System.currentTimeMillis() < deadline) {
@@ -188,7 +210,7 @@ fun PluginLoginDialog(
                     GlassButton("关闭", tone = ButtonTone.Glass, size = ButtonSize.Small, onClick = onDismiss)
                 }
                 if (supportsQr) {
-                    GlassTextButton("改用扫码登录", color = c.accent, fontSize = 13.sp) {
+                    GlassTextButton("改用扫码登录", color = c.accent, fontSize = 13.sp, enabled = !savingCookie) {
                         errorText = null
                         useManualCookie = false
                     }
@@ -260,11 +282,6 @@ fun PluginLoginDialog(
         }
     }
 }
-
-private fun decodeBase64Bitmap(b64: String): Bitmap? = runCatching {
-    val bytes = Base64.decode(b64, Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-}.getOrNull()
 
 private fun saveBitmapToGallery(ctx: Context, bmp: Bitmap, baseName: String): Boolean = runCatching {
     val fileName = "${baseName}_${System.currentTimeMillis()}.png"

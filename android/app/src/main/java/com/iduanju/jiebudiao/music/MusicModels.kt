@@ -598,6 +598,7 @@ class MusicStore(private val ctx: Context) {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cacheDisk = Dispatchers.IO.limitedParallelism(1)
     private val nasDisk = Dispatchers.IO.limitedParallelism(1)
+    private var nasLoad: Job? = null
     private var writing by mutableStateOf<Channel<ByteArray>?>(null)
     internal val cacheWriting get() = writing != null
     private val pendingSaves = mutableMapOf<String, Job>()
@@ -649,7 +650,6 @@ class MusicStore(private val ctx: Context) {
 
     init {
         loadPreferences()
-        loadCachedNASTracksAsync()
         ioScope.launch(cacheDisk) {
             cacheDir.listFiles()?.filter { it.extension == "part" || it.extension.equals("audio", true) }?.forEach { it.delete() }
             updateCacheStats()
@@ -1020,35 +1020,50 @@ class MusicStore(private val ctx: Context) {
         rebuildNASTracks()
     }
 
-    private fun rebuildNASTracks(persist: Boolean = true) {
+    private fun rebuildNASTracks() {
         val validIds = nasConfigs.mapTo(HashSet()) { it.id }
         nasSyncs.keys.retainAll(validIds)
         nasTracksByConfig.keys.retainAll(validIds)
         val previous = nasTracks
         nasTracks = nasConfigs.asSequence().flatMap { nasTracksByConfig[it.id].orEmpty() }.distinctBy { it.id }.toList()
         if (previous !== nasTracks) nasRevision++
-        if (persist) persistNASTracksAsync(nasTracksByConfig.toMap())
+        persistNASTracksAsync(nasTracksByConfig.toMap())
     }
 
-    private fun loadCachedNASTracksAsync() {
-        ioScope.launch(nasDisk) {
+    internal fun prepareNasIndex() {
+        if (nasLoad != null || nasConfigs.isEmpty()) return
+        val ids = nasConfigs.map { it.id }
+        nasLoad = ioScope.launch(nasDisk) {
             val loaded = runCatching {
                 if (!nasTracksCacheFile.isFile) return@runCatching null
                 val type = object : TypeToken<Map<String, List<MusicTrack>>>() {}.type
-                gson.fromJson<Map<String, List<MusicTrack>>>(nasTracksCacheFile.readText(), type)
+                nasTracksCacheFile.bufferedReader().use { gson.fromJson<Map<String, List<MusicTrack>>>(it, type) }
             }.getOrNull() ?: return@launch
             if (loaded.isEmpty()) return@launch
             val legacy = loaded["_default"].orEmpty().groupBy { it.libraryDevice }
+            val index = ids.mapNotNull { id -> (loaded[id] ?: legacy[id])?.let { id to it } }.toMap()
+            val tracks = index.values.asSequence().flatten().distinctBy { it.id }.toList()
             withContext(Dispatchers.Main) {
-                val synced = nasTracksByConfig.isNotEmpty()
-                for (config in nasConfigs) {
-                    if (config.id in nasTracksByConfig) continue
-                    val tracks = loaded[config.id] ?: legacy[config.id] ?: continue
-                    nasTracksByConfig[config.id] = tracks
+                if (nasTracksByConfig.isEmpty() && ids == nasConfigs.map { it.id }) {
+                    nasTracksByConfig.putAll(index)
+                    nasTracks = tracks
+                    nasRevision++
+                    if (loaded.keys != index.keys) persistNASTracksAsync(index)
+                } else {
+                    for (config in nasConfigs) {
+                        if (config.id in nasTracksByConfig) continue
+                        nasTracksByConfig[config.id] = loaded[config.id] ?: legacy[config.id] ?: continue
+                    }
+                    rebuildNASTracks()
                 }
-                rebuildNASTracks(persist = synced || loaded.keys != nasTracksByConfig.keys)
             }
         }
+    }
+
+    internal suspend fun nasTracksForPlayback(): List<MusicTrack> = withContext(Dispatchers.Main.immediate) {
+        prepareNasIndex()
+        nasLoad?.join()
+        nasTracks
     }
 
     private fun persistNASTracksAsync(snapshot: Map<String, List<MusicTrack>>) {
@@ -1057,7 +1072,7 @@ class MusicStore(private val ctx: Context) {
                 if (snapshot.isEmpty()) {
                     if (nasTracksCacheFile.exists()) nasTracksCacheFile.delete()
                 } else {
-                    nasTracksCacheFile.replaceAtomically { it.writeText(gson.toJson(snapshot)) }
+                    nasTracksCacheFile.replaceAtomically { file -> file.bufferedWriter().use { gson.toJson(snapshot, it) } }
                 }
             }
         }

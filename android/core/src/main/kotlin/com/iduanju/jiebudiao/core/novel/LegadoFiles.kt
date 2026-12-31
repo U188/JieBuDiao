@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.Charset
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
 
 /**
@@ -19,7 +18,22 @@ object LegadoFiles {
     private const val MAX_ZIP_ENTRIES = 512
 
     @Volatile private var rootDir: File? = null
-    private val memCache = ConcurrentHashMap<String, Pair<Long, ByteArray>>()
+    private val memCache = LinkedHashMap<String, Pair<Long, ByteArray>>(16, 0.75f, true)
+
+    fun trimMemory() {
+        synchronized(memCache) { memCache.clear() }
+        NovelScript.clearLibraries()
+    }
+
+    private fun remember(key: String, expires: Long, bytes: ByteArray) = synchronized(memCache) {
+        memCache[key] = expires to bytes
+        var size = memCache.values.sumOf { it.second.size }
+        val oldest = memCache.values.iterator()
+        while (memCache.size > 64 || size > MAX_FILE_BYTES) {
+            size -= oldest.next().second.size
+            oldest.remove()
+        }
+    }
 
     fun configure(root: File) {
         rootDir = File(root, "legado-files")
@@ -51,14 +65,18 @@ object LegadoFiles {
     fun fetchCached(url: String, source: NovelSource, saveTimeSec: Int = 0): ByteArray {
         val key = "${source.id}|$url"
         val now = System.currentTimeMillis()
-        memCache[key]?.let { (exp, bytes) -> if (exp == 0L || exp > now) return bytes }
+        synchronized(memCache) {
+            memCache[key]?.let { (exp, bytes) -> if (exp == 0L || exp > now) return bytes }
+            memCache.remove(key)
+        }
         val cacheFile = File(baseDir(source.id), "cache_${sha256(url).take(24)}.bin")
         val metaFile = File(baseDir(source.id), "cache_${sha256(url).take(24)}.exp")
         if (cacheFile.isFile) {
             val exp = runCatching { metaFile.readText().trim().toLong() }.getOrDefault(0L)
             if (exp == 0L || exp > now) {
+                require(cacheFile.length() <= MAX_FILE_BYTES) { "缓存文件过大" }
                 val bytes = cacheFile.readBytes()
-                memCache[key] = exp to bytes
+                remember(key, exp, bytes)
                 return bytes
             }
         }
@@ -66,7 +84,7 @@ object LegadoFiles {
         require(resp.status in 200..299) { "文件下载失败：HTTP ${resp.status}" }
         require(resp.bytes.size <= MAX_FILE_BYTES) { "文件过大" }
         val exp = if (saveTimeSec > 0) now + saveTimeSec * 1000L else 0L
-        memCache[key] = exp to resp.bytes
+        remember(key, exp, resp.bytes)
         runCatching {
             cacheFile.parentFile?.mkdirs()
             cacheFile.writeBytes(resp.bytes)

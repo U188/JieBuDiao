@@ -83,6 +83,7 @@ internal object DirectMusicCoil {
     fun get(ctx: android.content.Context): coil.ImageLoader =
         cached ?: synchronized(this) {
             cached ?: coil.ImageLoader.Builder(ctx.applicationContext)
+                .memoryCache { com.iduanju.jiebudiao.IdjApp.instance.newCoverMemoryCache() }
                 .okHttpClient { MusicProviderHub.directClient }
                 // Spoken-audio covers retain plugin IDs, headers and domain permissions in idjimg refs.
                 .components { add(com.iduanju.jiebudiao.plugin.PluginImageFetcher.Factory()) }

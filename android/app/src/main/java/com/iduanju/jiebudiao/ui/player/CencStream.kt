@@ -89,7 +89,6 @@ internal class CencFile(
     private var ready = false
     private var fatal: IOException? = null
     private var readers = 0
-    private var lastDetach = 0L
     private var wanted = 0L
     private var prefetchLimit = 0L
     private var worker: Job? = null
@@ -161,7 +160,6 @@ internal class CencFile(
     fun detach() {
         val released = lock.withLock {
             readers = (readers - 1).coerceAtLeast(0)
-            lastDetach = System.currentTimeMillis()
             readers == 0 && complete && !closed
         }
         if (released) EpisodeCache.trimWhenIdle()
@@ -222,14 +220,19 @@ internal class CencFile(
         var failures = 0
         while (true) {
             currentCoroutineContext().ensureActive()
+            if (lock.withLock { closed || readers == 0 && prefetchLimit == 0L }) return
             try {
                 val conn = if (lock.withLock { ready }) null else head()
                 pump(conn) { failures = 0 }
                 return
             } catch (e: CancellationException) { throw e
             } catch (e: CencLayout.Unsupported) {
-                android.util.Log.i("IDJ", "cenc: streaming unsupported (${e.message}), decrypting the whole file")
-                try { whole() } catch (x: CancellationException) { throw x } catch (x: Exception) { fail(x as? IOException ?: IOException(x.message, x)) }
+                currentCoroutineContext().ensureActive()
+                if (idle) return
+                try { whole() } catch (cancelled: CancellationException) { throw cancelled } catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (!idle) fail(failure as? IOException ?: IOException(failure))
+                }
                 return
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -244,7 +247,7 @@ internal class CencFile(
     }
 
     private fun fail(e: IOException) = lock.withLock {
-        android.util.Log.w("IDJ", "cenc download failed", e)
+        android.util.Log.w("IDJ", "cenc download failed: ${e.javaClass.simpleName}")
         fatal = e
         changed.signalAll()
     }
@@ -279,6 +282,7 @@ internal class CencFile(
                 if (n > MAX_HEAD) throw CencLayout.Unsupported("文件头过大")
                 if (n > buf.size) buf = buf.copyOf(maxOf(n.toInt(), minOf(buf.size * 2, MAX_HEAD)))
                 while (filled < n) {
+                    if (lock.withLock { closed || readers == 0 && prefetchLimit == 0L }) throw CancellationException()
                     val r = input.read(buf, filled, buf.size - filled)
                     if (r < 0) throw IOException("媒体数据不完整")
                     filled += r
@@ -307,7 +311,7 @@ internal class CencFile(
                 }
             }
             val l = CencLayout.parse(moov, moovAt, keyHex) { at, len ->
-                get(at, len.toLong()).use { r -> if (r.code != 206) throw CencLayout.Unsupported("不支持分段"); r.body!!.bytes().also { if (it.size < len) throw IOException("辅助信息不完整") } }
+                readRange(at, len.toLong())
             }
             layout = l
             l?.apply(0L, buf, 0, filled)
@@ -328,10 +332,19 @@ internal class CencFile(
         } catch (t: Throwable) { resp.close(); throw t }
     }
 
+    private fun readRange(from: Long, length: Long): ByteArray {
+        if (length !in 1L..MAX_HEAD.toLong()) throw CencLayout.Unsupported("媒体分段过大")
+        return get(from, length).use { response ->
+            if (response.code != 206) throw CencLayout.Unsupported("不支持分段")
+            val source = response.body?.source() ?: throw IOException("媒体空包")
+            source.readByteArray(length)
+        }
+    }
+
     /** moov behind mdat. */
     private fun tail(from: Long, size: Long): Pair<Long, ByteArray> {
-        if (from >= size || size - from > MAX_HEAD) throw CencLayout.Unsupported("moov 位置异常")
-        val bytes = get(from).use { r -> if (r.code != 206) throw CencLayout.Unsupported("不支持分段"); r.body!!.bytes() }
+        if (from < 0 || from >= size || size - from > MAX_HEAD) throw CencLayout.Unsupported("moov 位置异常")
+        val bytes = readRange(from, size - from)
         var i = 0
         while (i + 8 <= bytes.size) {
             val s = be32(bytes, i)
@@ -385,8 +398,7 @@ internal class CencFile(
     /** Where to read next; call with the lock held. */
     private fun nextPosition(): Long {
         if (have.covers(total)) return DONE
-        val reading = readers > 0 || (lastDetach > 0 && System.currentTimeMillis() - lastDetach < 1500)
-        if (reading) {
+        if (readers > 0) {
             // Without range requests the one connection only goes forward.
             val ahead = have.firstMissing(if (ranged) wanted.coerceIn(0L, total) else 0L)
             return if (ahead < total) ahead else have.firstMissing(0L)
@@ -401,13 +413,32 @@ internal class CencFile(
             runCatching { raf?.fd?.sync() }
             part.renameTo(target)
         }
+        layout = null
         lock.withLock { complete = true; changed.signalAll() }
         if (published) onComplete(target)
     }
 
     /** Layouts the streaming path cannot handle (fragmented, scattered aux info, no range support). */
-    private fun whole() {
-        val enc = get(0).use { it.body?.bytes() ?: ByteArray(0) }
+    private suspend fun whole() {
+        val runtime = Runtime.getRuntime()
+        val available = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory()
+        val limit = minOf(48L shl 20, runtime.maxMemory() / 8, available / 4)
+        val enc = get(0).use { response ->
+            val body = response.body ?: throw IOException("媒体空包")
+            val size = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: body.contentLength()
+            if (size > limit) throw IOException("媒体过大，无法整集加载")
+            val source = body.source()
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                if (idle || closed) return
+                if (!source.request(minOf(limit + 1, source.buffer.size + 64 * 1024))) break
+                if (source.buffer.size > limit) throw IOException("媒体过大，无法整集加载")
+            }
+            if (size >= 0 && source.buffer.size != size) throw IOException("媒体数据不完整")
+            source.buffer.readByteArray()
+        }
+        currentCoroutineContext().ensureActive()
+        if (idle || closed) return
         if (enc.isEmpty()) throw IOException("媒体空包")
         val dec = try { CENCDecryptor.decryptCopy(enc, keyHex) } catch (e: CENCDecryptor.Failure) { throw IOException(e.message, e) }
         synchronized(io) {
@@ -435,6 +466,12 @@ internal class CencFile(
 internal object CencStore {
     private const val MAX_OPEN = 8
     private val files = LinkedHashMap<String, CencFile>(12, 0.75f, true)
+    @Volatile var generation = 0L
+        private set
+
+    @Synchronized fun prefetch(id: String, bytes: Long, expected: Long) {
+        if (generation == expected) files[id]?.prefetch(bytes)
+    }
 
     @Synchronized fun get(id: String): CencFile? = files[id]
 
@@ -475,7 +512,10 @@ internal object CencStore {
     }
 
     /** Only [id] keeps downloading in the background (the episode on screen, or none). */
-    @Synchronized fun focus(id: String?) { files.forEach { (k, f) -> if (k != id) f.relax() } }
+    @Synchronized fun focus(id: String?) {
+        generation++
+        files.forEach { (key, file) -> if (key != id) file.relax() }
+    }
 }
 
 /** Reads `idjcenc://<id>` through [CencStore]. */

@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -858,17 +857,6 @@ fun MiniButton(title: String, onClick: () -> Unit) {
 @Composable
 fun DSNavBar(title: String, modifier: Modifier = Modifier, titleAlpha: Float = 1f, leading: @Composable () -> Unit = {}, trailing: @Composable () -> Unit = {}) {
     NavigationRow(title, modifier.padding(horizontal = 16.dp), titleAlpha, leading = leading, trailing = trailing)
-}
-
-@Composable
-fun DSSearchBar(placeholder: String = "搜索你想看的作品", modifier: Modifier = Modifier, ink: Color? = null, trailing: @Composable RowScope.() -> Unit = {}) {
-    val c = IdjThemeColors
-    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.surface, RoundedCornerShape(DesignTokens.Radii.control)).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = ink ?: c.secondary)
-        Text(placeholder, Modifier.weight(1f), color = ink ?: c.secondary, style = IdjType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        trailing()
-    }
 }
 
 @Composable

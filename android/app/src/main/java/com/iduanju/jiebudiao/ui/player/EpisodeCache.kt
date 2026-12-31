@@ -7,6 +7,7 @@ import com.iduanju.jiebudiao.core.hongguo.HGStream
 import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
 import com.iduanju.jiebudiao.core.hongguo.HGSubtitle
 import com.iduanju.jiebudiao.core.tvbox.TVBoxId
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import com.iduanju.jiebudiao.data.Catalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -307,7 +308,21 @@ object EpisodeCache {
     /** Decrypted episodes on disk by vid, so a re-watch needs no network at all. */
     private val disk = ConcurrentHashMap<String, File>()
     @Volatile private var indexed = false
-    private val firstFrames = android.util.LruCache<String, android.graphics.Bitmap>(6)
+    private val firstFrames = object : android.util.LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap): Int = value.allocationByteCount
+    }
+    private var firstFrameGeneration = 0L
+
+    internal fun trimMemory() {
+        if (!PlayerSession.hasActiveSession) CencStore.focus(null)
+        synchronized(firstFrames) {
+            firstFrameGeneration++
+            firstFrames.evictAll()
+        }
+        ready.clear()
+        resolved.clear()
+        SharedRangeBlockCache.trimMemory()
+    }
     private val done = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     /** vids whose encrypted file is now complete on disk (seek thumbnails can be read from it). */
@@ -408,14 +423,23 @@ object EpisodeCache {
     /** Extract and cache frame 0 from a local video file off the main thread. */
     fun cacheFirstFrame(vid: String, localPath: String) {
         if (!localPath.startsWith("/")) return
-        synchronized(firstFrames) { if (firstFrames.get(vid) != null) return }
+        val generation = synchronized(firstFrames) {
+            if (firstFrames.get(vid) != null) return
+            firstFrameGeneration
+        }
         val r = android.media.MediaMetadataRetriever()
         try {
             r.setDataSource(localPath)
-            val bmp = if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280)
-                else r.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val bmp = if (android.os.Build.VERSION.SDK_INT >= 27) {
+                r.getScaledFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 360, 640)
+            } else {
+                val width = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return
+                val height = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return
+                if (width <= 0 || height <= 0 || width.toLong() * height > 1280L * 720) return
+                r.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            }
             if (bmp != null) synchronized(firstFrames) {
-                if (File(localPath).isFile) firstFrames.put(vid, bmp)
+                if (generation == firstFrameGeneration && File(localPath).isFile) firstFrames.put(vid, bmp)
             }
         } catch (_: Throwable) {
         } finally {
@@ -545,14 +569,14 @@ object EpisodeCache {
                     }
                 }
             }
-        } catch (e: Exception) { android.util.Log.i("IDJ", "playlist prepare failed: ${e.message}"); return null }
+        } catch (e: Exception) { android.util.Log.i("IDJ", "playlist prepare failed: ${e.javaClass.simpleName}"); return null }
         var text = prep.text
         if (renditions || !text.trimStart('﻿').startsWith("#EXTM3U")) return null
         if (!hasInline && "#EXT-X-ENDLIST" !in text && "#EXT-X-PLAYLIST-TYPE:VOD" !in text) return null
         val keyBytes = if (hasHlsKey) hexToBytes(s.key)?.takeIf { it.size == 16 } else null
         if (keyBytes != null) {
             val kf = File(dir(), safeName(vid) + "-" + md5(s.url).take(8) + ".key")
-            kf.writeBytes(keyBytes)
+            kf.replaceAtomically { it.writeBytes(keyBytes) }
             val keyUri = android.net.Uri.fromFile(kf).toString()
             text = text.lines().joinToString("\n") { line ->
                 if (line.trim().uppercase().startsWith("#EXT-X-KEY:")) {
@@ -561,7 +585,7 @@ object EpisodeCache {
             }
         }
         val f = File(dir(), safeName(vid) + "-" + md5(s.url).take(8) + ".m3u8")
-        f.writeText(text)
+        f.replaceAtomically { it.writeText(text) }
         val note = if (prep.removed > 0) "已去广告 ${prep.removed} 段 · ${prep.removedSeconds.toInt()}s" else null
         // Local HLS playlist: no episode key — its segments keep default URI keys and the
         // playlist file itself is read locally, never written through the disk cache.
@@ -650,6 +674,7 @@ object EpisodeCache {
      */
     fun get(ep: HGEpisode, prefer: String? = null): Deferred<Playable> = synchronized(inflight) {
         peek(ep.vid)?.takeIf { prefer == null || it.quality == prefer }?.let { return@synchronized CompletableDeferred(it) }
+        val generation = CencStore.generation
         inflight[ep.vid]?.takeIf { it.isActive } ?: scope.async(start = CoroutineStart.LAZY) {
             val r = resolve(ep).await()
             val s = DecoderCaps.pick(r.streams, prefer) ?: throw Exception(r.err ?: "无可用流")
@@ -658,7 +683,7 @@ object EpisodeCache {
                     ensureActive()
                     remember(ep.vid, p)
                 }
-                if (p.uri.startsWith("$CENC_SCHEME://")) CencStore.get(p.uri.removePrefix("$CENC_SCHEME://"))?.prefetch(CENC_WARM_BYTES)
+                if (p.uri.startsWith("$CENC_SCHEME://")) CencStore.prefetch(p.uri.removePrefix("$CENC_SCHEME://"), CENC_WARM_BYTES, generation)
                 else if (p.uri.startsWith("/") && !p.hls) scope.launch { cacheFirstFrame(ep.vid, p.uri) }
             }
         }.also { task ->
@@ -674,16 +699,17 @@ object EpisodeCache {
      * episode [WarmState.Failed] and merely opened. Cancelling the caller stops the byte
      * prefetch but never the shared resolve/open task, which runs on [scope] for other callers.
      */
-    suspend fun warm(ep: HGEpisode, prefer: String? = null): Boolean = cacheTask {
+    suspend fun warm(ep: HGEpisode, prefer: String? = null): Boolean {
+        currentCoroutineContext().ensureActive()
         warmTracker.begin(ep.vid)
         var success: Boolean? = false
-        try {
+        return try {
             val opened = get(ep, prefer).await()
             if (opened.declaredParallelRange) {
                 success = null
-                return@cacheTask false
+                return false
             }
-            warmBytes(opened).also { success = it }
+            cacheTask { warmBytes(opened) }.also { success = it }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -716,9 +742,11 @@ object EpisodeCache {
 
     /** [warm], then the whole file for encrypted episodes (short dramas are small; the swipe preview needs a frame). */
     suspend fun preload(ep: HGEpisode, prefer: String? = null) {
-        warm(ep, prefer)
+        val generation = CencStore.generation
+        if (!warm(ep, prefer)) return
+        currentCoroutineContext().ensureActive()
         val p = peek(ep.vid) ?: return
-        if (p.uri.startsWith("$CENC_SCHEME://")) CencStore.get(p.uri.removePrefix("$CENC_SCHEME://"))?.prefetch(Long.MAX_VALUE)
+        if (p.uri.startsWith("$CENC_SCHEME://")) CencStore.prefetch(p.uri.removePrefix("$CENC_SCHEME://"), Long.MAX_VALUE, generation)
     }
 
     /** init segment + the first media segment of a local playlist. */

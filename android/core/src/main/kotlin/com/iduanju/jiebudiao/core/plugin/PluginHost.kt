@@ -1,7 +1,9 @@
 package com.iduanju.jiebudiao.core.plugin
 
 import com.iduanju.jiebudiao.core.util.Base64Codec
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import okhttp3.Cookie
+import okhttp3.Call
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -59,18 +61,42 @@ class PluginHost(
     private val dir: File,
     private val settings: Map<String, String> = emptyMap(),
     extraDomains: List<String> = emptyList(),
+    private val persistChanges: Boolean = true,
     private val secrets: (String) -> String? = { null },
     val log: (String) -> Unit = {},
 ) {
     val id get() = manifest.id
-    @Volatile internal var retired = false
+    @Volatile private var retired = false
+    @Volatile private var invocation: Invocation? = null
+    internal class Invocation {
+        @Volatile var cancelled = false
+            private set
+        @Volatile var request: Call? = null
+
+        fun cancel() {
+            cancelled = true
+            request?.cancel()
+        }
+    }
+
+    fun retire() {
+        retired = true
+        invocation?.cancel()
+    }
+
+    private fun checkActive() {
+        if (retired || invocation?.cancelled == true) throw PluginException("E_INTERNAL", "插件调用已结束，请重试")
+    }
     private val extraDomainsSet = LinkedHashSet(extraDomains.mapNotNull { DomainRule.parse(it)?.text })
     private val cookiesFile = File(dir, "cookies.json")
     private val cookies = HashMap<String, MutableList<Cookie>>()
     private val pendingExtraCookies = ThreadLocal<Map<String, String>?>()
     private val jar = object : CookieJar {
         override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(cookies) {
+            if (retired) return@synchronized emptyList()
             val now = System.currentTimeMillis()
+            cookies.values.forEach { group -> group.removeAll { it.expiresAt <= now } }
+            cookies.values.removeAll { it.isEmpty() }
             val matched = cookies.values.flatten().filter { it.matches(url) && it.expiresAt > now }.toMutableList()
             val seen = matched.mapTo(HashSet()) { it.name }
             if (manifest.cookieShare.isNotEmpty()) {
@@ -113,6 +139,7 @@ class PluginHost(
         }
         override fun saveFromResponse(url: HttpUrl, incoming: List<Cookie>) {
             synchronized(this@PluginHost.cookies) {
+                if (retired || invocation?.cancelled == true) return
                 val now = System.currentTimeMillis()
                 for (c in incoming) {
                     val l = this@PluginHost.cookies.getOrPut(c.domain.lowercase()) { ArrayList() }
@@ -182,7 +209,7 @@ class PluginHost(
     }
 
     private fun persistCookiesLocked() {
-        if (retired) return
+        if (!persistChanges || retired || invocation?.cancelled == true) return
         val now = System.currentTimeMillis()
         val arr = JSONArray()
         for (list in cookies.values) {
@@ -203,14 +230,18 @@ class PluginHost(
         }
         runCatching {
             dir.mkdirs()
-            if (arr.length() == 0) cookiesFile.delete() else cookiesFile.writeText(arr.toString())
+            checkActive()
+            if (arr.length() == 0) cookiesFile.delete() else cookiesFile.replaceAtomically {
+                it.writeText(arr.toString())
+                checkActive()
+            }
         }
     }
 
     fun clearCookies() {
         synchronized(cookies) {
             cookies.clear()
-            if (!retired) runCatching { cookiesFile.delete() }
+            if (persistChanges && !retired) runCatching { cookiesFile.delete() }
         }
     }
 
@@ -294,8 +325,15 @@ class PluginHost(
         if (parsed.isNotEmpty()) jar.saveFromResponse(url, parsed)
     }
 
-    fun beginCall() { requestsThisCall = 0 }
-    fun endCall() { synchronized(html) { html.clear(); nextNode = 1 } }
+    internal fun beginCall(current: Invocation) {
+        invocation = current
+        checkActive()
+        requestsThisCall = 0
+    }
+    internal fun endCall() {
+        invocation = null
+        synchronized(html) { html.clear(); nextNode = 1 }
+    }
 
     private fun perm(m: String) = PluginException("E_PERMISSION", m)
 
@@ -346,7 +384,7 @@ class PluginHost(
     }
 
     fun handle(name: String, argsJSON: String): String? {
-        if (retired) throw PluginException("E_INTERNAL", "插件已重载，请重试")
+        checkActive()
         val a = try { JSONTokener(argsJSON).nextValue() as? JSONObject } catch (_: Exception) { null } ?: JSONObject()
         fun str(k: String) = if (a.has(k) && !a.isNull(k)) a.get(k).toString() else ""
         fun out(v: Any?): String = when (v) {
@@ -416,7 +454,16 @@ class PluginHost(
                     if (name == "storage.remove" || !a.has("v") || a.isNull("v")) kv.remove(k) else kv.put(k, a.get("v"))
                     val data = kv.toString()
                     if (data.toByteArray().size > STORAGE_LIMIT) { if (prev == null) kv.remove(k) else kv.put(k, prev); throw PluginException("E_STORAGE_FULL", "插件存储超过 1MB") }
-                    dir.mkdirs(); File(dir, "storage.json").writeText(data)
+                    try {
+                        checkActive()
+                        if (persistChanges) File(dir, "storage.json").replaceAtomically {
+                            it.writeText(data)
+                            checkActive()
+                        }
+                    } catch (failure: Exception) {
+                        if (prev == null) kv.remove(k) else kv.put(k, prev)
+                        throw failure
+                    }
                 }
                 null
             }
@@ -563,6 +610,7 @@ class PluginHost(
         if (extraCookies.isNotEmpty()) pendingExtraCookies.set(extraCookies)
         try {
         while (true) {
+                checkActive()
             rateLimit()
             val start = System.currentTimeMillis()
             // Exercise the same CookieJar lookup for request fixtures as OkHttp does
@@ -582,7 +630,10 @@ class PluginHost(
                 if (bd != null || m == "POST" || m == "PUT" || m == "PATCH") rb.method(m, (bd ?: ByteArray(0)).toRequestBody(ctype?.toMediaTypeOrNull())) else rb.method(m, null)
                 try {
                     val client = httpClientFor(url, direct).newBuilder().callTimeout(timeout, TimeUnit.SECONDS).build()
-                    client.newCall(rb.build()).execute().use { r ->
+                    val request = client.newCall(rb.build())
+                    invocation?.request = request
+                    checkActive()
+                    request.execute().use { r ->
                         val bytes = r.body?.byteStream()?.use { s -> readCapped(s, MAX_BODY + 1) } ?: ByteArray(0)
                         if (bytes.size > MAX_BODY) throw PluginException("E_NETWORK", "响应超过 20MB")
                         Triple(r.code, r.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.joinToString(", ") }, bytes)
@@ -590,6 +641,7 @@ class PluginHost(
                 } catch (e: PluginException) { throw e } catch (e: java.io.InterruptedIOException) {
                     log("✕ $m ${url.host}${url.encodedPath} · 超时"); throw PluginException("E_TIMEOUT", "${url.host}：${e.message}")
                 } catch (e: Exception) { log("✕ $m ${url.host}${url.encodedPath} · ${e.message}"); throw PluginException("E_NETWORK", "${url.host}：${e.message}") }
+                finally { invocation?.request = null }
             }
             // OkHttp only transparent-decompresses when the caller did not set Accept-Encoding itself.
             // If a plugin set it (e.g. `Accept-Encoding: gzip`), gzipped bytes reach us raw: decompress

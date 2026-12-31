@@ -83,6 +83,12 @@ object PlayerNextDrama {
     private val details = ConcurrentHashMap<String, VideoCacheEntry<HGSeriesDetail>>()
     private val streams = ConcurrentHashMap<String, VideoCacheEntry<Deferred<Playable>>>()
 
+    internal fun trimMemory() {
+        pools.clear()
+        details.clear()
+        streams.forEach { (key, entry) -> if (entry.value.isCompleted) streams.remove(key, entry) }
+    }
+
     internal fun invalidatePlugin(pluginId: String) {
         details.keys.removeAll { Catalog.accountPluginId(it) == pluginId }
         streams.keys.removeAll { Catalog.accountPluginId(it) == pluginId }

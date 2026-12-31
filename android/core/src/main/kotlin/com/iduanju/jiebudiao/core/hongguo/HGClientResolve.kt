@@ -62,7 +62,7 @@ internal fun HongguoClient.resolveImpl(vid: String, force: Boolean = false): HGR
     }
     return r
 }
-internal fun HongguoClient.resolveFreshImpl(vid: String): HGResolvedVideo = synchronized(resolveLocks.computeIfAbsent(vid) { Any() }) {
+internal fun HongguoClient.resolveFreshImpl(vid: String): HGResolvedVideo = synchronized(resolveLocks[vid.hashCode() and resolveLocks.lastIndex]) {
     require(vid.matches(Regex("[0-9]{1,30}"))) { "红果分集 ID 无效" }
     var lastErr: Exception = ProviderException.upstream("没有可用播放流")
 

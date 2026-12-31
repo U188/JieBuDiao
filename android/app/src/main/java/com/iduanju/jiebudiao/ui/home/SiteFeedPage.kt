@@ -53,33 +53,52 @@ internal object FeedGridCache {
     class Bucket {
         val binding = Any()
         val items = mutableStateListOf<HGSeries>()
+        private val seen = HashSet<String>()
+        var readers = 0
         var page = 1
         var hasMore = true
         var loaded by mutableStateOf(false)
         var firstIndex = 0
         var firstOffset = 0
+
+        fun append(result: HGPage, nextPage: Int, reset: Boolean = false) {
+            if (reset) {
+                seen.clear()
+                items.clear()
+                firstIndex = 0
+                firstOffset = 0
+            }
+            items.addAll(result.items.filter { seen.add(it.seriesId) })
+            page = nextPage
+            hasMore = result.hasMore
+            loaded = true
+        }
     }
     val catTrees = mutableStateMapOf<String, List<CMSCategory>>()
     val selectedTab = mutableMapOf<String, Int>()
     val selectedPath = mutableMapOf<String, List<String>>()
     /** Per source+parent: last child the user picked, restored when switching back. */
     val selectedChild = mutableMapOf<String, String>()
-    private val buckets = object : LinkedHashMap<String, Bucket>(32, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bucket>) = size > 32
-    }
+    private val buckets = LinkedHashMap<String, Bucket>(32, .75f, true)
     /** Per-key invalidation generation; composables key `remember` on it so a stale bucket is dropped. */
     private val generations = mutableStateMapOf<String, Int>()
 
-    fun bucket(key: String, cat: String): Bucket = buckets.getOrPut("$key|$cat") { Bucket() }
+    fun bucket(key: String, cat: String): Bucket = buckets.getOrPut("$key|$cat") { Bucket() }.also {
+        if (buckets.size > 32) trim(32)
+    }
+
+    fun trim(limit: Int) {
+        val iterator = buckets.values.iterator()
+        while (buckets.size > limit && iterator.hasNext()) {
+            if (iterator.next().readers == 0) iterator.remove()
+        }
+    }
 
     fun seedPluginHome(key: String, tree: List<CMSCategory>, page: HGPage) {
         val home = bucket(key, "")
         if (home.loaded) return
         catTrees[key] = tree
-        home.items.addAll(page.items)
-        home.page = 2
-        home.hasMore = page.hasMore
-        home.loaded = true
+        home.append(page, 2)
     }
 
     fun generation(key: String) = "$key:${HomeCacheRevision.value}:${generations[key] ?: 0}"
@@ -273,8 +292,10 @@ fun FeedGrid(
     val chips3 = rememberLazyListState()
     ReportScrolled(grid)
 
-    DisposableEffect(key, activeCat, grid) {
+    DisposableEffect(bucket, grid) {
+        bucket.readers++
         onDispose {
+            bucket.readers--
             bucket.firstIndex = grid.firstVisibleItemIndex
             bucket.firstOffset = grid.firstVisibleItemScrollOffset
         }

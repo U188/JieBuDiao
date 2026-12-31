@@ -68,7 +68,10 @@ class TVBoxPlatform(
 data class Snapshot<T>(val value: T, val fresh: Boolean, val error: String? = null)
 
 data class SiteRef(val repo: RepoRuntime, val site: TVBoxSite, val uid: String)
-data class LiveRef(val repo: RepoRuntime, val live: TVBoxLive, val uid: String)
+data class LiveRef(val repo: RepoRuntime, val live: TVBoxLive, val uid: String) {
+    @Volatile internal var epoch = 0L
+    internal var refreshedAt = 0L
+}
 data class LiveData(val ref: LiveRef, val list: LiveList) {
     /** Every name a programme guide may know these channels by. */
     val guideKeys: Set<String> by lazy { list.channels.flatMap { (_, c) -> listOf(c.tvgId, c.tvgName, c.name) }.map(EpgParser::key).filter { it.isNotEmpty() }.toSet() }
@@ -79,11 +82,15 @@ data class SearchHit(val ref: SiteRef, val items: List<VodItem>, val error: Stri
  * Everything TVBox behind one object: spider sessions, vod calls with stale-while-revalidate caching, parsing, live lists,
  * guides and the loopback proxy. No UI and no Android types; blocking work never runs on the caller's thread.
  */
-class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform, private val cache: TVBoxCache, scripts: File, epgDir: File) : BridgeTarget {
+class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform, private val cache: TVBoxCache, scripts: File, epgDir: File,
+    private val playing: () -> String? = { null },
+) : BridgeTarget {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val scriptCache = ScriptCache(scripts)
     private val epg = EpgService(epgDir)
     private val sessions = ConcurrentHashMap<String, SpiderSession>()
+    @Volatile private var reduced = false
+    private var overBudget = false
     private val scopes = ConcurrentHashMap<String, Pair<RepoRuntime, TVBoxNet.Scope>>()
     @Volatile private var repos: Map<String, RepoRuntime> = emptyMap()
     @Volatile private var sites: Map<String, SiteRef> = emptyMap()
@@ -101,7 +108,7 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     // ------------------------------------------------------------------------------------------------------ registry
 
     /** Replaces the known configs; spiders of removed or changed ones are destroyed. */
-    fun setRepos(list: List<RepoRuntime>, active: String, aliases: Map<String, String> = emptyMap()) {
+    fun setRepos(list: List<RepoRuntime>, active: String, aliases: Map<String, String> = emptyMap()): Unit = synchronized(sessions) {
         val old = repos
         val now = list.associateBy { it.id }
         val gone = old.filter { (id, r) -> now[id]?.sameAs(r) != true }.keys
@@ -110,14 +117,15 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         repos = now
         sites = list.flatMap { r -> r.config.sites.map { s -> SiteRef(r, s, TVBoxConfig.siteUid(r.id, s.key)) } }.associateBy { it.uid }
         lives = list.flatMap { r -> r.config.lives.map { l -> LiveRef(r, l, TVBoxConfig.liveUid(r.id, l.identity)) } }.associateBy { it.uid }
-        if (gone.isEmpty()) return
+        if (gone.isEmpty()) return@synchronized
         gone.forEach { scopes.remove(it) }
         synchronized(liveMemory) { liveMemory.values.removeAll { it.data.ref.repo.id in gone } }
         val closing = sessions.keys.filter { k -> k.substringBefore('/') in gone }.mapNotNull { sessions.remove(it) }
         // closing may run a spider's own code
+        closing.forEach { it.close() }
         scope.launch {
-            closing.forEach { it.close() }
-            platform.jar?.release(jarIds(list), jarIds(list.filter { it.trusted }))
+            val current = repos.values.toList()
+            platform.jar?.release(jarIds(current), jarIds(current.filter { it.trusted }))
         }
     }
 
@@ -127,7 +135,12 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     fun live(uid: String): LiveRef? = lives[uid] ?: aliases[uid]?.let { lives[it] }
     fun repo(id: String): RepoRuntime? = repos[id]
 
-    fun http(repo: RepoRuntime): TVBoxNet.Scope {
+    private fun checkCurrent(repo: RepoRuntime) {
+        if (repos[repo.id]?.sameAs(repo) != true) throw SpiderStopped("配置已更改，请重试")
+    }
+
+    fun http(repo: RepoRuntime): TVBoxNet.Scope = synchronized(sessions) {
+        checkCurrent(repo)
         scopes[repo.id]?.let { (r, s) -> if (r.sameAs(repo)) return s }
         return net.Scope(NetRules(repo.config.hosts, repo.config.headers, repo.doh, repo.allowPrivate)).also { scopes[repo.id] = repo to it }
     }
@@ -145,24 +158,59 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     }
 
     private fun session(ref: SiteRef, key: String): SpiderSession {
-        while (true) {
-            val s = sessions[key]
-            if (s != null && !s.dead) return s
-            val fresh = SpiderSession(ref.site.name, kind = ref.site.kind) { create(ref.repo, ref.site, ref.uid, ref.repo.config.jarOf(ref.site), it) }
-            if (s == null) { val other = sessions.putIfAbsent(key, fresh); if (other == null) return fresh.also { evict(it) } } else if (sessions.replace(key, s, fresh)) return fresh
-            fresh.close()
+        return sessionFor(ref.repo, key) {
+            SpiderSession(ref.site.name, kind = ref.site.kind) { create(ref.repo, ref.site, ref.uid, ref.repo.config.jarOf(ref.site), it) }
+        }
+    }
+
+    private fun sessionFor(repo: RepoRuntime, key: String, factory: () -> SpiderSession): SpiderSession {
+        checkCurrent(repo)
+        return sessions[key]?.takeUnless { it.dead } ?: factory().also {
+            sessions[key] = it
+            overBudget = true
+        }
+    }
+
+    private suspend fun <Result> invokeSession(select: () -> SpiderSession, timeoutMs: Long, what: String, block: (Spider) -> Result): Result {
+        val session = synchronized(sessions) {
+            select().also {
+                it.retain()
+                if (overBudget) evict()
+            }
+        }
+        fun release() = synchronized(sessions) {
+            session.relinquish()
+            if (overBudget) evict()
+        }
+        var streaming = false
+        return try {
+            val result = session.call(timeoutMs, what, block)
+            if (result is ProxyReply) {
+                result.onClose(::release)
+                streaming = true
+            }
+            result
+        } finally {
+            if (!streaming) release()
         }
     }
 
     /** Script contexts are heavy and an aggregated search touches every site: idle ones beyond the budget are closed, oldest first. */
-    private fun evict(keep: SpiderSession) {
+    private fun evict() {
+        overBudget = false
+        val series = playing().orEmpty()
+        val pinned = if (TVBoxId.isLive(series)) "live-" + TVBoxId.liveUid(series)
+            else TVBoxId.parseVod(series)?.let { site(it.uid)?.uid }
         fun over(list: List<Map.Entry<String, SpiderSession>>, max: Int) {
-            val idle = list.filter { it.value !== keep && !it.value.busy }.sortedBy { it.value.lastUsed }
-            for (e in idle.take((list.size - max).coerceAtLeast(0))) if (sessions.remove(e.key, e.value)) e.value.close()
+            if (list.size <= max) return
+            val idle = list.filter { !it.value.busy && it.key.substringAfter('/').substringBefore('~') != pinned }.sortedBy { it.value.lastUsed }
+            val excess = list.size - max
+            for (entry in idle.take(excess)) if (sessions.remove(entry.key, entry.value)) entry.value.close()
+            if (idle.size < excess) overBudget = true
         }
-        val all = sessions.entries.toList()
-        over(all.filter { it.value.kind == SiteKind.Js || it.value.kind == SiteKind.Py }, 8)
-        over(all.filter { it.value.kind != SiteKind.Js && it.value.kind != SiteKind.Py }, 48)
+        val (scripts, others) = sessions.entries.partition { it.value.kind == SiteKind.Js || it.value.kind == SiteKind.Py }
+        over(scripts, if (reduced) 2 else 8)
+        over(others, if (reduced) 6 else 48)
     }
 
     private fun create(repo: RepoRuntime, site: TVBoxSite, uid: String, jar: String, onAbort: (() -> Unit) -> Unit): Spider {
@@ -209,12 +257,15 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     /** Scripts and jars fetch their parameters themselves: imported files reach them through the loopback server. */
     private fun served(ext: String): String = if (ext.contains("clan://localhost/")) ext.replace("clan://localhost/", "http://127.0.0.1:$proxyPort/file/") else ext
 
-    private suspend fun <T> call(ref: SiteRef, what: String, timeoutMs: Long = ref.site.timeoutMs, block: (Spider) -> T): T =
-        // a session evicted between lookup and use is simply started again
-        try { session(ref).call(timeoutMs, what, block) } catch (_: SpiderStopped) { session(ref).call(timeoutMs, what, block) }
-
-    /** Loads a site's spider ahead of use (last-used site at app start). */
-    fun preload(uid: String) { val ref = site(uid) ?: return; if (!ref.site.kind.isCode || ref.repo.trusted) scope.launch { runCatching { session(ref).warm() } } }
+    private suspend fun <T> call(ref: SiteRef, what: String, timeoutMs: Long = ref.site.timeoutMs, block: (Spider) -> T): T {
+        val result = try { invokeSession({ session(ref) }, timeoutMs, what, block) }
+            catch (_: SpiderStopped) { invokeSession({ session(ref) }, timeoutMs, what, block) }
+        if (repos[ref.repo.id]?.sameAs(ref.repo) != true) {
+            if (result is ProxyReply) runCatching { result.body.close() }
+            throw SpiderStopped("配置已更改，请重试")
+        }
+        return result
+    }
 
     fun status(uid: String): SpiderStatus = sites[uid]?.let { r -> sessions[r.repo.id + "/" + uid]?.let { if (it.dead) SpiderStatus.Idle else if (it.ready) SpiderStatus.Ready else SpiderStatus.Loading } } ?: SpiderStatus.Idle
     enum class SpiderStatus { Idle, Loading, Ready }
@@ -342,8 +393,8 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         val ref = SpiderRef.parse(jar)
         val http = http(repo)
         val parsers = if (host == null || !repo.trusted || ref.isEmpty) null else object : JarParsers {
-            override suspend fun json(key: String, jxs: LinkedHashMap<String, String>, url: String) = parseSession(repo).call(20_000, "解析") { host.json(http, ref, key, jxs, url) }
-            override suspend fun mix(key: String, name: String, flag: String, jxs: LinkedHashMap<String, HashMap<String, String>>, url: String) = parseSession(repo).call(20_000, "解析") { host.mix(http, ref, key, name, flag, jxs, url) }
+            override suspend fun json(key: String, jxs: LinkedHashMap<String, String>, url: String) = invokeSession({ parseSession(repo) }, 20_000, "解析") { host.json(http, ref, key, jxs, url) }
+            override suspend fun mix(key: String, name: String, flag: String, jxs: LinkedHashMap<String, HashMap<String, String>>, url: String) = invokeSession({ parseSession(repo) }, 20_000, "解析") { host.mix(http, ref, key, name, flag, jxs, url) }
         }
         return ParseChain(repo.config, http, platform.sniffer, parsers, repo.allowPrivate, repo.parse)
     }
@@ -351,7 +402,7 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     /** Jar parse extensions run on their own thread so a slow one never blocks the site's spider. */
     private fun parseSession(repo: RepoRuntime): SpiderSession {
         val key = repo.id + "/parse"
-        return synchronized(sessions) { sessions[key]?.takeIf { !it.dead } ?: SpiderSession("解析") { object : Spider {} }.also { sessions[key] = it } }
+        return sessionFor(repo, key) { SpiderSession("解析") { object : Spider {} } }
     }
 
     /**
@@ -423,19 +474,15 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     private class LiveHit(val text: String, val data: LiveData) { @Volatile var at = System.currentTimeMillis() }
     /** Parsed lists are big: only the last few stay. */
     private val liveMemory = object : LinkedHashMap<String, LiveHit>(4, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, LiveHit>) = size > 3 }
-    private val liveRefreshed = ConcurrentHashMap<String, Long>()
-    private val liveEpoch = ConcurrentHashMap<String, Long>()
-    private val liveEpochLocks = ConcurrentHashMap<String, Any>()
 
     private fun needLive(uid: String) = live(uid) ?: throw ProviderException.invalid("这个直播源所在的 TVBox 配置已删除")
 
-    private fun parseLive(ref: LiveRef, text: String, epoch: Long? = null): LiveData {
+    private fun parseLive(ref: LiveRef, text: String, epoch: Long): LiveData {
         synchronized(liveMemory) { liveMemory[ref.uid] }?.let { if (it.text == text && it.data.ref.repo === ref.repo) { it.at = System.currentTimeMillis(); return it.data } }
         val list = LiveParser.parse(text, ref.live.pass).let { l -> l.copy(groups = l.groups.filterNot { ContentFilter.isBlocked(listOf(it.name)) }.map { g -> g.copy(channels = g.channels.filterNot { ContentFilter.isBlocked(listOf(it.name)) }) }.filter { it.channels.isNotEmpty() }) }
         val data = LiveData(ref, list)
-        if (epoch == null) synchronized(liveMemory) { liveMemory[ref.uid] = LiveHit(text, data) }
-        else synchronized(liveEpochLocks.getOrPut(ref.uid) { Any() }) {
-            if (liveEpoch[ref.uid] == epoch) synchronized(liveMemory) { liveMemory[ref.uid] = LiveHit(text, data) }
+        synchronized(liveMemory) {
+            if (lives[ref.uid] === ref && ref.epoch == epoch) liveMemory[ref.uid] = LiveHit(text, data)
         }
         return data
     }
@@ -446,8 +493,10 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         if (kind != null) {
             val site = TVBoxSite(key = "live_" + live.name, name = live.name, type = 3, api = live.api, ext = live.ext, jar = live.jar, timeoutMs = live.timeoutMs)
             val key = ref.repo.id + "/live-" + ref.uid
-            val s = synchronized(sessions) { sessions[key]?.takeIf { !it.dead } ?: SpiderSession(live.name) { create(ref.repo, site, "live-" + ref.uid, ref.repo.config.jarOf(live), it) }.also { sessions[key] = it } }
-            return s.call(maxOf(live.timeoutMs, 20_000), "直播列表") { it.liveContent(live.url) }
+            fun select() = sessionFor(ref.repo, key) {
+                SpiderSession(live.name, kind = kind) { create(ref.repo, site, "live-" + ref.uid, ref.repo.config.jarOf(live), it) }
+            }
+            return invokeSession(::select, maxOf(live.timeoutMs, 20_000), "直播列表") { it.liveContent(live.url) }
         }
         val r = http(ref.repo).fetch(NetRequest(live.url, headers = live.requestHeaders, timeoutMs = maxOf(live.timeoutMs, 12_000)))
         if (!r.ok) throw ProviderException.upstream("直播列表 HTTP ${r.code}")
@@ -458,10 +507,10 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         val ref = needLive(uid)
         inline(ref)?.let { emit(Snapshot(it, true)); return@flow }
         val owner = "live-$uid"
-        val epoch = liveEpoch[uid] ?: 0L
+        val epoch = ref.epoch
         swr(owner, "list", force, { parseLive(ref, it, epoch) }, { fetchLive(ref) }, { emit(it) }, { it.list.groups.isNotEmpty() }) { text, _ ->
-            synchronized(liveEpochLocks.getOrPut(uid) { Any() }) {
-                if ((liveEpoch[uid] ?: 0L) == epoch) cache.put(owner, "list", text)
+            synchronized(ref) {
+                if (lives[ref.uid] === ref && ref.epoch == epoch) cache.put(owner, "list", text)
             }
         }
     }.flowOn(Dispatchers.Default)
@@ -474,19 +523,19 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         val ref = needLive(uid)
         inline(ref)?.let { return@withContext it }
         synchronized(liveMemory) { liveMemory[ref.uid] }?.let { if (it.data.ref.repo === ref.repo && System.currentTimeMillis() - it.at < LIVE_MEMORY_MS) return@withContext it.data }
-        val generation = liveEpoch[uid] ?: 0L
+        val generation = ref.epoch
         val hit = cache.get("live-$uid", "list")
         val old = hit?.let { runCatching { parseLive(ref, it.text, generation) }.getOrNull() }?.takeIf { it.list.groups.isNotEmpty() }
         if (old == null) return@withContext liveChannels(uid).firstOrNull { it.value.list.groups.isNotEmpty() }?.value ?: throw ProviderException.upstream("直播列表为空")
-        if (hit.age >= FRESH_MS && due(ref.uid)) scope.launch { runCatching { liveChannels(uid, force = true).collect { } } }
+        if (hit.age >= FRESH_MS && due(ref)) scope.launch { runCatching { liveChannels(uid, force = true).collect { } } }
         old
     }
 
-    private fun due(uid: String): Boolean {
+    private fun due(ref: LiveRef): Boolean = synchronized(ref) {
         val now = System.currentTimeMillis()
-        var mine = false
-        liveRefreshed.compute(uid) { _, at -> if (at == null || now - at >= LIVE_MEMORY_MS) { mine = true; now } else at }
-        return mine
+        if (now - ref.refreshedAt < LIVE_MEMORY_MS) return false
+        ref.refreshedAt = now
+        true
     }
 
     /** Contract §1: channels as episodes. Locked groups stay out unless [unlocked] holds their name. */
@@ -606,7 +655,7 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
             val repo = repos.values.firstOrNull { it.trusted && SpiderRef.parse(it.config.spider).url == url } ?: throw BridgeTarget.Denied("这台设备没有导入并信任使用该 JAR 的配置")
             val ref = SpiderRef.parse(repo.config.spider)
             val out = runBlocking {
-                parseSession(repo).call(20_000, "解析") {
+                invokeSession({ parseSession(repo) }, 20_000, "解析") {
                     if (method == "jsonExt") host.json(http(repo), ref, args.optString(0), LinkedHashMap<String, String>().apply { J.dict(args.opt(1)).let { o -> o.keys().forEach { k -> put(k, J.str(o.opt(k))) } } }, args.optString(2))
                     else host.mix(http(repo), ref, args.optString(0), args.optString(1), args.optString(2), LinkedHashMap<String, HashMap<String, String>>().apply {
                         J.dict(args.opt(3)).let { o -> o.keys().forEach { k -> put(k, HashMap<String, String>().apply { J.dict(o.opt(k)).let { e -> e.keys().forEach { x -> put(x, J.str(e.opt(x))) } } }) } }
@@ -623,8 +672,9 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
             // same trusted class, other parameters (the other device may have a newer config)
             SiteRef(t.repo, t.site.copy(key = siteKey.ifEmpty { t.site.key }, ext = ext), "b" + Bytes.hex(Bytes.md5("$api|$ext")).take(11))
         }
-        sessions.entries.filter { it.value.kind == SiteKind.Jar && it.key.substringAfter('/').let { id -> id.startsWith("b") && !sites.containsKey(id) } }.let { extra ->
-            if (extra.size > 16) extra.sortedBy { it.value.lastUsed }.take(8).forEach { e -> if (!e.value.busy && sessions.remove(e.key, e.value)) e.value.close() }
+        synchronized(sessions) {
+            val extra = sessions.entries.filter { it.value.kind == SiteKind.Jar && it.key.substringAfter('/').let { id -> id.startsWith("b") && !sites.containsKey(id) } }
+            if (extra.size > 16) extra.sortedBy { it.value.lastUsed }.take(8).forEach { entry -> if (!entry.value.busy && sessions.remove(entry.key, entry.value)) entry.value.close() }
         }
         return runBlocking { call(ref, method) { invoke(it, method, args) } }
     }
@@ -651,11 +701,12 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     fun clearCache(uid: String) {
         if (uid.startsWith("live-")) {
             val liveUid = uid.removePrefix("live-")
-            synchronized(liveEpochLocks.getOrPut(liveUid) { Any() }) {
-                liveEpoch[liveUid] = (liveEpoch[liveUid] ?: 0L) + 1L
+            val ref = live(liveUid) ?: return cache.clear(uid)
+            synchronized(ref) {
+                ref.epoch++
                 cache.clear(uid)
-                synchronized(liveMemory) { liveMemory.remove(liveUid) }
-                liveRefreshed.remove(liveUid)
+                synchronized(liveMemory) { liveMemory.remove(ref.uid) }
+                ref.refreshedAt = 0L
             }
             return
         }
@@ -663,17 +714,28 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     }
     fun trimCaches() = cache.trim()
 
+    fun trimMemory() {
+        reduced = true
+        scope.launch { synchronized(sessions) { evict() } }
+        cache.trimMemory()
+        epg.trimMemory()
+        synchronized(liveMemory) { liveMemory.clear() }
+    }
+
+    fun resumeSessionBudget() { reduced = false }
+
     /** Drops a config's running spiders and cached scripts, so an explicit refresh really runs the newest code. */
     fun restart(repoId: String) {
         scriptCache.clear()
-        sessions.keys.filter { it.substringBefore('/') == repoId }.forEach { sessions.remove(it)?.close() }
+        synchronized(sessions) {
+            sessions.keys.filter { it.substringBefore('/') == repoId }.forEach { sessions.remove(it)?.close() }
+        }
     }
 
     fun shutdown() {
         server.stop()
         scope.coroutineContext.cancelChildren()
-        sessions.values.forEach { it.close() }
-        sessions.clear()
+        setRepos(emptyList(), "")
     }
 
     companion object {

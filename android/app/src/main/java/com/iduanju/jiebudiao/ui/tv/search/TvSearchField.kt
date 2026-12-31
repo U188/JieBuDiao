@@ -60,7 +60,7 @@ fun SearchAutoSubmit(vm: TvSearchState, sources: List<com.iduanju.jiebudiao.ui.t
     LaunchedEffect(request) {
         vm.invalidateChanged(request)
         kotlinx.coroutines.delay(AUTOSUBMIT_DELAY_MS)
-        vm.search(sources)
+        vm.searchAsync(sources)
     }
     LaunchedEffect(request) {
         kotlinx.coroutines.delay(AUTOSUBMIT_DELAY_MS)

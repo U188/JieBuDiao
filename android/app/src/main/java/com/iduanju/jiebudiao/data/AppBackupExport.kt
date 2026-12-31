@@ -183,7 +183,8 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         val pluginFiles = JSONObject()
         if (!forDocOnly) {
             val pluginsRoot = File(ctx.filesDir, "plugins")
-            pluginsRoot.listFiles()?.filter { it.isDirectory && isSafeSingleName(it.name) }?.sortedBy { it.name }?.forEach { dir ->
+            val directories = if (pluginsRoot.exists()) pluginsRoot.listFiles() ?: throw BackupException("无法读取插件目录，备份未完成") else emptyArray()
+            directories.filter { it.isDirectory && isSafeSingleName(it.name) }.sortedBy { it.name }.forEach { dir ->
                 val filesMap = JSONObject()
                 preserving?.extraPluginFiles?.get(dir.name)?.entries?.sortedBy { it.key }?.forEach { (k, v) ->
                     if (isSafeSingleName(k) && k != "plugin.log") filesMap.put(k, v)
@@ -208,7 +209,9 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         val tvboxFiles = JSONObject()
         var tvboxBytes = 0
         val stateFile = File(ctx.filesDir, "tvbox_store_v2.json")
-        readOptionalTvboxState(stateFile, 4 shl 20)?.let { bytes ->
+        val stateBytes = readOptionalTvboxState(stateFile, 4 shl 20)
+        if (stateBytes == null && (forDocOnly || excludeSyncV2LargeFiles)) throw BackupException("TVBox 设置无法读取或超过 4 MiB，已停止同步")
+        stateBytes?.let { bytes ->
             tvboxFiles.put("tvbox_store_v2.json", b64(bytes))
             tvboxBytes += bytes.size
         }
@@ -294,9 +297,8 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         val rawSources = novelSp.getString("sources", null)
         if (!rawSources.isNullOrBlank() && rawSources != "[]") {
             val bytes = rawSources.toByteArray(Charsets.UTF_8)
-            if (bytes.size <= (32 shl 20)) {
-                root.put("legadoSourcesBase64", b64(bytes))
-            }
+            if (bytes.size > (32 shl 20)) throw BackupException("书源超过 32 MiB，无法生成完整备份")
+            root.put("legadoSourcesBase64", b64(bytes))
         }
 
         // 5. Local novel file + Android web novel shelf metadata (`novel-cache-v2/*/book.json`, skipping chapter bodies)
@@ -481,10 +483,12 @@ private fun AppBackup.addPortablePlugins(ctx: Context, out: JSONObject, plugins:
     val bundles = JSONArray()
     plugins.forEach { p ->
         val bundleFile = File(pluginsRoot, "${p.id}/bundle.idjplugin")
-        val text = bundleFile.takeIf { it.isFile && it.length() <= (2 shl 20) }?.let { runCatching { it.readText() }.getOrNull() }
-        if (!text.isNullOrBlank()) {
+        if (!bundleFile.isFile || bundleFile.length() == 0L) throw BackupException("插件安装包缺失，无法生成完整备份")
+        if (bundleFile.length() <= (2 shl 20)) {
+            val text = bundleFile.readText()
+            if (text.isBlank()) throw BackupException("插件安装包为空，无法生成完整备份")
             val storageFile = File(pluginsRoot, "${p.id}/storage.json")
-            val storage = storageFile.takeIf { it.isFile && it.length() <= (512 shl 10) }?.let { runCatching { it.readText() }.getOrNull() }
+            val storage = storageFile.takeIf { it.isFile && it.length() <= (512 shl 10) }?.readText()
             val cookiesFile = File(pluginsRoot, "${p.id}/cookies.json")
             val cookiesArr = if (forDocOnly) null else cookiesFile.takeIf { it.isFile && it.length() <= (512 shl 10) }?.let { f ->
                 runCatching { JSONArray(f.readText()) }.getOrNull()

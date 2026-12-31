@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.sync.SyncV2BlobCache
+import com.iduanju.jiebudiao.core.sync.SyncV2Hash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -122,12 +123,13 @@ class WebDAVSync(private val ctx: Context) {
         lastPulled = emptyList()
         sp.edit().clear().apply()
         baseStore.clear()
+        java.io.File(ctx.filesDir, "sync2").listFiles()?.filter { it.extension == "pending" }?.forEach { it.delete() }
     }
 
     class SyncException(message: String) : Exception(message)
 
     /** WebDAV 响应：状态码、正文、ETag 头；解构只取前两项，与旧的 Pair 返回值兼容。 */
-    internal class DavResponse(val code: Int, val body: ByteArray, val etag: String?) {
+    internal class DavResponse(val code: Int, val body: ByteArray, val etag: String?, val lockToken: String? = null) {
         operator fun component1(): Int = code
         operator fun component2(): ByteArray = body
     }
@@ -210,7 +212,7 @@ class WebDAVSync(private val ctx: Context) {
             withContext(Dispatchers.IO) { probeAndEnsureFolder(target) }
             val size = withContext(Dispatchers.IO) { v2Flow(target).pushOnly() }
             val kb = maxOf(1, size / 1024)
-            val msg = "已上传到云端（$kb KB）"
+            val msg = if (size == SyncV2Flow.NO_UPLOAD) "云端内容已是最新" else "已上传到云端（$kb KB）"
             recordStatus(msg, stampDate = true)
             msg
         } catch (e: CancellationException) {
@@ -256,8 +258,8 @@ class WebDAVSync(private val ctx: Context) {
         }
         if (!AppBackup.operations.tryLock()) return
         try {
-            lastAutoAt = now
             syncTarget(target)
+            if (config == savedConfig) lastAutoAt = android.os.SystemClock.elapsedRealtime()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -270,7 +272,7 @@ class WebDAVSync(private val ctx: Context) {
     /** 失败也落到 `lastStatus`：UI 只显示「操作失败」，这里保留异常类型与信息便于排查。 */
     private fun recordFailure(error: Exception) {
         val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-        recordStatus("同步失败：$detail", stampDate = false)
+        recordStatus("同步失败：${com.iduanju.jiebudiao.diagnosticText(detail)}", stampDate = false)
     }
 
     private fun recordStatus(msg: String, stampDate: Boolean) {
@@ -295,7 +297,8 @@ class WebDAVSync(private val ctx: Context) {
         val target = "${t.folderUrl}|${t.username}"
         val merges = SyncMergeSession(ctx, baseStore, target)
         val cache = SyncV2BlobCache(java.io.File(ctx.cacheDir, BLOB_CACHE_DIR))
-        return SyncV2Flow(WebDavSyncV2Transport(t), merges, cache)
+        val pendingDeletes = java.io.File(ctx.filesDir, "sync2/${SyncV2Hash.of(target.toByteArray())}.pending")
+        return SyncV2Flow(WebDavSyncV2Transport(t), merges, cache, pendingDeletes)
     }
 
     // ── Password storage (Android Keystore AES-GCM, fallback Base64) ────────────────────────────────────
@@ -421,11 +424,16 @@ class WebDAVSync(private val ctx: Context) {
         }
 
         internal suspend fun getSameHost(url: HttpUrl, auth: String, maxBytes: Long): DavResponse =
+            cancellableRequest(url, "GET", auth, mapOf("Cache-Control" to "no-cache"), maxBytes)
+
+        private suspend fun cancellableRequest(
+            url: HttpUrl, method: String, auth: String, headers: Map<String, String> = emptyMap(), maxBytes: Long = 256L shl 10,
+        ): DavResponse =
             suspendCancellableCoroutine { continuation ->
                 val active = AtomicReference<Call>()
                 continuation.invokeOnCancellation { active.get()?.cancel() }
                 continuation.resumeWith(runCatching {
-                    executeSameHost(url, "GET", auth, maxBytes = maxBytes) { call ->
+                    executeSameHost(url, method, auth, headers = headers, maxBytes = maxBytes) { call ->
                         active.set(call)
                         if (!continuation.isActive) call.cancel()
                     }
@@ -443,7 +451,7 @@ class WebDAVSync(private val ctx: Context) {
             onCall: ((Call) -> Unit)? = null,
         ): DavResponse {
             var currentUrl = url
-            val mediaType = "application/octet-stream".toMediaType()
+            val mediaType = (headers["Content-Type"] ?: "application/octet-stream").toMediaType()
             for (hop in 0..5) {
                 val rb = Request.Builder()
                     .url(currentUrl)
@@ -470,7 +478,7 @@ class WebDAVSync(private val ctx: Context) {
                         ) throw SyncException("已阻止不安全的 WebDAV 跳转")
                         currentUrl = next
                     } else {
-                        val bytes = if (method == "GET" && resp.isSuccessful) {
+                        val bytes = if (method == "GET" && code == 200) {
                             val payload = resp.body ?: throw SyncException("云端同步文件为空")
                             val declared = payload.contentLength()
                             val source = payload.source()
@@ -481,26 +489,27 @@ class WebDAVSync(private val ctx: Context) {
                                 if (declared >= 0 && it.size.toLong() != declared) throw SyncException("云端同步文件长度不符")
                             }
                         } else ByteArray(0)
-                        return DavResponse(code, bytes, resp.header("ETag"))
+                        return DavResponse(code, bytes, resp.headers("ETag").singleOrNull(), resp.headers("Lock-Token").singleOrNull())
                     }
                 }
             }
             throw SyncException("WebDAV 重定向次数过多")
         }
 
-        private fun probeAndEnsureFolder(t: Target): Int {
-            val (code, _) = executeSameHost(t.folderUrl, "PROPFIND", t.authHeader, headers = mapOf("Depth" to "0"))
+        private suspend fun probeAndEnsureFolder(t: Target): Int {
+            val (code, _) = cancellableRequest(t.folderUrl, "PROPFIND", t.authHeader, headers = mapOf("Depth" to "0"))
             if (code == 401 || code == 403) throw SyncException("WebDAV 鉴权失败（$code），请检查账号与应用专用密码")
-            if (code in 200..299) return code
+            if (code == 200 || code == 207) return code
+            if (code != 404 && code != 405) throw SyncException("无法确认 WebDAV 目录（HTTP $code）")
 
             var cur = t.baseUrl
             var lastCode = code
             for (seg in t.folderSegments) {
                 cur = cur.newBuilder().addPathSegment(seg).addPathSegment("").build()
-                val (mkCode, _) = executeSameHost(cur, "MKCOL", t.authHeader)
+                val (mkCode, _) = cancellableRequest(cur, "MKCOL", t.authHeader)
                 lastCode = mkCode
                 if (mkCode == 401 || mkCode == 403) throw SyncException("WebDAV 鉴权失败（$mkCode），请检查账号与应用专用密码")
-                if (mkCode !in 200..299 && mkCode != 405) {
+                if (mkCode !in listOf(200, 201, 204, 405)) {
                     throw SyncException("WebDAV 创建目录失败（HTTP $mkCode）")
                 }
             }
@@ -512,7 +521,7 @@ class WebDAVSync(private val ctx: Context) {
             val code = resp.code
             if (code == 401 || code == 403) throw SyncException("WebDAV 鉴权失败（$code），请检查账号与应用专用密码")
             if (code == 404) return null
-            if (code !in 200..299) throw SyncException("读取云端同步文件失败（HTTP $code）")
+            if (code != 200) throw SyncException("读取云端同步文件失败（HTTP $code）")
             // 弱 ETag（W/ 开头）不能用于 If-Match
             return RemoteSnapshot(resp.body, resp.etag?.takeUnless { it.startsWith("W/") })
         }

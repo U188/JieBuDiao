@@ -333,16 +333,55 @@ object StartupCrashLog {
         if (file.isFile) diagnosticText(file.readText(Charsets.UTF_8)) else ""
     }.getOrDefault("")
 
-    fun readCrashLog(context: Context): String =
-        readCrashLog((context.applicationContext ?: context).filesDir)
+    fun readCrashLog(context: Context): String {
+        val app = context.applicationContext ?: context
+        return listOf(readCrashLog(app.filesDir), readSystemExits(app)).filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    private fun readSystemExits(context: Context): String {
+        if (Build.VERSION.SDK_INT < 30) return ""
+        return runCatching {
+            val clearedAt = File(context.filesDir, "exit-log-cleared-at").takeIf { it.isFile }
+                ?.readText()?.toLongOrNull() ?: 0L
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            manager.getHistoricalProcessExitReasons(context.packageName, 0, 8)
+                .filter { it.timestamp > clearedAt }
+                .sortedBy { it.timestamp }
+                .joinToString("\n") { exit ->
+                    val reason = when (exit.reason) {
+                        android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "低内存回收"
+                        android.app.ApplicationExitInfo.REASON_CRASH -> "Java 崩溃"
+                        android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "原生崩溃"
+                        android.app.ApplicationExitInfo.REASON_ANR -> "ANR"
+                        android.app.ApplicationExitInfo.REASON_USER_REQUESTED -> "用户或系统请求结束"
+                        android.app.ApplicationExitInfo.REASON_SIGNALED -> "进程信号结束"
+                        android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "资源使用超限"
+                        else -> "其他原因"
+                    }
+                    buildString {
+                        appendLine(ENTRY_MARKER)
+                        appendLine("系统退出记录")
+                        appendLine("time=${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(exit.timestamp))}")
+                        appendLine("reason=$reason (${exit.reason}) status=${exit.status} importance=${exit.importance}")
+                        appendLine("pssKiB=${exit.pss} rssKiB=${exit.rss}")
+                    }
+                }
+        }.getOrDefault("")
+    }
 
     @Synchronized fun clearCrashLog(dir: File): Boolean {
         fun remove(file: File) = runCatching { !file.exists() || file.delete() }.getOrDefault(false)
         return remove(crashLogFile(dir)) and remove(File(dir, LAST_CRASH_FILE_NAME))
     }
 
-    fun clearCrashLog(context: Context): Boolean =
-        clearCrashLog((context.applicationContext ?: context).filesDir)
+    fun clearCrashLog(context: Context): Boolean {
+        val dir = (context.applicationContext ?: context).filesDir
+        if (!clearCrashLog(dir)) return false
+        return runCatching {
+            File(dir, "exit-log-cleared-at").writeText(System.currentTimeMillis().toString())
+            true
+        }.getOrDefault(false)
+    }
 
     /**
      * Records one crash: overwrites the legacy `last_crash.txt` and appends a formatted entry to

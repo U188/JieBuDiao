@@ -76,7 +76,7 @@ internal object ConfigDocExtractor {
     fun extract(root: JSONObject): SyncDocument {
         val groups = LinkedHashMap<String, SyncGroup>()
         val collections = LinkedHashMap<String, Map<String, SyncItem>>()
-        val portable = root.optJSONObject(ConfigSyncNames.PORTABLE) ?: JSONObject()
+        val portable = if (root.isNull(ConfigSyncNames.PORTABLE)) JSONObject() else root.getJSONObject(ConfigSyncNames.PORTABLE)
         ArchiveCodec.decodeNative(root)?.let { native -> addNative(native, groups, collections) }
         addPortable(portable, groups, collections)
         ArchiveCodec.decodeTvboxState(root)?.let { state -> addTvbox(state, groups, collections) }
@@ -155,15 +155,24 @@ internal object ArchiveCodec {
     private const val BYTE_ORDER_MARK = "﻿"
     private const val STRING_TYPE = "s"
 
-    fun decodeNative(root: JSONObject): JSONObject? = decodeObject(root.optString(ConfigSyncNames.NATIVE_PREFS))
+    fun decodeNative(root: JSONObject): JSONObject? {
+        val native = decodeObject(root, ConfigSyncNames.NATIVE_PREFS) ?: return null
+        for (name in AppBackup.BACKUP_PREFS) {
+            if (native.has(name) && native.optJSONObject(name) == null) {
+                throw AppBackup.BackupException("备份中的设置分组损坏：$name")
+            }
+        }
+        return native
+    }
 
     fun decodeTvboxState(root: JSONObject): JSONObject? =
-        root.optJSONObject(ConfigSyncNames.TVBOX_FILES)?.let { decodeObject(it.optString(ConfigSyncNames.TVBOX_STATE)) }
+        root.optJSONObject(ConfigSyncNames.TVBOX_FILES)?.let { decodeObject(it, ConfigSyncNames.TVBOX_STATE) }
 
     /** 书源可能是数组，也可能是单个对象（与 AppBackup.mergeLegadoSources 一致）。 */
     fun decodeLegado(root: JSONObject): JSONArray? {
-        val text = decodeText(root.optString(ConfigSyncNames.LEGADO))?.trim()?.removePrefix(BYTE_ORDER_MARK) ?: return null
-        return runCatching { if (text.startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text)) }.getOrNull()
+        val text = decodeText(root, ConfigSyncNames.LEGADO)?.trim()?.removePrefix(BYTE_ORDER_MARK) ?: return null
+        return runCatching { if (text.startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text)) }
+            .getOrElse { throw AppBackup.BackupException("备份中的书源损坏") }
     }
 
     /** 原生设置里以 JSON 文本存放的数组（如 idj/stv.tg.rules）。 */
@@ -180,11 +189,13 @@ internal object ArchiveCodec {
 
     fun encodeText(text: String): String = Base64Codec.encode(text.toByteArray(Charsets.UTF_8))
 
-    private fun decodeObject(encoded: String): JSONObject? =
-        decodeText(encoded)?.let { text -> runCatching { JSONObject(text) }.getOrNull() }
+    private fun decodeObject(root: JSONObject, key: String): JSONObject? =
+        decodeText(root, key)?.let { text ->
+            runCatching { JSONObject(text) }.getOrElse { throw AppBackup.BackupException("备份中的设置损坏：$key") }
+        }
 
-    private fun decodeText(encoded: String): String? {
-        if (encoded.isEmpty()) return null
-        return runCatching { String(Base64Codec.decodeMime(encoded), Charsets.UTF_8) }.getOrNull()
+    private fun decodeText(root: JSONObject, key: String): String? {
+        if (root.isNull(key)) return null
+        return String(Base64Codec.decodeMime(root.getString(key)), Charsets.UTF_8)
     }
 }

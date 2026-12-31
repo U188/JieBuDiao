@@ -99,6 +99,8 @@ object NovelPlayback {
     private var prefetch: Job? = null
     /** Video queued playback follows the screen/PiP/background preference gate; audio remains unrestricted. */
     private val videoGate = NovelVideoPlaybackGate()
+    private var videoVisible = false
+    private val canPrepareVideo get() = videoGate.allowed && (videoVisible || videoGate.wantsPlay)
     private var internalTransport = false
     /** The next chapter's address, resolved while the current one plays and loaded once it ends. */
     private var upcoming: Pair<Int, NovelMedia>? = null
@@ -145,13 +147,21 @@ object NovelPlayback {
     }
 
     /** Called by the queued video surface when its lifecycle or PiP state changes. */
-    internal fun setVideoPlaybackAllowed(allowed: Boolean) {
-        val current = state
-        videoGate.setAllowed(allowed, exo?.playWhenReady == true, current?.media != null, job?.isActive == true)
-        if (current?.video == true) {
-            if (!allowed) updateTransport { exo?.pause() }
-            else if (videoGate.shouldPlay(current.media != null, job?.isActive == true)) {
-                updateTransport { exo?.play() }
+    internal fun setVideoPlaybackAllowed(allowed: Boolean, visible: Boolean = allowed) {
+        val current = state?.takeIf { it.video } ?: return
+        val player = exo ?: return
+        videoVisible = visible
+        videoGate.setAllowed(allowed, player.playWhenReady, current.media != null, job?.isActive == true)
+        if (!canPrepareVideo) {
+            prefetch?.cancel()
+            updateTransport {
+                player.pause()
+                if (player.playbackState != Player.STATE_IDLE) player.stop()
+            }
+        } else if (current.failure == null && videoGate.shouldPlay(current.media != null, job?.isActive == true)) {
+            updateTransport {
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                player.play()
             }
         }
     }
@@ -232,7 +242,7 @@ object NovelPlayback {
                 // A prefetched address may have expired by the time its chapter starts, and a chapter that played for a
                 // while may have outlived its address: resolve it again and go on from there. A fresh one failed for real.
                 if (s.index == fresh || recovered >= 2) {
-                    android.util.Log.w("NovelPlayback", "Chapter playback failed", error)
+                    android.util.Log.w("NovelPlayback", "Chapter playback failed: ${error.javaClass.simpleName}")
                     val reason = when (error.errorCode) {
                         PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "设备无法解码本章视频"
                         else -> "本章暂时无法播放，请重试"
@@ -260,7 +270,10 @@ object NovelPlayback {
         updateTransport {
             // Clear the previous chapter's playWhenReady before replacing its source.
             if (queue.type == 4) exo.pause()
+            val prepare = queue.type != 4 || canPrepareVideo
+            if (!prepare && exo.playbackState != Player.STATE_IDLE) exo.stop()
             exo.setMediaSource(source(queue, index, media), positionMs)
+            if (!prepare) return@updateTransport
             exo.prepare()
             // Resolution finishes here, before its coroutine returns.
             val requested = if (queue.type == 4) videoGate.shouldPlay(mediaAvailable = true, resolving = false) else audioRequested
@@ -306,6 +319,7 @@ object NovelPlayback {
 
     private fun prefetchNext() {
         val s = state ?: return
+        if (s.video && !canPrepareVideo) return
         if (!s.hasNext || s.media == null || upcoming?.first == s.index + 1 || prefetch?.isActive == true) return
         val to = s.index + 1
         prefetch = main.launch {
@@ -341,6 +355,7 @@ object NovelPlayback {
             videoGate.transport(true)
             if (current.media == null && job?.isActive != true) return skip(current.index)
             if (!videoGate.shouldPlay(current.media != null, job?.isActive == true)) return
+            if (playbackState == Player.STATE_IDLE) super.prepare()
             super.play()
         }
         override fun pause() {

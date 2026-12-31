@@ -11,7 +11,11 @@ import com.iduanju.jiebudiao.core.sync.SyncV2Manifest
 import com.iduanju.jiebudiao.core.sync.SyncV2Plan
 import com.iduanju.jiebudiao.core.sync.SyncV2Planner
 import com.iduanju.jiebudiao.core.sync.SyncV2Segment
+import com.iduanju.jiebudiao.core.util.replaceAtomically
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,13 +29,13 @@ internal class SyncV2Flow(
     private val transport: SyncV2Transport,
     private val gateway: SyncV2Gateway,
     private val cache: SyncV2BlobCache,
+    private val pendingDeletes: File,
 ) {
     private class RemoteMeta(
         val manifest: SyncV2Manifest?,
-        val manifestBytes: ByteArray?,
+        val snapshot: RemoteSnapshot?,
         val previous: SyncV2Manifest?,
-        val etag: String?,
-        val previousKnown: Boolean = true,
+        val previousFile: RemoteSnapshot?,
     )
 
     private class LoadedRemote(
@@ -70,7 +74,7 @@ internal class SyncV2Flow(
         val remoteDoc = gateway.docOf(remote.root)
         val merged = gateway.merge(local, null, remoteDoc)
         val summary = gateway.applyMerged(remote.root, local, merged)
-        afterApply { gateway.saveBase(remoteDoc, remoteDoc.tombstones) }
+        afterApply { saveCommittedBase(remoteDoc, remoteDoc.tombstones) }
         trimCache(remote.meta)
         return summary
     }
@@ -108,10 +112,15 @@ internal class SyncV2Flow(
         val summary = gateway.applyMerged(remote.root, local, merged)
         // 恢复后先保存云端基线，避免重试时把已拉取的改动误判为本机改动。
         return afterApply {
-            gateway.saveBase(remoteDoc, merged.tombstones)
+            saveCommittedBase(remoteDoc, merged.tombstones)
             val preserved = extractUploadCarryover(remote.root)
             MergedRemoteStage(remote.meta, preserved, merged.tombstones, summary)
         }
+    }
+
+    private suspend fun saveCommittedBase(doc: com.iduanju.jiebudiao.core.sync.SyncDocument, tombstones: Map<String, Map<String, Long>>) {
+        withContext(NonCancellable) { gateway.saveBase(doc, tombstones) }
+        currentCoroutineContext().ensureActive()
     }
 
     private suspend fun pushRound(): Int? {
@@ -165,63 +174,119 @@ internal class SyncV2Flow(
         if (!plan.putManifest) {
             gateway.saveBase(staged.doc, staged.kept)
             trimCache(meta)
+            if (meta?.previous != null && pendingDeletes.isFile) io {
+                tryCleanup {
+                    transport.acquireWriteLock()?.use { cleanRemote(localManifest, meta.previous, true) }
+                }
+            }
             return NO_UPLOAD
         }
+        return io {
+            val lock = if (meta?.manifest != null) transport.acquireWriteLock() else null
+            val uploaded = lock.use {
+                val size = publish(meta, staged, localManifest, plan, lock != null) ?: return@io null
+                saveCommittedBase(staged.doc, staged.kept)
+                if (meta?.manifest != null) tryCleanup {
+                    cleanRemote(localManifest, meta.manifest, lock != null)
+                }
+                size
+            }
+            cache.prune(localManifest.blobHashes() + meta?.manifest?.blobHashes().orEmpty() + meta?.previous?.blobHashes().orEmpty())
+            uploaded
+        }
+    }
+
+    private fun precondition(snapshot: RemoteSnapshot?, locked: Boolean): UploadPrecondition = when {
+        snapshot == null -> UploadPrecondition.IfAbsent
+        snapshot.etag != null -> UploadPrecondition.IfMatch(snapshot.etag)
+        locked -> UploadPrecondition.Locked
+        else -> throw WebDAVSync.SyncException("服务器未提供强 ETag 或 WebDAV 写锁，已停止上传以免覆盖其他设备的更改。仍可使用「仅拉取」")
+    }
+
+    private suspend fun publish(
+        meta: RemoteMeta?, staged: StagedCommit, localManifest: SyncV2Manifest, plan: SyncV2Plan, locked: Boolean,
+    ): Int? {
+        val condition = precondition(meta?.snapshot, locked)
+        val prior = precondition(meta?.previousFile, locked)
+        if (locked && !currentMatches(meta?.manifest)) return null
+        if (prior == UploadPrecondition.Locked &&
+            !transport.getPreviousManifest()?.bytes.contentEquals(meta?.previousFile?.bytes)) return null
         var uploaded = 0
-        for (name in plan.uploads) {
-            val raw = requireNotNull(staged.segments[name])
-            if (!io { uploadSegment(raw, localManifest.segment(name)) }) return null
-            uploaded += raw.size
+        val candidates = linkedSetOf<String>()
+        try {
+            for (name in plan.uploads) {
+                currentCoroutineContext().ensureActive()
+                val raw = requireNotNull(staged.segments[name])
+                val hash = localManifest.segment(name).sha256
+                if (!transport.putBlob(hash, SyncV2Deflate.deflate(raw))) return null
+                if (locked) candidates.add(hash)
+                cache.store(raw)
+                uploaded += raw.size
+            }
+            candidates.addAll(plan.obsoleteBlobs)
+        } finally {
+            if (candidates.isNotEmpty()) tryCleanup {
+                savePending(readPending().apply { addAll(candidates) })
+            }
         }
-        if (meta?.manifestBytes != null) {
-            if (meta.etag == null && io { transport.getManifest()?.let { decodeManifest(it.bytes) } } != meta.manifest) return null
-            if (!io { transport.putFile(SyncV2Manifest.PREVIOUS_PATH, meta.manifestBytes, UploadPrecondition.None) }) return null
+        if (meta?.snapshot != null) {
+            if (!locked && !currentMatches(meta.manifest)) return null
+            currentCoroutineContext().ensureActive()
+            if (!transport.putFile(SyncV2Manifest.PREVIOUS_PATH, meta.snapshot.bytes, prior)) return null
         }
-        val committed = io { transport.putFile(SyncV2Manifest.MANIFEST_PATH, localManifest.encode(), manifestPrecondition(meta)) }
-        if (!committed) return null
-        gateway.saveBase(staged.doc, staged.kept)
-        pruneAndDelete(meta, localManifest, plan)
+        currentCoroutineContext().ensureActive()
+        if (!transport.putFile(SyncV2Manifest.MANIFEST_PATH, localManifest.encode(), condition)) return null
         return uploaded
     }
 
-    /** 内容寻址：哈希相同的 blob 不再 PUT；返回 false 表示 412，需要整轮重来。 */
-    private fun uploadSegment(raw: ByteArray, descriptor: SyncV2Segment): Boolean {
-        if (!transport.putBlob(descriptor.sha256, SyncV2Deflate.deflate(raw))) return false
-        cache.store(raw)
-        return true
+    private suspend fun currentMatches(expected: SyncV2Manifest?): Boolean =
+        transport.getManifest()?.let { decodeManifest(it.bytes) } == expected
+
+    private fun readPending(): MutableSet<String> {
+        val pending = linkedSetOf<String>()
+        if (pendingDeletes.isFile) pendingDeletes.useLines { lines -> lines.filter(SyncV2Hash::isDigest).toCollection(pending) }
+        return pending
     }
 
-    /** 提交后清理：缓存保留新旧两代与本地导出引用的段，远端孤儿 blob 删除失败不影响已提交的 manifest。 */
-    private suspend fun pruneAndDelete(meta: RemoteMeta?, localManifest: SyncV2Manifest, plan: SyncV2Plan) {
-        val keep = localManifest.blobHashes() + meta?.manifest?.blobHashes().orEmpty() + meta?.previous?.blobHashes().orEmpty()
-        io {
-            if (plan.obsoleteBlobs.isNotEmpty()) {
-                try {
-                    val previous = transport.getPreviousManifest() ?: return@io
-                    if (decodeManifest(previous.bytes) != meta?.manifest) return@io
-                    val current = transport.getManifest() ?: return@io
-                    if (decodeManifest(current.bytes) != localManifest) return@io
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    return@io
-                }
-            }
-            for (sha in plan.obsoleteBlobs) {
+    private fun savePending(pending: Set<String>) {
+        if (pending.isEmpty()) pendingDeletes.delete()
+        else pendingDeletes.replaceAtomically { it.writeText(pending.joinToString("\n")) }
+    }
+
+    private suspend fun cleanRemote(current: SyncV2Manifest, previous: SyncV2Manifest, locked: Boolean) {
+        if (!pendingDeletes.isFile) return
+        val pending = readPending()
+        pending.removeAll(current.blobHashes() + previous.blobHashes())
+        try {
+            if (!locked) return
+            for (sha in pending.take(SyncV2Manifest.SEGMENT_NAMES.size)) {
                 currentCoroutineContext().ensureActive()
-                runCatching { transport.deleteBlob(sha) }
+                val prior = transport.getPreviousManifest() ?: break
+                if (decodeManifest(prior.bytes) != previous) break
+                val latest = transport.getManifest() ?: break
+                if (decodeManifest(latest.bytes) != current) break
+                currentCoroutineContext().ensureActive()
+                transport.deleteBlob(sha, latest.etag)
+                pending.remove(sha)
             }
-            cache.prune(keep)
+        } finally {
+            savePending(pending)
         }
     }
 
-    private fun manifestPrecondition(meta: RemoteMeta?): UploadPrecondition {
-        if (meta?.manifest == null) return UploadPrecondition.IfAbsent
-        return meta.etag?.let { UploadPrecondition.IfMatch(it) } ?: UploadPrecondition.None
+    private suspend fun tryCleanup(action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            val reason = if (failure is WebDAVSync.SyncException) com.iduanju.jiebudiao.diagnosticText(failure.message.orEmpty()) else failure.javaClass.simpleName
+            android.util.Log.w("WebDAVSync", "云端同步段清理未完成：$reason")
+        }
     }
 
     private suspend fun trimCache(meta: RemoteMeta?) {
-        if (meta?.manifest == null || !meta.previousKnown) return
+        if (meta?.manifest == null || (meta.previousFile != null && meta.previous == null)) return
         io { cache.trimIfNeeded(meta.manifest.blobHashes() + meta.previous?.blobHashes().orEmpty()) }
     }
 
@@ -287,11 +352,12 @@ internal class SyncV2Flow(
                 currentCoroutineContext().ensureActive()
                 runCatching { SyncV2Archive.join(segments) }
                     .getOrElse { throw WebDAVSync.SyncException("云端同步段无法还原：${it.message.orEmpty()}") }
+                    .also { if (it.optString("magic") != AppBackup.MAGIC_STRING) throw WebDAVSync.SyncException("云端同步文件标识无效") }
             }
-            return LoadedRemote(root, RemoteMeta(manifest, snapshot.bytes, previous, snapshot.etag, previousFile == null || previous != null))
+            return LoadedRemote(root, RemoteMeta(manifest, snapshot, previous, previousFile))
         }
         val v1 = io { transport.getV1() } ?: return null
-        return LoadedRemote(parseV1(v1.bytes), RemoteMeta(null, null, null, v1.etag))
+        return LoadedRemote(parseV1(v1.bytes), RemoteMeta(null, null, null, null))
     }
 
     private fun decodeManifest(bytes: ByteArray): SyncV2Manifest =

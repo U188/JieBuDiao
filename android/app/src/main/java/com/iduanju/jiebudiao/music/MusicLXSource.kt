@@ -8,8 +8,7 @@ import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.iduanju.jiebudiao.core.util.replaceAtomically
-import com.whl.quickjs.android.QuickJSLoader
-import com.whl.quickjs.wrapper.JSCallFunction
+import com.iduanju.jiebudiao.plugin.plainJsValue
 import com.whl.quickjs.wrapper.JSObject
 import com.whl.quickjs.wrapper.QuickJSContext
 import kotlinx.coroutines.Dispatchers
@@ -31,8 +30,6 @@ import java.security.SecureRandom
 import java.security.spec.X509EncodedKeySpec
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.Deflater
 import java.util.zip.Inflater
@@ -266,7 +263,6 @@ class LXMusicSourceStore(context: Context) {
 // ── QuickJS Runtime (LX Music v2 Spec) ───────────────────────────────────
 
 object LXMusicRuntime {
-    @Volatile private var qjsLoaded = false
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -866,7 +862,7 @@ object LXMusicRuntime {
         """.trimIndent()
     }
 
-    private fun handleHost(name: String, argsJson: String, counter: IntArray): String {
+    private fun handleHost(name: String, argsJson: String, call: MusicScriptCall): String {
         return try {
             val a = runCatching { JSONObject(argsJson) }.getOrDefault(JSONObject())
             when (name) {
@@ -927,17 +923,23 @@ object LXMusicRuntime {
                 "zlib.inflate" -> {
                     val input = Base64.decode(a.optString("data"), Base64.DEFAULT)
                     val inflater = Inflater()
-                    inflater.setInput(input)
                     val out = ByteArrayOutputStream()
-                    val buf = ByteArray(1024)
-                    while (!inflater.finished()) { val n = inflater.inflate(buf); if (n > 0) out.write(buf, 0, n) else break }
-                    inflater.end()
+                    try {
+                        inflater.setInput(input)
+                        val buffer = ByteArray(8192)
+                        while (!inflater.finished()) {
+                            val count = inflater.inflate(buffer)
+                            if (count == 0) break
+                            check(out.size() + count <= MUSIC_SCRIPT_MAX_BYTES) { "音源解压结果超过 4 MB" }
+                            out.write(buffer, 0, count)
+                        }
+                        check(inflater.finished()) { "音源压缩数据不完整" }
+                    } finally { inflater.end() }
                     JSONObject.quote(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
                 }
                 "http" -> {
-                    counter[0]++
-                    if (counter[0] > 32) JSONObject().put("error", "单次解析请求次数超限").toString()
-                    else performHttp(a).toString()
+                    if (++call.requests > 32) JSONObject().put("error", "单次解析请求次数超限").toString()
+                    else performHttp(a, call).toString()
                 }
                 else -> "__ERR__Unsupported LX host capability: $name"
             }
@@ -946,7 +948,7 @@ object LXMusicRuntime {
         }
     }
 
-    private fun performHttp(a: JSONObject): JSONObject {
+    private fun performHttp(a: JSONObject, call: MusicScriptCall): JSONObject {
         val url = a.optString("url").trim()
         val uri = runCatching { URI(url) }.getOrNull()
         val scheme = uri?.scheme?.lowercase(Locale.ROOT).orEmpty()
@@ -998,9 +1000,9 @@ object LXMusicRuntime {
             .callTimeout(timeoutMs + 2000L, TimeUnit.MILLISECONDS)
             .build()
         return try {
-            client.newCall(builder.build()).execute().use { resp ->
+            call.execute(client.newCall(builder.build())) { resp ->
                 if (isBlockedHost(resp.request.url.host)) {
-                    return JSONObject().put("error", "重定向到受限地址")
+                    return@execute JSONObject().put("error", "重定向到受限地址")
                 }
                 val headersObj = JSONObject()
                 resp.headers.names().forEach { name -> headersObj.put(name.lowercase(Locale.ROOT), resp.headers[name] ?: "") }
@@ -1008,55 +1010,32 @@ object LXMusicRuntime {
                     .put("statusCode", resp.code)
                     .put("statusMessage", resp.message)
                     .put("headers", headersObj)
-                    .put("body", resp.body?.string().orEmpty())
+                    .put("body", resp.musicScriptText())
             }
         } catch (e: Throwable) {
             JSONObject().put("error", e.message ?: "网络请求失败")
         }
     }
 
-    private fun runJS(script: String, meta: LXScriptHeaderMeta, invokeExpr: String, timeoutSec: Long): Any? {
-        val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "lx-music-qjs").apply { isDaemon = true } }
-        val fut = exec.submit(Callable<Any?> {
-            synchronized(LXMusicRuntime::class.java) {
-                if (!qjsLoaded) { QuickJSLoader.init(); qjsLoaded = true }
+    private suspend fun runJS(script: String, meta: LXScriptHeaderMeta, invokeExpr: String, timeoutSec: Long): Any? =
+        MusicScriptCall().run(timeoutSec, "__lxHost", ::handleHost) { ctx ->
+            releaseIfObject(ctx.evaluate(prelude(meta, script), "lx-prelude.js"))
+            releaseIfObject(ctx.evaluate(script, "lx-source.js"))
+            releaseIfObject(ctx.evaluate("globalThis.__lxRun(() => ($invokeExpr))", "lx-invoke.js"))
+            val state = evalString(ctx, "globalThis.__lxState")
+            val out = evalString(ctx, "globalThis.__lxOut")
+            when (state) {
+                "ok" -> if (out.isBlank() || out == "null") null else JSONTokener(out).nextValue()
+                "err" -> error(out.ifBlank { "洛雪音源执行失败" })
+                else -> error("洛雪音源异步调用未完成")
             }
-            val ctx = QuickJSContext.create()
-            try {
-                ctx.setMemoryLimit(64 * 1024 * 1024)
-                ctx.setMaxStackSize(2 * 1024 * 1024)
-                val counter = intArrayOf(0)
-                ctx.globalObject.setProperty("__lxHost", JSCallFunction { args ->
-                    handleHost(args.getOrNull(0)?.toString().orEmpty(), args.getOrNull(1)?.toString() ?: "{}", counter)
-                })
-                releaseIfObject(ctx.evaluate(prelude(meta, script), "lx-prelude.js"))
-                releaseIfObject(ctx.evaluate(script, "lx-source.js"))
-                releaseIfObject(ctx.evaluate("globalThis.__lxRun(() => ($invokeExpr))", "lx-invoke.js"))
-                val state = evalString(ctx, "globalThis.__lxState")
-                val out = evalString(ctx, "globalThis.__lxOut")
-                when (state) {
-                    "ok" -> if (out.isBlank() || out == "null") null else JSONTokener(out).nextValue()
-                    "err" -> error(out.ifBlank { "洛雪音源执行失败" })
-                    else -> error("洛雪音源异步调用未完成")
-                }
-            } finally {
-                runCatching { ctx.destroy() }
-            }
-        })
-        return try {
-            fut.get(timeoutSec, TimeUnit.SECONDS)
-        } finally {
-            fut.cancel(true)
-            exec.shutdownNow()
         }
-    }
 
     private fun releaseIfObject(v: Any?) {
         if (v is JSObject) runCatching { v.release() }
     }
 
     private fun evalString(ctx: QuickJSContext, code: String): String {
-        val r = ctx.evaluate(code, "lx-read.js")
-        return if (r is JSObject) { val s = r.toString(); runCatching { r.release() }; s } else r?.toString().orEmpty()
+        return plainJsValue(ctx.evaluate(code, "lx-read.js"))?.toString().orEmpty()
     }
 }

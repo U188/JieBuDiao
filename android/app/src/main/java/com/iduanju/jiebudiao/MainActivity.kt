@@ -20,45 +20,64 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-object PipHost {
+internal class PipHost {
     val isInPip = mutableStateOf(false)
     var onUserLeaveHint: (() -> Unit)? = null
 }
+
+internal val android.app.Activity?.pipHost get() = (this as? MainActivity)?.pip
+
+internal fun android.app.Activity?.inPipMode(): Boolean = pipHost?.isInPip?.value == true ||
+    (android.os.Build.VERSION.SDK_INT >= 24 && this?.isInPictureInPictureMode == true)
+
+internal val android.app.Activity.inMultiWindow: Boolean
+    get() = android.os.Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode
 
 internal class RouteRequest(val route: String)
 
 internal fun ComponentActivity.observeHostLifecycle() {
     val webdav = IdjApp.instance.webdav
-    lifecycle.addObserver(AppAudioArbiter)
-    lifecycleScope.launch {
-        delay(2_200L)
-        webdav.autoSyncIfNeeded()
-    }
     lifecycle.addObserver(object : DefaultLifecycleObserver {
+        private var startup: kotlinx.coroutines.Job? = null
+
+        override fun onStart(owner: LifecycleOwner) {
+            AppAudioArbiter.onStart(owner)
+            IdjApp.instance.plugins.resumeSessionBudget()
+            IdjApp.instance.tvbox.engine.resumeSessionBudget()
+            startup = owner.lifecycleScope.launch {
+                delay(2_200L)
+                webdav.autoSyncIfNeeded()
+            }
+        }
+
         override fun onStop(owner: LifecycleOwner) {
-            owner.lifecycleScope.launch { webdav.autoSyncIfNeeded() }
+            AppAudioArbiter.onStop(owner)
+            startup?.cancel()
+            startup = null
         }
     })
 }
 
 class MainActivity : ComponentActivity() {
+    internal val pip = PipHost()
     private val pendingRoutes = mutableStateListOf<RouteRequest>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pip.isInPip.value = inPipMode()
         if (savedInstanceState == null) {
             intent?.getStringExtra("route")?.let { pendingRoutes.add(RouteRequest(it)) }
         } else {
             savedInstanceState.getStringArrayList("pendingRoutes")?.mapTo(pendingRoutes, ::RouteRequest)
         }
-        if (com.iduanju.jiebudiao.ui.tv.TvModePrefs.shouldRedirectToTv(this, intent)) {
+        if (pendingRoutes.isEmpty() && com.iduanju.jiebudiao.ui.tv.TvModePrefs.shouldRedirectToTv(this, intent)) {
             com.iduanju.jiebudiao.ui.tv.TvModePrefs.openTvActivity(this)
             return
         }
         observeHostLifecycle()
         enableEdgeToEdge()
         val defaultOrientation = com.iduanju.jiebudiao.ui.player.defaultAppOrientation(this)
-        if (requestedOrientation != defaultOrientation) runCatching { requestedOrientation = defaultOrientation }
+        if (!inMultiWindow && requestedOrientation != defaultOrientation) runCatching { requestedOrientation = defaultOrientation }
         if(BuildConfig.DEBUG) {
             com.iduanju.jiebudiao.ui.UiEvidence.keepChrome=intent?.getBooleanExtra("qaKeepChrome",false) ?: false
             com.iduanju.jiebudiao.ui.UiEvidence.page=intent?.getStringExtra("qaPage").orEmpty()
@@ -91,7 +110,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        PipHost.onUserLeaveHint?.invoke()
+        pip.onUserLeaveHint?.invoke()
     }
 
     override fun onStop() {
@@ -101,7 +120,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (!com.iduanju.jiebudiao.ui.player.isPlayerWindowActive()) {
+        if (!inMultiWindow && !com.iduanju.jiebudiao.ui.player.isPlayerWindowActive()) {
             val want = com.iduanju.jiebudiao.ui.player.defaultAppOrientation(newConfig.smallestScreenWidthDp)
             if (requestedOrientation != want) runCatching { requestedOrientation = want }
         }
@@ -109,6 +128,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        PipHost.isInPip.value = isInPictureInPictureMode
+        pip.isInPip.value = isInPictureInPictureMode
     }
 }

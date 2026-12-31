@@ -23,12 +23,24 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.lang.reflect.Method
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
+
+private inline fun <Result> ClassLoader.asThreadLoader(block: () -> Result): Result {
+    val thread = Thread.currentThread()
+    val previous = thread.contextClassLoader
+    thread.contextClassLoader = this
+    return try {
+        block()
+    } finally {
+        thread.contextClassLoader = previous
+    }
+}
 
 /**
  * Confinement wrapper handed to TVBox JAR spiders (`Init.init`, `spider.init`, `com.github.catvod.Init`).
@@ -91,7 +103,7 @@ class JarRuntime(
     private val sandboxRoot = File(ctx.filesDir, "tvbox/jar-sandbox")
     val sandboxContext: Context = SandboxedJarContext(ctx, sandboxRoot)
     private val loaded = ConcurrentHashMap<String, Loaded>()
-    private val locks = ConcurrentHashMap<String, Any>()
+    private val locks = mutableMapOf<String, Any>()
     // newKeySet() 是 API 24 才有的；newSetFromMap 在 API 1 就可用，语义相同
     private val stale: MutableSet<String> = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
@@ -115,9 +127,13 @@ class JarRuntime(
     }
 
     /** A refreshed config re-downloads its jar on next use (unless its md5 still matches). */
-    fun invalidate() { stale.addAll(loaded.keys) }
+    fun invalidate() = synchronized(locks) {
+        stale.addAll(loaded.keys)
+        locks.clear()
+    }
 
-    fun unloadAll() {
+    fun unloadAll() = synchronized(locks) {
+        locks.clear()
         loaded.clear()
         stale.clear()
     }
@@ -127,20 +143,40 @@ class JarRuntime(
             throw ProviderException.unsupported("TVBox JAR 代码执行默认已关闭（防止第三方源向手机写入 .so 与垃圾文件）。如需使用，请前往「TVBox 配置 → 安全与隔离」开启。")
         }
         loaded[ref.id]?.let { if (ref.id !in stale) return it }
-        synchronized(locks.getOrPut(ref.id) { Any() }) {
-            if (!jarAllowed()) {
-                throw ProviderException.unsupported("TVBox JAR 代码执行已关闭。")
+        val gate = synchronized(locks) { locks.getOrPut(ref.id) { Any() } }
+        synchronized(gate) {
+            fun checkCurrent() {
+                if (!jarAllowed() || synchronized(locks) { locks[ref.id] !== gate }) {
+                    throw ProviderException.unsupported("TVBox JAR 已失效，请重试")
+                }
             }
+            checkCurrent()
             val old = loaded[ref.id]
             if (old != null && ref.id !in stale) return old
             val file = file(http, ref, forced = ref.id in stale)
-            stale.remove(ref.id)
-            if (old != null && old.file == file) return old
-            val loader = JarLoader(file.path, sandboxContext.codeCacheDir.path, JarRuntime::class.java.classLoader!!)
-            Thread.currentThread().contextClassLoader = loader
-            try { loader.loadClass("com.github.catvod.spider.Init").getMethod("init", Context::class.java).invoke(null, sandboxContext) } catch (_: ClassNotFoundException) {} catch (_: NoSuchMethodException) {} catch (e: Throwable) { android.util.Log.w(TAG, "jar init failed: ${SpiderErrors.text(e)}", e) }
+            checkCurrent()
+            val next = if (old != null && old.file == file) old else createLoader(file)
+            synchronized(locks) {
+                checkCurrent()
+                loaded[ref.id] = next
+                stale.remove(ref.id)
+            }
+            return next
+        }
+    }
+
+    private fun createLoader(file: File): Loaded {
+        val loader = JarLoader(file.path, sandboxContext.codeCacheDir.path, JarRuntime::class.java.classLoader!!)
+        return loader.asThreadLoader {
+            try {
+                loader.loadClass("com.github.catvod.spider.Init").getMethod("init", Context::class.java).invoke(null, sandboxContext)
+            } catch (_: ClassNotFoundException) {
+            } catch (_: NoSuchMethodException) {
+            } catch (failure: Throwable) {
+                android.util.Log.w(TAG, "jar init failed: ${failure.javaClass.simpleName}")
+            }
             val proxy = try { loader.loadClass("com.github.catvod.spider.Proxy").getMethod("proxy", Map::class.java) } catch (_: Throwable) { null }
-            return Loaded(loader, file, proxy).also { loaded[ref.id] = it }
+            Loaded(loader, file, proxy)
         }
     }
 
@@ -205,11 +241,17 @@ class JarRuntime(
         val jar = load(http, ref)
         val name = "com.github.catvod.spider." + site.api.substringAfter("csp_")
         val type = try { jar.loader.loadClass(name) } catch (_: ClassNotFoundException) { throw ProviderException.unsupported("JAR 里没有 ${site.api}") }
-        Thread.currentThread().contextClassLoader = jar.loader
-        val spider = type.getDeclaredConstructor().apply { isAccessible = true }.newInstance() as? Spider ?: throw ProviderException.unsupported("${site.api} 不是 TVBox spider")
-        spider.siteKey = site.key
-        spider.init(sandboxContext, site.ext)
-        return JarSpider(spider)
+        return jar.loader.asThreadLoader {
+            val spider = type.getDeclaredConstructor().apply { isAccessible = true }.newInstance() as? Spider ?: throw ProviderException.unsupported("${site.api} 不是 TVBox spider")
+            spider.siteKey = site.key
+            try {
+                spider.init(sandboxContext, site.ext)
+            } catch (failure: Throwable) {
+                runCatching { spider.destroy() }
+                throw failure
+            }
+            JarSpider(spider, jar.loader)
+        }
     }
 
     /** Total bytes currently held by TVBox JARs, sandbox cage, caches, and historical external residue. */
@@ -225,10 +267,9 @@ class JarRuntime(
         unloadAll()
         var filesDeleted = 0
         var bytesFreed = 0L
-        fun wipeChildren(root: File, removeRoot: Boolean) {
-            if (!root.exists()) return
+        for (root in cleanupDirectories()) {
+            if (!root.exists()) continue
             root.walkBottomUp().forEach { f ->
-                if (f == root && !removeRoot) return@forEach
                 if (f.isFile) {
                     val sz = f.length()
                     if (f.delete()) { filesDeleted++; bytesFreed += sz }
@@ -237,19 +278,6 @@ class JarRuntime(
                 }
             }
         }
-        for (d in listOf(
-            dir,
-            sandboxRoot,
-            File(ctx.filesDir, "tvbox/jar-data"),
-            File(ctx.cacheDir, "tvbox-jar"),
-            File(ctx.cacheDir, "tvbox"),
-            File(ctx.cacheDir, "tvbox-epg"),
-        )) {
-            wipeChildren(d, removeRoot = true)
-        }
-        // Historical residue dumped by older unconfined JARs into Android/data/<pkg>/{files,cache}
-        runCatching { ctx.getExternalFilesDir(null) }.getOrNull()?.let { wipeChildren(it, removeRoot = false) }
-        runCatching { ctx.externalCacheDir }.getOrNull()?.let { wipeChildren(it, removeRoot = false) }
         // Stray top-level .so files dropped into app filesDir / cacheDir
         for (f in strayRootSoFiles()) {
             val sz = f.length()
@@ -265,12 +293,11 @@ class JarRuntime(
         add(File(ctx.cacheDir, "tvbox-jar"))
         add(File(ctx.cacheDir, "tvbox"))
         add(File(ctx.cacheDir, "tvbox-epg"))
-        runCatching { ctx.getExternalFilesDir(null) }.getOrNull()?.let(::add)
-        runCatching { ctx.externalCacheDir }.getOrNull()?.let(::add)
     }
 
     private fun strayRootSoFiles(): List<File> =
-        (ctx.filesDir.listFiles()?.toList().orEmpty() + ctx.cacheDir.listFiles()?.toList().orEmpty())
+        listOfNotNull(ctx.filesDir, ctx.cacheDir, ctx.getExternalFilesDir(null), ctx.externalCacheDir)
+            .flatMap { it.listFiles().orEmpty().asList() }
             .filter { it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".so") }
 
     private fun dirSize(root: File): Long {
@@ -283,43 +310,66 @@ class JarRuntime(
     override fun proxy(params: Map<String, String>): ProxyReply? {
         for (jar in loaded.values) {
             val m = jar.proxy ?: continue
-            val r = try { m.invoke(null, HashMap(params)) } catch (e: java.lang.reflect.InvocationTargetException) { android.util.Log.w(TAG, "jar proxy: ${SpiderErrors.text(e)}"); null }
-            reply(r)?.let { return it }
+            try {
+                jar.loader.asThreadLoader { reply(m.invoke(null, HashMap(params)), jar.loader) }?.let { return it }
+            } catch (failure: java.lang.reflect.InvocationTargetException) {
+                android.util.Log.w(TAG, "jar proxy: ${failure.targetException.javaClass.simpleName}")
+            }
         }
         return null
     }
 
     override fun json(http: TVBoxHttp, ref: SpiderRef, key: String, jxs: LinkedHashMap<String, String>, url: String): JSONObject? =
-        parser(http, ref, "Json$key").getMethod("parse", LinkedHashMap::class.java, String::class.java).invoke(null, jxs, url) as? JSONObject
+        parser(http, ref, "Json$key") { it.getMethod("parse", LinkedHashMap::class.java, String::class.java).invoke(null, jxs, url) as? JSONObject }
 
     override fun mix(http: TVBoxHttp, ref: SpiderRef, key: String, name: String, flag: String, jxs: LinkedHashMap<String, HashMap<String, String>>, url: String): JSONObject? =
-        parser(http, ref, "Mix$key").getMethod("parse", LinkedHashMap::class.java, String::class.java, String::class.java, String::class.java).invoke(null, jxs, name, flag, url) as? JSONObject
+        parser(http, ref, "Mix$key") {
+            it.getMethod("parse", LinkedHashMap::class.java, String::class.java, String::class.java, String::class.java).invoke(null, jxs, name, flag, url) as? JSONObject
+        }
 
-    private fun parser(http: TVBoxHttp, ref: SpiderRef, name: String): Class<*> =
-        try { load(http, ref).loader.loadClass("com.github.catvod.parser.$name") } catch (_: ClassNotFoundException) { throw ProviderException.unsupported("JAR 里没有解析 $name") }
+    private inline fun parser(http: TVBoxHttp, ref: SpiderRef, name: String, parse: (Class<*>) -> JSONObject?): JSONObject? {
+        val loader = load(http, ref).loader
+        return loader.asThreadLoader {
+            val type = try { loader.loadClass("com.github.catvod.parser.$name") } catch (_: ClassNotFoundException) { throw ProviderException.unsupported("JAR 里没有解析 $name") }
+            parse(type)
+        }
+    }
 
     override fun release(keep: Set<String>, run: Set<String>) {
-        (loaded.keys - run).forEach { loaded.remove(it); stale.remove(it) }
+        synchronized(locks) {
+            locks.keys.retainAll(run)
+            (loaded.keys - run).forEach { loaded.remove(it); stale.remove(it) }
+        }
         dir.listFiles()?.filter { f -> (f.name.endsWith(".tmp") && System.currentTimeMillis() - f.lastModified() > 600_000) || (f.name.endsWith(".jar") && f.name.length > 32 && f.name.substring(0, 32) !in keep) }?.forEach { it.delete() }
     }
 
-    private class JarSpider(private val s: Spider) : com.iduanju.jiebudiao.core.tvbox.Spider {
-        override fun homeContent(filter: Boolean): String = s.homeContent(filter).orEmpty()
-        override fun homeVideoContent(): String = s.homeVideoContent().orEmpty()
-        override fun categoryContent(tid: String, pg: String, filter: Boolean, extend: Map<String, String>): String = s.categoryContent(tid, pg, filter, HashMap(extend)).orEmpty()
-        override fun detailContent(ids: List<String>): String = s.detailContent(ArrayList(ids)).orEmpty()
-        override fun searchContent(key: String, quick: Boolean, pg: String): String {
-            if (pg != "1" && pg.isNotEmpty()) return s.searchContent(key, quick, pg).orEmpty()
-            return s.searchContent(key, quick).orEmpty().ifEmpty { s.searchContent(key, quick, "1").orEmpty() }
+    private class JarSpider(private val spider: Spider, private val loader: ClassLoader) : com.iduanju.jiebudiao.core.tvbox.Spider {
+        override fun homeContent(filter: Boolean) = loader.asThreadLoader { spider.homeContent(filter).orEmpty() }
+        override fun homeVideoContent() = loader.asThreadLoader { spider.homeVideoContent().orEmpty() }
+        override fun categoryContent(tid: String, pg: String, filter: Boolean, extend: Map<String, String>) =
+            loader.asThreadLoader { spider.categoryContent(tid, pg, filter, HashMap(extend)).orEmpty() }
+        override fun detailContent(ids: List<String>) = loader.asThreadLoader { spider.detailContent(ArrayList(ids)).orEmpty() }
+        override fun searchContent(key: String, quick: Boolean, pg: String) = loader.asThreadLoader {
+            if (pg != "1" && pg.isNotEmpty()) spider.searchContent(key, quick, pg).orEmpty()
+            else spider.searchContent(key, quick).orEmpty().ifEmpty { spider.searchContent(key, quick, "1").orEmpty() }
         }
-        override fun playerContent(flag: String, id: String, vipFlags: List<String>): String = s.playerContent(flag, id, ArrayList(vipFlags)).orEmpty()
-        override fun liveContent(url: String): String = s.liveContent(url).orEmpty()
-        override fun proxyLocal(params: Map<String, String>): ProxyReply? = reply(s.proxyLocal(HashMap(params)))
-        override fun action(action: String): String = s.action(action).orEmpty()
-        override fun isVideoFormat(url: String): Boolean = s.isVideoFormat(url)
-        override fun manualVideoCheck(): Boolean = s.manualVideoCheck()
-        override fun interrupt() = s.cancelByTag()
-        override fun destroy() = s.destroy()
+        override fun playerContent(flag: String, id: String, vipFlags: List<String>) =
+            loader.asThreadLoader { spider.playerContent(flag, id, ArrayList(vipFlags)).orEmpty() }
+        override fun liveContent(url: String) = loader.asThreadLoader { spider.liveContent(url).orEmpty() }
+        override fun proxyLocal(params: Map<String, String>) = loader.asThreadLoader { reply(spider.proxyLocal(HashMap(params)), loader) }
+        override fun action(action: String) = loader.asThreadLoader { spider.action(action).orEmpty() }
+        override fun isVideoFormat(url: String) = loader.asThreadLoader { spider.isVideoFormat(url) }
+        override fun manualVideoCheck() = loader.asThreadLoader { spider.manualVideoCheck() }
+        override fun interrupt() = loader.asThreadLoader { spider.cancelByTag() }
+        override fun destroy() = loader.asThreadLoader { spider.destroy() }
+    }
+
+    private class ProxyStream(stream: InputStream, private val loader: ClassLoader) : FilterInputStream(stream) {
+        override fun read() = loader.asThreadLoader { super.read() }
+        override fun read(buffer: ByteArray, offset: Int, count: Int) = loader.asThreadLoader { super.read(buffer, offset, count) }
+        override fun skip(count: Long) = loader.asThreadLoader { super.skip(count) }
+        override fun available() = loader.asThreadLoader { super.available() }
+        override fun close() = loader.asThreadLoader { super.close() }
     }
 
     companion object {
@@ -362,14 +412,14 @@ class JarRuntime(
         }
 
         /** `[code, mime, stream | bytes | text, headers?]` */
-        fun reply(raw: Any?): ProxyReply? {
+        fun reply(raw: Any?, loader: ClassLoader): ProxyReply? {
             val r = raw as? Array<*> ?: return null
             if (r.size < 3) return null
             val code = (r[0] as? Number)?.toInt() ?: r[0]?.toString()?.toIntOrNull() ?: return null
             val headers = (r.getOrNull(3) as? Map<*, *>)?.entries?.filter { it.key != null && it.value != null }?.associate { it.key.toString() to it.value.toString() }.orEmpty()
             val type = r[1]?.toString() ?: "application/octet-stream"
             return when (val b = r[2]) {
-                is InputStream -> ProxyReply(code, type, b, headers)
+                is InputStream -> ProxyReply(code, type, ProxyStream(b, loader), headers)
                 is ByteArray -> ProxyReply(code, type, b.inputStream(), headers, b.size.toLong())
                 null -> ProxyReply(code, type, ByteArray(0).inputStream(), headers, 0)
                 else -> b.toString().toByteArray().let { ProxyReply(code, type, it.inputStream(), headers, it.size.toLong()) }
@@ -384,7 +434,7 @@ class JarRuntime(
             val next = Thread.getDefaultUncaughtExceptionHandler()
             val main = android.os.Looper.getMainLooper().thread
             Thread.setDefaultUncaughtExceptionHandler { t, e ->
-                if (t !== main && generateSequence(e as Throwable?) { it.cause.takeIf { c -> c !== it } }.take(8).any { x -> x.stackTrace.any { it.className.startsWith("com.github.catvod.spider.") || it.className.startsWith("com.github.catvod.parser.") } }) android.util.Log.w(TAG, "spider thread ${t.name} died", e)
+                if (t !== main && generateSequence(e as Throwable?) { it.cause.takeIf { c -> c !== it } }.take(8).any { x -> x.stackTrace.any { it.className.startsWith("com.github.catvod.spider.") || it.className.startsWith("com.github.catvod.parser.") } }) android.util.Log.w(TAG, "spider thread failed: ${e.javaClass.simpleName}")
                 else next?.uncaughtException(t, e)
             }
         }

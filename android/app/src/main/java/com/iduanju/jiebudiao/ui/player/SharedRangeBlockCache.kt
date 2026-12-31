@@ -713,6 +713,10 @@ internal object SharedRangeBlockCache {
     fun clearCompleted() = synchronized(lock) {
         inFlight.clear()
         lengthInFlight.clear()
+        trimMemory()
+    }
+
+    fun trimMemory() = synchronized(lock) {
         cache.clear()
         cacheBytes = 0L
         lengths.clear()

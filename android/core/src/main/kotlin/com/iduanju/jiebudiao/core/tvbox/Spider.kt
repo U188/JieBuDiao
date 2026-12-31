@@ -11,7 +11,21 @@ import java.io.IOException
 import java.io.InputStream
 
 /** Reply of `proxyLocal`; [body] is streamed and closed by the local server. */
-class ProxyReply(val code: Int, val type: String, val body: InputStream, val headers: Map<String, String> = emptyMap(), val length: Long = -1) {
+class ProxyReply(val code: Int, val type: String, body: InputStream, val headers: Map<String, String> = emptyMap(), val length: Long = -1) {
+    var body: InputStream = body
+        private set
+
+    internal fun onClose(release: () -> Unit) {
+        body = object : java.io.FilterInputStream(body) {
+            private var closed = false
+            @Synchronized override fun close() {
+                if (closed) return
+                closed = true
+                try { super.close() } finally { release() }
+            }
+        }
+    }
+
     companion object {
         fun text(s: String, code: Int = 200, type: String = "text/plain; charset=utf-8"): ProxyReply = s.toByteArray().let { ProxyReply(code, type, ByteArrayInputStream(it), length = it.size.toLong()) }
 

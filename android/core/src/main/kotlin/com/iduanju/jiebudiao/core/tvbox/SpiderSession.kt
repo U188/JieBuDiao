@@ -2,17 +2,17 @@ package com.iduanju.jiebudiao.core.tvbox
 
 import com.iduanju.jiebudiao.core.util.ProviderException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.EmptyCoroutineContext
 
 class SpiderTimeout(message: String) : Exception(message)
 /** The session was closed (config removed, evicted, stuck) before the call could start. */
@@ -33,7 +33,7 @@ internal object SpiderClock {
 class SpiderSession(val name: String, private val initTimeoutMs: Long = 45_000, val kind: SiteKind = SiteKind.Unsupported, private val create: (onAbort: (() -> Unit) -> Unit) -> Spider) {
     private class Task(private val body: () -> Unit, val abort: () -> Unit) : Runnable { override fun run() = body() }
 
-    private val executor: ExecutorService = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, LinkedBlockingQueue()) { r ->
+    private val executor = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(32)) { r ->
         // spiders parse big documents recursively: give them more than the 1 MB default
         Thread(null, r, "tvbox-$name".take(40), 8L shl 20).apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 }
     }
@@ -42,8 +42,7 @@ class SpiderSession(val name: String, private val initTimeoutMs: Long = 45_000, 
     @Volatile private var spider: Spider? = null
     /** Set while the spider is being created. */
     @Volatile private var starting: (() -> Unit)? = null
-    /** The thread was given up on: whatever it still creates or holds is released when it unwinds. */
-    @Volatile private var abandoned = false
+    @Volatile private var stopActive: (() -> Unit)? = null
     @Volatile private var initError: Throwable? = null
     @Volatile private var initErrorAt = 0L
 
@@ -53,6 +52,12 @@ class SpiderSession(val name: String, private val initTimeoutMs: Long = 45_000, 
 
     val ready: Boolean get() = spider != null
     val busy: Boolean get() = inFlight.get() > 0
+
+    internal fun retain() { inFlight.incrementAndGet() }
+    internal fun relinquish() {
+        lastUsed = System.currentTimeMillis()
+        inFlight.decrementAndGet()
+    }
 
     /** Runs on the spider thread only. [cancelled]: the caller went away, which says nothing about the site. */
     private fun ensure(cancelled: () -> Boolean): Spider {
@@ -68,54 +73,90 @@ class SpiderSession(val name: String, private val initTimeoutMs: Long = 45_000, 
     /** Runs on the spider thread only. */
     private fun release() { val s = spider; spider = null; runCatching { s?.destroy() } }
 
-    /** Creates / initialises the spider ahead of the first real call. */
-    suspend fun warm() { run(initTimeoutMs, "初始化") { } }
-
-    suspend fun <T> call(timeoutMs: Long, what: String, block: (Spider) -> T): T {
-        inFlight.incrementAndGet()
-        try {
-            if (spider == null) run(initTimeoutMs, "初始化") { }
-            return run(timeoutMs, what, block)
-        } finally { lastUsed = System.currentTimeMillis(); inFlight.decrementAndGet() }
+    internal suspend fun <T> call(timeoutMs: Long, what: String, block: (Spider) -> T): T {
+        if (spider == null) run(initTimeoutMs, "初始化") { }
+        return run(timeoutMs, what, block)
     }
 
     private suspend fun <T> run(timeoutMs: Long, what: String, block: (Spider) -> T): T = suspendCancellableCoroutine { cont ->
         if (dead) { cont.resumeWithException(SpiderStopped("「$name」已停止")); return@suspendCancellableCoroutine }
         val done = AtomicBoolean(false)
         val cancelled = AtomicBoolean(false)
+        val finished = AtomicBoolean(false)
         var worker: Thread? = null
         val lock = Any()
         fun stop() {
             // a call that is still queued must not disturb the one that is running
-            val running = synchronized(lock) { worker?.interrupt(); worker != null }
-            if (!running) return
-            runCatching { spider?.interrupt() ?: starting?.invoke() }
+            val interrupt = synchronized(lock) {
+                worker?.interrupt() ?: return
+                spider?.let { it::interrupt } ?: starting
+            }
             // the thread gets a grace period to unwind; a spider that keeps spinning is abandoned together with its session
-            SpiderClock.after(3_000) { synchronized(lock) { if (worker != null) poison() } }
+            if (!dead) SpiderClock.after(3_000) { if (!finished.get()) close() }
+            if (interrupt != null) Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+                synchronized(lock) { if (worker != null) runCatching { interrupt() } }
+            }
         }
         fun body() {
             if (!cont.isActive) return
+            if (dead) {
+                if (done.compareAndSet(false, true)) cont.resumeWithException(SpiderStopped("「$name」已停止"))
+                return
+            }
             synchronized(lock) { worker = Thread.currentThread() }
-            // cancelled in between: nobody would stop it any more
-            if (done.get()) { synchronized(lock) { worker = null }; Thread.interrupted(); return }
+            stopActive = {
+                if (done.compareAndSet(false, true)) {
+                    stop()
+                    if (cont.isActive) cont.resumeWithException(ProviderException.unsupported("「$name」已停止"))
+                }
+            }
             val deadline = SpiderClock.after(timeoutMs) {
                 if (done.compareAndSet(false, true)) { stop(); if (cont.isActive) cont.resumeWithException(SpiderTimeout("「$name」$what 超时（${timeoutMs / 1000} 秒）")) }
             }
             try {
-                val v = block(ensure { cancelled.get() })
-                if (done.compareAndSet(false, true) && cont.isActive) cont.resume(v)
+                if (dead) stopActive?.invoke()
+                if (done.get()) return
+                val active = ensure { cancelled.get() }
+                if (dead) throw SpiderStopped("「$name」已停止")
+                if (done.get()) return
+                val v = block(active)
+                if (dead) {
+                    closeReply(v)
+                    throw SpiderStopped("「$name」已停止")
+                }
+                if (done.compareAndSet(false, true)) {
+                    cont.resume(v) { _, result, _ -> closeReply(result) }
+                } else closeReply(v)
             } catch (e: Throwable) {
                 if (done.compareAndSet(false, true) && cont.isActive) cont.resumeWithException(readable(e))
             } finally {
                 deadline.cancel(false)
+                stopActive = null
                 synchronized(lock) { worker = null }
+                finished.set(true)
                 Thread.interrupted() // a late interrupt must not leak into the next call
-                if (abandoned) release()
             }
         }
-        cont.invokeOnCancellation { cancelled.set(true); if (done.compareAndSet(false, true)) stop() }
-        val task = Task(::body) { if (done.compareAndSet(false, true) && cont.isActive) cont.resumeWithException(SpiderStopped("「$name」已停止响应，请重试")) }
-        try { executor.execute(task) } catch (_: RejectedExecutionException) { if (cont.isActive) cont.resumeWithException(SpiderStopped("「$name」已停止")) }
+        val task = Task(::body) {
+            if (done.compareAndSet(false, true) && cont.isActive) {
+                cont.resumeWithException(if (dead) SpiderStopped("「$name」已停止响应，请重试")
+                    else ProviderException.unsupported("「$name」请求繁忙，请稍后重试"))
+            }
+        }
+        try {
+            synchronized(executor) {
+                if (dead) throw RejectedExecutionException()
+                executor.execute(task)
+            }
+        } catch (_: RejectedExecutionException) { task.abort() }
+        cont.invokeOnCancellation {
+            cancelled.set(true)
+            if (done.compareAndSet(false, true) && !executor.remove(task)) stop()
+        }
+    }
+
+    private fun closeReply(result: Any?) {
+        if (result is ProxyReply) runCatching { result.body.close() }
     }
 
     private fun readable(e: Throwable): Throwable {
@@ -124,20 +165,18 @@ class SpiderSession(val name: String, private val initTimeoutMs: Long = 45_000, 
         return SpiderErrors.wrap(name, e)
     }
 
-    private fun poison() {
-        dead = true
-        abandoned = true
-        executor.shutdownNow().forEach { (it as? Task)?.abort?.invoke() }
-    }
-
     fun close() {
-        if (dead) return
-        dead = true
-        runCatching { spider?.interrupt() ?: starting?.invoke() }
-        // read on its thread: a spider that is being created right now is destroyed too
-        runCatching { executor.execute { release() } }
-        executor.shutdown()
-        SpiderClock.after(5_000) { if (!executor.isTerminated) abandoned = true; executor.shutdownNow().forEach { (it as? Task)?.abort?.invoke() } }
+        val queued = synchronized(executor) {
+            if (dead) return
+            dead = true
+            ArrayList<Runnable>().also {
+                executor.queue.drainTo(it)
+                executor.execute { release() }
+                executor.shutdown()
+            }
+        }
+        queued.forEach { (it as Task).abort() }
+        stopActive?.invoke()
     }
 }
 

@@ -110,7 +110,12 @@ class EpgService(private val dir: File) {
     private val days = ConcurrentHashMap<String, List<Programme>>()
     /** Per address and channel list: usable until, programmes. */
     private val guides = ConcurrentHashMap<String, Pair<Long, Map<String, List<Programme>>>>()
-    private val locks = ConcurrentHashMap<String, Mutex>()
+    private val locks = Array(64) { Mutex() }
+
+    fun trimMemory() {
+        days.clear()
+        guides.clear()
+    }
 
     suspend fun programmes(http: TVBoxHttp, epg: String, ch: LiveChannel, channels: Set<String>, at: Long, zone: TimeZone): List<Programme> {
         for (source in epg.split(',').map { it.trim() }.filter { it.contains("://") }) {
@@ -159,7 +164,11 @@ class EpgService(private val dir: File) {
                 val f = File(dir, "x-" + Bytes.hex(Bytes.md5(url)))
                 if (!f.isFile || System.currentTimeMillis() - f.lastModified() > GUIDE_MS) download(http, url, f)
                 val now = System.currentTimeMillis()
-                val map = if (f.isFile) runCatching { BufferedInputStream(f.inputStream()).use { s -> EpgParser.xmltv(unzip(s), channels, now - 7 * 86_400_000L, now + 2 * 86_400_000L, zone) } }.getOrDefault(emptyMap()) else emptyMap()
+                val map = if (f.isFile) runCatching {
+                    BufferedInputStream(f.inputStream()).use { stream ->
+                        unzip(stream).use { EpgParser.xmltv(it, channels, now - 7 * 86_400_000L, now + 2 * 86_400_000L, zone) }
+                    }
+                }.getOrDefault(emptyMap()) else emptyMap()
                 if (guides.size > 3) guides.clear()
                 // nothing usable: asked again soon, but not once per channel
                 guides[id] = now + (if (map.isEmpty()) RETRY_MS else 3 * 3600_000L) to map
@@ -184,7 +193,15 @@ class EpgService(private val dir: File) {
     private fun isGuide(f: File): Boolean = runCatching {
         val buf = ByteArray(4096)
         var n = 0
-        BufferedInputStream(f.inputStream()).use { s -> val u = unzip(s); while (n < buf.size) { val r = u.read(buf, n, buf.size - n); if (r < 0) break; n += r } }
+        BufferedInputStream(f.inputStream()).use { stream ->
+            unzip(stream).use { input ->
+                while (n < buf.size) {
+                    val count = input.read(buf, n, buf.size - n)
+                    if (count < 0) break
+                    n += count
+                }
+            }
+        }
         val head = String(buf, 0, n, Charsets.ISO_8859_1).lowercase(Locale.ROOT)
         TV.containsMatchIn(head) || (head.contains("<?xml") && !head.contains("<html") && !head.contains("<!doctype html"))
     }.getOrDefault(false)
@@ -204,7 +221,7 @@ class EpgService(private val dir: File) {
 
     private fun tidy() { dir.listFiles()?.takeIf { it.size > 800 }?.sortedBy { it.lastModified() }?.take(300)?.forEach { it.delete() } }
 
-    private fun lock(k: String) = locks.getOrPut(k) { Mutex() }
+    private fun lock(key: String) = locks[key.hashCode() and locks.lastIndex]
 
     companion object {
         private const val GUIDE_MS = 6 * 3600_000L

@@ -10,8 +10,7 @@ internal class RemoteSnapshot(val bytes: ByteArray, val etag: String?)
 
 /** 上传时的前置条件。 */
 internal sealed interface UploadPrecondition {
-    /** 无条件覆盖（仅上传，或服务器没给 ETag）。 */
-    data object None : UploadPrecondition
+    data object Locked : UploadPrecondition
 
     data class IfMatch(val etag: String) : UploadPrecondition
 

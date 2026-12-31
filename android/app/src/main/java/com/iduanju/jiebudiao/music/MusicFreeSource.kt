@@ -8,8 +8,7 @@ import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.iduanju.jiebudiao.core.util.replaceAtomically
-import com.whl.quickjs.android.QuickJSLoader
-import com.whl.quickjs.wrapper.JSCallFunction
+import com.iduanju.jiebudiao.plugin.plainJsValue
 import com.whl.quickjs.wrapper.JSObject
 import com.whl.quickjs.wrapper.QuickJSContext
 import kotlinx.coroutines.Dispatchers
@@ -27,8 +26,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.Mac
@@ -328,7 +325,6 @@ class MusicFreePluginStore(private val context: Context) {
 // ── QuickJS Sandbox Runtime for MusicFree Plugins ──────────────────────────
 
 object MusicFreeRuntime {
-    @Volatile private var qjsLoaded = false
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -586,7 +582,7 @@ object MusicFreeRuntime {
         return t
     }
 
-    private fun handleHost(name: String, argsJson: String, counter: IntArray): String {
+    private fun handleHost(name: String, argsJson: String, call: MusicScriptCall): String {
         return try {
             val a = runCatching { JSONObject(argsJson) }.getOrDefault(JSONObject())
             when (name) {
@@ -649,9 +645,8 @@ object MusicFreeRuntime {
                     JSONObject.quote(Base64.encodeToString(cipher.doFinal(data), Base64.NO_WRAP))
                 }
                 "http" -> {
-                    counter[0]++
-                    if (counter[0] > 24) JSONObject().put("error", "单次调用网络请求次数超限").toString()
-                    else performHttp(a).toString()
+                    if (++call.requests > 24) JSONObject().put("error", "单次调用网络请求次数超限").toString()
+                    else performHttp(a, call).toString()
                 }
                 else -> "__ERR__不支持的 MusicFree 宿主能力: $name"
             }
@@ -660,7 +655,7 @@ object MusicFreeRuntime {
         }
     }
 
-    private fun performHttp(a: JSONObject): JSONObject {
+    private fun performHttp(a: JSONObject, call: MusicScriptCall): JSONObject {
         val url = a.optString("url").trim()
         val uri = runCatching { URI(url) }.getOrNull()
         val scheme = uri?.scheme?.lowercase(Locale.ROOT).orEmpty()
@@ -704,9 +699,9 @@ object MusicFreeRuntime {
             .build()
 
         return try {
-            client.newCall(builder.build()).execute().use { resp ->
+            call.execute(client.newCall(builder.build())) { resp ->
                 if (LXMusicRuntime.isBlockedHost(resp.request.url.host)) {
-                    return JSONObject().put("error", "重定向到受限地址")
+                    return@execute JSONObject().put("error", "重定向到受限地址")
                 }
                 val headersObj = JSONObject()
                 resp.headers.names().forEach { name -> headersObj.put(name.lowercase(Locale.ROOT), resp.headers[name] ?: "") }
@@ -714,57 +709,34 @@ object MusicFreeRuntime {
                     .put("status", resp.code)
                     .put("statusText", resp.message)
                     .put("headers", headersObj)
-                    .put("body", resp.body?.string().orEmpty())
+                    .put("body", resp.musicScriptText())
             }
         } catch (e: Throwable) {
             JSONObject().put("error", e.message ?: "网络请求失败")
         }
     }
 
-    private fun runJS(script: String, invokeExpr: String, timeoutSec: Long): Any? {
-        val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "musicfree-qjs").apply { isDaemon = true } }
-        val fut = exec.submit(Callable<Any?> {
-            synchronized(MusicFreeRuntime::class.java) {
-                if (!qjsLoaded) { QuickJSLoader.init(); qjsLoaded = true }
+    private suspend fun runJS(script: String, invokeExpr: String, timeoutSec: Long): Any? =
+        MusicScriptCall().run(timeoutSec, "__mfHost", ::handleHost) { ctx ->
+            releaseIfObject(ctx.evaluate(PRELUDE_JS, "mf-prelude.js"))
+            val wrapped = "(function(module, exports, require, __filename, __dirname) {\n$script\n})(globalThis.module, globalThis.exports, globalThis.require, 'plugin.js', '/');"
+            releaseIfObject(ctx.evaluate(wrapped, "mf-plugin.js"))
+            releaseIfObject(ctx.evaluate("globalThis.__mfRun(() => ($invokeExpr))", "mf-invoke.js"))
+            val state = evalString(ctx, "globalThis.__mfState")
+            val out = evalString(ctx, "globalThis.__mfOut")
+            when (state) {
+                "ok" -> if (out.isBlank() || out == "null") null else JSONTokener(out).nextValue()
+                "err" -> error(out.ifBlank { "MusicFree 插件执行失败" })
+                else -> error("MusicFree 插件异步调用未完成")
             }
-            val ctx = QuickJSContext.create()
-            try {
-                ctx.setMemoryLimit(64 * 1024 * 1024)
-                ctx.setMaxStackSize(2 * 1024 * 1024)
-                val counter = intArrayOf(0)
-                ctx.globalObject.setProperty("__mfHost", JSCallFunction { args ->
-                    handleHost(args.getOrNull(0)?.toString().orEmpty(), args.getOrNull(1)?.toString() ?: "{}", counter)
-                })
-                releaseIfObject(ctx.evaluate(PRELUDE_JS, "mf-prelude.js"))
-                val wrapped = "(function(module, exports, require, __filename, __dirname) {\n$script\n})(globalThis.module, globalThis.exports, globalThis.require, 'plugin.js', '/');"
-                releaseIfObject(ctx.evaluate(wrapped, "mf-plugin.js"))
-                releaseIfObject(ctx.evaluate("globalThis.__mfRun(() => ($invokeExpr))", "mf-invoke.js"))
-                val state = evalString(ctx, "globalThis.__mfState")
-                val out = evalString(ctx, "globalThis.__mfOut")
-                when (state) {
-                    "ok" -> if (out.isBlank() || out == "null") null else JSONTokener(out).nextValue()
-                    "err" -> error(out.ifBlank { "MusicFree 插件执行失败" })
-                    else -> error("MusicFree 插件异步调用未完成")
-                }
-            } finally {
-                runCatching { ctx.destroy() }
-            }
-        })
-        return try {
-            fut.get(timeoutSec, TimeUnit.SECONDS)
-        } finally {
-            fut.cancel(true)
-            exec.shutdownNow()
         }
-    }
 
     private fun releaseIfObject(v: Any?) {
         if (v is JSObject) runCatching { v.release() }
     }
 
     private fun evalString(ctx: QuickJSContext, code: String): String {
-        val r = ctx.evaluate(code, "mf-read.js")
-        return if (r is JSObject) { val s = r.toString(); runCatching { r.release() }; s } else r?.toString().orEmpty()
+        return plainJsValue(ctx.evaluate(code, "mf-read.js"))?.toString().orEmpty()
     }
 
     private const val PRELUDE_JS = """

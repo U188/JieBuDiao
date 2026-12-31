@@ -285,13 +285,17 @@ fun TVBoxConfigScreen(onBack: () -> Unit) {
                         TvDivider()
                         TvRow(
                             "清理 TVBox 隔离笼与历史 .so 残留",
-                            "当前占用 $sizeText · 同步清扫旧版残留的 Android/data 垃圾与 .so",
+                            "当前占用 $sizeText · 清理运行缓存及应用目录顶层的 .so 残留",
                             onClick = {
                                 scope.launch {
                                     val report = store.purgeJarSandboxAndResidue()
                                     sandboxBytes = store.jarSandboxBytes()
                                     val mb = String.format(Locale.US, "%.1f", report.freedBytes / (1024.0 * 1024.0))
-                                    notice = if (report.deletedFiles > 0) "已清理 ${report.deletedFiles} 个残留文件（释放 $mb MB）" to false else "隔离笼与外置目录已干净，无需清理" to false
+                                    notice = when {
+                                        sandboxBytes > 0 -> "仍有部分文件未能清理，请稍后重试" to true
+                                        report.deletedFiles > 0 -> "已清理 ${report.deletedFiles} 个残留文件（释放 $mb MB）" to false
+                                        else -> "没有需要清理的残留文件" to false
+                                    }
                                 }
                             },
                         )

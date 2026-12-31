@@ -39,6 +39,7 @@ import com.iduanju.jiebudiao.music.MusicTrack
 import com.iduanju.jiebudiao.novel.NovelProgressStore
 import com.iduanju.jiebudiao.novel.NovelSyncBus
 import com.iduanju.jiebudiao.plugin.PluginStore
+import com.iduanju.jiebudiao.plugin.PluginRestoreBatch
 import com.iduanju.jiebudiao.ui.home.HomeFingerprint
 import com.iduanju.jiebudiao.ui.home.HomeStateSnapshot
 import com.iduanju.jiebudiao.ui.home.PluginEditorialCache
@@ -65,7 +66,10 @@ import com.iduanju.jiebudiao.data.AppBackup.RestoreSummary
 
 
 /** 恢复已解析的归档；WebDAV 同步传入写回了合并结果的 R'。 */
-internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syncSnapshot: SyncDocument? = null): RestoreSummary {
+internal suspend fun AppBackup.restoreImpl(
+    ctx: Context, parsed: JSONObject, syncSnapshot: SyncDocument?, preferences: JSONObject, plugins: PluginRestoreBatch,
+    removedPlugins: Set<String>,
+): RestoreSummary {
     val app = IdjApp.instance
     // 恢复前的首页结构：收尾时比对，只有真的变了才重建首页缓存。主线程只读状态，文件摘要走 IO。
     homeRefreshGate.begin(homeFingerprint(app))
@@ -82,53 +86,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syn
     val root = withContext(Dispatchers.IO) {
         val obj = parsed
 
-        // 1. Restore Android native SharedPreferences (smart-merged!)
-        val androidPrefsB64 = obj.optString("androidPrefsBase64", "")
-        if (androidPrefsB64.isNotEmpty()) {
-            val prefsJson = JSONObject(String(unb64(androidPrefsB64), Charsets.UTF_8))
-            val tombstones = SyncDocumentJson.parseTombstones(obj.optJSONObject(ConfigSyncNames.PORTABLE)?.optJSONObject(ConfigSyncNames.TOMBSTONES))
-            mergeAndroidPrefs(ctx, prefsJson, syncSnapshot, tombstones)
-        }
-
-        // 2. Restore plugin directories (native Android bundle.idjplugin OR reconstructed from iOS manifest.json + entry.js)
-        val pluginsRoot = File(ctx.filesDir, "plugins")
-        val pluginFiles = obj.optJSONObject("pluginFiles")
-        val reconstructedBundles = ArrayList<Triple<String, String, String>>() // id, bundleText, storageJson?
-        if (pluginFiles != null) {
-            val keys = pluginFiles.keys()
-            while (keys.hasNext()) {
-                val dirName = keys.next()
-                if (!isSafeSingleName(dirName)) continue
-                val filesMap = pluginFiles.optJSONObject(dirName) ?: continue
-                val targetDir = File(pluginsRoot, dirName)
-                targetDir.mkdirs()
-                var hasBundle = false
-                var manifestText: String? = null
-                val jsFiles = HashMap<String, String>()
-                val fKeys = filesMap.keys()
-                while (fKeys.hasNext()) {
-                    val fileName = fKeys.next()
-                    if (!isSafeSingleName(fileName)) continue
-                    val bytes = runCatching { unb64(filesMap.optString(fileName)) }.getOrNull() ?: continue
-                    writeAtomic(File(targetDir, fileName), bytes)
-                    if (fileName == "bundle.idjplugin") hasBundle = true
-                    else if (fileName == "manifest.json") manifestText = String(bytes, Charsets.UTF_8)
-                    else if (fileName.endsWith(".js")) jsFiles[fileName] = String(bytes, Charsets.UTF_8)
-                }
-                // Cross-platform bridge: if archive came from iOS (manifest.json + entry.js), synthesize bundle.idjplugin!
-                if (!hasBundle && manifestText != null) {
-                    val mObj = runCatching { JSONObject(manifestText) }.getOrNull()
-                    val entry = mObj?.optString("entry").orEmpty()
-                    val js = jsFiles[entry] ?: jsFiles.values.firstOrNull()
-                    if (js != null) {
-                        runCatching { PluginSubscription.bundleFromManifest(manifestText, js) }.getOrNull()?.let { bundled ->
-                            writeAtomic(File(targetDir, "bundle.idjplugin"), bundled.toByteArray(Charsets.UTF_8))
-                            reconstructedBundles += Triple(mObj?.optString("id").orEmpty().ifEmpty { dirName }, bundled, "")
-                        }
-                    }
-                }
-            }
-        }
+        val portable = obj.optJSONObject(ConfigSyncNames.PORTABLE)
 
         // 3. Restore TVBox files & smart-merge tvbox_store_v2.json
         val tvboxFiles = obj.optJSONObject("tvboxFiles")
@@ -149,8 +107,9 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syn
                 unb64(stateB64).let { incBytes ->
                     val stateFile = File(ctx.filesDir, "tvbox_store_v2.json")
                     val incObj = LenientJson.objectOrNull(String(incBytes, Charsets.UTF_8))
+                        ?: throw BackupException("无法读取备份中的 TVBox 设置")
                     val curObj = stateFile.takeIf { it.isFile }?.let { f -> LenientJson.objectOrNull(f.readText()) }
-                    if (curObj != null && incObj != null) {
+                    if (curObj != null) {
                         val curState = TVBoxState.fromJSON(curObj)
                         val incState = TVBoxState.fromJSON(incObj)
                         val incRepoIds = incState.repos.map { it.id }.toHashSet()
@@ -188,10 +147,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syn
         // 4. Restore Legado book sources (smart-merged by bookSourceUrl / sourceUrl)
         val legadoB64 = obj.optString("legadoSourcesBase64", "")
         if (legadoB64.isNotEmpty()) {
-            runCatching {
-                val incText = String(unb64(legadoB64), Charsets.UTF_8)
-                mergeLegadoSources(ctx, incText)
-            }
+            mergeLegadoSources(ctx, String(unb64(legadoB64), Charsets.UTF_8))
         }
 
         // 5. Restore local novel file & merge Android web novel shelf metadata (`android-books/*/book.json`)
@@ -217,43 +173,12 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syn
             }
         }
 
-        // 6. Install any reconstructed or portable plugin bundles onto disk + index
-        val portable = obj.optJSONObject("portable")
-        val portableBundles = portable?.optJSONArray("pluginBundles")
-        if (portableBundles != null) {
-            for (i in 0 until portableBundles.length()) {
-                val bObj = portableBundles.optJSONObject(i) ?: continue
-                val bundleText = bObj.optString("bundleText")
-                if (bundleText.isBlank()) continue
-                val id = bObj.optString("id")
-                val enabled = bObj.optBoolean("enabled", true)
-                val origin = bObj.optString("origin", "同步")
-                val storageJson = bObj.optString("storageJson", "")
-                runCatching { PluginBundle.parse(bundleText) }.getOrNull()?.let { parsed ->
-                    val pid = id.ifEmpty { parsed.manifest.id }
-                    if (!isSafeSingleName(pid) || pid != parsed.manifest.id) throw BackupException("插件标识不匹配")
-                    val dir = File(pluginsRoot, pid).apply { mkdirs() }
-                    writeAtomic(File(dir, "bundle.idjplugin"), bundleText.toByteArray(Charsets.UTF_8))
-                    if (storageJson.isNotEmpty()) {
-                        writeAtomic(File(dir, "storage.json"), storageJson.toByteArray(Charsets.UTF_8))
-                    }
-                    bObj.optJSONArray("cookies")?.takeIf { it.length() > 0 }?.let { incCookies ->
-                        mergePluginCookiesFile(File(dir, "cookies.json"), incCookies)
-                    }
-                    val incExtraDomains = bObj.optJSONArray("extraDomains")?.let { arr ->
-                        (0 until arr.length()).mapNotNull { idx ->
-                            DomainRule.parse(arr.optString(idx))?.text
-                        }.distinct()
-                    }
-                    upsertPluginIndex(ctx, parsed, enabled, origin, incExtraDomains)
-                }
-            }
+        val tombstones = SyncDocumentJson.parseTombstones(portable?.optJSONObject(ConfigSyncNames.TOMBSTONES))
+        mergeAndroidPrefs(ctx, preferences, syncSnapshot, tombstones, plugins)
+        withContext(Dispatchers.Main.immediate) {
+            if (!plugins.published) app.plugins.reloadFromDisk()
+            app.pluginAccounts.reloadFromPrefs()
         }
-        for ((_, bundleText, _) in reconstructedBundles) {
-            val parsed = runCatching { PluginBundle.parse(bundleText) }.getOrNull() ?: continue
-            upsertPluginIndex(ctx, parsed, true, "同步", null)
-        }
-
         val music = portable?.optJSONObject("music")
         if (music?.has("lxSources") == true || music?.has("preferLXSource") == true) app.lxMusicStore
         if (music?.has("musicFreePlugins") == true || music?.has("musicFreeSubscriptions") == true) app.musicFreeStore
@@ -263,13 +188,13 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syn
         if (books != null || progress != null || metadata != null) {
             mergePortableNovels(ctx, books, progress, metadata)
         }
+        app.plugins.removeBatch(removedPlugins)
+        portable?.optJSONObject("pluginAccounts")?.let { accounts -> removedPlugins.forEach { accounts.remove(it) } }
         obj
     }
 
     // 7. Reload all live stores on Main thread and merge portable payload (handles iOS -> Android & Android -> Android sync!).
     withContext(Dispatchers.Main.immediate) {
-        app.plugins.reloadFromDisk()
-        app.pluginAccounts.reloadFromPrefs()
         app.cms.reloadFromPrefs()
         app.library.reloadChoices()
         app.settings.reloadFromPrefs()
@@ -327,7 +252,7 @@ internal fun AppBackup.countShelfBooks(ctx: Context): Int =
     IdjApp.instance.novelCache.listBookJsonFiles().size + IdjApp.instance.localBooks.list().size +
         if (File(ctx.filesDir, "novel-local.txt").isFile) 1 else 0
 
-private fun AppBackup.mergePluginCookiesFile(file: File, incArr: JSONArray) {
+private fun AppBackup.mergePluginCookiesFile(file: File, local: File, incArr: JSONArray) {
     val byKey = LinkedHashMap<String, JSONObject>()
     val now = System.currentTimeMillis()
     fun absorb(arr: JSONArray) {
@@ -351,8 +276,9 @@ private fun AppBackup.mergePluginCookiesFile(file: File, incArr: JSONArray) {
             byKey["$domain|$path|$name"] = normalized
         }
     }
-    if (file.isFile) {
-        runCatching { absorb(JSONArray(file.readText())) }
+    val existing = if (file.isFile) file else local
+    if (existing.isFile) {
+        runCatching { absorb(JSONArray(existing.readText())) }
     }
     absorb(incArr)
     if (byKey.isNotEmpty()) {
@@ -362,29 +288,25 @@ private fun AppBackup.mergePluginCookiesFile(file: File, incArr: JSONArray) {
     }
 }
 
-private fun AppBackup.upsertPluginIndex(
-    ctx: Context,
+private fun upsertPluginIndex(
+    index: JSONArray,
+    local: JSONArray,
     bundle: PluginBundle,
-    enabled: Boolean,
-    origin: String,
+    enabled: Boolean? = null,
+    origin: String? = null,
     incomingExtraDomains: List<String>? = null,
 ) {
-    val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
-    val arr = runCatching { JSONArray(sp.getString(PluginStore.KEY, "[]")) }.getOrDefault(JSONArray())
-    val list = ArrayList<PluginStore.Installed>()
-    for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list += PluginStore.Installed.of(it) }
     val m = bundle.manifest
-    val idx = list.indexOfFirst { it.id == m.id }
-    val prevExtra = if (idx >= 0) list[idx].extraDomains else emptyList()
-    val mergedExtra = incomingExtraDomains ?: prevExtra
+    fun JSONArray.position() = (0 until length()).firstOrNull { optJSONObject(it)?.optString("id") == m.id }
+    val position = index.position()
+    val previous = (position?.let(index::optJSONObject) ?: local.position()?.let(local::optJSONObject))?.let { PluginStore.Installed.of(it) }
+    if (enabled == null && previous == null) return
+    val mergedExtra = incomingExtraDomains ?: previous?.extraDomains.orEmpty()
     val rec = PluginStore.Installed(
-        m.id, m.name, m.typeRaw, m.adult, m.version, enabled, origin, mergedExtra,
+        m.id, m.name, m.typeRaw, m.adult, m.version, enabled ?: previous?.enabled ?: true, origin ?: previous?.origin ?: "同步", mergedExtra,
         m.capabilities, PluginManifest.fileHash(bundle.source.toByteArray(Charsets.UTF_8)), m.homeGroupKey, m.homeGroupLabel,
     )
-    if (idx >= 0) list[idx] = rec else list += rec
-    if (!sp.edit().putString(PluginStore.KEY, JSONArray(list.map { it.toJSON() }).toString()).commit()) {
-        throw BackupException("无法保存插件列表")
-    }
+    index.put(position ?: index.length(), rec.toJSON())
 }
 
 /** 合并便携数据；返回这次从云端真正拉下来的进度（合并后仍在资料库里的远端更新记录）。 */
@@ -860,13 +782,116 @@ private fun AppBackup.mergePortableNovels(
 }
 
 
+internal fun AppBackup.preparePluginRestore(
+    ctx: Context,
+    obj: JSONObject,
+    plugins: PluginRestoreBatch,
+): JSONObject {
+    val pluginsRoot = plugins.incoming
+    val prefsJson = ArchiveCodec.decodeNative(obj) ?: JSONObject()
+    val idj = prefsJson.optJSONObject("idj")
+    val index = if (idj?.has(PluginStore.KEY) == true) {
+        ArchiveCodec.nativeArray(prefsJson, "idj", PluginStore.KEY) ?: throw BackupException("插件索引损坏")
+    } else JSONArray()
+    val local by lazy {
+        val prefs = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
+        JSONArray(prefs.getString(PluginStore.KEY, "[]") ?: "[]")
+    }
+    val portable = obj.optJSONObject(ConfigSyncNames.PORTABLE)?.optJSONArray("pluginBundles") ?: JSONArray()
+    val bundles = linkedMapOf<String, JSONObject>()
+    for (position in 0 until portable.length()) {
+        val entry = portable.getJSONObject(position)
+        val text = entry.optString("bundleText")
+        val parsed = checkedBundle(text, entry.optString("id"))
+        bundles[parsed.manifest.id] = entry
+        val domains = entry.optJSONArray("extraDomains")?.let { array ->
+            (0 until array.length()).mapNotNull { DomainRule.parse(array.optString(it))?.text }.distinct()
+        }
+        upsertPluginIndex(index, local, parsed, entry.optBoolean("enabled", true), entry.optString("origin", "同步"), domains)
+    }
+
+    // 2. Restore plugin directories (native Android bundle.idjplugin OR reconstructed from iOS manifest.json + entry.js)
+    val pluginFiles = obj.optJSONObject("pluginFiles")
+    if (pluginFiles != null) {
+        val keys = pluginFiles.keys()
+        while (keys.hasNext()) {
+            val dirName = keys.next()
+            if (!isSafeSingleName(dirName)) continue
+            val filesMap = pluginFiles.optJSONObject(dirName) ?: continue
+            val targetDir = File(pluginsRoot, dirName)
+            targetDir.mkdirs()
+            var bundleText: String? = null
+            var manifestText: String? = null
+            val jsFiles = HashMap<String, String>()
+            val fKeys = filesMap.keys()
+            while (fKeys.hasNext()) {
+                val fileName = fKeys.next()
+                if (!isSafeSingleName(fileName)) continue
+                if (fileName == "bundle.idjplugin" && dirName in bundles) continue
+                val bytes = try {
+                    unb64(filesMap.getString(fileName))
+                } catch (_: Exception) {
+                    if (fileName == "bundle.idjplugin" || fileName == "storage.json" || fileName == "cookies.json") {
+                        throw BackupException("无法还原插件文件：$fileName")
+                    }
+                    continue
+                }
+                writeAtomic(File(targetDir, fileName), bytes)
+                if (fileName == "bundle.idjplugin") bundleText = String(bytes, Charsets.UTF_8)
+                else if (fileName == "manifest.json") manifestText = String(bytes, Charsets.UTF_8)
+                else if (fileName.endsWith(".js")) jsFiles[fileName] = String(bytes, Charsets.UTF_8)
+            }
+            // Cross-platform bridge: if archive came from iOS (manifest.json + entry.js), synthesize bundle.idjplugin!
+            if (dirName in bundles) continue
+            if (bundleText == null && manifestText != null) {
+                val entry = JSONObject(manifestText).getString("entry")
+                val source = jsFiles[entry] ?: jsFiles.values.singleOrNull() ?: throw BackupException("插件缺少入口文件")
+                bundleText = PluginSubscription.bundleFromManifest(manifestText, source)
+                writeAtomic(File(targetDir, "bundle.idjplugin"), bundleText.toByteArray(Charsets.UTF_8))
+                upsertPluginIndex(index, local, checkedBundle(bundleText, dirName), true, "同步")
+            } else if (bundleText != null) {
+                upsertPluginIndex(index, local, checkedBundle(bundleText, dirName))
+            }
+        }
+    }
+
+    for ((id, entry) in bundles) {
+        val dir = File(pluginsRoot, id).apply { mkdirs() }
+        writeAtomic(File(dir, "bundle.idjplugin"), entry.getString("bundleText").toByteArray(Charsets.UTF_8))
+        entry.optString("storageJson").takeIf { !entry.isNull("storageJson") && it.isNotEmpty() }?.let {
+            writeAtomic(File(dir, "storage.json"), it.toByteArray(Charsets.UTF_8))
+        }
+        entry.optJSONArray("cookies")?.takeIf { it.length() > 0 }?.let {
+            mergePluginCookiesFile(File(dir, "cookies.json"), File(ctx.filesDir, "plugins/$id/cookies.json"), it)
+        }
+    }
+    for (position in 0 until index.length()) {
+        val id = index.getJSONObject(position).optString("id")
+        if (!isSafeSingleName(id) || !File(pluginsRoot, "$id/bundle.idjplugin").isFile) throw BackupException("插件索引缺少对应的安装包")
+    }
+    if (pluginsRoot.exists()) {
+        plugins.validate()
+        val settings = idj ?: JSONObject().also { prefsJson.put("idj", it) }
+        if (index.length() > 0) settings.put(PluginStore.KEY, ArchiveCodec.stringEntry(index.toString()))
+    }
+    return prefsJson
+}
+
+private fun AppBackup.checkedBundle(text: String, id: String): PluginBundle {
+    val bundle = PluginBundle.parse(text)
+    if (!isSafeSingleName(bundle.manifest.id) || (id.isNotEmpty() && id != bundle.manifest.id)) throw BackupException("插件标识不匹配")
+    if (bundle.source.isBlank()) throw BackupException("插件入口文件为空")
+    return bundle
+}
+
 private suspend fun AppBackup.mergeAndroidPrefs(
     ctx: Context,
     allPrefs: JSONObject,
     syncSnapshot: SyncDocument?,
     tombstones: Map<String, Map<String, Long>>,
+    plugins: PluginRestoreBatch,
 ) {
-    for (name in BACKUP_PREFS) {
+    for (name in BACKUP_PREFS.sortedBy { it == "idj" }) {
         if (name == SportsFollowStore.PREFERENCES_NAME) {
             for (kind in SportsFollowStore.kinds) {
                 val collection = ConfigSyncNames.sportsCollection(kind)
@@ -908,10 +933,7 @@ private suspend fun AppBackup.mergeAndroidPrefs(
                     if (type == "l") readingTimes[k] = entry.optLong("v", 0L)
                 }
                 name == "novel" && k.startsWith("reader.offset.") && sp.contains(k) -> Unit
-                name == "idj" && k == PluginStore.KEY && type == "s" -> {
-                    val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "id")
-                    ed.putString(k, merged)
-                }
+                name == "idj" && k == PluginStore.KEY -> Unit
                 name == "idj" && k == PluginStore.SUBS && type == "s" -> {
                     val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "url")
                     ed.putString(k, merged)
@@ -986,10 +1008,11 @@ private suspend fun AppBackup.mergeAndroidPrefs(
                 val srcListType = object : TypeToken<List<MusicSourcePref>>() {}.type
                 fun <T> parseLocal(key: String, type: java.lang.reflect.Type): List<T> =
                     runCatching { sp.getString(key, null)?.let { gson.fromJson<List<T>>(it, type) } }.getOrNull() ?: emptyList()
+                fun incomingJson(key: String) = incoming.optJSONObject(key)?.takeUnless { it.isNull("v") }?.optString("v")
                 fun <T> parseInc(key: String, type: java.lang.reflect.Type): List<T> =
-                    runCatching { incoming.optJSONObject(key)?.optString("v", null)?.let { gson.fromJson<List<T>>(it, type) } }.getOrNull() ?: emptyList()
+                    runCatching { incomingJson(key)?.let { gson.fromJson<List<T>>(it, type) } }.getOrNull() ?: emptyList()
                 val localMeta = runCatching { sp.getString(MusicStore.SYNC_META_KEY, null)?.let { gson.fromJson(it, MusicSyncMeta::class.java) } }.getOrNull() ?: MusicSyncMeta()
-                val incMeta = runCatching { incoming.optJSONObject(MusicStore.SYNC_META_KEY)?.optString("v", null)?.let { gson.fromJson(it, MusicSyncMeta::class.java) } }.getOrNull() ?: MusicSyncMeta()
+                val incMeta = runCatching { incomingJson(MusicStore.SYNC_META_KEY)?.let { gson.fromJson(it, MusicSyncMeta::class.java) } }.getOrNull() ?: MusicSyncMeta()
                 val merged = MusicStore.mergeState(
                     localFavs = parseLocal(MusicStore.FAVORITES_KEY, trackListType),
                     localRecents = parseLocal(MusicStore.RECENTS_KEY, trackListType),
@@ -1060,6 +1083,14 @@ private suspend fun AppBackup.mergeAndroidPrefs(
             }
             NovelProgressStore.mergeReadingTimes(sp, readingTimes)
             if (!ed.commit()) throw BackupException("无法写入小说设置")
+        } else if (name == "idj" && plugins.incoming.exists()) {
+            IdjApp.instance.plugins.publishRestore(plugins) {
+                incoming.optJSONObject(PluginStore.KEY)?.let { index ->
+                    val merged = mergeJsonArrayByKey(index.getString("v"), sp.getString(PluginStore.KEY, "[]") ?: "[]", "id")
+                    ed.putString(PluginStore.KEY, merged)
+                }
+                ed
+            }
         } else if (!ed.commit()) throw BackupException("无法写入本地设置：$name")
         if (name == AudiobookLibraryState.PREFS) {
             val values = AudiobookLibraryState.KEYS.associateWith { key -> incoming.optJSONObject(key)?.optString("v") }

@@ -11,6 +11,7 @@ import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.ConcurrentHashMap
+import com.iduanju.jiebudiao.core.util.RecentMap
 import java.util.concurrent.Executors
 import java.util.concurrent.locks.ReentrantLock
 import javax.crypto.Cipher
@@ -37,10 +38,8 @@ internal class NovelScript(
         internal val currentBatch = ThreadLocal<BatchContentContext?>()
         internal val nextChapterURL = ThreadLocal<String?>()
 
-        private val ttfCache = ConcurrentHashMap<String, QueryTTF>()
-        private val ttfHandles = ConcurrentHashMap<Int, QueryTTF>()
-        private val nextTtfId = java.util.concurrent.atomic.AtomicInteger(1)
-        private val namedLocks = ConcurrentHashMap<String, ReentrantLock>()
+        private val ttfCache = java.util.Collections.synchronizedMap(RecentMap<String, QueryTTF>(8))
+        private val namedLocks = HashMap<String, NamedLock>()
 
         internal fun <T> withRSSArticle(article: JSONObject, block: () -> T): T {
             val old = currentRSSArticle.get(); currentRSSArticle.set(article)
@@ -191,8 +190,11 @@ internal class NovelScript(
             if (dirty) put("$source|__exploreInfoMap", current.toString())
         }
 
-        private val libraries = ConcurrentHashMap<String, String>()
-        internal fun clearLibraries() { libraries.clear() }
+        private val libraries = java.util.Collections.synchronizedMap(RecentMap<String, String>(16))
+        internal fun clearLibraries() {
+            libraries.clear()
+            ttfCache.clear()
+        }
 
         /** Legado also accepts jsLib as a JSON map `{"name": "https://…/lib.js"}`: download once, run before the source code. */
         internal fun libraryCode(lib: String): String {
@@ -215,11 +217,14 @@ internal class NovelScript(
         private val prelude by lazy { NovelScript::class.java.getResourceAsStream("/novel-prelude.js")!!.bufferedReader().use { it.readText() } }
         private fun jsonValue(value: Any?): String = JSONArray().put(value ?: JSONObject.NULL).toString().let { it.substring(1, it.length - 1) }
 
-        internal fun registerTtf(ttf: QueryTTF): Int {
-            if (ttfHandles.size > 64) ttfHandles.clear()
-            val id = nextTtfId.getAndIncrement()
-            ttfHandles[id] = ttf
-            return id
+    }
+
+    private class NamedLock(val key: String) {
+        val lock = ReentrantLock()
+        var users = 0
+        fun release() {
+            lock.unlock()
+            synchronized(namedLocks) { if (--users == 0) namedLocks.remove(key) }
         }
     }
 
@@ -227,7 +232,8 @@ internal class NovelScript(
     var srcText: String? = null
     private var content = ""
     private val handles = ArrayList<org.jsoup.nodes.Element>()
-    private val heldLocks = ArrayList<ReentrantLock>()
+    private val heldLocks = ArrayList<NamedLock>()
+    private val ttfHandles = HashMap<Int, QueryTTF>()
     private val deadline = System.nanoTime() + if (NovelSources.inBatchSearch.get() == true) 6_000_000_000L else 20_000_000_000L
 
     private val factory = object : ContextFactory() {
@@ -303,8 +309,9 @@ internal class NovelScript(
             if (parsed == JSONObject.NULL) null else parsed
         })
     } finally {
-        for (l in heldLocks.asReversed()) runCatching { if (l.isHeldByCurrentThread) l.unlock() }
+        for (held in heldLocks.asReversed()) held.release()
         heldLocks.clear()
+        ttfHandles.clear()
     }
     }
 
@@ -538,7 +545,10 @@ internal class NovelScript(
                 } else {
                     QueryTTF(loadTtfBytes(a, b64, srcArg))
                 }
-                return registerTtf(ttf)
+                require(ttfHandles.size < 64) { "单次调用字体数量过多" }
+                val id = ttfHandles.size + 1
+                ttfHandles[id] = ttf
+                return id
             }
             "ttf.glyfIdByUni" -> return ttfHandles[a.optInt("id")]?.getGlyfIdByUnicode(a.optInt("u")) ?: 0
             "ttf.uniByGlyfId" -> return ttfHandles[a.optInt("id")]?.getUnicodeByGlyfId(a.optInt("g")) ?: 0
@@ -611,17 +621,18 @@ internal class NovelScript(
                 return ""
             }
             "lock.acquire" -> {
-                val lock = namedLocks.computeIfAbsent("${source.id}|${str("k")}") { ReentrantLock() }
-                lock.lock()
+                val key = "${source.id}|${str("k")}"
+                val lock = synchronized(namedLocks) {
+                    namedLocks.getOrPut(key) { NamedLock(key) }.also { it.users++ }
+                }
+                lock.lock.lock()
                 heldLocks += lock
                 return true
             }
             "lock.release" -> {
-                val lock = namedLocks["${source.id}|${str("k")}"]
-                if (lock != null && lock.isHeldByCurrentThread) {
-                    lock.unlock()
-                    heldLocks.remove(lock)
-                }
+                val key = "${source.id}|${str("k")}"
+                val index = heldLocks.indexOfLast { it.key == key }
+                if (index >= 0) heldLocks.removeAt(index).release()
                 return true
             }
             "tick" -> return LegadoRateLimit.tick(source.id, str("name"))

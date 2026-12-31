@@ -154,18 +154,21 @@ class LibraryStore(ctx: Context) {
         searchClearedAt = 0L
         peekCache.clear()
         runCatching {
-            val a = JSONArray(sp.getString("history", "[]"))
-            for (i in 0 until a.length()) a.getJSONObject(i).let {
-                val sid = normalizePortableSid(it.getString("sid"))
+            val records = JSONArray(sp.getString("history", "[]") ?: "[]")
+            for (index in 0 until records.length()) records.optJSONObject(index)?.let {
+                val sid = normalizePortableSid(it.optString("sid"))
+                if (sid.isBlank() || it.isNull("sid")) return@let
                 val wp = WatchProgress(sid, it.optString("title"), it.optString("cover"), it.optInt("idx"),
                     it.optInt("ep", 1), it.optDouble("sec", 0.0), it.optDouble("dur", 0.0), it.optLong("at"), it.optString("epTitle"), it.optString("epGroup"))
                 history.add(wp)
                 updatePeek(wp.seriesId, wp.title, wp.cover)
             }
-            val f = JSONObject(sp.getString("fav", "{}"))
+        }
+        runCatching {
+            val f = JSONObject(sp.getString("fav", "{}") ?: "{}")
             f.keys().forEach { rawK ->
                 val k = normalizePortableSid(rawK)
-                f.getJSONObject(rawK).let {
+                f.optJSONObject(rawK)?.let {
                     val t = it.optString("title"); val c = it.optString("cover"); val at = it.optLong("at")
                     favorites[k] = Triple(t, c, at)
                     if (at > 0L) favAdded[k] = at

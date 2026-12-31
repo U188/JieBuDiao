@@ -34,18 +34,18 @@ internal object ConfigLocalApplier {
         PrefsCollection(LegacyChannelPrefs.RULES, ConfigSyncNames.TG_RULES) { it },
     )
 
-    suspend fun apply(ctx: Context, local: SyncDocument, merged: SyncDocument) {
+    suspend fun apply(ctx: Context, local: SyncDocument, merged: SyncDocument): Set<String> {
         val app = IdjApp.instance
         withContext(Dispatchers.IO) {
             removeNativeKeys(ctx, local, merged)
             writePrefsCollections(ctx, local, merged)
             writeLegadoSources(ctx, local, merged)
-            app.plugins.removeBatch(removedIds(local, merged, ConfigSyncNames.PLUGIN_BUNDLES))
         }
         withContext(Dispatchers.Main.immediate) {
             removedIds(local, merged, ConfigSyncNames.TVBOX_REPOS).forEach { app.tvbox.remove(it) }
             removedIds(local, merged, ConfigSyncNames.TVBOX_DEPOTS).forEach { app.tvbox.removeDepot(it) }
         }
+        return removedIds(local, merged, ConfigSyncNames.PLUGIN_BUNDLES)
     }
 
     private fun removedIds(local: SyncDocument, merged: SyncDocument, spec: CollectionSpec): Set<String> =

@@ -7,7 +7,7 @@ import java.net.InetAddress
 /** Plugin / 采集站 network guard (iOS NetGuard): no IP literals, nothing resolving to loopback/private ranges. */
 object NetGuard {
     @Volatile var resolverOverride: ((String) -> List<String>)? = null
-    private val cache = HashMap<String, Pair<Long, Boolean>>()
+    private val cache = RecentMap<String, Pair<Long, Boolean>>(512)
 
     fun isIPLiteral(host: String): Boolean {
         val h = host.trim('[', ']')

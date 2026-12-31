@@ -3,6 +3,7 @@
 from java import jclass
 
 _Host = jclass('com.iduanju.jiebudiao.tvbox.runtime.PyHost')
+INSTANCE_ROUTING = True
 
 
 def call(name, args_json):

@@ -3,8 +3,6 @@ package com.iduanju.jiebudiao.ui.profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -77,16 +75,6 @@ private fun SubPageHeader(title: String, onBack: () -> Unit, pinned: Boolean, ha
     Box(Modifier.fillMaxWidth().dsPinned(pinned, haze).pointerInput(Unit) {}.statusBarsPadding()) {
         DSNavBar(title, leading = { BackButton(onClick = onBack) }, trailing = trailing)
     }
-
-@Composable
-internal fun SettingsListPage(title: String, onBack: () -> Unit, spacing: Dp = 18.dp, content: LazyListScope.() -> Unit) {
-    ProfilePage(title, onBack) {
-        LazyColumn(
-            Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(spacing), content = content,
-        )
-    }
-}
 
 @Composable
 internal fun Group(title: String, footer: String? = null, rows: @Composable ColumnScope.() -> Unit) {

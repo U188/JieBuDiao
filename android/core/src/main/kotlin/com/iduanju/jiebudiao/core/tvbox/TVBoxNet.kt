@@ -27,7 +27,7 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
-import java.util.concurrent.ConcurrentHashMap
+import com.iduanju.jiebudiao.core.util.RecentMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
@@ -325,7 +325,7 @@ class TVBoxNet(
         header(k, v.map { if (it.code in 32..126) it.toString() else java.net.URLEncoder.encode(it.toString(), "UTF-8") }.joinToString(""))
     }
 
-    private val doh = ConcurrentHashMap<String, Dns>()
+    private val doh = java.util.Collections.synchronizedMap(RecentMap<String, Dns>(16))
     private fun dohDns(d: TVBoxDoh): Dns = doh.getOrPut(d.url) {
         val url = d.url.toHttpUrlOrNull() ?: return Dns.SYSTEM
         DnsOverHttps.Builder().client(base).url(url).apply {

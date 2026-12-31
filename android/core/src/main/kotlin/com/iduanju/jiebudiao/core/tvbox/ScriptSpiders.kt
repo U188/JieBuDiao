@@ -29,13 +29,13 @@ object Refresher {
 
 /** Downloaded scripts on disk: a copy is used at once and refreshed behind it when it is old; a first download is shared by everyone asking for it. */
 class ScriptCache(private val dir: File, private val freshMs: Long = 30 * 60_000L) {
-    private val locks = ConcurrentHashMap<String, ReentrantLock>()
+    private val locks = Array(64) { ReentrantLock() }
 
     fun load(url: String, http: TVBoxHttp, headers: Map<String, String> = emptyMap(), tag: Any? = null): String {
         if (TVBoxUrl.isLocal(url)) return TVBoxDecoder.text(http.execute(NetRequest(url, tag = tag)).body)
         val f = File(dir, Bytes.hex(Bytes.md5(url)))
         cached(f, url, http, headers)?.let { return it }
-        val lock = locks.getOrPut(url) { ReentrantLock() }
+        val lock = locks[url.hashCode() and locks.lastIndex]
         lock.lockInterruptibly()
         try { return cached(f, url, http, headers) ?: download(f, url, http, headers, tag) } finally { lock.unlock() }
     }

@@ -279,7 +279,7 @@ object MusicProviderHub {
         track: MusicTrack,
         cachedFilePath: String?,
         enabledSources: List<MusicSourceKind>,
-        nasTracks: List<MusicTrack>,
+        nasTracks: suspend () -> List<MusicTrack>,
         cookies: Map<MusicSourceKind, String>,
         autoFallback: Boolean,
         preferredQuality: MusicAudioQuality = MusicAudioQuality.HIRES,
@@ -371,7 +371,7 @@ object MusicProviderHub {
         if (!autoFallback) return@withContext primary
 
         // 1. Personal NAS match (always full lossless if user owns it)
-        bestMatch(track, nasTracks)?.let { match ->
+        bestMatch(track, nasTracks())?.let { match ->
             if (!match.streamURL.isNullOrBlank()) {
                 return@withContext ResolvedAudio(
                     url = match.streamURL,

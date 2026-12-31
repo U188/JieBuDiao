@@ -3,7 +3,6 @@ package com.iduanju.jiebudiao.ui.tv.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +37,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.PipHost
+import com.iduanju.jiebudiao.inPipMode
+import com.iduanju.jiebudiao.ui.player.rememberVideoSession
 import com.iduanju.jiebudiao.ui.player.DanmakuOverlay
 import com.iduanju.jiebudiao.ui.player.PlayerPrefs
 import com.iduanju.jiebudiao.ui.player.PlayerSession
@@ -71,9 +71,7 @@ fun TvPlayerScreen(seriesId: String, startEp: Int, lineId: String? = null) {
     val ctx = LocalContext.current
     val registry = LocalTvRegistry.current
     val scope = rememberCoroutineScope()
-    val session = remember(seriesId, startEp, lineId) {
-        PlayerSession(ctx.applicationContext, seriesId, startEp, null, scope, startLineId = lineId, tvPlayback = true)
-    }
+    val session = rememberVideoSession(ctx.applicationContext, seriesId, startEp, scope, lineId, tvPlayback = true)
     val keys = remember(session) { TvPlayerKeys(session, registry) }
     val host = LocalTvOverlayHost.current
     val toast = LocalTvToast.current
@@ -209,8 +207,7 @@ private fun PlayerLifecycle(session: PlayerSession) {
     val activity = LocalContext.current.findActivity()
     DisposableEffect(session, owner) {
         session.inForeground = {
-            val inPip = PipHost.isInPip.value ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
+            val inPip = activity.inPipMode()
             tvPlayerCanResolve(
                 inPip = inPip,
                 backgroundPlay = PlayerPrefs.backgroundPlay,
@@ -220,11 +217,8 @@ private fun PlayerLifecycle(session: PlayerSession) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    val inPip = PipHost.isInPip.value ||
-                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
-                    if (!inPip && !PlayerPrefs.backgroundPlay) {
-                        session.pauseForBackground()
-                    }
+                    val inPip = activity.inPipMode()
+                    if (!inPip) session.pauseForBackground()
                 }
                 Lifecycle.Event.ON_RESUME -> session.syncPlayingState()
                 else -> Unit
@@ -284,7 +278,7 @@ private fun playerHandlers(
 private fun TvPlayerDanmaku(session: PlayerSession, enabled: Boolean, previewActive: Boolean = false) {
     val episode = session.episode
     val live = session.liveDanmaku
-    if (session.channelList && (!session.danmakuCapable || PipHost.isInPip.value)) return
+    if (session.channelList && (!session.danmakuCapable || LocalContext.current.findActivity().inPipMode())) return
     if (!previewActive && (!session.danmakuCapable || episode == null || episode.vid.isBlank())) return
     val externalUrl = session.danmakuUrl
     // A line can supply a different comment source even for the same episode.

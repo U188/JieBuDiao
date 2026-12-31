@@ -63,6 +63,7 @@ class PluginSettingsStore(private val sp: SharedPreferences) {
         manifest: PluginManifest,
         dir: File,
         extraDomains: List<String> = emptyList(),
+        persistChanges: Boolean = true,
         log: (String) -> Unit = {},
     ): PluginHost {
         val stored = get(manifest.id)
@@ -72,6 +73,7 @@ class PluginSettingsStore(private val sp: SharedPreferences) {
             dir,
             settings = stored.filterKeys { it in nonSecretKeys },
             extraDomains = extraDomains,
+            persistChanges = persistChanges,
             secrets = { stored[it] },
             log = log,
         )

@@ -14,10 +14,14 @@ object LegadoRateLimit {
     private class Bucket {
         val timestamps = ArrayDeque<Long>()
     }
+    private class NamedLock {
+        val lock = ReentrantLock()
+        var users = 0
+    }
 
     private val buckets = ConcurrentHashMap<String, Bucket>()
     private val overrides = ConcurrentHashMap<String, String>()
-    private val locks = ConcurrentHashMap<String, ReentrantLock>()
+    private val locks = HashMap<String, NamedLock>()
     private val ticks = ConcurrentHashMap<String, AtomicInteger>()
 
     fun putOverride(sourceKey: String, rate: String?) {
@@ -68,8 +72,9 @@ object LegadoRateLimit {
     }
 
     fun <T> withLock(key: String, block: () -> T): T {
-        val lock = locks.computeIfAbsent(key) { ReentrantLock() }
-        return lock.withLock(block)
+        val entry = synchronized(locks) { locks.getOrPut(key) { NamedLock() }.also { it.users++ } }
+        return try { entry.lock.withLock(block) }
+        finally { synchronized(locks) { if (--entry.users == 0) locks.remove(key) } }
     }
 
     fun tick(sourceKey: String, name: String): Int =
@@ -78,7 +83,7 @@ object LegadoRateLimit {
     fun resetForTest() {
         buckets.clear()
         overrides.clear()
-        locks.clear()
+        synchronized(locks) { locks.clear() }
         ticks.clear()
     }
 }

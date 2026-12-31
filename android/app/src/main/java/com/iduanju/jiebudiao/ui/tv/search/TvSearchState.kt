@@ -17,9 +17,8 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import com.iduanju.jiebudiao.ui.tv.source.TvSource
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 
 /** 搜索页状态：查询串、秒选片源、联想、结果与热搜；返回时原样保留（开发说明 §4 第 8 条）。 */
 class TvSearchState : ViewModel() {
@@ -86,7 +85,13 @@ class TvSearchState : ViewModel() {
         hot = try {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val (source, boards) = sources.firstNotNullOfOrNull { src ->
-                    val b = runCatching { src.loadBoards() }.getOrDefault(emptyList())
+                    val b = try {
+                        src.loadBoards()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
                     if (b.isNotEmpty()) src to b else null
                 } ?: return@withContext emptyList()
                 source.rank(boards.first().id).items.distinctBy { it.seriesId }.take(HOT_LIMIT)
@@ -141,9 +146,10 @@ class TvSearchState : ViewModel() {
         }
         loading = true
         try {
-            val results = coroutineScope {
-                queue.toList().map { request -> async {
-                    request to try {
+            val seen = items.mapTo(HashSet()) { it.seriesId }
+            queue.toList().map { request ->
+                flow {
+                    val page = try {
                         permits.withPermit {
                             active.getValue(request.source).search(requestKey.keyword, request.page, request.cursor)
                         }
@@ -152,23 +158,28 @@ class TvSearchState : ViewModel() {
                     } catch (_: Exception) {
                         null
                     }
-                } }.awaitAll()
-            }
-            if (mine != generation || requestKey != key(sources)) return
-            queue.clear()
-            val seen = items.mapTo(HashSet()) { it.seriesId }
-            for ((request, page) in results) {
+                    emit(request to page)
+                }
+            }.merge().collect { (request, page) ->
+                if (mine != generation || requestKey != key(sources)) return@collect
+                queue.remove(request)
                 if (page == null) {
                     failed.add(request)
-                    continue
+                    return@collect
                 }
                 val fresh = page.items.filter { seen.add(it.seriesId) }
                 items.addAll(fresh)
                 request.next(page, fresh.isNotEmpty())?.let(pending::add)
             }
+            if (mine != generation || requestKey != key(sources)) return
             error = if (failed.isEmpty()) null else "${failed.size} 个片源请求失败"
         } catch (e: CancellationException) {
-            if (!more && !retry && mine == generation) resultKey = null
+            if (!more && !retry && mine == generation) {
+                resultKey = null
+                pending.clear()
+                failed.clear()
+                items.clear()
+            }
             throw e
         } finally {
             if (mine == generation) loading = false

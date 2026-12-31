@@ -179,7 +179,7 @@ class SeekPreviewExtractor {
                 r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { full -> downscale(full) }
             }
         } catch (e: Exception) {
-            android.util.Log.w("IDJ", "seek preview frame failed", e)
+            android.util.Log.w("IDJ", "seek preview frame failed: ${e.javaClass.simpleName}")
             null
         } ?: return null
         val img = bmp.asImageBitmap()

@@ -101,6 +101,7 @@ class LocalNovelLibrary(private val root: File) {
             if (!directory.isDirectory || !isSafeId(directory.name)) continue
             val body = File(directory, "book.txt")
             val metadata = File(directory, "meta.json")
+            if (directory.list()?.isEmpty() == true) continue
             bytes += body.length() + metadata.length()
             require(bytes <= (24L shl 20)) { "本地书库超过 24 MB，无法完整备份，请先另存原始 TXT 文件" }
             val book = JSONObject(metadata.readText())
@@ -170,8 +171,6 @@ class LocalNovelLibrary(private val root: File) {
             null
         }
         val addedAt = existingAddedAt ?: nowMs
-        val newBook = !textFile.isFile
-        textFile.replaceAtomically { it.writeText(normalizedText) }
         val meta = JSONObject()
             .put("id", id)
             .put("title", title)
@@ -185,14 +184,19 @@ class LocalNovelLibrary(private val root: File) {
                     }
                 },
             )
-        try {
+        if (dir.exists()) {
+            textFile.replaceAtomically { it.writeText(normalizedText) }
             metaFile.replaceAtomically { it.writeText(meta.toString()) }
-        } catch (failure: Exception) {
-            if (newBook) {
-                textFile.delete()
-                dir.delete()
+        } else {
+            val staging = File(root, ".$id.part")
+            check(staging.mkdirs() || staging.isDirectory) { "无法创建本地书籍目录" }
+            try {
+                File(staging, "book.txt").writeText(normalizedText)
+                File(staging, "meta.json").writeText(meta.toString())
+                check(staging.renameTo(dir)) { "无法保存本地书籍" }
+            } finally {
+                if (staging.exists()) staging.deleteRecursively()
             }
-            throw failure
         }
         return Loaded(Entry(id, title, author, chapters, addedAt), normalizedText)
     }

@@ -170,7 +170,6 @@ dependencies {
     implementation(project(":core"))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui:1.9.4")
-    implementation("androidx.compose.ui:ui-tooling-preview:1.9.4")
     implementation("androidx.compose.foundation:foundation:1.9.4")
     implementation("androidx.compose.animation:animation:1.9.4")
     implementation("androidx.compose.runtime:runtime:1.9.4")
@@ -201,8 +200,7 @@ dependencies {
     implementation("wang.harlon.quickjs:wrapper-android:3.2.3")
     // Host API of TVBox jars (com.github.catvod.utils.Json and jars compiled against the host's gson)
     implementation("com.google.code.gson:gson:2.11.0")
-    // Android TV 正式端（com.iduanju.jiebudiao.ui.tv）：tv-material 1.0.x 与 Compose BOM 2024.12.01（Compose 1.7.6）兼容
-    implementation("androidx.tv:tv-material:1.0.0")
+    debugImplementation("androidx.compose.ui:ui-tooling-preview:1.9.4")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("junit:junit:4.13.2")

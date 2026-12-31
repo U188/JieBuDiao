@@ -78,7 +78,8 @@ private suspend fun clearCache(part: CachePart): String = when (part) {
     }
     CachePart.Residue -> {
         val result = IdjApp.instance.tvbox.purgeJarSandboxAndResidue()
-        "已清理 ${result.deletedFiles} 个残留文件，释放 ${cacheSize(result.freedBytes)}"
+        if (IdjApp.instance.tvbox.jarSandboxBytes() > 0L) "仍有部分文件未能清理，请稍后重试"
+        else "已清理 ${result.deletedFiles} 个残留文件，释放 ${cacheSize(result.freedBytes)}"
     }
 }
 

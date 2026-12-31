@@ -66,13 +66,15 @@ fun resolveResumeBufferKind(
  * 缓冲偏好与本机内存/网络状况相关，全部键在 SyncPrefKeys 里登记为设备本地，
  * 不参与同步/备份。
  */
-internal class PlaybackSettingsStore(private val sp: SharedPreferences) {
+internal class PlaybackSettingsStore(
+    private val sp: SharedPreferences,
+    private val defaultMb: Int = DEFAULT_MAX_PREBUFFER_MB,
+) {
 
     private val resumeBufferMsStates: Map<ResumeBufferKind, MutableIntState> =
         loadResumeBufferMs(sp).mapValues { (_, value) -> mutableIntStateOf(value) }
     private val maxPrebufferMbState = mutableIntStateOf(
-        normalizeMaxPrebufferMb(runCatching { sp.getInt(KEY_MAX_PREBUFFER_MB, DEFAULT_MAX_PREBUFFER_MB) }
-            .getOrDefault(DEFAULT_MAX_PREBUFFER_MB)),
+        normalizeMaxPrebufferMb(runCatching { sp.getInt(KEY_MAX_PREBUFFER_MB, defaultMb) }.getOrDefault(defaultMb), defaultMb),
     )
 
     /** 当前值（Compose state，UI 读它即可随 setter 重组）。 */
@@ -86,7 +88,7 @@ internal class PlaybackSettingsStore(private val sp: SharedPreferences) {
     }
 
     fun setMaxPrebufferMb(value: Int) {
-        val v = normalizeMaxPrebufferMb(value)
+        val v = normalizeMaxPrebufferMb(value, defaultMb)
         maxPrebufferMbState.intValue = v
         sp.edit().putInt(KEY_MAX_PREBUFFER_MB, v).apply()
     }
@@ -118,8 +120,8 @@ internal class PlaybackSettingsStore(private val sp: SharedPreferences) {
         fun normalizeResumeBufferMs(kind: ResumeBufferKind, value: Int): Int =
             if (value in RESUME_MIN_MS..RESUME_MAX_MS) value else kind.defaultMs
 
-        fun normalizeMaxPrebufferMb(value: Int): Int =
-            if (value in PREBUFFER_MIN_MB..PREBUFFER_MAX_MB) value else DEFAULT_MAX_PREBUFFER_MB
+        fun normalizeMaxPrebufferMb(value: Int, defaultMb: Int = DEFAULT_MAX_PREBUFFER_MB): Int =
+            if (value in PREBUFFER_MIN_MB..PREBUFFER_MAX_MB) value else defaultMb
 
         /**
          * 读三条起播缓冲并做旧单值迁移：新键缺失且旧值合法时种子旧值并写盘；
@@ -168,7 +170,14 @@ object PlaybackSettings {
     const val PREBUFFER_MAX_MB = PlaybackSettingsStore.PREBUFFER_MAX_MB
 
     private val store by lazy {
-        PlaybackSettingsStore(IdjApp.instance.getSharedPreferences("idj", Context.MODE_PRIVATE))
+        val app = IdjApp.instance
+        val memory = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val defaultMb = when {
+            memory.isLowRamDevice || memory.memoryClass <= 192 -> PREBUFFER_MIN_MB
+            memory.memoryClass < BufferPolicy.MEMORY_CLASS_HIGH_MB -> 96
+            else -> PlaybackSettingsStore.DEFAULT_MAX_PREBUFFER_MB
+        }
+        PlaybackSettingsStore(app.getSharedPreferences("idj", Context.MODE_PRIVATE), defaultMb)
     }
 
     fun resumeBufferMs(kind: ResumeBufferKind): Int = store.resumeBufferMs(kind)

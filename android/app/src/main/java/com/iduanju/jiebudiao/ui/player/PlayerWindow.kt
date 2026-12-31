@@ -27,7 +27,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.iduanju.jiebudiao.PipHost
+import com.iduanju.jiebudiao.pipHost
+import com.iduanju.jiebudiao.inPipMode
+import com.iduanju.jiebudiao.inMultiWindow
 
 /** FLAG_KEEP_SCREEN_ON on the hosting window while video plays; cleared on pause, end, error and leaving the player. */
 internal fun keepScreenOn(activity: Activity?, on: Boolean) {
@@ -70,6 +72,7 @@ internal fun resolvePlayerOrientation(
 
 private fun requestOrientation(activity: Activity?, locked: Boolean, manual: Boolean?, lockPortraitAutoRotate: Boolean = false) {
     val act = activity ?: return
+    if (act.inMultiWindow) return
     val target = resolvePlayerOrientation(locked, manual, lockPortraitAutoRotate)
     if (act.requestedOrientation != target) {
         act.requestedOrientation = target
@@ -191,7 +194,7 @@ internal fun PlayerWindowEffects(
             keepScreenOn(activity, false)
             activity?.let { act ->
                 val restore = defaultAppOrientation(act)
-                if (act.requestedOrientation != restore) act.requestedOrientation = restore
+                if (!act.inMultiWindow && act.requestedOrientation != restore) act.requestedOrientation = restore
             }
             activity?.window?.let { w ->
                 applyWindowColorMode(w, false)
@@ -261,10 +264,11 @@ internal class PlayerPip(private val ctx: Context, private val activity: Activit
         // 画中画是 API 26 的能力，更低版本直接视为不支持
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) { session.hint = HINT_PIP_UNSUPPORTED; return }
         if (!ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) { session.hint = HINT_PIP_UNSUPPORTED; return }
-        ui.panel = null
-        ui.channelDrawer = false
-        ui.showChrome = false
-        runCatching { act.enterPictureInPictureMode(params()) }.onFailure { session.hint = "无法开启画中画" }
+        if (runCatching { act.enterPictureInPictureMode(params()) }.getOrDefault(false)) {
+            ui.panel = null
+            ui.channelDrawer = false
+            ui.showChrome = false
+        } else session.hint = "无法开启画中画"
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
@@ -290,6 +294,7 @@ internal class PlayerPip(private val ctx: Context, private val activity: Activit
         DisposableEffect(session, activity) {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
+                    if (!activity.inPipMode()) return
                     when (intent?.action) {
                         ACTION_PIP_PLAY_PAUSE -> session.togglePlay()
                         ACTION_PIP_NEXT -> session.next()
@@ -298,11 +303,12 @@ internal class PlayerPip(private val ctx: Context, private val activity: Activit
             }
             val filter = IntentFilter().apply { addAction(ACTION_PIP_PLAY_PAUSE); addAction(ACTION_PIP_NEXT) }
             ContextCompat.registerReceiver(ctx, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-            val leave: () -> Unit = { if (session.active.isPlaying) enter() }
-            PipHost.onUserLeaveHint = leave
+            val leave: () -> Unit = { if (session.active.isPlaying && activity?.inMultiWindow == false) enter() }
+            val host = activity.pipHost
+            host?.onUserLeaveHint = leave
             onDispose {
                 // the next player may have taken over already
-                if (PipHost.onUserLeaveHint === leave) PipHost.onUserLeaveHint = null
+                if (host != null && host.onUserLeaveHint === leave) host.onUserLeaveHint = null
                 runCatching { ctx.unregisterReceiver(receiver) }
             }
         }

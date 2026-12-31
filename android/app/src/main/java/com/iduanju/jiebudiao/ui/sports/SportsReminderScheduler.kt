@@ -184,23 +184,23 @@ class SportsReminderReceiver : BroadcastReceiver() {
         }
         if (!intent.action.orEmpty().startsWith(SportsReminderScheduler.ACTION_PREFIX)) return
         val appContext = context.applicationContext
-        val notificationManager = NotificationManagerCompat.from(appContext)
-        createChannel(appContext)
         val alarmId = intent.getStringExtra(SportsReminderScheduler.EXTRA_ALARM_ID).orEmpty()
-        val route = intent.getStringExtra(SportsReminderScheduler.EXTRA_ROUTE)
-        val open = route?.let {
-            PendingIntent.getActivity(
-                appContext,
-                alarmId.hashCode(),
-                Intent(appContext, MainActivity::class.java).putExtra("route", it),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
         val kickoff = intent.getLongExtra(SportsReminderScheduler.EXTRA_KICKOFF, 0L)
         val preferences = appContext.getSharedPreferences(SportsReminderScheduler.PREFERENCES_NAME, Context.MODE_PRIVATE)
         val sent = preferences.getStringSet(SportsReminderScheduler.KEY_SENT, emptySet()).orEmpty()
         val delivery = "$kickoff:$alarmId"
         if (delivery in sent || alarmId !in preferences.getStringSet(SportsReminderScheduler.KEY_ALARM_IDS, emptySet()).orEmpty()) return
+        val notificationManager = NotificationManagerCompat.from(appContext)
+        createChannel(appContext)
+        val route = intent.getStringExtra(SportsReminderScheduler.EXTRA_ROUTE)
+        val open = route?.let {
+            PendingIntent.getActivity(
+                appContext,
+                alarmId.hashCode(),
+                Intent(appContext, MainActivity::class.java).setAction(intent.action).putExtra("route", it),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
         val time = kickoff.takeIf { it > 0L }?.let { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) }
         val plugin = intent.getStringExtra(SportsReminderScheduler.EXTRA_PLUGIN).orEmpty()
         val text = listOfNotNull(
@@ -215,7 +215,7 @@ class SportsReminderReceiver : BroadcastReceiver() {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
         if (open != null) builder.setContentIntent(open)
-        runCatching { notificationManager.notify(alarmId.hashCode(), builder.build()) }.onSuccess {
+        runCatching { notificationManager.notify(alarmId, alarmId.hashCode(), builder.build()) }.onSuccess {
             preferences.edit().putStringSet(SportsReminderScheduler.KEY_SENT, sent + delivery).apply()
         }
     }

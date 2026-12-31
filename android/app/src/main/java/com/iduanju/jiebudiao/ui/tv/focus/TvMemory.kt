@@ -28,7 +28,7 @@ class TvPageMemory(val routeKey: String) {
 
 /** Activity 作用域的页面记忆；一级 Tab 切换与二级页返回都从这里恢复。 */
 internal class TvMemory {
-    private val pages = LinkedHashMap<String, TvPageMemory>()
+    private val pages = com.iduanju.jiebudiao.core.util.RecentMap<String, TvPageMemory>(64)
 
     fun page(key: String): TvPageMemory = pages.getOrPut(key) { TvPageMemory(key) }
 

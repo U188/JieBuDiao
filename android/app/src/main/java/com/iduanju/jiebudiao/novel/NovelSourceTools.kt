@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -287,6 +286,11 @@ private fun NovelWebLoginDialog(
                         loadUrl(url)
                         webRef = this
                     }
+                },
+                onRelease = { view ->
+                    if (webRef === view) webRef = null
+                    view.stopLoading()
+                    view.destroy()
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
@@ -697,7 +701,7 @@ internal fun NovelInlineImage(
                 val resp = NovelSources.fetchBytes(url, "GET", headers, byteArrayOf(), source = source)
                 require(resp.status in 200..299 && resp.bytes.isNotEmpty()) { "HTTP ${resp.status}" }
                 val bytes = if (source != null) LegadoJsSource.decodeImageBytes(source, url, resp.bytes, isCover = false) else resp.bytes
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                decodeBoundedBitmap(bytes)
             }.getOrNull()
         }
         if (loaded != null) bitmap = loaded else failed = true

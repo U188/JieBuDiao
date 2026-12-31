@@ -245,10 +245,9 @@ private fun applyField(sync: WebDAVSync, name: String, value: String) {
     }
 }
 
-/** 自动多端同步：启动与切到后台时自动双向合并。 */
 @Composable
 private fun AutoSyncRow(sync: WebDAVSync, toast: com.iduanju.jiebudiao.ui.tv.focus.TvToast) {
-    TvListRow("sync:auto", "自动多端同步", icon = TvIcon.Sync, subtitle = "启动与切到后台时自动双向合并进度和插件", onClick = {
+    TvListRow("sync:auto", "自动多端同步", icon = TvIcon.Sync, subtitle = "启动或返回前台后双向合并进度和插件", onClick = {
         editConfig(sync, toast) {
             sync.saveConfig(automatic = !sync.autoSync)
             toast.show(if (sync.autoSync) "已开启自动多端同步" else "已关闭自动多端同步")

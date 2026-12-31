@@ -100,7 +100,7 @@ internal class NextDramaController(private val ctx: Context, private val session
             val watched = lib.history.mapTo(HashSet()) { it.seriesId }
             val p = try { PlayerNextDrama.pickNextDrama(d, watched) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { android.util.Log.w("IDJ", "next drama pick failed", e); null }
+                catch (e: Exception) { android.util.Log.w("IDJ", "next drama pick failed: ${e.javaClass.simpleName}"); null }
                 finally { loading = false }
             pick = p
             if (p == null) {

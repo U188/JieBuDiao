@@ -1,10 +1,12 @@
 package com.iduanju.jiebudiao.plugin
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.iduanju.jiebudiao.core.plugin.*
 import com.iduanju.jiebudiao.core.util.replaceAtomically
+import com.iduanju.jiebudiao.data.AppBackup.BackupException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -88,14 +90,19 @@ class PluginStore(private val ctx: Context,
     private val subscriptionRefreshRunning = SubscriptionRefreshMutex()
     private val settingsStore = PluginSettingsStore(sp)
     private val root = File(ctx.filesDir, "plugins")
+    private val removedRoot = File(ctx.filesDir, "removed-plugins")
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     val plugins = mutableStateListOf<Installed>()
     private class RuntimeSlot {
+        var starting: PluginHost? = null
         var video: PluginVideo? = null
         var sports: PluginSports? = null
     }
     private val live = HashMap<String, RuntimeSlot>()
+    private val signingIn = mutableSetOf<String>()
+    @Volatile private var reduced = false
     private val clearing = HashSet<String>()
+    private var pendingToggles: MutableMap<String, Boolean>? = null
     private val comics = mutableStateMapOf<String, PluginComic>()
     private data class Metadata(val manifest: PluginManifest, val entryHash: String, val capabilities: Set<String>) {
         fun matches(record: Installed) = manifest.id == record.id && manifest.version == record.version &&
@@ -129,6 +136,7 @@ class PluginStore(private val ctx: Context,
                 readMetadata(record.id)?.let { record to it }
             }
             onMainSync {
+                if (pendingToggles != null) return@onMainSync
                 var changed = false
                 synchronized(live) {
                     for ((record, candidate) in hashes) {
@@ -146,9 +154,33 @@ class PluginStore(private val ctx: Context,
     val logs = HashMap<String, ArrayDeque<String>>()
 
     init {
-        try { val a = JSONArray(sp.getString(KEY, "[]")); for (i in 0 until a.length()) plugins.add(Installed.of(a.getJSONObject(i))) } catch (_: Exception) {}
+        runCatching { PluginRestoreBatch.recover(ctx.filesDir, sp) }
+            .onFailure { android.util.Log.w("PluginStore", "上次插件恢复尚未完成") }
+        try {
+            val records = JSONArray(sp.getString(KEY, "[]"))
+            for (index in 0 until records.length()) plugins.add(Installed.of(records.getJSONObject(index)))
+            recoverRemovals()
+        } catch (_: Exception) {}
         plugins.forEach { extraDomainsCache[it.id] = it.extraDomains; refreshComic(it) }
         backfillEntryHashes()
+    }
+
+    private fun recoverRemovals() {
+        val batches = removedRoot.listFiles() ?: return
+        val indexed = plugins.mapTo(hashSetOf()) { it.id }
+        for (batch in batches) {
+            if (batch.name.startsWith("batch-")) {
+                val entries = batch.listFiles() ?: continue
+                var retained = false
+                for (entry in entries) {
+                    if (entry.name !in indexed) continue
+                    val target = File(root, entry.name)
+                    if (!target.exists() && !entry.renameTo(target)) retained = true
+                }
+                if (retained) continue
+            }
+            hashScope.launch { batch.deleteRecursively() }
+        }
     }
 
     private fun onMainSync(block: () -> Unit) {
@@ -156,7 +188,11 @@ class PluginStore(private val ctx: Context,
         val latch = java.util.concurrent.CountDownLatch(1)
         var err: Throwable? = null
         mainHandler.post { try { block() } catch (t: Throwable) { err = t } finally { latch.countDown() } }
-        latch.await()
+        var interrupted = false
+        while (latch.count > 0) {
+            try { latch.await() } catch (_: InterruptedException) { interrupted = true }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
         err?.let { throw it }
     }
 
@@ -218,48 +254,94 @@ class PluginStore(private val ctx: Context,
             if (id == null) live.values.toList().also { live.clear() } else listOfNotNull(live.remove(id))
         }
         for (slot in removed) {
+            slot.starting?.retire()
             for (instance in listOfNotNull(slot.video?.inst, slot.sports?.inst)) {
                 instance.retire()
             }
         }
     }
 
-    private fun clearRuntime(id: String, delete: () -> Unit) {
-        val slot = synchronized(live) {
-            check(clearing.add(id)) { "插件正在清理，请稍后重试" }
-            live.remove(id)
+    private inline fun <Result> changeFiles(ids: Set<String>, action: () -> Result): Result {
+        synchronized(live) {
+            check(pendingToggles == null && ids.none { it in clearing }) { "插件正在更新，请稍后重试" }
+            clearing.addAll(ids)
         }
-        try {
-            if (slot != null) synchronized(slot) {
-                slot.video?.inst?.close()
-                slot.sports?.inst?.close()
-            }
-            delete()
-            settingsStore.remove(id)
+        return try {
+            action()
         } finally {
-            synchronized(live) { clearing.remove(id) }
+            synchronized(live) { clearing.removeAll(ids) }
         }
+    }
+
+    private fun <Result> changeIndex(ids: Set<String>, action: () -> Result): Result {
+        val toggles = mutableMapOf<String, Boolean>()
+        onMainSync {
+            synchronized(live) {
+                check(pendingToggles == null && clearing.isEmpty()) { "插件正在更新，请稍后重试" }
+                pendingToggles = toggles
+                clearing.addAll(ids)
+            }
+        }
+        return try {
+            action()
+        } finally {
+            onMainSync {
+                synchronized(live) {
+                    clearing.removeAll(ids)
+                    pendingToggles = null
+                }
+                toggles.forEach { (id, enabled) -> setEnabled(id, enabled) }
+                backfillEntryHashes()
+            }
+        }
+    }
+
+    internal fun publishRestore(batch: PluginRestoreBatch, editor: () -> SharedPreferences.Editor) {
+        val ids = batch.incoming.list()?.toSet() ?: throw BackupException("无法读取待恢复插件")
+        changeIndex(ids) {
+            ids.forEach(::closeRuntime)
+            batch.publish(sp, editor())
+            onMainSync { reloadIndex() }
+        }
+    }
+
+    private fun closeRuntime(id: String) {
+        val slot = synchronized(live) { live.remove(id) } ?: return
+        slot.starting?.retire()
+        slot.video?.inst?.close()
+        slot.sports?.inst?.close()
     }
 
     fun reloadFromDisk() {
         onMainSync {
-            val records = mutableListOf<Installed>()
-            runCatching { val array = JSONArray(sp.getString(KEY, "[]")); for (index in 0 until array.length()) records.add(Installed.of(array.getJSONObject(index))) }
-            synchronized(live) {
-                metadata.clear()
-                plugins.clear()
-                plugins.addAll(records)
-            }
-            extraDomainsCache.clear()
-            comics.clear()
-            plugins.forEach { extraDomainsCache[it.id] = it.extraDomains; refreshComic(it) }
-            detach()
-            com.iduanju.jiebudiao.data.Catalog.invalidatePluginDetails()
-            backfillEntryHashes()
-            subscriptions.clear()
-            runCatching { val a = JSONArray(sp.getString(SUBS, "[]")); for (i in 0 until a.length()) subscriptions.add(PluginSubscription.fromJSON(a.getJSONObject(i))) }
-            com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
+            if (pendingToggles == null) reloadIndex()
         }
+    }
+
+    private fun reloadIndex() {
+        val records = mutableListOf<Installed>()
+        runCatching { val array = JSONArray(sp.getString(KEY, "[]")); for (index in 0 until array.length()) records.add(Installed.of(array.getJSONObject(index))) }
+        val incoming = records.associateBy { it.id }
+        val replaced = plugins.filter { old ->
+            val next = incoming[old.id]
+            (old.type == "video" || old.type == "shortdrama") &&
+                (next == null || next.type != old.type || next.version != old.version || next.entryHash != old.entryHash)
+        }
+        synchronized(live) {
+            metadata.clear()
+            plugins.clear()
+            plugins.addAll(records)
+        }
+        extraDomainsCache.clear()
+        comics.clear()
+        plugins.forEach { extraDomainsCache[it.id] = it.extraDomains; refreshComic(it) }
+        detach()
+        replaced.forEach { com.iduanju.jiebudiao.ui.player.EpisodeCache.invalidatePlugin(it.id) }
+        com.iduanju.jiebudiao.data.Catalog.invalidatePluginDetails()
+        if (pendingToggles == null) backfillEntryHashes()
+        subscriptions.clear()
+        runCatching { val a = JSONArray(sp.getString(SUBS, "[]")); for (i in 0 until a.length()) subscriptions.add(PluginSubscription.fromJSON(a.getJSONObject(i))) }
+        com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
     }
 
     fun log(id: String, m: String) {
@@ -295,10 +377,14 @@ class PluginStore(private val ctx: Context,
     /** Validates + test-loads in a fresh engine before saving (a broken plugin never gets installed). */
     fun install(text: String, origin: String = "manual"): Installed {
         val b = PluginBundle.parse(text)
+        return changeFiles(setOf(b.manifest.id)) { installBundle(b, text, origin) }
+    }
+
+    private fun installBundle(b: PluginBundle, text: String, origin: String): Installed {
         val dir = File(root, b.manifest.id)
         // 安装确认（用户主动添加/安装）是唯一授权环节；probe 只做探活校验，
         // 不再收集或持久化任何域名/端点授权。
-        val probeHost = settingsStore.hostFor(b.manifest, dir) { log(b.manifest.id, it) }
+        val probeHost = settingsStore.hostFor(b.manifest, dir, persistChanges = false) { log(b.manifest.id, it) }
         val probe = PluginInstance(b, probeHost, ::QuickJSEngine)
         try {
             val missing = b.manifest.type?.required.orEmpty().filterNot { probe.has(it) }
@@ -363,12 +449,14 @@ class PluginStore(private val ctx: Context,
 
     fun clearData(id: String) {
         var cleared = true
-        clearRuntime(id) {
+        changeFiles(setOf(id)) {
+            closeRuntime(id)
             val dir = File(root, id)
             for (name in listOf("cookies.json", "storage.json")) {
                 val file = File(dir, name)
                 if (!file.delete() && file.exists()) cleared = false
             }
+            settingsStore.remove(id)
         }
         onMainSync {
             invalidateContent(id)
@@ -381,11 +469,11 @@ class PluginStore(private val ctx: Context,
     }
 
     fun clearCookies(id: String) {
-        val slot = synchronized(live) { live[id] }
-        slot?.video?.inst?.host?.clearCookies()
-        slot?.sports?.inst?.host?.clearCookies()
-        detach(id)
-        runCatching { File(root, "$id/cookies.json").delete() }
+        changeFiles(setOf(id)) {
+            closeRuntime(id)
+            val file = File(root, "$id/cookies.json")
+            check(!file.exists() || file.delete()) { "登录数据清除失败，请重试" }
+        }
     }
 
     fun authorizedCookieProbeUrls(id: String): List<String> {
@@ -523,6 +611,11 @@ class PluginStore(private val ctx: Context,
         if (ids.isEmpty()) return 0
         var changed = 0
         onMainSync {
+            pendingToggles?.let { toggles ->
+                ids.forEach { id -> toggles[id] = on }
+                changed = plugins.count { it.id in ids && it.enabled != on }
+                return@onMainSync
+            }
             for (i in plugins.indices) {
                 val p = plugins[i]
                 if (p.id in ids && p.enabled != on) {
@@ -541,19 +634,46 @@ class PluginStore(private val ctx: Context,
 
     fun removeBatch(ids: Set<String>): Int {
         if (ids.isEmpty()) return 0
+        val targets = ids.toSet()
+        return changeIndex(targets) { removeFiles(targets) }
+    }
+
+    private fun removeFiles(ids: Set<String>): Int {
         val deleted = mutableSetOf<String>()
+        val batch = File(removedRoot, "batch-${java.util.UUID.randomUUID()}")
         var removed = 0
         try {
             for (id in ids) {
-                clearRuntime(id) {
-                    val directory = File(root, id)
-                    check(!directory.exists() || directory.deleteRecursively()) { "插件文件删除失败，请重试" }
-                    extraDomainsCache.remove(id)
+                require(com.iduanju.jiebudiao.data.AppBackup.isSafeSingleName(id)) { "插件标识无效" }
+                closeRuntime(id)
+                val directory = File(root, id)
+                if (directory.exists()) {
+                    check(directory.walkTopDown().onFail { _, failure -> throw failure }.all { !it.isDirectory || it.canWrite() }) {
+                        "插件文件删除失败，请重试"
+                    }
+                    batch.mkdirs()
+                    check(directory.renameTo(File(batch, id))) { "插件文件删除失败，请重试" }
                 }
                 deleted.add(id)
             }
         } finally {
-            if (deleted.isNotEmpty()) removed = removeFromIndex(deleted)
+            if (deleted.isNotEmpty()) {
+                val previous = sp.getString(KEY, null)
+                val settings = deleted.associate { id -> PluginSettingsStore.key(id).let { it to sp.getString(it, null) } }
+                val editor = sp.edit()
+                settings.keys.forEach { editor.remove(it) }
+                val kept = plugins.filterNot { it.id in deleted }.map { it.toJSON() }
+                if (!editor.putString(KEY, JSONArray(kept).toString()).commit()) {
+                    val revert = sp.edit().putString(KEY, previous)
+                    settings.forEach { (key, value) -> revert.putString(key, value) }
+                    val saved = revert.commit()
+                    recoverRemovals()
+                    check(saved) { "插件索引回退未确认，请检查存储空间" }
+                    error("插件列表保存失败，请重试")
+                }
+                removed = removeFromIndex(deleted)
+            }
+            batch.deleteRecursively()
         }
         return removed
     }
@@ -569,8 +689,9 @@ class PluginStore(private val ctx: Context,
             val app = com.iduanju.jiebudiao.IdjApp.instance
             runCatching { app.settings.removeSourcesFromFolders(ids) }
             removed = before - plugins.size
+            ids.forEach { extraDomainsCache.remove(it) }
+            ids.forEach(::clearLogs)
             if (removed > 0) {
-                save()
                 ids.forEach(::invalidateContent)
                 com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
                 com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
@@ -586,10 +707,40 @@ class PluginStore(private val ctx: Context,
 
     fun extraDomains(id: String): List<String> = extraDomainsCache[id].orEmpty()
 
+    internal fun loginActive(id: String, active: Boolean) {
+        synchronized(live) { if (active) signingIn.add(id) else signingIn.remove(id) }
+    }
+
+    internal fun trimMemory() {
+        reduced = true
+        hashScope.launch { trimEngines() }
+    }
+
+    internal fun resumeSessionBudget() { reduced = false }
+
+    private fun trimEngines() {
+        val idleBudget = if (reduced) 2 else 8
+        val candidates = synchronized(live) {
+            if (live.size <= idleBudget) return
+            live.flatMap { (id, slot) ->
+                if (id in signingIn) emptyList() else listOfNotNull(slot.video?.inst, slot.sports?.inst)
+            }
+        }
+        val app = ctx.applicationContext as? com.iduanju.jiebudiao.IdjApp ?: return
+        val video = com.iduanju.jiebudiao.ui.player.PlayerSession.activeSeriesId?.let(com.iduanju.jiebudiao.data.Catalog::accountPluginId)
+        val music = if (app.musicPlayer.hasActiveSession) app.musicPlayer.currentTrack?.pluginId else null
+        val audiobook = app.audiobookPlayer.book?.pluginId
+        candidates.mapNotNull { instance ->
+            val id = instance.host.id
+            if (id == video || id == music || id == audiobook) null else instance.lastUsed?.let { instance to it }
+        }.sortedByDescending { it.second }.drop(idleBudget).forEach { (instance, used) -> instance.releaseIfIdle(used) }
+    }
+
     /** Loaded video/shortdrama provider (lazily creates the QuickJS instance on the caller's IO thread). */
     private fun <Provider> withSlot(id: String, build: (RuntimeSlot) -> Provider): Provider {
         val slot = synchronized(live) {
             if (id in clearing) throw PluginException("E_INTERNAL", "插件正在清理，请稍后重试")
+            if (plugins.none { it.id == id }) throw PluginException("E_INTERNAL", "插件未安装")
             live.getOrPut(id, ::RuntimeSlot)
         }
         return synchronized(slot) {
@@ -626,13 +777,26 @@ class PluginStore(private val ctx: Context,
             }
         }
         val candidate = describe(b)
-        val provider = PluginVideo(PluginInstance(b, host, ::QuickJSEngine), extraDomains = initialExtra)
+        val provider = PluginVideo(startInstance(id, slot, b, host), extraDomains = initialExtra)
         synchronized(live) {
             checkCurrent(id, slot, provider.inst)
             if (record != null) publish(record, candidate)
             slot.video = provider
         }
+        trimEngines()
         provider
+    }
+
+    private fun startInstance(id: String, slot: RuntimeSlot, bundle: PluginBundle, host: PluginHost): PluginInstance {
+        synchronized(live) {
+            if (live[id] !== slot) throw PluginException("E_INTERNAL", "插件已重载，请重试")
+            slot.starting = host
+        }
+        return try {
+            PluginInstance(bundle, host, ::QuickJSEngine).also { it.onIdle = ::trimEngines }
+        } finally {
+            synchronized(live) { slot.starting = null }
+        }
     }
 
     private fun checkCurrent(id: String, slot: RuntimeSlot, instance: PluginInstance) {
@@ -654,11 +818,12 @@ class PluginStore(private val ctx: Context,
             ?: throw PluginException("E_INTERNAL", "赛事插件文件不存在")
         val bundle = PluginBundle.parse(text)
         val host = settingsStore.hostFor(bundle.manifest, File(root, id), extraDomains(id)) { log(id, it) }
-        val provider = PluginSports(PluginInstance(bundle, host, ::QuickJSEngine))
+        val provider = PluginSports(startInstance(id, slot, bundle, host))
         synchronized(live) {
             checkCurrent(id, slot, provider.inst)
             slot.sports = provider
         }
+        trimEngines()
         provider
     }
 

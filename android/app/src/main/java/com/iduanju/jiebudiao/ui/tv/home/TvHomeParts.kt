@@ -64,6 +64,7 @@ internal fun HomeBoardLoaders(feed: HomeFeedState, context: TvHomeContext): Bool
     val page = context.page ?: return false
     val plugin = page.ref?.target as? PluginStore.Installed
     val firstBoard = context.boards.firstOrNull()
+    context.boards.take(SHELF_BOARD_LIMIT).forEach { BoardCache.KeepVisible(it.id) }
     val rev = FeedGridCache.generation(page.key)
     var bootstrapComplete by remember(page.key, rev) { mutableStateOf(false) }
     var firstBoardLoadReturned by remember(page.key, context.boards, rev) { mutableStateOf(false) }
@@ -72,7 +73,7 @@ internal fun HomeBoardLoaders(feed: HomeFeedState, context: TvHomeContext): Bool
         bootstrapComplete = true
     }
     LaunchedEffect(page.key, context.boards, rev) {
-        context.boards.forEachIndexed { index, board ->
+        context.boards.take(SHELF_BOARD_LIMIT).forEachIndexed { index, board ->
             loadBoard(feed, page, board)
             if (index == 0) firstBoardLoadReturned = true
         }

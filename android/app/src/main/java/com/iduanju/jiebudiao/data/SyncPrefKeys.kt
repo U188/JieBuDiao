@@ -4,6 +4,7 @@ import com.iduanju.jiebudiao.music.MusicStore
 import com.iduanju.jiebudiao.audiobook.AudiobookLibraryState
 import com.iduanju.jiebudiao.novel.NovelProgressStore
 import com.iduanju.jiebudiao.plugin.PluginSettingsStore
+import com.iduanju.jiebudiao.plugin.PluginRestoreBatch
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.player.PlaybackSettingsStore
 import com.iduanju.jiebudiao.ui.sports.SportsFollowStore
@@ -25,6 +26,7 @@ internal object SyncPrefKeys {
     private val deviceLocalKeys = mapOf(
         PREFS_IDJ to setOf(
             SettingsStore.KEY_SKIN_ID,
+            PluginRestoreBatch.COMMITTED,
             "stv.onboarding.done", "update.lastCheck", "update.ignoredTag", "stv.danmaku.did", "stv.danmaku.iid",
             "hg.purePlayerDevice", "dev.playerSystemProxy", "playbackCacheMB", MusicStore.CLOUD_PLAYLISTS_KEY,
             // 播放缓冲偏好与本机内存/网络状况相关，设备本地不同步（三条 kind 新键 + 旧单值键）。

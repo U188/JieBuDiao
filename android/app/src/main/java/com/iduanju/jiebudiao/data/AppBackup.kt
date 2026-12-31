@@ -33,6 +33,7 @@ import com.iduanju.jiebudiao.music.MusicStore
 import com.iduanju.jiebudiao.music.MusicSyncMeta
 import com.iduanju.jiebudiao.music.MusicTrack
 import com.iduanju.jiebudiao.novel.NovelProgressStore
+import com.iduanju.jiebudiao.plugin.PluginRestoreBatch
 import com.iduanju.jiebudiao.novel.NovelSyncBus
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.home.BoardCache
@@ -50,6 +51,8 @@ import com.google.gson.stream.JsonWriter
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -187,27 +190,44 @@ object AppBackup {
     suspend fun restore(ctx: Context, rawData: ByteArray): RestoreSummary = restoreLocal(ctx) { parseArchive(rawData) }
 
     private suspend fun restoreLocal(ctx: Context, parse: () -> JSONObject): RestoreSummary = operations.withLock {
-        val parsed = withContext(Dispatchers.IO) {
-            parse().also { root ->
-                if (root.has(LOCAL_BOOKS)) {
-                    IdjApp.instance.localBooks.restoreBooks(root.getJSONArray(LOCAL_BOOKS))
-                    root.remove(LOCAL_BOOKS)
-                }
-            }
-        }
-        restore(ctx, parsed)
+        restore(ctx, withContext(Dispatchers.IO) { parse() })
     }
 
     internal fun parseArchive(rawData: ByteArray): JSONObject = readArchive { rawData.inputStream() }
 
     internal suspend fun restore(ctx: Context, parsed: JSONObject, local: SyncDocument? = null, merged: SyncDocument? = null): RestoreSummary {
         val accounts = IdjApp.instance.pluginAccounts
+        val plugins = PluginRestoreBatch(ctx.filesDir)
         try {
             withContext(Dispatchers.Main.immediate) { accounts.beginRestore() }
-            if (local != null && merged != null) ConfigLocalApplier.apply(ctx, local, merged)
-            return restoreImpl(ctx, parsed, local)
+            val preferences = withContext(Dispatchers.IO) {
+                PluginRestoreBatch.recover(ctx.filesDir, ctx.getSharedPreferences("idj", Context.MODE_PRIVATE))
+                preparePluginRestore(ctx, parsed, plugins)
+            }
+            currentCoroutineContext().ensureActive()
+            return withContext(NonCancellable) {
+                val removedPlugins = if (local != null && merged != null) {
+                    ConfigLocalApplier.apply(ctx, local, merged)
+                } else {
+                    if (parsed.has(LOCAL_BOOKS)) {
+                        withContext(Dispatchers.IO) { IdjApp.instance.localBooks.restoreBooks(parsed.getJSONArray(LOCAL_BOOKS)) }
+                        parsed.remove(LOCAL_BOOKS)
+                    }
+                    emptySet()
+                }
+                restoreImpl(ctx, parsed, local, preferences, plugins, removedPlugins)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: org.json.JSONException) {
+            throw BackupException("备份数据格式错误，本机可能仅应用了部分内容")
+        } catch (failure: Exception) {
+            throw BackupException("本机可能仅应用了部分内容，请重试：${failure.message.orEmpty()}")
         } finally {
-            withContext(NonCancellable + Dispatchers.Main.immediate) { accounts.endRestore() }
+            withContext(NonCancellable) {
+                withContext(Dispatchers.Main.immediate) { accounts.endRestore() }
+                withContext(Dispatchers.IO) { plugins.discardStaging() }
+            }
         }
     }
 

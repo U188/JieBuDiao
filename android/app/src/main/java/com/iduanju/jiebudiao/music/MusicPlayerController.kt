@@ -13,7 +13,6 @@ import com.iduanju.jiebudiao.playback.audioPlayRequested
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -122,8 +121,6 @@ class MusicPlayerController(
             if (value != mode) invalidateNext()
             mode = value
         }
-    var playbackRate by mutableFloatStateOf(1.0f)
-        private set
     var showFullPlayer by mutableStateOf(false)
     var miniBarDismissed by mutableStateOf(false)
     var sleepRemainingSec by mutableStateOf<Int?>(null)
@@ -493,7 +490,7 @@ class MusicPlayerController(
         AppAudioArbiter.claim(AppAudioArbiter.Owner.MUSIC)
         fadeJob?.cancel()
         player.volume = sleepVolume
-        player.playbackParameters = PlaybackParameters(playbackRate)
+        player.playbackParameters = PlaybackParameters.DEFAULT
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
         if (MusicPlaybackService.active != null) {
             player.play()
@@ -505,11 +502,6 @@ class MusicPlayerController(
                 player.play()
             }
         }
-    }
-
-    fun updatePlaybackRate(rate: Float) {
-        playbackRate = rate.coerceIn(0.5f, 2.0f)
-        exo?.playbackParameters = PlaybackParameters(playbackRate)
     }
 
     fun nextTrack(userInitiated: Boolean = true) {
@@ -582,7 +574,6 @@ class MusicPlayerController(
         }
         val awaitingStart = resolvingTrack
         val enabled = store.enabledOnlineSources
-        val nas = store.nasTracks
         val cookies = store.cookieMap()
         val autoFallback = store.settings.autoFallback
         cancelPendingPlayback(keepPreparation = awaitingStart)
@@ -596,7 +587,7 @@ class MusicPlayerController(
                     track = track,
                     cachedFilePath = null,
                     enabledSources = enabled,
-                    nasTracks = nas,
+                    nasTracks = store::nasTracksForPlayback,
                     cookies = cookies,
                     autoFallback = autoFallback,
                     preferredQuality = quality,
@@ -884,7 +875,7 @@ class MusicPlayerController(
         val media = sourceFactory.createMediaSource(mediaItem)
         if (seekSec > 1.0) p.setMediaSource(media, (seekSec * 1000.0).toLong()) else p.setMediaSource(media)
         p.volume = sleepVolume
-        p.playbackParameters = PlaybackParameters(playbackRate)
+        p.playbackParameters = PlaybackParameters.DEFAULT
         isLoading = true
         p.playWhenReady = autoPlay
         p.prepare()
@@ -946,7 +937,7 @@ class MusicPlayerController(
     private suspend fun resolveTrack(track: MusicTrack): MusicProviderHub.ResolvedAudio? {
         return try {
             val path = withContext(Dispatchers.IO) { store.cachedFile(track)?.absolutePath }
-            MusicProviderHub.resolveStream(track, path, store.enabledOnlineSources, store.nasTracks,
+            MusicProviderHub.resolveStream(track, path, store.enabledOnlineSources, store::nasTracksForPlayback,
                 store.cookieMap(), store.settings.autoFallback, store.settings.preferredQuality)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1019,7 +1010,7 @@ class MusicPlayerController(
         fadeJob?.cancel()
         fadeJob = scope.launch {
             p.volume = sleepVolume * 0.05f
-            p.playbackParameters = PlaybackParameters(playbackRate)
+            p.playbackParameters = PlaybackParameters.DEFAULT
             p.play()
             val steps = 10
             for (i in 1..steps) {

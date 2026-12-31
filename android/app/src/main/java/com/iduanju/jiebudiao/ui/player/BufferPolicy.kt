@@ -42,9 +42,7 @@ internal object BufferPolicy {
      * MB, the implementation is MiB ([mb] shl 20). This is a per-player target
      * handed to DefaultLoadControl, whose allocator pool is shared (main player
      * and preload manager), so the ceiling is a shared-pool total calibre, not a
-     * precise per-stream "bytes ahead" figure. The largest tier (256) is applied
-     * as set even on low-memory devices — no silent capping; the OOM risk on a
-     * 256 MB-class device is the user's explicit choice.
+     * precise per-stream "bytes ahead" figure.
      */
     fun prebufferBytes(mb: Int): Int = mb shl 20
 

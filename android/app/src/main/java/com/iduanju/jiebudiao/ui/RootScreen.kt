@@ -158,6 +158,7 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
     // The first player opens without paying for codec lists and native libraries on the main thread.
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1_500)
+        if (!com.iduanju.jiebudiao.music.AppAudioArbiter.appInForeground) return@LaunchedEffect
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.iduanju.jiebudiao.ui.player.PlayerWarmup.run() }
     }
     val showMusicTab = com.iduanju.jiebudiao.IdjApp.instance.settings.showMusicTab

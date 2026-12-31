@@ -23,9 +23,7 @@ import java.net.URL
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CancellationException as JavaCancellationException
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 
 internal data class DlnaDevice(val name: String, val address: String, val controlUrl: String, val serviceType: String, val connectionManagerUrl: String? = null, val connectionManagerType: String? = null, val audioOnly: Boolean = false)
@@ -56,8 +54,6 @@ internal class DlnaCastState(private val context: Context, private val session: 
     private var savedPosition = 0L
     private var wasPlaying = false
     private var operation = 0L
-    private var pendingDevice: DlnaDevice? = null
-    private var pendingGeneration: Long? = null
     private var pendingObsolete: AtomicBoolean? = null
     private var activeGeneration: Long? = null
     private var proxy: DlnaProxy? = null
@@ -65,32 +61,19 @@ internal class DlnaCastState(private val context: Context, private val session: 
     val canShowButton get() = active != null || available
     val available get() = Dlna.eligible(session.stream)
     private fun invalidatePendingCast() {
-        val pending = pendingDevice
-        pendingObsolete?.set(true)
+        val pending = pendingObsolete ?: return
+        pending.set(true)
         pendingObsolete = null
-        pendingDevice = null
-        val generation = pendingGeneration
-        pendingGeneration = null
-        if (pending != null) {
-            // A proxy exists only after cast startup; discovery must not keep its server alive.
-            proxy?.stop()
-            proxy = null
-            // Stop only this cast attempt; never create a fresh generation to clean up stale work.
-            if (generation != null) DlnaCleanup.stop(pending, generation)
-        }
+        proxy?.stop()
+        proxy = null
     }
     fun onEpisodeChanged() {
-        val pending = pendingDevice
-        val generation = pendingGeneration
         pendingObsolete?.set(true)
         pendingObsolete = null
         job?.cancel(); job = null
         operation++
         proxy?.stop(); proxy = null
         active?.let { device -> activeGeneration?.let { DlnaCleanup.stop(device, it) } }
-        if (pending != null && generation != null) DlnaCleanup.stop(pending, generation)
-        pendingDevice = null
-        pendingGeneration = null
         active = null; activeGeneration = null
         loading = false
     }
@@ -121,22 +104,16 @@ internal class DlnaCastState(private val context: Context, private val session: 
         val token = ++operation
         val obsolete = AtomicBoolean(false)
         pendingObsolete = obsolete
-        pendingDevice = device
-        pendingGeneration = null
         job = scope.launch {
             var ownedProxy: DlnaProxy? = null
             var ownedGeneration: Long? = null
             var publishedActive = false
-            var remoteCommandStarted = false
             try {
                 if (previousDevice != null && previousGeneration != null) {
                     Dlna.stopAndGetPosition(previousDevice, previousGeneration)
                     if (disposed || operation != token || obsolete.get()) return@launch
                     active = null; activeGeneration = null
                 }
-                val generation = Dlna.beginPlay(device)
-                ownedGeneration = generation
-                if (operation == token && pendingDevice == device) pendingGeneration = generation
                 val castProxy = DlnaProxy.start(context, session.stream ?: throw IllegalStateException("视频流已失效"), session.endpointPluginId, device.controlUrl)
                 ownedProxy = castProxy
                 if (disposed || operation != token || obsolete.get()) {
@@ -151,42 +128,32 @@ internal class DlnaCastState(private val context: Context, private val session: 
                     if (proxy === castProxy) proxy = null
                     return@launch
                 }
-                remoteCommandStarted = true
+                val generation = Dlna.beginPlay(device)
+                ownedGeneration = generation
                 val result = Dlna.play(device, castProxy.url, source.second, session.stream, startAt, generation, castProxy.cover(session.detail?.cover)) { obsolete.get() }
-                if (disposed || operation != token) {
-                    castProxy.stop(); if (proxy === castProxy) proxy = null
-                    return@launch
-                }
+                if (disposed || operation != token || !Dlna.isCurrent(device, generation)) return@launch
                 savedPosition = startAt
                 wasPlaying = wasPlayingBeforeCast
                 active = device; dialog = false
                 activeGeneration = generation
                 publishedActive = true
-                pendingDevice = null
-                pendingGeneration = null
                 pendingObsolete = null
                 error = result.warning
                 result.warning?.let { session.hint = it }
                 session.pauseForDlna()
             } catch (t: CancellationException) {
-                ownedProxy?.stop()
-                if (proxy === ownedProxy) proxy = null
                 throw t
             } catch (t: Throwable) {
-                ownedProxy?.stop()
-                if (proxy === ownedProxy) proxy = null
-                android.util.Log.w("DLNA", "Cast startup failed: ${t.javaClass.simpleName}: ${t.message.orEmpty().take(200)}")
+                android.util.Log.w("DLNA", "Cast startup failed: ${t.javaClass.simpleName}")
                 if (operation == token && !disposed) {
                     error = t.message ?: "投屏启动失败"
-                    pendingDevice = null
-                    pendingGeneration = null
-                    pendingObsolete = null
                 }
             } finally {
                 if (!publishedActive) {
                     ownedProxy?.stop()
                     if (proxy === ownedProxy) proxy = null
-                    if (remoteCommandStarted) ownedGeneration?.let { DlnaCleanup.stop(device, it) }
+                    if (pendingObsolete === obsolete) pendingObsolete = null
+                    ownedGeneration?.let { DlnaCleanup.stop(device, it) }
                 }
                 if (!disposed && operation == token) loading = false
             }
@@ -195,12 +162,10 @@ internal class DlnaCastState(private val context: Context, private val session: 
 
     fun disconnect() {
         val device = active ?: return
-        val generation = activeGeneration
+        val generation = activeGeneration ?: return
         proxy?.stop(); proxy = null
         pendingObsolete?.set(true)
         pendingObsolete = null
-        pendingDevice = null
-        pendingGeneration = null
         job?.cancel(); loading = true
         val token = ++operation
         job = scope.launch {
@@ -231,8 +196,6 @@ internal class DlnaCastState(private val context: Context, private val session: 
         active = null
         proxy?.stop(); proxy = null
         activeGeneration = null
-        pendingDevice = null
-        pendingGeneration = null
         pendingObsolete = null
         if (deviceToStop != null && generationToStop != null) DlnaCleanup.stop(deviceToStop, generationToStop)
     }
@@ -245,16 +208,20 @@ internal object Dlna {
     internal const val SEEK_ATTEMPTS = 4
     internal const val SEEK_RETRY_DELAY_MS = 500L
     internal const val SEEK_WARNING = "设备不支持从当前位置投屏，已从头开始播放"
-    private val rendererLocks = ConcurrentHashMap<String, ReentrantLock>()
-    private val rendererGenerations = ConcurrentHashMap<String, AtomicLong>()
+    private val rendererLocks = Array(64) { ReentrantLock(true) }
+    private val rendererGenerations = ConcurrentHashMap<String, Long>()
+    private var nextGeneration = 0L
 
     internal fun rendererLock(controlUrl: String): ReentrantLock =
-        rendererLocks.computeIfAbsent(controlUrl) { ReentrantLock(true) }
+        rendererLocks[(controlUrl.hashCode() and Int.MAX_VALUE) % rendererLocks.size]
 
-    internal fun beginPlay(device: DlnaDevice): Long =
-        rendererGenerations.computeIfAbsent(device.controlUrl) { AtomicLong() }.incrementAndGet()
+    @Synchronized internal fun beginPlay(device: DlnaDevice): Long {
+        val generation = ++nextGeneration
+        rendererGenerations[device.controlUrl] = generation
+        return generation
+    }
 
-    internal fun shouldStopGeneration(current: Long, requested: Long): Boolean = current == requested
+    internal fun isCurrent(device: DlnaDevice, generation: Long): Boolean = rendererGenerations[device.controlUrl] == generation
 
     internal data class PlayResult(val seekSucceeded: Boolean) {
         val warning: String? get() = if (seekSucceeded) null else SEEK_WARNING
@@ -337,46 +304,38 @@ internal object Dlna {
         try { lock?.setReferenceCounted(false); lock?.acquire(); discoverBlocking() }
         finally { if (lock?.isHeld == true) lock.release() }
     }
-    suspend fun play(device: DlnaDevice, uri: String, title: String, stream: com.iduanju.jiebudiao.core.hongguo.HGStream? = null, startAtMs: Long = 0L, generation: Long = beginPlay(device), coverUrl: String? = null, isObsolete: () -> Boolean = { false }): PlayResult = withContext(Dispatchers.IO) {
+    suspend fun play(device: DlnaDevice, uri: String, title: String, stream: com.iduanju.jiebudiao.core.hongguo.HGStream?, startAtMs: Long, generation: Long, coverUrl: String?, isObsolete: () -> Boolean): PlayResult = withContext(Dispatchers.IO) {
+        fun checkCast() {
+            if (isObsolete() || !isCurrent(device, generation)) throw CancellationException("投屏请求已失效")
+        }
         withRendererLock(device) {
-            if (isObsolete()) return@withRendererLock PlayResult(seekSucceeded = false)
+            checkCast()
             soapUnlocked(device, "SetAVTransportURI", "<InstanceID>0</InstanceID><CurrentURI>${escape(uri)}</CurrentURI><CurrentURIMetaData>${escape(didl(title, uri, mimeType(stream, uri), coverUrl))}</CurrentURIMetaData>")
-            if (isObsolete()) { soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>"); return@withRendererLock PlayResult(seekSucceeded = false) }
+            checkCast()
             soapUnlocked(device, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")
-            if (isObsolete()) { soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>"); return@withRendererLock PlayResult(seekSucceeded = false) }
+            checkCast()
             val target = formatTimestamp(startAtMs) ?: return@withRendererLock PlayResult(seekSucceeded = true)
             for (attempt in 0 until SEEK_ATTEMPTS) {
-                if (isObsolete()) { soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>"); return@withRendererLock PlayResult(seekSucceeded = false) }
+                checkCast()
                 try {
                     soapUnlocked(device, "Seek", "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>")
-                    if (isObsolete()) { soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>"); return@withRendererLock PlayResult(seekSucceeded = false) }
+                    checkCast()
                     return@withRendererLock PlayResult(seekSucceeded = true)
-                } catch (e: JavaCancellationException) {
+                } catch (failure: Exception) {
+                    if (failure is CancellationException || failure !is java.io.IOException && failure !is IllegalStateException) throw failure
+                }
+                checkCast()
+                if (attempt < SEEK_ATTEMPTS - 1) try { Thread.sleep(SEEK_RETRY_DELAY_MS) } catch (interrupted: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    throw CancellationException("DLNA seek interrupted", e)
-                } catch (_: java.io.IOException) {
-                    if (isObsolete()) { soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>"); return@withRendererLock PlayResult(seekSucceeded = false) }
-                    if (attempt < SEEK_ATTEMPTS - 1) try { Thread.sleep(SEEK_RETRY_DELAY_MS) } catch (e: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw CancellationException("DLNA seek interrupted", e)
-                    }
-                } catch (_: IllegalStateException) {
-                    if (isObsolete()) { soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>"); return@withRendererLock PlayResult(seekSucceeded = false) }
-                    if (attempt < SEEK_ATTEMPTS - 1) try { Thread.sleep(SEEK_RETRY_DELAY_MS) } catch (e: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw CancellationException("DLNA seek interrupted", e)
-                    }
+                    throw CancellationException("DLNA seek interrupted", interrupted)
                 }
             }
-            if (isObsolete()) soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>")
             PlayResult(seekSucceeded = false)
         }
     }
-    suspend fun stop(device: DlnaDevice) = withContext(Dispatchers.IO) {
-        withRendererLock(device) { soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>") }
-    }
-    suspend fun stopAndGetPosition(device: DlnaDevice, generation: Long? = null): Long? = withContext(Dispatchers.IO) {
+    suspend fun stopAndGetPosition(device: DlnaDevice, generation: Long): Long? = withContext(Dispatchers.IO) {
         withRendererLock(device) {
+            if (!isCurrent(device, generation)) return@withRendererLock null
             val position = try {
                 val body = soapUnlocked(device, "GetPositionInfo", "<InstanceID>0</InstanceID>")
                 element(body, "RelTime")?.let(::parseTimestamp)
@@ -386,31 +345,20 @@ internal object Dlna {
                 null
             }
 
-            val isCurrent = generation == null ||
-                shouldStopGeneration(rendererGenerations[device.controlUrl]?.get() ?: 0L, generation)
-            if (isCurrent) {
-                try {
-                    soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>")
-                } catch (t: CancellationException) {
-                    throw t
-                } catch (_: Throwable) {
-                    // Position is still useful when a renderer rejects or loses Stop.
-                }
+            if (!rendererGenerations.remove(device.controlUrl, generation)) return@withRendererLock null
+            try {
+                soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>")
+            } catch (t: CancellationException) {
+                throw t
+            } catch (_: Throwable) {
+                // Position is still useful when a renderer rejects or loses Stop.
             }
             position
         }
     }
     internal suspend fun stopIfCurrent(device: DlnaDevice, generation: Long) = withContext(Dispatchers.IO) {
         withRendererLock(device) {
-            val current = rendererGenerations[device.controlUrl]?.get() ?: 0L
-            if (shouldStopGeneration(current, generation)) soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>")
-        }
-    }
-    suspend fun position(device: DlnaDevice): Long? = withContext(Dispatchers.IO) {
-        withRendererLock(device) {
-            val body = soapUnlocked(device, "GetPositionInfo", "<InstanceID>0</InstanceID>")
-            val text = element(body, "RelTime") ?: return@withRendererLock null
-            parseTimestamp(text)
+            if (rendererGenerations.remove(device.controlUrl, generation)) soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>")
         }
     }
 
@@ -434,7 +382,6 @@ internal object Dlna {
                         runCatching { URI(candidate) }.getOrNull()?.let { parsed ->
                             if (validatedHttpUri(parsed) != null) {
                                 locations.add(candidate)
-                                android.util.Log.d("DLNA", "SSDP LOCATION accepted from ${packet.address.hostAddress}")
                             } else android.util.Log.w("DLNA", "SSDP LOCATION rejected by URI validation")
                         } ?: android.util.Log.w("DLNA", "SSDP LOCATION parse failed")
                     } ?: android.util.Log.w("DLNA", "SSDP reply had no LOCATION")
@@ -446,7 +393,7 @@ internal object Dlna {
             try {
                 deviceAt(location).also { device ->
                     if (device == null) android.util.Log.w("DLNA", "Device description rejected by renderer/service validation")
-                    else android.util.Log.i("DLNA", "Renderer accepted: ${device.name}, audioOnly=${device.audioOnly}")
+                    else android.util.Log.i("DLNA", "Renderer accepted: audioOnly=${device.audioOnly}")
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -477,7 +424,7 @@ internal object Dlna {
             return null
         }
         if (!sameEndpointHost(locationUri.host, resolvedBase.host)) {
-            android.util.Log.w("DLNA", "URLBase host mismatch: location=${locationUri.host}, base=${resolvedBase.host}, locationIPs=${runCatching { InetAddress.getAllByName(locationUri.host).map { it.hostAddress } }.getOrNull()}, baseIPs=${runCatching { InetAddress.getAllByName(resolvedBase.host).map { it.hostAddress } }.getOrNull()}")
+            android.util.Log.w("DLNA", "URLBase host mismatch")
             return null
         }
         val parser = Xml.newPullParser().apply { setInput(ByteArrayInputStream(xml.toByteArray(StandardCharsets.UTF_8)), "UTF-8") }
@@ -487,7 +434,6 @@ internal object Dlna {
         var connectionType: String? = null
         var avControl: String? = null
         var avType: String? = null
-        val serviceTypes = mutableListOf<String>()
         var currentServiceType: String? = null
         var currentControl: String? = null
         var field = ""
@@ -523,7 +469,6 @@ internal object Dlna {
                     if (tag == "service" && currentServiceType != null && currentControl != null) {
                         val serviceType = currentServiceType!!
                         val control = currentControl!!
-                        serviceTypes += serviceType
                         when {
                             validServiceType(serviceType) -> { avControl = control; avType = serviceType }
                             serviceType.startsWith("urn:schemas-upnp-org:service:ConnectionManager:", true) -> { connectionControl = control; connectionType = serviceType }
@@ -533,7 +478,7 @@ internal object Dlna {
             }
             parser.next()
         }
-        android.util.Log.d("DLNA", "Description isRenderer=$renderer, serviceTypes=${serviceTypes.joinToString()}, avControlPresent=${avControl != null}")
+        android.util.Log.d("DLNA", "Description isRenderer=$renderer, avControlPresent=${avControl != null}")
         if (!renderer) {
             android.util.Log.w("DLNA", "Description rejected: deviceType is not MediaRenderer")
             return null
@@ -547,9 +492,7 @@ internal object Dlna {
             return null
         }
         val resolvedControl = resolveControlUrl(locationUri, baseUri, av) ?: run {
-            val rawControl = runCatching { baseUri.resolve(URI(av)) }.getOrNull()
-            val safeControl = av.substringBefore('?').substringBefore('#').take(160)
-            android.util.Log.w("DLNA", "AVTransport control URL rejected: rawControl=$safeControl, baseScheme=${baseUri.scheme}, baseHost=${baseUri.host}, controlHost=${rawControl?.host}, locationHost=${locationUri.host}, controlIPs=${rawControl?.host?.let { host -> runCatching { InetAddress.getAllByName(host).map { it.hostAddress } }.getOrNull() }}, locationIPs=${runCatching { InetAddress.getAllByName(locationUri.host).map { it.hostAddress } }.getOrNull()}")
+            android.util.Log.w("DLNA", "AVTransport control URL rejected")
             return null
         }
         val resolvedConnection = connectionControl?.let { resolveControlUrl(locationUri, baseUri, it) }

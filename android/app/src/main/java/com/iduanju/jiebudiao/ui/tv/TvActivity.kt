@@ -18,7 +18,6 @@ import com.iduanju.jiebudiao.ui.theme.bundledSkins
 
 /**
  * 电视端入口（Android TV 桌面的 Leanback 入口）：横屏全屏、常亮，固定深色主题。
- * 自动多端同步：启动时与切到后台时各触发一次（需在 WebDAV 页开启）。
  */
 class TvActivity : ComponentActivity() {
     internal var onBackKey: ((androidx.compose.ui.input.key.KeyEvent) -> Unit)? = null

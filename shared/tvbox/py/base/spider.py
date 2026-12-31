@@ -122,11 +122,17 @@ class Spider:
     def json2str(self, value):
         return json.dumps(value, ensure_ascii=False)
 
+    def _idj_call(self, name, **args):
+        instance = getattr(self, '_idj_instance', None)
+        if instance and getattr(_idj_host, 'INSTANCE_ROUTING', False):
+            args['_idj_instance'] = instance
+        return _host(name, **args)
+
     def getProxyUrl(self, local=True):
-        return _host('proxyUrl', local=bool(local), kind='py', siteKey=self.siteKey)
+        return self._idj_call('proxyUrl', local=bool(local), kind='py', siteKey=self.siteKey)
 
     def getCache(self, key):
-        text = _host('local.get', ns=self.siteKey or 'py', k=str(key))
+        text = self._idj_call('local.get', ns=self.siteKey or 'py', k=str(key))
         if text in (None, ''):
             return None
         try:
@@ -135,15 +141,15 @@ class Spider:
             return text
 
     def setCache(self, key, value):
-        _host('local.set', ns=self.siteKey or 'py', k=str(key), v=value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+        self._idj_call('local.set', ns=self.siteKey or 'py', k=str(key), v=value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
         return 'succeed'
 
     def delCache(self, key):
-        _host('local.delete', ns=self.siteKey or 'py', k=str(key))
+        self._idj_call('local.delete', ns=self.siteKey or 'py', k=str(key))
         return 'succeed'
 
     def log(self, msg):
-        _host('log', m=msg if isinstance(msg, str) else json.dumps(msg, ensure_ascii=False, default=str))
+        self._idj_call('log', m=msg if isinstance(msg, str) else json.dumps(msg, ensure_ascii=False, default=str))
 
     def loadModule(self, name, fileName=None):
         """Import another spider script by http(s) address (dependency of the running script)."""

@@ -58,17 +58,8 @@ internal class FeedGridViewModel : ViewModel() {
         refreshing = refresh
         try {
             val targetPage = if (refresh) 1 else target.page
-            val previous = if (refresh) emptyList() else target.items.toList()
-            val result = withContext(Dispatchers.IO) { load(cat, targetPage).distinctFrom(previous) }
-            if (refresh) {
-                target.items.clear()
-                target.firstIndex = 0
-                target.firstOffset = 0
-            }
-            target.items.addAll(result.items)
-            target.hasMore = result.hasMore
-            target.page = targetPage + 1
-            target.loaded = true
+            val result = withContext(Dispatchers.IO) { load(cat, targetPage) }
+            target.append(result, targetPage + 1, refresh)
             retryRefresh = false
             error = null
             verify = null

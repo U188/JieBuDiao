@@ -1,7 +1,9 @@
 package com.iduanju.jiebudiao.ui.player
 
 import android.app.Activity
-import android.os.Build
+import android.os.Bundle
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,7 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.BuildConfig
-import com.iduanju.jiebudiao.PipHost
+import com.iduanju.jiebudiao.inPipMode
 import com.iduanju.jiebudiao.ui.UiEvidence
 import com.iduanju.jiebudiao.ui.components.DS
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
@@ -56,9 +58,13 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
     val scope = rememberCoroutineScope()
     val metrics = LocalLayoutMetrics.current
     val dims = remember(metrics) { PlayerDimens(metrics) }
-    val inPip by PipHost.isInPip
+    val inPip = activity.inPipMode()
 
-    val session = remember(seriesId, queue?.player, forceStartFromBeginning, startLineId) { PlayerSession(ctx.applicationContext, seriesId, startEp, queue, scope, startLineId = startLineId, forceStartFromBeginning = forceStartFromBeginning) }
+    val session = if (queue == null) {
+        rememberVideoSession(ctx.applicationContext, seriesId, startEp, scope, startLineId, fromBeginning = forceStartFromBeginning)
+    } else remember(seriesId, queue.player) {
+        PlayerSession(ctx.applicationContext, seriesId, startEp, queue, scope, startLineId = startLineId)
+    }
     val ui = remember(seriesId) { PlayerUi(ctx.applicationContext) }
     val enhance = remember(session) { EnhanceState(ctx.applicationContext, session) }
     val nextDrama = remember(session) { NextDramaController(ctx.applicationContext, session) }
@@ -78,7 +84,7 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
         session.onFinalEnded = { nextDrama.onFinalEnded() }
         session.hasSurface = { enhance.textureView?.isAvailable == true }
         session.inForeground = {
-            val pipNow = PipHost.isInPip.value || activity.isInPipMode()
+            val pipNow = activity.inPipMode()
             pipNow || PlayerPrefs.backgroundPlay ||
                 lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         }
@@ -99,10 +105,8 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
-                    val pipNow = PipHost.isInPip.value || activity.isInPipMode()
-                    if (!pipNow && !PlayerPrefs.backgroundPlay) {
-                        session.pauseForBackground()
-                    }
+                    val pipNow = activity.inPipMode()
+                    if (!pipNow) session.pauseForBackground()
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> session.syncPlayingState()
                 else -> Unit
@@ -111,7 +115,12 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(inPip) { if (!inPip) session.syncPlayingState() }
+    LaunchedEffect(session, inPip) {
+        if (!inPip) {
+            if (!session.inForeground()) session.pauseForBackground()
+            session.syncPlayingState()
+        }
+    }
     PlayerWindowEffects(session, ui, enhance, activity, ctx, dims.landscape, dims.tablet)
     pip.Effects(inPip)
     nextDrama.Effects(paused = ui.panel != null)
@@ -145,10 +154,31 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
     }
 }
 
-/** `isInPictureInPictureMode` 是 API 24 的查询；更低版本没有画中画，一律视为未进入。 */
-private fun Activity?.isInPipMode(): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-    return this?.isInPictureInPictureMode == true
+@Composable
+internal fun rememberVideoSession(
+    context: android.content.Context, seriesId: String, startEp: Int, scope: kotlinx.coroutines.CoroutineScope,
+    lineId: String?, tvPlayback: Boolean = false, fromBeginning: Boolean = false,
+): PlayerSession {
+    fun create(saved: Bundle?) = PlayerSession(
+        context, seriesId, saved?.getInt("episode", startEp) ?: startEp, null, scope,
+        startLineId = saved?.getString("line") ?: lineId, tvPlayback = tvPlayback,
+        forceStartFromBeginning = fromBeginning,
+        restoredPaused = saved?.getBoolean("paused") == true,
+        restoredPosition = saved?.getLong("position", -1L)?.takeIf { it >= 0 },
+    )
+    return rememberSaveable(seriesId, startEp, lineId, fromBeginning, tvPlayback, saver = Saver<PlayerSession, Bundle>(
+        save = { it.savePlayback().apply {
+            putInt("requestedEpisode", startEp)
+            putString("requestedLine", lineId)
+            putBoolean("fromBeginning", fromBeginning)
+            putBoolean("tvPlayback", tvPlayback)
+        } },
+        restore = { saved ->
+            if (saved.getString("series") == seriesId && saved.getInt("requestedEpisode", -1) == startEp &&
+                saved.getString("requestedLine") == lineId && saved.getBoolean("fromBeginning") == fromBeginning &&
+                saved.getBoolean("tvPlayback") == tvPlayback) create(saved) else null
+        },
+    )) { create(null) }
 }
 
 @Composable

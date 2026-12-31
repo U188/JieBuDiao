@@ -4,12 +4,10 @@ import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.util.Base64
 import android.util.Log
 import android.view.View
 import android.webkit.ConsoleMessage
@@ -86,6 +84,7 @@ import com.iduanju.jiebudiao.ui.components.GlassToast
 import com.iduanju.jiebudiao.ui.components.Hairline
 import com.iduanju.jiebudiao.ui.components.dsCard
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.components.decodeQrBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -171,7 +170,7 @@ private fun fetchDesktopHtmlResponse(url: String): WebResourceResponse? {
             reqBuilder.header("Cookie", cookie)
         }
         desktopHtmlHttp.newCall(reqBuilder.build()).execute().use { resp ->
-            Log.i("IDJ-HGLogin", "fetchDesktopHtmlResponse code=${resp.code} url=$url")
+            Log.i("IDJ-HGLogin", "fetchDesktopHtmlResponse code=${resp.code}")
             if (!resp.isSuccessful) return null
             resp.headers("Set-Cookie").forEach { sc ->
                 cm.setCookie(url, sc)
@@ -179,12 +178,10 @@ private fun fetchDesktopHtmlResponse(url: String): WebResourceResponse? {
             val html = resp.body?.string()
             if (html.isNullOrBlank()) return null
             val patched = forceDesktopViewport(html)
-            val vpMatch = VIEWPORT_META_RE.find(patched)?.value
-            Log.i("IDJ-HGLogin", "fetchDesktopHtmlResponse len=${html.length} vp=$vpMatch")
             WebResourceResponse("text/html", "UTF-8", patched.byteInputStream())
         }
     } catch (t: Throwable) {
-        Log.w("IDJ-HGLogin", "fetchDesktopHtmlResponse failed for $url", t)
+        Log.w("IDJ-HGLogin", "fetchDesktopHtmlResponse failed: ${t.javaClass.simpleName}")
         null
     }
 }
@@ -215,14 +212,6 @@ private val BRIDGE_JS: String by lazy {
 
     function findDialog() {
       return document.querySelector('[role="dialog"], [class*="pc-login-dialog"]');
-    }
-
-    function diag(msg) {
-      try {
-        if (window.IdjNativeLogin && window.IdjNativeLogin.logDiag) {
-          window.IdjNativeLogin.logDiag(String(msg));
-        }
-      } catch (e) {}
     }
 
     function buildPollUrl() {
@@ -262,6 +251,7 @@ private val BRIDGE_JS: String by lazy {
 
     window.__idjActions = {
       refreshQr: function() {
+        window.__idjLastQrKey = null;
         window.__idjRedirectHandled = false;
         if (window.__idjQrMeta) {
           window.__idjQrMeta.token = '';
@@ -285,9 +275,6 @@ private val BRIDGE_JS: String by lazy {
       }
     };
 
-    var vpEl = document.querySelector('meta[name="viewport"]');
-    diag('init iw=' + window.innerWidth + ' ih=' + window.innerHeight + ' vp=' + (vpEl ? vpEl.getAttribute('content') : 'none'));
-
     if (window.__idjLoginOpenTimer) clearInterval(window.__idjLoginOpenTimer);
     var openTries = 0;
     window.__idjLoginOpenTimer = setInterval(function() {
@@ -297,7 +284,6 @@ private val BRIDGE_JS: String by lazy {
         var dlg = findDialog();
         var rect = dlg ? dlg.getBoundingClientRect() : null;
         if (dlg && rect.width > 0 && rect.height > 0) {
-          diag('dlgOpen iw=' + window.innerWidth + ' rect=' + Math.round(rect.width) + 'x' + Math.round(rect.height));
           clearInterval(window.__idjLoginOpenTimer);
           window.__idjLoginOpenTimer = null;
           return;
@@ -317,9 +303,8 @@ private val BRIDGE_JS: String by lazy {
             }
           }
         }
-      } catch (e) { diag('openErr=' + e); }
+      } catch (e) {}
       if (openTries >= 40) {
-        diag('openTimeout iw=' + window.innerWidth);
         clearInterval(window.__idjLoginOpenTimer);
         window.__idjLoginOpenTimer = null;
       }
@@ -398,14 +383,13 @@ private class IdjNativeLoginBridge(
 ) {
     private fun trusted(): Boolean {
         val ok = isTrustedHongguoHost(pageHost.get())
-        if (!ok) Log.w("IDJ-HGLogin", "bridge call rejected from host=${pageHost.get()}")
+        if (!ok) Log.w("IDJ-HGLogin", "bridge call rejected")
         return ok
     }
 
     @JavascriptInterface
     fun onQrUpdate(base64DataUrl: String, status: String) {
         if (!trusted()) return
-        Log.i("IDJ-HGLogin", "onQrUpdate status=$status len=${base64DataUrl.length}")
         onQr(base64DataUrl, status)
     }
 
@@ -421,11 +405,6 @@ private class IdjNativeLoginBridge(
         onPollStatus(status)
     }
 
-    @JavascriptInterface
-    fun logDiag(msg: String) {
-        if (!trusted()) return
-        Log.i("IDJ-HGLogin", "JS: ${msg.take(500)}")
-    }
 }
 
 private val TRUSTED_HONGGUO_HOST: String = Uri.parse(HongguoWebAccount.WEB_ORIGIN).host.orEmpty().lowercase()
@@ -436,16 +415,6 @@ private fun isTrustedHongguoHost(host: String?): Boolean {
 }
 
 private fun hostOf(url: String?): String? = url?.let { runCatching { Uri.parse(it) }.getOrNull() }?.takeIf { it.scheme == "https" }?.host
-
-private fun decodeDataUrlBitmap(dataUrl: String): Bitmap? {
-    if (dataUrl.isBlank()) return null
-    return runCatching {
-        val b64 = dataUrl.substringAfter("base64,", "").trim()
-        if (b64.isEmpty()) return null
-        val bytes = Base64.decode(b64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    }.getOrNull()
-}
 
 private fun saveQrBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {
     return runCatching {
@@ -588,20 +557,19 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
     }
 
     fun refreshQr() {
+        val wv = webView ?: return
+        qrSeq.incrementAndGet()
+        qrBitmap = null
         saveNotice = null
         qrStatus = "loading"
         qrToken = null
         qrCheckUrl = null
         qrCsrfToken = null
         qrTraceId = null
-        val wv = webView ?: return
         wv.evaluateJavascript(
             "(function(){ if (window.__idjActions) { return window.__idjActions.refreshQr(); } location.reload(); return 'reloaded'; })();",
-        ) { result ->
-            if (result?.contains("reloaded") == true) {
-                qrBitmap = null
-            }
-        }
+            null,
+        )
     }
 
     fun saveQrToGallery() {
@@ -692,18 +660,14 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                                         }
                                         val decoded = if (dataUrl.isNotBlank()) {
                                             withContext(Dispatchers.Default) {
-                                                decodeDataUrlBitmap(dataUrl)
+                                                decodeQrBitmap(dataUrl.substringAfter("base64,", "").trim())
                                             }
                                         } else {
                                             null
                                         }
                                         if (seq != qrSeq.get()) return@launch
-                                        qrStatus = status
-                                        if (decoded != null) {
-                                            qrBitmap = decoded
-                                        } else if (status == "loading" && dataUrl.isBlank()) {
-                                            qrBitmap = null
-                                        }
+                                        qrStatus = if (decoded == null && status == "ready") "invalid" else status
+                                        if (decoded != null || status == "loading" || status == "ready") qrBitmap = decoded
                                     }
                                 },
                                 onMeta = { token, checkUrl, csrfToken, traceId ->
@@ -729,9 +693,9 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
                                 if (cm != null && cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                    Log.w("IDJ-HGLogin", "console[ERROR]: ${cm.message()} (${cm.sourceId()}:${cm.lineNumber()})")
+                                    Log.w("IDJ-HGLogin", "WebView error at line ${cm.lineNumber()}")
                                 }
-                                return super.onConsoleMessage(cm)
+                                return true
                             }
                         }
                         webViewClient = object : WebViewClient() {
@@ -743,7 +707,6 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                                 if (!request.method.equals("GET", ignoreCase = true)) return null
                                 val url = request.url ?: return null
                                 val isEntry = isMainEntryUrl(url)
-                                Log.i("IDJ-HGLogin", "shouldInterceptRequest mainFrame=$url isEntry=$isEntry")
                                 if (!isEntry) return null
                                 return fetchDesktopHtmlResponse(url.toString())
                             }
@@ -756,14 +719,12 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
                                 super.onPageCommitVisible(view, url)
                                 pageHost.set(hostOf(url))
-                                Log.i("IDJ-HGLogin", "onPageCommitVisible url=$url")
                                 if (isTrustedHongguoHost(hostOf(url))) view?.evaluateJavascript(BRIDGE_JS, null)
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 pageHost.set(hostOf(url))
-                                Log.i("IDJ-HGLogin", "onPageFinished url=$url")
                                 if (isTrustedHongguoHost(hostOf(url))) view?.evaluateJavascript(BRIDGE_JS, null)
                             }
                         }
@@ -934,6 +895,8 @@ private fun QrLoginCard(
                         }
                     }
                 }
+            } else if (qrStatus == "invalid") {
+                Text("二维码无法显示", color = Color(0xFF596975), fontSize = 14.sp)
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -950,6 +913,7 @@ private fun QrLoginCard(
         }
 
         val statusCaption = when (qrStatus) {
+            "invalid" -> "请刷新二维码后重试"
             "scanned" -> "请在红果短剧 App 中确认登录"
             "expired" -> "二维码已过期，请点击刷新"
             "ready" -> "二维码有效，请使用红果短剧 App 扫描"

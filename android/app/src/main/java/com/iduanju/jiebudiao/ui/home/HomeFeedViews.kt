@@ -167,6 +167,7 @@ private fun EditorialTab(
         }
         val first = boards.firstOrNull() ?: return@SaveableStateProvider
         val revision = FeedGridCache.generation(plugin?.let { "plugin:${it.id}" } ?: tabKey)
+        BoardCache.KeepVisible(first.id)
         LaunchedEffect(first.id, revision) { BoardCache.load(first) }
         val app = IdjApp.instance
         var hasDetail by remember(plugin) { mutableStateOf(plugin?.capabilities?.contains("detail")) }
@@ -223,7 +224,10 @@ fun HomeBadge(text: String, modifier: Modifier = Modifier) {
 private fun BoardShelf(board: BoardSpec, first: Boolean, revision: String, onOpen: ((String) -> Unit)?) {
     val go = LocalNavigate.current
     val metrics = LocalLayoutMetrics.current
-    if (!first) LaunchedEffect(board.id, revision) { BoardCache.load(board) }
+    if (!first) {
+        BoardCache.KeepVisible(board.id)
+        LaunchedEffect(board.id, revision) { BoardCache.load(board) }
+    }
     val items = remember(board.id) { derivedStateOf { BoardCache.items[board.id] } }.value
     val offset = if (first) HERO_PICKS else 0
     if (first && items == null) return

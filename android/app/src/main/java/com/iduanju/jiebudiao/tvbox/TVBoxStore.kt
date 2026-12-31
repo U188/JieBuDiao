@@ -152,9 +152,11 @@ class TVBoxStore(private val ctx: Context) {
         val platform = TVBoxPlatform(
             js = { QuickJsTvEngine() }, python = PyRuntime.create(ctx), jar = jar, sniffer = sniffer,
             jsAsset = { name -> runCatching { assets.open("tvbox/js/$name").use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull() },
-            storage = storage, log = { android.util.Log.d("TVBox", it.take(1500)) },
+            storage = storage, log = { android.util.Log.d("TVBox", com.iduanju.jiebudiao.diagnosticText(it.take(1500))) },
         )
-        engineRef = TVBoxEngine(net, platform, TVBoxCache(File(ctx.cacheDir, "tvbox")), File(root, "scripts"), File(ctx.cacheDir, "tvbox-epg"))
+        engineRef = TVBoxEngine(net, platform, TVBoxCache(File(ctx.cacheDir, "tvbox")), File(root, "scripts"), File(ctx.cacheDir, "tvbox-epg")) {
+            com.iduanju.jiebudiao.ui.player.PlayerSession.activeSeriesId
+        }
         // Hand CatVod's global Init the isolated sandbox context so bundled/host helpers can never write outside the cage.
         CatInit.set(jar.sandboxContext)
         CatProxy.set(CatProxy.PortSource { engineRef.proxyPort })
@@ -176,8 +178,6 @@ class TVBoxStore(private val ctx: Context) {
         loaded = true
         if (watches.isNotEmpty()) importWatches(watches)
         if (s.bridgeOn) startBridge()
-        // the site the user will most likely look at is warmed up off the main thread
-        activeRepo?.let { r -> engine.preload(state.lastSite[r.id] ?: return@let) }
         withContext(Dispatchers.IO) { runCatching { engine.trimCaches() } }
     }
 
@@ -196,7 +196,7 @@ class TVBoxStore(private val ctx: Context) {
                 migrated.state
             }
         } catch (e: Exception) {
-            android.util.Log.w("TVBox", "state unreadable", e)
+            android.util.Log.w("TVBox", "state unreadable: ${e.javaClass.simpleName}")
             if (stateFile.isFile) stateFile.renameTo(File(stateFile.path + ".bad"))
             TVBoxState()
         }
@@ -358,7 +358,11 @@ class TVBoxStore(private val ctx: Context) {
         val file = File(localDir, safe)
         if (safe.substringAfterLast('.').lowercase() in ATTACHMENTS) {
             if (PythonImport.isReservedName(safe)) throw ProviderException.invalid("此文件名保留给 Python 导入，请重命名后再试")
-            val changed = withContext(disk) { (file.isFile && !file.readBytes().contentEquals(bytes)).also { localDir.mkdirs(); file.writeBytes(bytes) } }
+            val changed = withContext(disk) {
+                val replacing = file.isFile && !file.readBytes().contentEquals(bytes)
+                file.replaceAtomically { it.writeBytes(bytes) }
+                replacing
+            }
             // other code under the name a trusted config refers to: that trust was given to something else
             if (changed) {
                 repos.filter { it.trusted && it.refersTo(safe) }.forEach { setTrust(it.id, Trust.Ask) }
@@ -368,7 +372,7 @@ class TVBoxStore(private val ctx: Context) {
         }
         // an earlier file of that name is only replaced by something that can be read
         val (text, parsed) = withContext(Dispatchers.Default) { runCatching { TVBoxDecoder.decode(bytes) }.getOrDefault("").let { it to TVBoxConfig.parse(it, url) } }
-        withContext(disk) { localDir.mkdirs(); file.writeBytes(bytes) }
+        withContext(disk) { file.replaceAtomically { it.writeBytes(bytes) } }
         return accept(parsed, text, url, name, null, false)
     }
 

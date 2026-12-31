@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withPermit
 
 internal data class AudiobookSearchSource(val id: String, val name: String, val version: String, val searchable: Boolean, val notice: String = "")
 internal class AudiobookSearchResult(val source: AudiobookSearchSource) {
+    var job: Job? = null
     val seen = hashSetOf<String>()
     var items by mutableStateOf<List<Audiobook>>(emptyList())
     var busy by mutableStateOf(false)
@@ -29,14 +30,13 @@ internal class AudiobookSearchController(
     var results by mutableStateOf<List<AudiobookSearchResult>>(emptyList()); private set
     private var sources = emptyList<AudiobookSearchSource>()
     private var generation = 0
-    private val jobs = mutableListOf<Job>()
     private val permits = Semaphore(3)
 
     fun submit(keyword: String, targets: List<AudiobookSearchSource>, force: Boolean = false) {
         val text = keyword.trim()
         if (!force && text == query && targets == sources) return
         generation++
-        jobs.forEach { it.cancel() }; jobs.clear()
+        results.forEach { it.job?.cancel() }
         query = text; sources = targets
         results = if (text.isBlank()) emptyList() else targets.map(::AudiobookSearchResult)
         results.filter { it.source.searchable }.forEach(::load)
@@ -48,7 +48,7 @@ internal class AudiobookSearchController(
         val keyword = query
         val page = result.nextPage
         result.busy = true; result.error = null
-        jobs += scope.launch {
+        result.job = scope.launch {
             try {
                 val response = permits.withPermit { withTimeout(30_000) { search(result.source.id, keyword, page) } }
                 ensureActive()

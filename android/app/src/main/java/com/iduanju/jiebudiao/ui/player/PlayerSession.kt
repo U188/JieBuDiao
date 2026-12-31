@@ -293,6 +293,8 @@ class PlayerSession internal constructor(
     private val startLineId: String? = null,
     private val tvPlayback: Boolean = false,
     private val forceStartFromBeginning: Boolean = false,
+    restoredPaused: Boolean = false,
+    private val restoredPosition: Long? = null,
 ) {
     private val decodeFailures = DecoderCaps.DecodeFailureMemory()
     private val lib = IdjApp.instance.library
@@ -488,7 +490,7 @@ class PlayerSession internal constructor(
     private var mediaReady = false
     private var mediaSession: PlayerMediaSession? = null
     private enum class PauseReason { User, Timer, Background, Handoff, Cast, Account }
-    private var pauseReason by mutableStateOf<PauseReason?>(null)
+    private var pauseReason by mutableStateOf<PauseReason?>(if (restoredPaused) PauseReason.User else null)
     private var resolving by mutableStateOf(false)
     @Volatile private var loadGeneration = 0L
     internal val playRequested: Boolean get() = pauseReason == null && error == null && !ended &&
@@ -706,7 +708,17 @@ class PlayerSession internal constructor(
     }
 
     internal fun pauseForBackground() {
-        if (!queued) pausePlayback(PauseReason.Background)
+        if (queued || released || current !== this) return
+        if (backgroundPlay && pauseReason != PauseReason.User && pauseReason != PauseReason.Timer) return
+        pausePlayback(pauseReason ?: PauseReason.Background)
+        recordProgress(force = true)
+        startedAt = resumeAnchor() ?: startedAt
+        clearPreloads()
+        CencStore.focus(null)
+        active.stop()
+        firstFrame = false
+        seekExtractor.release()
+        rangePlayback?.reset()
     }
 
     private fun pauseForHandoff() = pausePlayback(PauseReason.Handoff)
@@ -726,6 +738,19 @@ class PlayerSession internal constructor(
         }
     }
 
+    internal fun savePlayback() = android.os.Bundle().apply {
+        putString("series", seriesId)
+        putInt("episode", episode?.ep ?: startEp)
+        putString("line", line?.id ?: startLineId)
+        putBoolean("paused", pauseReason != null || ended || error != null)
+        val position = when {
+            detail == null -> restoredPosition
+            episode != null -> resumeAnchor()
+            else -> null
+        }
+        if (position != null) putLong("position", position)
+    }
+
     internal fun start() {
         current?.let { previous ->
             previous.liveDanmaku = null
@@ -734,7 +759,7 @@ class PlayerSession internal constructor(
         current = this
         configureMediaSession()
         AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.VIDEO to ::pauseForHandoff
-        claimAudio()
+        if (pauseReason == null) claimAudio()
         player.addListener(listener)
         preloadManager?.addListener(preloadListener)
         if (!queued) loadDetail()
@@ -837,11 +862,12 @@ class PlayerSession internal constructor(
                     } else lib.progress(seriesId)?.episodeIndex?.takeIf { it in startEpisodes.indices } ?: 0
                 }
                 detail = d
-                moveTo(at.takeIf { it >= 0 } ?: 0)
+                val position = restoredPosition?.takeIf { !d.isLive && episodes.getOrNull(at)?.ep == startEp }
+                moveTo(at.takeIf { it >= 0 } ?: 0, positionMs = position)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                android.util.Log.w("IDJ", "Player detail load failed", e)
+                android.util.Log.w("IDJ", "Player detail load failed: ${e.javaClass.simpleName}")
                 resolving = false
                 status = ""; canSwitchSource = false
                 error = (e as? com.iduanju.jiebudiao.core.util.ProviderException)?.message?.takeIf { it.isNotBlank() } ?: "无法加载节目详情"
@@ -1037,7 +1063,11 @@ class PlayerSession internal constructor(
 
     // ── loading ─────────────────────────────────────────────────────────────────────────────────────────
 
-    private fun resumeAnchor(): Long? = if (live) null else (if (mediaReady && firstFrame) clock.pos else startedAt).takeIf { it > 0L }
+    private fun resumeAnchor(): Long? = when {
+        live -> null
+        mediaReady && firstFrame -> clock.pos.coerceAtLeast(0L)
+        else -> startedAt
+    }
 
     private fun resumeFor(index: Int): Long {
         if (forceStartFromBeginning) return 0L
@@ -1183,7 +1213,7 @@ class PlayerSession internal constructor(
                     http != null -> "http"
                     else -> "network"
                 }
-                android.util.Log.w("IDJ", "Player media load failed", e)
+                android.util.Log.w("IDJ", "Player media load failed: ${e.javaClass.simpleName}")
                 if (!refreshed && !channelList && (reused || com.iduanju.jiebudiao.data.Catalog.isHongguo(seriesId))) {
                     refreshed = true
                     EpisodeCache.forget(ep)
@@ -1655,7 +1685,7 @@ class PlayerSession internal constructor(
             return
         }
         if (queued) return
-        android.util.Log.w("IDJ", "playback error ${e.errorCodeName}", e)
+        android.util.Log.w("IDJ", "playback error ${e.errorCodeName}: ${e.cause?.javaClass?.simpleName}")
         if (live && e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             active.seekToDefaultPosition(); active.prepare(); return
         }
@@ -1817,7 +1847,12 @@ class PlayerSession internal constructor(
 
     private fun resumePrepared() {
         if (live && active.playbackState != Player.STATE_IDLE) active.seekToDefaultPosition()
-        if (active.playbackState == Player.STATE_IDLE) active.prepare()
+        if (active.playbackState == Player.STATE_IDLE) {
+            openedAt = android.os.SystemClock.elapsedRealtime()
+            playable?.let { seekExtractor.setSource(it.uri, it.headers, it.hls) }
+            beforePrepare()
+            active.prepare()
+        }
         active.play()
         prefetch()
         if (!firstFrame) watchFirstFrame()
@@ -2048,6 +2083,7 @@ class PlayerSession internal constructor(
         /** Started last: while one screen fades into the next, both sessions are there for a moment. */
         @Volatile private var current: PlayerSession? = null
         val hasActiveSession: Boolean get() = current != null
+        val activeSeriesId: String? get() = current?.seriesId
         internal fun refreshBackgroundPlay() {
             val session = current ?: return
             if (!session.backgroundPlay) {

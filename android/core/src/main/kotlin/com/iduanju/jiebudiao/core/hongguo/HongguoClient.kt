@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.core.hongguo
 
+import com.iduanju.jiebudiao.core.util.RecentMap
+
 import com.iduanju.jiebudiao.core.util.Bytes
 import com.iduanju.jiebudiao.core.util.GoURL
 import com.iduanju.jiebudiao.core.util.J
@@ -57,7 +59,7 @@ class HongguoClient(
     @Volatile var lastPureRoute: String = ""
     internal val vmDeviceId = vmID()
     internal val vmInstallId = vmID()
-    internal val resolveCache = LinkedHashMap<String, Pair<HGResolvedVideo, Long>>()
+    internal val resolveCache = RecentMap<String, Pair<HGResolvedVideo, Long>>(96)
 
     init {
         dataDir.mkdirs()
@@ -315,12 +317,14 @@ class HongguoClient(
     @Volatile internal var lastSearchQuery = ""
     @Volatile internal var lastSearchAt = 0L
     @Volatile internal var searchEntered = false
-    internal val panelCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, HGPanel>>()
+    internal val panelCache = java.util.Collections.synchronizedMap(RecentMap<String, Pair<Long, HGPanel>>(32))
     internal val categoryPath = "/reading/distribution/category/landpage/v:version/"
-    internal val detailPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
-        Thread(r, "hg-detail").apply { isDaemon = true }
-    }
-    internal val resolveLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    internal val detailPool = java.util.concurrent.ThreadPoolExecutor(
+        8, 8, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue(),
+        { task -> Thread(task, "hg-detail").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy(),
+    ).apply { allowCoreThreadTimeOut(true) }
+    internal val resolveLocks = Array(64) { Any() }
     internal val identityLock = Any()
     internal val preloadHostsCursor = java.util.concurrent.atomic.AtomicReference<String?>(null)
     internal val singleHostsCursor = java.util.concurrent.atomic.AtomicReference<String?>(null)

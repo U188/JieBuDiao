@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.plugin
 
+import com.iduanju.jiebudiao.core.util.RecentMap
+
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -56,14 +58,14 @@ class PluginAccountManager(ctx: Context) {
     private val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
     private val novelPrefs = ctx.getSharedPreferences("novel", Context.MODE_PRIVATE)
     /** `<pluginId>|<bookId>|<index>` → chapter id, learned when the reader pulls a plugin chapter. */
-    private val lastChapters = HashMap<String, String>()
+    private val lastChapters = RecentMap<String, String>(256)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val profiles = mutableStateMapOf<String, PluginAccountProfile>()
     val lastSyncNote = mutableStateMapOf<String, String>()
     val syncing = mutableStateSetOf<String>()
 
-    private val lastReportedAt = HashMap<String, Long>()
+    private val lastReportedAt = RecentMap<String, Long>(256)
     private val lastPullAt = HashMap<String, Long>()
     private val generations = mutableStateMapOf<String, Long>()
     private val anonymousSession = java.util.UUID.randomUUID().toString()

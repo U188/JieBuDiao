@@ -26,25 +26,54 @@ object PyRuntime {
 
         override fun load(key: String, source: String, ext: String, siteKey: String, url: String, host: ScriptHost) {
             PyHost.bind(key, siteKey, host)
-            guard { runner.callAttr("load", key, source, ext, siteKey, url) }
+            try {
+                PyHost.withKey(key) { guard { runner.callAttr("load", key, source, ext, siteKey, url) } }
+            } catch (failure: Throwable) {
+                PyHost.unbind(key)
+                throw failure
+            }
         }
-        override fun call(key: String, method: String, argsJson: String): String = guard { runner.callAttr("call", key, method, argsJson).toString() }
-        override fun unload(key: String) { runCatching { guard { runner.callAttr("unload", key) } }; PyHost.unbind(key) }
+
+        override fun call(key: String, method: String, argsJson: String): String = PyHost.withKey(key) {
+            guard { runner.callAttr("call", key, method, argsJson).toString() }
+        }
+
+        override fun unload(key: String) {
+            runCatching { PyHost.withKey(key) { runner.callAttr("unload", key) } }
+            PyHost.unbind(key)
+        }
     }
 }
 
 /** Entry point of `_idj_host.call`; scripts may call it from their own worker threads as well. */
 object PyHost {
-    private val current = ThreadLocal<ScriptHost>()
-    private val bySite = ConcurrentHashMap<String, ScriptHost>()
-    private val keys = ConcurrentHashMap<String, String>()
+    private data class Binding(val siteKey: String, val host: ScriptHost)
+    private val current = ThreadLocal<String>()
+    private val bindings = ConcurrentHashMap<String, Binding>()
 
-    fun bind(key: String, siteKey: String, host: ScriptHost) { current.set(host); bySite[siteKey] = host; keys[key] = siteKey }
-    fun unbind(key: String) { keys.remove(key)?.let { if (it !in keys.values) bySite.remove(it) } }
+    fun bind(key: String, siteKey: String, host: ScriptHost) { bindings[key] = Binding(siteKey, host) }
+    fun unbind(key: String) { bindings.remove(key) }
+
+    internal fun <Result> withKey(key: String, block: () -> Result): Result {
+        val previous = current.get()
+        current.set(key)
+        return try {
+            block()
+        } finally {
+            if (previous == null) current.remove() else current.set(previous)
+        }
+    }
+
+    private fun hostFor(args: String): ScriptHost? {
+        current.get()?.let { return bindings[it]?.host }
+        val fields = runCatching { JSONObject(args) }.getOrNull() ?: return null
+        if (fields.has("_idj_instance")) return bindings[fields.optString("_idj_instance")]?.host
+        val site = fields.optString("siteKey").ifEmpty { fields.optString("ns") }
+        return bindings.values.singleOrNull { site.isEmpty() || it.siteKey == site }?.host
+    }
 
     @JvmStatic fun call(name: String, args: String): String {
-        val host = current.get() ?: runCatching { JSONObject(args) }.getOrNull()?.let { o -> bySite[o.optString("siteKey")] ?: bySite[o.optString("ns")] } ?: bySite.values.firstOrNull()
-            ?: return "{\"e\":\"脚本还没有加载\"}"
+        val host = hostFor(args) ?: return "{\"e\":\"找不到唯一的脚本实例\"}"
         return host.call(name, args)
     }
 }

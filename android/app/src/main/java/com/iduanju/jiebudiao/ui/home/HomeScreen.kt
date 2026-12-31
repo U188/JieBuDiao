@@ -179,8 +179,40 @@ sealed interface BoardSpec {
 object BoardCache {
     val items = mutableStateMapOf<String, List<HGSeries>>()
     val failed = mutableStateMapOf<String, String>()
+    private val recent = LinkedHashSet<String>()
+    private val visible = mutableMapOf<String, Int>()
     private val loading = mutableMapOf<String, Job>()
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
+
+    @Composable
+    internal fun KeepVisible(id: String) {
+        DisposableEffect(id) {
+            visible[id] = (visible[id] ?: 0) + 1
+            onDispose {
+                val count = visible.getValue(id) - 1
+                if (count == 0) visible.remove(id) else visible[id] = count
+                trim()
+            }
+        }
+    }
+
+    private fun touch(id: String) {
+        recent.remove(id)
+        recent.add(id)
+        trim()
+    }
+
+    internal fun trim(limit: Int = 24) {
+        if (recent.size <= limit) return
+        val iterator = recent.iterator()
+        while (recent.size > limit && iterator.hasNext()) {
+            val id = iterator.next()
+            if (id in visible) continue
+            iterator.remove()
+            items.remove(id)
+            failed.remove(id)
+        }
+    }
 
     fun seed(boardId: String, list: List<HGSeries>) = seedDistinct(boardId, list.distinctBy { it.seriesId })
 
@@ -188,11 +220,13 @@ object BoardCache {
         if (list.isNotEmpty() && !items.containsKey(boardId)) {
             items[boardId] = list
             failed.remove(boardId)
+            touch(boardId)
         }
     }
 
     fun invalidate(pluginId: String) {
         val prefix = "pl:$pluginId:"
+        recent.removeAll { it.startsWith(prefix) }
         loading.keys.filter { it.startsWith(prefix) }.forEach { loading.remove(it)?.cancel() }
         items.keys.filter { it.startsWith(prefix) }.forEach { items.remove(it) }
         failed.keys.filter { it.startsWith(prefix) }.forEach { failed.remove(it) }
@@ -202,6 +236,7 @@ object BoardCache {
     fun clearAll() {
         val pending = loading.values.toList()
         loading.clear()
+        recent.clear()
         pending.forEach { it.cancel() }
         items.clear()
         failed.clear()
@@ -211,7 +246,10 @@ object BoardCache {
     fun load(b: BoardSpec, force: Boolean = false): Job? {
         val id = b.id
         loading[id]?.let { return it }
-        if (!force && items.containsKey(id)) return null
+        if (!force && items.containsKey(id)) {
+            touch(id)
+            return null
+        }
         // Repository lifetime, not the current composition: even an early navigation away keeps the result.
         val request = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
@@ -222,7 +260,10 @@ object BoardCache {
             } catch (e: Exception) {
                 if (loading[id] === coroutineContext[Job]) failed[id] = e.message ?: "加载失败"
             } finally {
-                if (loading[id] === coroutineContext[Job]) loading.remove(id)
+                if (loading[id] === coroutineContext[Job]) {
+                    loading.remove(id)
+                    touch(id)
+                }
             }
         }
         loading[id] = request
@@ -420,7 +461,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     LaunchedEffect(immersive) { onImmersiveChanged(immersive) }
     DisposableEffect(Unit) { onDispose { onImmersiveChanged(false) } }
     val ctx = LocalContext.current
-    var folderUnlockInProgress by remember { mutableStateOf(false) }
     var pendingFolderUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showFallbackDialog by remember { mutableStateOf(false) }
     var fallbackSetup by remember { mutableStateOf(false) }
@@ -437,7 +477,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     val legacyFolderAuthLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val onSuccess = pendingFolderUnlock
         pendingFolderUnlock = null
-        folderUnlockInProgress = false
         if (result.resultCode == android.app.Activity.RESULT_OK) onSuccess?.invoke()
         else { pendingSensitiveAction = null; pendingAuthFolderId = null }
     }

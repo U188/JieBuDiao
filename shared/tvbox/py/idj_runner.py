@@ -58,6 +58,7 @@ def load(key, source, ext='', site_key='', url=''):
         spider = cls()
         try:
             spider.siteKey = site_key or getattr(spider, 'siteKey', '')
+            spider._idj_instance = key
         except AttributeError:
             pass
         _spiders[key] = spider

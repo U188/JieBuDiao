@@ -18,7 +18,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
+import com.iduanju.jiebudiao.core.util.RecentMap
 import java.util.concurrent.TimeUnit
 
 class HongguoWebAccount(ctx: Context) {
@@ -89,8 +89,8 @@ class HongguoWebAccount(ctx: Context) {
         .followSslRedirects(false)
         .build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val sessionTags = ConcurrentHashMap<String, Pair<String, Long>>()
-    private val lastReportedAt = ConcurrentHashMap<String, Long>()
+    private val sessionTags = java.util.Collections.synchronizedMap(RecentMap<String, Pair<String, Long>>(128))
+    private val lastReportedAt = java.util.Collections.synchronizedMap(RecentMap<String, Long>(128))
     @Volatile private var lastCloudPullAt: Long = 0L
 
     var profile by mutableStateOf<Profile?>(null)
@@ -204,7 +204,7 @@ class HongguoWebAccount(ctx: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "pollQRConnectNative failed", e)
+            Log.w(TAG, "pollQRConnectNative failed: ${e.javaClass.simpleName}")
             QRPollResult.Failed
         }
     }
@@ -333,7 +333,7 @@ class HongguoWebAccount(ctx: Context) {
             }
             cm.flush()
         }.onFailure {
-            Log.w(TAG, "applyPortableAuthJson cookie install failed", it)
+            Log.w(TAG, "applyPortableAuthJson cookie install failed: ${it.javaClass.simpleName}")
         }
 
         sessionTags.clear()
@@ -391,7 +391,7 @@ class HongguoWebAccount(ctx: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "refreshProfile failed", e)
+            Log.w(TAG, "refreshProfile failed: ${e.javaClass.simpleName}")
             profile
         } finally {
             withContext(Dispatchers.Main + NonCancellable) { syncing = false }
@@ -417,7 +417,7 @@ class HongguoWebAccount(ctx: Context) {
             }
             cm.flush()
         }.onFailure {
-            Log.w(TAG, "logout cookie clear failed", it)
+            Log.w(TAG, "logout cookie clear failed: ${it.javaClass.simpleName}")
         }
         sessionTags.clear()
         lastReportedAt.clear()
@@ -581,7 +581,7 @@ class HongguoWebAccount(ctx: Context) {
                 for (attempt in 0..1) {
                     val sessionTag = fetchSessionTag(seriesId, vid, cookie, forceRefresh = attempt > 0)
                     if (sessionTag == null) {
-                        Log.w(TAG, "reportProgressAsync: missing pcHistorySessionTag for $seriesId/$vid")
+                        Log.w(TAG, "reportProgressAsync: missing session tag")
                         withContext(Dispatchers.Main + NonCancellable) { lastSyncNote = "未获取到网页同步会话，请尝试重新登录" }
                         return@launch
                     }
@@ -602,7 +602,7 @@ class HongguoWebAccount(ctx: Context) {
                         val respBody = resp.body?.string().orEmpty()
                         val json = runCatching { JSONObject(respBody) }.getOrNull()
                         val ok = json?.optBoolean("isSuccess") == true
-                        Log.i(TAG, "watch-history attempt=$attempt HTTP ${resp.code} ok=$ok body=${respBody.take(160)}")
+                        Log.i(TAG, "watch-history attempt=$attempt HTTP ${resp.code} ok=$ok")
                         if (ok) {
                             withContext(Dispatchers.Main + NonCancellable) {
                                 lastSyncNote = "已同步第 $episodeNumber 集到红果"
@@ -622,7 +622,7 @@ class HongguoWebAccount(ctx: Context) {
                     }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "reportProgressAsync failed", e)
+                Log.w(TAG, "reportProgressAsync failed: ${e.javaClass.simpleName}")
             }
         }
     }
