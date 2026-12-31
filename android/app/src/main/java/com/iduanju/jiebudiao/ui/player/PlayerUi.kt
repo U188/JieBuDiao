@@ -30,8 +30,7 @@ internal class PlayerUi(private val ctx: Context) {
         private set
     var panel: PlayerPanel? by mutableStateOf(if (BuildConfig.DEBUG) PlayerPanel.of(UiEvidence.panel) else null)
     var locked by mutableStateOf(false)
-    var danmaku by mutableStateOf(PlayerPrefs.getDanmaku(ctx))
-        private set
+    val danmaku get() = PlayerPrefs.danmaku
     var fill by mutableStateOf(PlayerPrefs.getFillMode(ctx))
         private set
     var padDrawerOpen by mutableStateOf(true)
@@ -49,7 +48,7 @@ internal class PlayerUi(private val ctx: Context) {
     fun subPanel(target: PlayerPanel) { panelParent = panel; panel = target }
     fun backPanel() { panel = panelParent; panelParent = null }
     fun applyFill(on: Boolean) { fill = on; PlayerPrefs.setFillMode(ctx, on) }
-    fun applyDanmaku(on: Boolean) { danmaku = on; PlayerPrefs.setDanmaku(ctx, on) }
+    fun applyDanmaku(on: Boolean) { PlayerPrefs.danmaku = on }
 }
 
 /** Sizes of the chrome for phone portrait / phone landscape / tablet. */

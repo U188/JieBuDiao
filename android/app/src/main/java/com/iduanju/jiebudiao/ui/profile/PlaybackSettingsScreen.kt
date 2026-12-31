@@ -53,7 +53,6 @@ private fun PlayingPreferences(speed: Float, onSpeed: (Float) -> Unit) {
     val options = remember { (listOf(.75f, 1f, 1.25f, 1.5f, 2f) + speed).distinct().sorted() }
     var autoNext by remember { mutableStateOf(PlayerPrefs.getAutoNext(context)) }
     var recommend by remember { mutableStateOf(PlayerPrefs.getAutoContinueNextDrama(context)) }
-    var backgroundPlay by remember { mutableStateOf(PlayerPrefs.getBackgroundPlay(context)) }
     var filterAds by remember { mutableStateOf(HLSAdFilter.enabled) }
     ProfileSection("默认倍速")
     ProfileTabs(options.map { "${it}×" }, options.indexOf(speed), solid = true) { onSpeed(options[it]) }
@@ -69,9 +68,8 @@ private fun PlayingPreferences(speed: Float, onSpeed: (Float) -> Unit) {
             PlayerPrefs.setAutoContinueNextDrama(context, it)
         }
         PreferenceDivider()
-        SwitchRow("后台播放", null, "切到后台或熄屏后继续听剧", backgroundPlay) {
-            backgroundPlay = it
-            PlayerPrefs.setBackgroundPlay(context, it)
+        SwitchRow("后台播放", null, "切到后台或熄屏后继续听剧", PlayerPrefs.backgroundPlay) {
+            PlayerPrefs.backgroundPlay = it
         }
         PreferenceDivider()
         SwitchRow("过滤插播广告", null, "适用于部分 HLS 视频片源", filterAds) {
@@ -84,12 +82,9 @@ private fun PlayingPreferences(speed: Float, onSpeed: (Float) -> Unit) {
 
 @Composable
 private fun DanmakuPreferences() {
-    val context = LocalContext.current
-    var enabled by remember { mutableStateOf(PlayerPrefs.getDanmaku(context)) }
     ProfileCard(Modifier.padding(top = 24.dp)) {
-        SwitchRow("默认开启弹幕", null, null, enabled) {
-            enabled = it
-            PlayerPrefs.setDanmaku(context, it)
+        SwitchRow("默认开启弹幕", null, null, PlayerPrefs.danmaku) {
+            PlayerPrefs.danmaku = it
         }
         PreferenceDivider()
         SwitchRow("防挡字幕", null, null, DanmakuPrefs.avoidSubtitle) { DanmakuPrefs.avoidSubtitle = it }
@@ -123,15 +118,17 @@ private fun DanmakuPreferences() {
 @Composable
 private fun BufferPreferences() {
     val settings = IdjApp.instance.settings
-    var prefetch by remember { mutableStateOf(settings.prefetchEnabled) }
     ProfileSection("预加载与缓存")
     ProfileCard {
-        SwitchRow("预加载下一集", null, null, prefetch) {
-            prefetch = it
+        SwitchRow("预加载下一集", null, null, settings.prefetchEnabled) {
             settings.prefetchEnabled = it
         }
         PreferenceDivider()
-        BufferSlider("播放缓存上限", settings.playbackCacheMB, 100..2000 step 100, ::formatMaxPrebuffer) { settings.playbackCacheMB = it }
+        BufferSlider("剧集文件缓存上限", settings.playbackCacheMB, 100..2000 step 100, ::formatMaxPrebuffer) {
+            val reduced = it < settings.playbackCacheMB
+            settings.playbackCacheMB = it
+            if (reduced) com.iduanju.jiebudiao.ui.player.EpisodeCache.trimWhenIdle()
+        }
         PreferenceDivider()
         BufferSlider("最大预缓冲", PlaybackSettings.maxPrebufferMb, 64..512 step 16, ::formatMaxPrebuffer, PlaybackSettings::setMaxPrebufferMb)
     }
@@ -157,7 +154,7 @@ private fun PreferenceDivider() = Hairline(Modifier.padding(horizontal = 14.dp))
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PreferenceLabel(title: String, value: String? = null) {
+internal fun PreferenceLabel(title: String, value: String? = null) {
     val colors = IdjThemeColors
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
         Text(title, color = colors.text, style = profileRowTitle)

@@ -210,10 +210,9 @@ fun SearchResults(vm: TvSearchState, sources: List<com.iduanju.jiebudiao.ui.tv.s
             }
         }
         if (items.isNotEmpty()) vm.error?.let { Text(it, color = IdjThemeColors.danger, fontSize = TvDimens.textMeta) }
-        if (vm.hasMore) TvChip("search:more", when {
-            vm.loading -> "搜索中…"
-            vm.error != null -> "重试 / 加载更多"
-            else -> "加载更多"
-        }, onMore, zone = "search:results")
+        if (vm.canRetry || vm.hasMore) Row(horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceMd)) {
+            if (vm.canRetry) TvChip("search:retry", "重试失败片源", { vm.retryFailed(sources) }, zone = "search:results")
+            if (vm.hasMore) TvChip("search:more", if (vm.loading) "搜索中…" else "加载更多", onMore, zone = "search:results")
+        }
     }
 }

@@ -260,7 +260,6 @@ private fun SettingsSyncTab(actions: MineActions, backup: MineBackupActions) {
     val toast = LocalTvToast.current
     val speed = remember { mutableStateOf(PlayerPrefs.getSpeed(ctx)) }
     val autoNext = remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
-    val danmakuOn = remember { mutableStateOf(PlayerPrefs.getDanmaku(ctx)) }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val twoCol = maxWidth >= 680.dp
@@ -268,7 +267,7 @@ private fun SettingsSyncTab(actions: MineActions, backup: MineBackupActions) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
                     PlaybackSettingsCard(speed, autoNext, ctx, host, toast)
-                    DanmakuSettingsCard(danmakuOn, ctx, host, toast)
+                    DanmakuSettingsCard(host, toast)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
                     SyncBackupCard(actions, backup)
@@ -278,7 +277,7 @@ private fun SettingsSyncTab(actions: MineActions, backup: MineBackupActions) {
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
                 PlaybackSettingsCard(speed, autoNext, ctx, host, toast)
-                DanmakuSettingsCard(danmakuOn, ctx, host, toast)
+                DanmakuSettingsCard(host, toast)
                 SyncBackupCard(actions, backup)
                 UpdateInterfaceCard(actions)
             }
@@ -353,8 +352,6 @@ private fun PlaybackSettingsCard(
 
 @Composable
 private fun DanmakuSettingsCard(
-    danmakuOn: androidx.compose.runtime.MutableState<Boolean>,
-    ctx: android.content.Context,
     host: com.iduanju.jiebudiao.ui.tv.components.TvOverlayHost,
     toast: com.iduanju.jiebudiao.ui.tv.focus.TvToast,
 ) {
@@ -365,13 +362,12 @@ private fun DanmakuSettingsCard(
                 key = "mine:dm:toggle",
                 title = "默认开启弹幕",
                 onClick = {
-                    danmakuOn.value = !danmakuOn.value
-                    PlayerPrefs.setDanmaku(ctx, danmakuOn.value)
-                    toast.show(if (danmakuOn.value) "已默认开启弹幕" else "已默认关闭弹幕")
+                    PlayerPrefs.danmaku = !PlayerPrefs.danmaku
+                    toast.show(if (PlayerPrefs.danmaku) "已默认开启弹幕" else "已默认关闭弹幕")
                 },
                 icon = TvIcon.Bolt,
                 subtitle = "支持片源进入播放器时自动显示弹幕",
-                trailing = { TvToggleSwitch(danmakuOn.value) },
+                trailing = { TvToggleSwitch(PlayerPrefs.danmaku) },
             )
             TvListRow(
                 key = "mine:dm:font",

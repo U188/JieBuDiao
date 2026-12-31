@@ -185,7 +185,7 @@ object Catalog {
     private fun plugin(sid: String): PluginVideo = PluginVideo.pluginId(sid)?.let { IdjApp.instance.plugins.video(it) }
         ?: throw ProviderException.invalid("插件已删除")
 
-    private inline fun <T> friendly(f: () -> T): T = try { f() } catch (e: PluginException) { throw ProviderException(e.friendly) }
+    private inline fun <T> friendly(f: () -> T): T = try { f() } catch (e: PluginException) { throw ProviderException(e.friendly, e) }
 
     private fun publish(sid: String, slot: DetailSlot, detail: HGSeriesDetail) {
         val cacheable = detail.episodes.isNotEmpty() && !isLive(sid) && !detail.isLive

@@ -8,7 +8,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
-import android.os.SystemClock
+import com.iduanju.jiebudiao.playback.SleepTimer
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -713,12 +713,11 @@ class MusicPlayerController(
             return
         }
         sleepRemainingSec = minutes * 60
-        val deadline = SystemClock.elapsedRealtime() + minutes * 60_000L
+        val deadline = SleepTimer.deadline(minutes)
         sleepJob = scope.launch {
             while (isActive) {
                 delay(1000)
-                val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                val next = ((remaining + 999) / 1000).toInt()
+                val next = SleepTimer.secondsLeft(deadline)
                 sleepRemainingSec = next
                 if (next in 1..30 && fadeJob?.isActive != true) {
                     exo?.volume = sleepVolume

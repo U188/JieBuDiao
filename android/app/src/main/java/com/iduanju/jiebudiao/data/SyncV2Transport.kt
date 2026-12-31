@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.data
 
 import com.iduanju.jiebudiao.core.sync.SyncV2Manifest
+import com.iduanju.jiebudiao.core.sync.SyncV2Segment
 import okhttp3.HttpUrl
 
 /**
@@ -9,13 +10,13 @@ import okhttp3.HttpUrl
  */
 internal interface SyncV2Transport {
     /** 当前 manifest；404 返回 null。 */
-    fun getManifest(): RemoteSnapshot?
+    suspend fun getManifest(): RemoteSnapshot?
 
     /** 前一代 manifest；404 返回 null。 */
-    fun getPreviousManifest(): RemoteSnapshot?
+    suspend fun getPreviousManifest(): RemoteSnapshot?
 
     /** 段压缩 blob；404 返回 null。 */
-    fun getBlob(sha256: String): ByteArray?
+    suspend fun getBlob(segment: SyncV2Segment): ByteArray?
 
     /** 写入段 blob；412 返回 false（整轮重来）。 */
     fun putBlob(sha256: String, bytes: ByteArray): Boolean
@@ -27,18 +28,20 @@ internal interface SyncV2Transport {
     fun deleteBlob(sha256: String)
 
     /** v1 单文件归档（只读回退）；404 返回 null。 */
-    fun getV1(): RemoteSnapshot?
+    suspend fun getV1(): RemoteSnapshot?
 }
 
 /** WebDAV 实现：路径由「服务器 + 远程目录」拼出，鉴权与重定向沿用 [WebDAVSync] 的同一个请求器。 */
 internal class WebDavSyncV2Transport(private val target: WebDAVSync.Target) : SyncV2Transport {
     private var foldersReady = false
 
-    override fun getManifest(): RemoteSnapshot? = readFile(SyncV2Manifest.MANIFEST_PATH)
+    override suspend fun getManifest(): RemoteSnapshot? = readFile(SyncV2Manifest.MANIFEST_PATH)
 
-    override fun getPreviousManifest(): RemoteSnapshot? = readFile(SyncV2Manifest.PREVIOUS_PATH)
+    override suspend fun getPreviousManifest(): RemoteSnapshot? = readFile(SyncV2Manifest.PREVIOUS_PATH)
 
-    override fun getBlob(sha256: String): ByteArray? = readFile("${SyncV2Manifest.BLOBS_DIR}/$sha256")?.bytes
+    override suspend fun getBlob(segment: SyncV2Segment): ByteArray? = readFile(
+        "${SyncV2Manifest.BLOBS_DIR}/${segment.sha256}", segment.bytes + segment.bytes / 64 + 65536L,
+    )?.bytes
 
     override fun putBlob(sha256: String, bytes: ByteArray): Boolean {
         ensureFolders()
@@ -51,10 +54,10 @@ internal class WebDavSyncV2Transport(private val target: WebDAVSync.Target) : Sy
         WebDAVSync.executeSameHost(fileUrl("${SyncV2Manifest.BLOBS_DIR}/$sha256"), "DELETE", target.authHeader)
     }
 
-    override fun getV1(): RemoteSnapshot? = WebDAVSync.getFile(target)
+    override suspend fun getV1(): RemoteSnapshot? = WebDAVSync.getFile(target)
 
-    private fun readFile(relative: String): RemoteSnapshot? {
-        val response = WebDAVSync.executeSameHost(fileUrl(relative), "GET", target.authHeader)
+    private suspend fun readFile(relative: String, maxBytes: Long = 256L shl 10): RemoteSnapshot? {
+        val response = WebDAVSync.getSameHost(fileUrl(relative), target.authHeader, maxBytes)
         when {
             response.code == HTTP_NOT_FOUND -> return null
             response.code == HTTP_UNAUTHORIZED || response.code == HTTP_FORBIDDEN ->

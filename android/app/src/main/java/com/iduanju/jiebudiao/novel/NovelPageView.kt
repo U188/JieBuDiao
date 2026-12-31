@@ -79,6 +79,11 @@ internal class NovelPageView(context:Context):View(context) {
     init {isClickable=true;isFocusable=true;importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES}
     var onMenu:()->Unit={};var onEdge:(Int)->Unit={};var onPosition:(Int,Int,Int)->Unit={_,_,_->}
     var enabledTurns=true
+    fun cancelTurn() {
+        animator?.cancel()
+        drag = 0f
+        invalidate()
+    }
     private var settings=ReaderSettings();private var body="";private var chapter="";private var key=""
     private var layout:StaticLayout?=null;private var firstLines=listOf(0);private var page=0;private var pendingOffset=0
     private val ink=TextPaint(Paint.ANTI_ALIAS_FLAG);private val small=TextPaint(Paint.ANTI_ALIAS_FLAG);private val fill=Paint(Paint.ANTI_ALIAS_FLAG)

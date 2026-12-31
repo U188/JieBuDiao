@@ -26,8 +26,10 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
     lateinit var pluginAccounts: com.iduanju.jiebudiao.plugin.PluginAccountManager
         private set
     val manga by lazy { com.iduanju.jiebudiao.manga.MangaStore(this) }
-    val novelCache by lazy { com.iduanju.jiebudiao.core.novel.NovelCache(java.io.File(filesDir, "novel-cache-v2")) }
-    val localBooks by lazy { com.iduanju.jiebudiao.core.novel.LocalNovelLibrary(java.io.File(filesDir, "local-novels")) }
+    internal val novelCacheDir by lazy { java.io.File(filesDir, "novel-cache-v2") }
+    internal val localBooksDir by lazy { java.io.File(filesDir, "local-novels") }
+    val novelCache by lazy { com.iduanju.jiebudiao.core.novel.NovelCache(novelCacheDir) }
+    val localBooks by lazy { com.iduanju.jiebudiao.core.novel.LocalNovelLibrary(localBooksDir) }
     lateinit var huangguo: com.iduanju.jiebudiao.core.huangguo.HuangguoClient
         private set
     lateinit var updater: com.iduanju.jiebudiao.update.AppUpdater
@@ -40,6 +42,7 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
     val musicFreeStore by lazy { com.iduanju.jiebudiao.music.MusicFreePluginStore(this) }
     lateinit var musicPlayer: com.iduanju.jiebudiao.music.MusicPlayerController
         private set
+    internal val audiobookSearchHistory by lazy { com.iduanju.jiebudiao.data.SearchHistoryStore(this, "audiobook") }
     lateinit var audiobookStore: com.iduanju.jiebudiao.audiobook.AudiobookStore
         private set
     lateinit var audiobookPlayer: com.iduanju.jiebudiao.audiobook.AudiobookPlayerController

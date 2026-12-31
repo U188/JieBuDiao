@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.iduanju.jiebudiao.core.plugin.*
+import com.iduanju.jiebudiao.core.util.replaceAtomically
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -96,8 +97,11 @@ class PluginStore(private val ctx: Context,
     private val live = HashMap<String, RuntimeSlot>()
     private val clearing = HashSet<String>()
     private val comics = mutableStateMapOf<String, PluginComic>()
-    private val manifestCache = java.util.concurrent.ConcurrentHashMap<String, PluginManifest>()
-    private val capsCache = mutableStateMapOf<String, Set<String>>()
+    private data class Metadata(val manifest: PluginManifest, val entryHash: String, val capabilities: Set<String>) {
+        fun matches(record: Installed) = manifest.id == record.id && manifest.version == record.version &&
+            (record.entryHash == null || entryHash == record.entryHash)
+    }
+    private val metadata = mutableStateMapOf<String, Metadata>()
     private val extraDomainsCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
     private val hashScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -107,25 +111,33 @@ class PluginStore(private val ctx: Context,
      */
     fun installedEntryHash(id: String): String? = plugins.firstOrNull { it.id == id }?.entryHash
 
+    private fun cached(plugin: Installed) = metadata[plugin.id]?.takeIf { it.matches(plugin) }
+
+    internal fun cachedManifest(plugin: Installed): PluginManifest? = cached(plugin)?.manifest
+
+    internal suspend fun loadManifest(plugin: Installed): PluginManifest? {
+        cachedManifest(plugin)?.let { return it }
+        val loaded = kotlinx.coroutines.withContext(Dispatchers.IO) { readMetadata(plugin.id) } ?: return null
+        return publish(plugin, loaded)?.manifest
+    }
+
     private fun backfillEntryHashes() {
-        val missing = plugins.filter { it.entryHash == null || (it.type == "music" && it.id !in capsCache) }
+        val missing = plugins.filter { it.entryHash == null || (it.type == "music" && it.id !in metadata) }
         if (missing.isEmpty()) return
         hashScope.launch {
             val hashes = missing.mapNotNull { record ->
-                val bundle = runCatching { PluginBundle.parse(File(root, "${record.id}/bundle.idjplugin").readText()) }.getOrNull()
-                    ?: return@mapNotNull null
-                val hash = record.entryHash ?: PluginManifest.fileHash(bundle.source.toByteArray(Charsets.UTF_8))
-                Triple(record, hash, if (record.type == "music") buildStaticCaps(bundle) else null)
+                readMetadata(record.id)?.let { record to it }
             }
             onMainSync {
                 var changed = false
-                for ((record, hash, caps) in hashes) {
-                    val index = plugins.indexOfFirst { it === record }
-                    if (index < 0) continue
-                    if (caps != null) capsCache[record.id] = caps
-                    if (record.entryHash == hash) continue
-                    plugins[index] = record.copy(entryHash = hash)
-                    changed = true
+                synchronized(live) {
+                    for ((record, candidate) in hashes) {
+                        val current = publish(record, candidate) ?: continue
+                        if (record.entryHash != null) continue
+                        val index = plugins.indexOfFirst { it === record }
+                        plugins[index] = record.copy(entryHash = current.entryHash)
+                        changed = true
+                    }
                 }
                 if (changed) save()
             }
@@ -151,24 +163,33 @@ class PluginStore(private val ctx: Context,
     private fun save() { sp.edit().putString(KEY, JSONArray(plugins.map { it.toJSON() }).toString()).apply() }
 
     /** Cached manifest loaded from disk (never blocks QuickJS). */
-    fun manifest(id: String): PluginManifest? = manifestCache[id] ?: runCatching {
+    fun manifest(id: String): PluginManifest? = metadataFor(id)?.manifest
+
+    private fun readMetadata(id: String): Metadata? = runCatching {
         val text = File(root, "$id/bundle.idjplugin").takeIf { it.isFile }?.readText() ?: return null
-        PluginBundle.parse(text).manifest.also { manifestCache[id] = it }
+        describe(PluginBundle.parse(text))
     }.getOrNull()
 
-    /** Static capability check (manifest.capabilities or source export) — never blocks QuickJS on the main thread. */
-    fun hasCapability(id: String, cap: String): Boolean {
-        val caps = capsCache.getOrPut(id) { detectCapsFromDisk(id) }
-        return cap in caps
+    private fun metadataFor(id: String): Metadata? {
+        val record = plugins.firstOrNull { it.id == id } ?: return null
+        return cached(record) ?: readMetadata(id)?.let { publish(record, it) }
     }
+
+    private fun publish(record: Installed, candidate: Metadata): Metadata? = synchronized(live) {
+        if (record.id in clearing || plugins.none { it === record } || !candidate.matches(record)) return@synchronized null
+        cached(record) ?: candidate.also { metadata[record.id] = it }
+    }
+
+    /** Static capability check (manifest.capabilities or source export) — never blocks QuickJS on the main thread. */
+    fun hasCapability(id: String, cap: String): Boolean = cap in metadataFor(id)?.capabilities.orEmpty()
 
     fun hasDanmakuCapability(id: String): Boolean = hasCapability(id, "danmaku")
 
     internal fun knownCapability(plugin: Installed, cap: String): Boolean =
-        capsCache[plugin.id]?.contains(cap) ?: (cap in plugin.capabilities.orEmpty())
+        cached(plugin)?.capabilities?.contains(cap) ?: (cap in plugin.capabilities.orEmpty())
 
     internal fun knownCapability(id: String, cap: String): Boolean =
-        capsCache[id]?.contains(cap) ?: (cap in plugins.firstOrNull { it.id == id }?.capabilities.orEmpty())
+        plugins.firstOrNull { it.id == id }?.let { knownCapability(it, cap) } == true
 
     fun videoPlugins(adultUnlocked: Boolean, capability: String? = null): List<Installed> =
         visible(adultUnlocked).filter {
@@ -180,10 +201,9 @@ class PluginStore(private val ctx: Context,
             it.enabled && it.type == "music" && (capability == null || hasCapability(it.id, capability))
         }
 
-    private fun cacheCapabilities(id: String, bundle: PluginBundle, capabilities: Set<String> = buildStaticCaps(bundle)) {
-        manifestCache[id] = bundle.manifest
-        capsCache[id] = capabilities
-    }
+    private fun describe(bundle: PluginBundle) = Metadata(
+        bundle.manifest, PluginManifest.fileHash(bundle.source.toByteArray(Charsets.UTF_8)), buildStaticCaps(bundle),
+    )
 
     private fun buildStaticCaps(b: PluginBundle): Set<String> {
         val out = HashSet<String>(b.manifest.capabilities)
@@ -192,13 +212,6 @@ class PluginStore(private val ctx: Context,
         }
         return out
     }
-
-    private fun detectCapsFromDisk(id: String): Set<String> = runCatching {
-        val text = File(root, "$id/bundle.idjplugin").takeIf { it.isFile }?.readText() ?: return emptySet()
-        val b = PluginBundle.parse(text)
-        manifestCache[id] = b.manifest
-        buildStaticCaps(b)
-    }.getOrDefault(emptySet())
 
     private fun detach(id: String? = null) {
         val removed = synchronized(live) {
@@ -221,8 +234,8 @@ class PluginStore(private val ctx: Context,
                 slot.video?.inst?.close()
                 slot.sports?.inst?.close()
             }
-            settingsStore.remove(id)
             delete()
+            settingsStore.remove(id)
         } finally {
             synchronized(live) { clearing.remove(id) }
         }
@@ -230,12 +243,15 @@ class PluginStore(private val ctx: Context,
 
     fun reloadFromDisk() {
         onMainSync {
-            manifestCache.clear()
-            capsCache.clear()
+            val records = mutableListOf<Installed>()
+            runCatching { val array = JSONArray(sp.getString(KEY, "[]")); for (index in 0 until array.length()) records.add(Installed.of(array.getJSONObject(index))) }
+            synchronized(live) {
+                metadata.clear()
+                plugins.clear()
+                plugins.addAll(records)
+            }
             extraDomainsCache.clear()
             comics.clear()
-            plugins.clear()
-            runCatching { val a = JSONArray(sp.getString(KEY, "[]")); for (i in 0 until a.length()) plugins.add(Installed.of(a.getJSONObject(i))) }
             plugins.forEach { extraDomainsCache[it.id] = it.extraDomains; refreshComic(it) }
             detach()
             com.iduanju.jiebudiao.data.Catalog.invalidatePluginDetails()
@@ -292,10 +308,9 @@ class PluginStore(private val ctx: Context,
         } finally {
             probe.close()
         }
-        dir.mkdirs(); File(dir, "bundle.idjplugin").writeText(text)
-        cacheCapabilities(b.manifest.id, b)
+        val candidate = describe(b)
+        File(dir, "bundle.idjplugin").replaceAtomically { it.writeText(text) }
         val m = b.manifest
-        val entryHash = PluginManifest.fileHash(b.source.toByteArray(Charsets.UTF_8))
         // 升级后剪除新 manifest 已删除的设置键，避免旧 secret 残留。
         settingsStore.prune(m.id, m.settings.map { it.key }.toSet())
         detach(m.id)
@@ -312,15 +327,22 @@ class PluginStore(private val ctx: Context,
                 origin = origin,
                 extraDomains = prev?.extraDomains.orEmpty(),
                 capabilities = m.capabilities,
-                entryHash = entryHash,
+                entryHash = candidate.entryHash,
                 homeGroupKey = m.homeGroupKey,
                 homeGroupLabel = m.homeGroupLabel,
             )
             extraDomainsCache[m.id] = r.extraDomains
-            val i = plugins.indexOfFirst { it.id == m.id }
-            if (i >= 0) plugins[i] = r else plugins.add(r)
+            synchronized(live) {
+                val index = plugins.indexOfFirst { it.id == m.id }
+                if (index >= 0) plugins[index] = r else plugins.add(r)
+                metadata[m.id] = candidate
+            }
             save()
             invalidateContent(m.id)
+            if (prev != null && (prev.type == "video" || prev.type == "shortdrama") &&
+                (prev.type != r.type || prev.version != r.version || prev.entryHash != r.entryHash)) {
+                com.iduanju.jiebudiao.ui.player.EpisodeCache.invalidatePlugin(m.id)
+            }
             com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
             // 顶栏自动组：首次安装加入声明的 homeGroup、更新改组时迁移（失败不影响安装本身）。
@@ -519,21 +541,34 @@ class PluginStore(private val ctx: Context,
 
     fun removeBatch(ids: Set<String>): Int {
         if (ids.isEmpty()) return 0
+        val deleted = mutableSetOf<String>()
         var removed = 0
-        for (id in ids) {
-            clearRuntime(id) {
-                manifestCache.remove(id)
-                capsCache.remove(id)
-                extraDomainsCache.remove(id)
-                File(root, id).deleteRecursively()
+        try {
+            for (id in ids) {
+                clearRuntime(id) {
+                    val directory = File(root, id)
+                    check(!directory.exists() || directory.deleteRecursively()) { "插件文件删除失败，请重试" }
+                    extraDomainsCache.remove(id)
+                }
+                deleted.add(id)
             }
+        } finally {
+            if (deleted.isNotEmpty()) removed = removeFromIndex(deleted)
         }
+        return removed
+    }
+
+    private fun removeFromIndex(ids: Set<String>): Int {
+        var removed = 0
         onMainSync {
             val before = plugins.size
-            plugins.removeAll { it.id in ids }
-            removed = before - plugins.size
+            synchronized(live) {
+                plugins.removeAll { it.id in ids }
+                ids.forEach { metadata.remove(it) }
+            }
             val app = com.iduanju.jiebudiao.IdjApp.instance
             runCatching { app.settings.removeSourcesFromFolders(ids) }
+            removed = before - plugins.size
             if (removed > 0) {
                 save()
                 ids.forEach(::invalidateContent)
@@ -565,6 +600,7 @@ class PluginStore(private val ctx: Context,
 
     fun video(id: String): PluginVideo = withSlot(id) { slot ->
         slot.video?.takeIf { it.inst.broken == null }?.let { return@withSlot it }
+        val record = plugins.firstOrNull { it.id == id }
         val text = File(root, "$id/bundle.idjplugin").takeIf { it.exists() }?.readText() ?: throw PluginException("E_INTERNAL", "插件未安装")
         val b = PluginBundle.parse(text)
         val initialExtra = extraDomains(id)
@@ -589,11 +625,11 @@ class PluginStore(private val ctx: Context,
                 completed
             }
         }
-        val capabilities = buildStaticCaps(b)
+        val candidate = describe(b)
         val provider = PluginVideo(PluginInstance(b, host, ::QuickJSEngine), extraDomains = initialExtra)
         synchronized(live) {
             checkCurrent(id, slot, provider.inst)
-            cacheCapabilities(id, b, capabilities)
+            if (record != null) publish(record, candidate)
             slot.video = provider
         }
         provider

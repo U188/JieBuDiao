@@ -133,7 +133,7 @@ private inline fun <T> sportsResult(load: () -> T): Result<T> = try {
     Result.failure(failure)
 }
 
-private fun Throwable.sportsError() = message?.takeIf { it.isNotBlank() } ?: "赛事数据加载失败"
+private fun Throwable.sportsError() = (this as? PluginException)?.friendly ?: message?.takeIf { it.isNotBlank() } ?: "赛事数据加载失败"
 
 internal fun <Source, T> sportsTabResult(source: Source, load: () -> SportsSection<T>): Pair<Source, SportsSection<T>> =
     source to sportsResult(load).getOrElse { SportsSection(error = it.sportsError()) }

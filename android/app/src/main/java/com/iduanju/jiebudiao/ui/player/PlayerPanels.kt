@@ -489,7 +489,7 @@ private fun TracksPanel(session: PlayerSession) {
 private fun MorePanel(session: PlayerSession, ui: PlayerUi, enhance: EnhanceState, nextDrama: NextDramaController, onCopyTitle: () -> Unit) {
     val sleepNote = when {
         session.sleepMode == -1 -> "定时：播完本集"
-        session.sleepMode > 0 && session.sleepEndMs > 0L -> "定时：约 ${((session.sleepEndMs - System.currentTimeMillis()).coerceAtLeast(0L) / 60_000L) + 1} 分钟后暂停"
+        session.sleepMinutesLeft > 0 -> "定时：约 ${session.sleepMinutesLeft} 分钟后暂停"
         else -> null
     }
     if (session.shuttle) {

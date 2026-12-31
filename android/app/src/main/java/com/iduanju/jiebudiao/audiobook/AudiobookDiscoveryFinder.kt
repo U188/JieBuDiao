@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.Audiobook
-import com.iduanju.jiebudiao.data.SearchHistoryStore
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -33,8 +32,9 @@ internal fun DiscoveryFinder(
 ) {
     val go = LocalNavigate.current
     val search = viewModel<AudiobookSearchModel>().controller
-    val history = remember { SearchHistoryStore(IdjApp.instance, "audiobook") }
-    val sources = rememberAudiobookSearchSources()
+    val history = IdjApp.instance.audiobookSearchHistory
+    val resolved = rememberAudiobookSearchSources()
+    val sources = resolved.orEmpty()
     val session = discovery.active?.takeIf { it.source == source }
     var text by rememberSaveable { mutableStateOf("") }
     var currentOnly by rememberSaveable { mutableStateOf(local) }
@@ -47,7 +47,7 @@ internal fun DiscoveryFinder(
         derivedStateOf { sources.associate { it.id to discovery.loadedBooks(it.id) } }
     }
     val dismiss = { search.submit("", emptyList()); onDismiss() }
-    SubmitAudiobookSearch(term, targets, search)
+    if (resolved != null) SubmitAudiobookSearch(term, targets, search)
     val height = minOf(580.dp, LocalLayoutMetrics.current.heightDp.dp * .81f)
     GlassBottomSheet(dismiss, Modifier.height(height), maxWidth = 520.dp, contentPadding = PaddingValues(horizontal = 18.dp)) {
         val keyboard = LocalSoftwareKeyboardController.current
@@ -57,7 +57,7 @@ internal fun DiscoveryFinder(
             GlassSearchField(text, { text = it }, Modifier.weight(1f), placeholder = "搜书名、作者、主播",
                 fieldModifier = Modifier.focusRequester(field), onSearch = {
                     history.add(term)
-                    search.submit(term, targets)
+                    if (resolved != null) search.submit(term, targets)
                     keyboard?.hide()
                 })
             PlainIconButton(Icons.Rounded.Close, "返回发现", Modifier.size(48.dp), onClick = dismiss)
@@ -86,6 +86,8 @@ internal fun DiscoveryFinder(
                     text = name
                 }
             }
+        } else if (resolved == null) {
+            GlassLoadingBar()
         } else {
             FinderMatches(term, search, targets, loaded = loaded) { book ->
                 keyboard?.hide()

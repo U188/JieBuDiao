@@ -674,13 +674,15 @@ class PluginHost(
     }
 
     companion object {
-        internal fun sameHttpOrigin(from: HttpUrl, to: HttpUrl) =
+        fun sameHttpOrigin(from: HttpUrl, to: HttpUrl) =
             from.scheme == to.scheme && from.host == to.host && from.port == to.port
 
-        internal fun isCredentialHeader(name: String): Boolean {
+        private val privateHeaders = setOf("authorization", "proxy-authorization", "cookie", "cookie2", "referer")
+        private val privateHeaderPattern = Regex("(^|[-_])(token|key|secret|auth|session|password|passwd|pwd)([-_]|$)|api[-_]?key")
+
+        fun isCredentialHeader(name: String): Boolean {
             val lower = name.lowercase(Locale.ROOT)
-            if (lower in setOf("authorization", "proxy-authorization", "cookie", "cookie2", "referer")) return true
-            return Regex("(^|[-_])(token|key|secret|auth|session)([-_]|$)|api[-_]?key").containsMatchIn(lower)
+            return lower in privateHeaders || privateHeaderPattern.containsMatchIn(lower)
         }
 
         const val DEFAULT_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"

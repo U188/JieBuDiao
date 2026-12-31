@@ -15,8 +15,10 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.sync.SyncV2BlobCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,6 +27,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.KeyStore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -243,8 +246,8 @@ class WebDAVSync(private val ctx: Context) {
     suspend fun autoSyncIfNeeded(minIntervalMs: Long = 90_000L) {
         val config = savedConfig
         if (!config.auto || !config.complete || busy != null) return
-        val now = System.currentTimeMillis()
-        if (now - lastAutoAt < minIntervalMs) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastAutoAt != 0L && now - lastAutoAt < minIntervalMs) return
         val target = try {
             config.target()
         } catch (e: SyncException) {
@@ -417,6 +420,18 @@ class WebDAVSync(private val ctx: Context) {
             }
         }
 
+        internal suspend fun getSameHost(url: HttpUrl, auth: String, maxBytes: Long): DavResponse =
+            suspendCancellableCoroutine { continuation ->
+                val active = AtomicReference<Call>()
+                continuation.invokeOnCancellation { active.get()?.cancel() }
+                continuation.resumeWith(runCatching {
+                    executeSameHost(url, "GET", auth, maxBytes = maxBytes) { call ->
+                        active.set(call)
+                        if (!continuation.isActive) call.cancel()
+                    }
+                })
+            }
+
         /** Executes a WebDAV HTTP request allowing redirects only within the original origin. */
         internal fun executeSameHost(
             url: HttpUrl,
@@ -424,6 +439,8 @@ class WebDAVSync(private val ctx: Context) {
             auth: String,
             bodyBytes: ByteArray? = null,
             headers: Map<String, String> = emptyMap(),
+            maxBytes: Long = 256L shl 10,
+            onCall: ((Call) -> Unit)? = null,
         ): DavResponse {
             var currentUrl = url
             val mediaType = "application/octet-stream".toMediaType()
@@ -439,7 +456,9 @@ class WebDAVSync(private val ctx: Context) {
                     else -> null
                 }
                 rb.method(method, body)
-                http.newCall(rb.build()).execute().use { resp ->
+                val call = http.newCall(rb.build())
+                onCall?.invoke(call)
+                call.execute().use { resp ->
                     val code = resp.code
                     val loc = resp.header("Location")
                     if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -451,7 +470,18 @@ class WebDAVSync(private val ctx: Context) {
                         ) throw SyncException("已阻止不安全的 WebDAV 跳转")
                         currentUrl = next
                     } else {
-                        return DavResponse(code, resp.body?.bytes() ?: ByteArray(0), resp.header("ETag"))
+                        val bytes = if (method == "GET" && resp.isSuccessful) {
+                            val payload = resp.body ?: throw SyncException("云端同步文件为空")
+                            val declared = payload.contentLength()
+                            val source = payload.source()
+                            if (declared > maxBytes) throw SyncException("云端同步文件超过上限：$maxBytes 字节")
+                            val limit = if (declared < 0) maxBytes else declared
+                            if (source.request(limit + 1)) throw SyncException("云端同步文件超过上限：$limit 字节")
+                            source.readByteArray().also {
+                                if (declared >= 0 && it.size.toLong() != declared) throw SyncException("云端同步文件长度不符")
+                            }
+                        } else ByteArray(0)
+                        return DavResponse(code, bytes, resp.header("ETag"))
                     }
                 }
             }
@@ -477,8 +507,8 @@ class WebDAVSync(private val ctx: Context) {
             return lastCode
         }
 
-        internal fun getFile(t: Target): RemoteSnapshot? {
-            val resp = executeSameHost(t.fileUrl, "GET", t.authHeader)
+        internal suspend fun getFile(t: Target): RemoteSnapshot? {
+            val resp = getSameHost(t.fileUrl, t.authHeader, 128L shl 20)
             val code = resp.code
             if (code == 401 || code == 403) throw SyncException("WebDAV 鉴权失败（$code），请检查账号与应用专用密码")
             if (code == 404) return null

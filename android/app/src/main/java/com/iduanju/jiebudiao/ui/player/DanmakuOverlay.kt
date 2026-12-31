@@ -149,15 +149,12 @@ object DanmakuPrefs {
         return DEFAULT_SPEED_LEVEL
     }
 
-    private val areaLevelState by lazy {
-        mutableIntStateOf(sp.getInt(KEY_AREA_LEVEL, DEFAULT_AREA_LEVEL).coerceIn(0, 4))
-    }
-    private val opacityState by lazy {
-        mutableFloatStateOf(sp.getFloat(KEY_OPACITY, DEFAULT_OPACITY).coerceIn(0.20f, 1.0f))
-    }
-    private val fontScaleState by lazy {
-        mutableFloatStateOf(sp.getFloat(KEY_FONT_SCALE, DEFAULT_FONT_SCALE).coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE))
-    }
+    private fun savedArea() = sp.getInt(KEY_AREA_LEVEL, DEFAULT_AREA_LEVEL).coerceIn(0, 4)
+    private fun savedOpacity() = sp.getFloat(KEY_OPACITY, DEFAULT_OPACITY).coerceIn(0.20f, 1.0f)
+    private fun savedFontScale() = sp.getFloat(KEY_FONT_SCALE, DEFAULT_FONT_SCALE).coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
+    private val areaLevelState by lazy { mutableIntStateOf(savedArea()) }
+    private val opacityState by lazy { mutableFloatStateOf(savedOpacity()) }
+    private val fontScaleState by lazy { mutableFloatStateOf(savedFontScale()) }
     private val speedLevelState by lazy {
         mutableIntStateOf(loadSavedSpeedLevel())
     }
@@ -175,6 +172,18 @@ object DanmakuPrefs {
     }
     private val blockWordsState by lazy {
         mutableStateOf(parseBlockWords(sp.getString(KEY_BLOCK_WORDS, null)))
+    }
+
+    internal fun reloadFromPrefs() {
+        areaLevelState.intValue = savedArea()
+        opacityState.floatValue = savedOpacity()
+        fontScaleState.floatValue = savedFontScale()
+        speedLevelState.intValue = loadSavedSpeedLevel()
+        avoidSubtitleState.value = sp.getBoolean(KEY_AVOID_SUBTITLE, DEFAULT_AVOID_SUBTITLE)
+        blockColorState.value = sp.getBoolean(KEY_BLOCK_COLOR, DEFAULT_BLOCK_COLOR)
+        mergeDuplicatesState.value = sp.getBoolean(KEY_MERGE_DUPLICATES, DEFAULT_MERGE_DUPLICATES)
+        likesPriorityState.value = sp.getBoolean(KEY_LIKES_PRIORITY, DEFAULT_LIKES_PRIORITY)
+        blockWordsState.value = parseBlockWords(sp.getString(KEY_BLOCK_WORDS, null))
     }
 
     var areaLevel: Int

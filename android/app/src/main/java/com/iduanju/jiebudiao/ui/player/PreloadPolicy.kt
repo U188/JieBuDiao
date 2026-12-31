@@ -1,7 +1,6 @@
 package com.iduanju.jiebudiao.ui.player
 
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pure preload decisions, kept free of Android types so local unit tests can pin them
@@ -100,24 +99,30 @@ enum class WarmState { None, Inflight, Done, Failed }
  * download has not finished, and `cold` when nothing was opened.
  */
 class WarmTracker {
-    private val states = ConcurrentHashMap<String, WarmState>()
+    private val states = LinkedHashMap<String, WarmState>(96, 0.75f, true)
 
-    fun state(vid: String): WarmState = states[vid] ?: WarmState.None
+    @Synchronized fun state(vid: String): WarmState = states[vid] ?: WarmState.None
 
-    fun begin(vid: String) {
+    @Synchronized fun begin(vid: String) {
         states[vid] = WarmState.Inflight
     }
 
     /** [success] must mean the byte download ran to completion; any failure or abort passes false. */
-    fun complete(vid: String, success: Boolean) {
+    @Synchronized fun complete(vid: String, success: Boolean) {
         states[vid] = if (success) WarmState.Done else WarmState.Failed
+        if (states.size > 96) {
+            val iterator = states.entries.iterator()
+            while (states.size > 96 && iterator.hasNext()) {
+                if (iterator.next().value != WarmState.Inflight) iterator.remove()
+            }
+        }
     }
 
-    fun reset(vid: String) {
+    @Synchronized fun reset(vid: String) {
         states.remove(vid)
     }
 
-    fun clear() = states.clear()
+    @Synchronized fun clear() = states.clear()
 
     /**
      * The `cache` label for one episode. [localComplete]: a complete local file backs the

@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.music
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,7 +23,7 @@ enum class MusicResumePolicy(val key: String, val label: String, val detail: Str
  * Global single-app audio arbiter coordinating Music, Video (incl. PiP), Novel TTS, and Novel Audiobook.
  * 1:1 behavioral mirror of iOS `AppAudioArbiter.swift`.
  */
-object AppAudioArbiter {
+object AppAudioArbiter : DefaultLifecycleObserver {
     enum class Owner { NONE, MUSIC, VIDEO, NOVEL_TTS, NOVEL_AUDIO, AUDIOBOOK }
 
     /** Spoken-audio engines register cancellation hooks, including pending chapter resolution. */
@@ -46,8 +47,8 @@ object AppAudioArbiter {
         private set
     private var activeSpeaker: Any? = null
 
-    var appInForeground: Boolean = true
-        internal set
+    private var startedHosts = 0
+    val appInForeground get() = startedHosts > 0
 
     var musicInterruptedAtMs: Long? = null
         private set
@@ -74,10 +75,8 @@ object AppAudioArbiter {
             ?.edit()?.putString(POLICY_KEY, policy.key)?.apply()
     }
 
-    fun lifecycleObserver(): DefaultLifecycleObserver = object : DefaultLifecycleObserver {
-        override fun onStart(owner: LifecycleOwner) { appInForeground = true }
-        override fun onStop(owner: LifecycleOwner) { appInForeground = false }
-    }
+    override fun onStart(owner: LifecycleOwner) { startedHosts++ }
+    override fun onStop(owner: LifecycleOwner) { startedHosts-- }
 
     /** Pure decision helper for unit tests and runtime evaluation. */
     fun shouldAutoResumeMusic(
@@ -95,7 +94,7 @@ object AppAudioArbiter {
         }
     }
 
-    fun claim(owner: Owner, nowMs: Long = System.currentTimeMillis(), speaker: Any? = null) {
+    fun claim(owner: Owner, nowMs: Long = SystemClock.elapsedRealtime(), speaker: Any? = null) {
         val previous = activeOwner
         if (previous == owner && activeSpeaker === speaker) return
         if (previous != owner) clearPendingResume()
@@ -113,7 +112,7 @@ object AppAudioArbiter {
         }
     }
 
-    fun release(owner: Owner, nowMs: Long = System.currentTimeMillis(), inForeground: Boolean = appInForeground, speaker: Any? = null) {
+    fun release(owner: Owner, nowMs: Long = SystemClock.elapsedRealtime(), inForeground: Boolean = appInForeground, speaker: Any? = null) {
         if (activeOwner != owner || activeSpeaker !== speaker) return
         activeSpeaker = null
         val started = musicInterruptedAtMs

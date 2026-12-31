@@ -9,12 +9,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import com.iduanju.jiebudiao.core.plugin.Audiobook
 import com.iduanju.jiebudiao.core.plugin.AudiobookProgress
+import com.iduanju.jiebudiao.data.ProgressWriter
 import org.json.JSONObject
 
 /** Small local history; transient/signed media URLs never enter persistence. */
 class AudiobookStore internal constructor(private val prefs: SharedPreferences, private val clock: () -> Long = System::currentTimeMillis) {
     constructor(ctx: Context) : this(ctx.getSharedPreferences(AudiobookLibraryState.PREFS, Context.MODE_PRIVATE))
     private var library by mutableStateOf(load())
+    private val writer = ProgressWriter()
+    private var latest = library.latestTimestamp()
     val recents: List<AudiobookProgress> get() = library.history
     val favorites: List<Audiobook> by derivedStateOf(structuralEqualityPolicy()) { library.favorites.map { it.book } }
     internal val listenedCounts: Map<String, Int> by derivedStateOf(structuralEqualityPolicy()) {
@@ -26,23 +29,41 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
         private set
 
     private fun load() = AudiobookLibraryState.fromPrefs(AudiobookLibraryState.KEYS.associateWith { prefs.getString(it, null) })
-    private fun nextTime() = maxOf(clock(), library.latestTimestamp() + 1)
-    private fun update(next: AudiobookLibraryState) {
+    private fun nextTime() = maxOf(clock(), latest + 1).also { latest = it }
+    private fun update(next: AudiobookLibraryState, progressOnly: Boolean = false) {
         val previous = library
-        if (next == previous) return
+        if (next == previous && (progressOnly || !writer.dirty)) return
         library = next
-        prefs.edit().apply { next.toPrefs(previous).forEach { (key, value) -> putString(key, value) } }.apply()
+        if (progressOnly) {
+            writer.schedule { encode(next, previous) }
+        } else {
+            val pendingHistory = writer.dirty
+            writer.cancel()
+            encode(next, previous, pendingHistory).apply()
+        }
     }
+
+    private fun encode(next: AudiobookLibraryState, previous: AudiobookLibraryState, forceHistory: Boolean = false) =
+        prefs.edit().apply { next.toPrefs(previous, forceHistory).forEach { (key, value) -> putString(key, value) } }
+
+    internal fun flushProgress() = writer.flush()
+    internal suspend fun flushForBackup() = writer.flushForBackup()
+    internal fun backupSnapshot() = library
 
     fun progress(book: Audiobook): AudiobookProgress? = recents.firstOrNull { it.book.key == book.key }
 
     fun reload() {
+        writer.cancel()
         library = load()
+        latest = library.latestTimestamp()
         speed = prefs.getFloat("speed", 1f).coerceIn(.5f, 3f)
     }
 
     /** Called on Main alongside playback saves, so restore cannot race a five-second progress tick. */
-    internal fun mergeBackup(values: Map<String, String?>) = update(library.merge(AudiobookLibraryState.fromPrefs(values)))
+    internal fun mergeBackup(values: Map<String, String?>) {
+        update(library.merge(AudiobookLibraryState.fromPrefs(values)))
+        latest = maxOf(latest, library.latestTimestamp())
+    }
 
     fun exportPortable(): JSONObject = JSONObject().apply { library.toPrefs().forEach { (key, value) -> put(key, value) } }
 
@@ -54,7 +75,7 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
     fun beginListening(): Long = nextTime()
 
     fun save(progress: AudiobookProgress, sessionStartedAt: Long) =
-        update(library.save(progress.copy(updatedAtMs = nextTime()), sessionStartedAt))
+        update(library.save(progress.copy(updatedAtMs = nextTime()), sessionStartedAt), progressOnly = true)
 
     fun removeHistory(book: Audiobook) = removeHistory(setOf(book.key))
     fun removeHistory(keys: Set<String>) = update(library.deleteHistory(keys, nextTime()))

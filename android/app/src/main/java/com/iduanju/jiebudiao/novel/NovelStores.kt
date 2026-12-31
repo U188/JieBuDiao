@@ -86,12 +86,27 @@ object NovelProgressStore {
     const val KEY_BOOK_PROGRESS = "bookProgress"
     const val KEY_SHELF_META = "shelfMeta"
 
+    private val timeLock = Any()
+
+    internal fun mergeReadingTimes(prefs: android.content.SharedPreferences, times: Map<String, Long>) {
+        if (times.isEmpty()) return
+        synchronized(timeLock) {
+            val editor = prefs.edit()
+            for ((key, elapsed) in times) {
+                if (elapsed > prefs.getLong(key, 0L)) editor.putLong(key, elapsed)
+            }
+            editor.apply()
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val writer = Dispatchers.IO.limitedParallelism(1)
     private val recent = ConcurrentHashMap<String, Position>()
     private var writing: Job? = null
     private var timer: Job? = null
     private var pending: Position? = null
+    private data class ReaderClock(val raw: String?, val key: String, val at: Long)
+    @Volatile private var readerClock: ReaderClock? = null
 
     private data class Position(
         val prefs: android.content.SharedPreferences,
@@ -202,7 +217,15 @@ object NovelProgressStore {
         last: JSONObject? = null,
         titleKey: String? = null,
     ) {
-        val record = Record(chapter.coerceAtLeast(0), offset.coerceAtLeast(0), System.currentTimeMillis(), chapterTitle)
+        val now = System.currentTimeMillis()
+        val at = if (last == null) now else {
+            val queued = recent[progressKey]?.record?.updatedAt ?: 0L
+            val raw = prefs.getString(KEY_BOOK_PROGRESS, null)
+            val stored = readerClock?.takeIf { it.key == progressKey && it.raw === raw }?.at
+                ?: (readStored(prefs)[progressKey]?.updatedAt ?: 0L).also { readerClock = ReaderClock(raw, progressKey, it) }
+            maxOf(now, stored + 1L, queued + 1L)
+        }
+        val record = Record(chapter.coerceAtLeast(0), offset.coerceAtLeast(0), at, chapterTitle)
         val position = Position(prefs, progressKey, canonicalKey, record, last, titleKey)
         if (last == null) return persist(position)
         val previous = pending
@@ -235,32 +258,39 @@ object NovelProgressStore {
         writing?.join()
     }
 
-    @Synchronized
     private fun persist(position: Position) {
+        if (!storePosition(position)) return
+        val progressKey = position.key
+        val split = progressKey.indexOf('|')
+        if (split > 0) {
+            runCatching {
+                com.iduanju.jiebudiao.core.novel.NovelSources.onProgress?.invoke(
+                    progressKey.substring(0, split), progressKey.substring(split + 1), position.record.chapter, position.record.chapterTitle,
+                )
+            }
+        }
+    }
+
+    @Synchronized
+    private fun storePosition(position: Position): Boolean {
         val (prefs, progressKey, canonicalKey, record, last, titleKey) = position
         val del = readDeletedBooks(prefs)
         val prevDel = del.remove(canonicalKey) ?: 0L
         val all = readStored(prefs)
-        if (record.updatedAt < (all[progressKey]?.updatedAt ?: 0L) || record.updatedAt <= prevDel) return
+        if (record.updatedAt < (all[progressKey]?.updatedAt ?: 0L) || record.updatedAt <= prevDel) return false
         val next = record
         all[progressKey] = next
         if (titleKey != null && next.updatedAt >= (all[titleKey]?.updatedAt ?: 0L)) all[titleKey] = next
-        val editor = prefs.edit().putString(KEY_BOOK_PROGRESS, encode(all))
+        val raw = encode(all)
+        val editor = prefs.edit().putString(KEY_BOOK_PROGRESS, raw)
         if (last != null) {
             editor.putInt("reader.offset.$progressKey.${next.chapter}", next.offset)
             if (all.values.none { it.updatedAt > next.updatedAt }) editor.putString("last", last.toString())
         }
         if (prevDel > 0L) editor.putString(KEY_SHELF_META, encodeDeleted(del))
         editor.apply()
-        // Plugin-served books also push the chapter position to the site's official bookshelf (throttled).
-        val split = progressKey.indexOf('|')
-        if (split > 0) {
-            runCatching {
-                com.iduanju.jiebudiao.core.novel.NovelSources.onProgress?.invoke(
-                    progressKey.substring(0, split), progressKey.substring(split + 1), next.chapter, next.chapterTitle,
-                )
-            }
-        }
+        readerClock = ReaderClock(raw, progressKey, next.updatedAt)
+        return true
     }
 
     internal fun writeMerged(editor: android.content.SharedPreferences.Editor, records: Map<String, Record>, deleted: Map<String, Long>) {

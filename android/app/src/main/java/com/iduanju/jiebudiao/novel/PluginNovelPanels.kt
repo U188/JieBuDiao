@@ -44,25 +44,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.HttpUrl
+import com.iduanju.jiebudiao.playback.redirectMedia
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-
-internal fun sameOriginForNovelRedirect(from: HttpUrl, to: HttpUrl): Boolean =
-    from.scheme == to.scheme && from.host == to.host && from.port == to.port
-
-private fun isNovelCredentialHeader(name: String): Boolean {
-    val lower = name.lowercase(java.util.Locale.ROOT)
-    if (lower in setOf("authorization", "proxy-authorization", "cookie", "cookie2", "referer")) return true
-    return Regex("(^|[-_])(token|key|secret|auth|session)([-_]|$)|api[-_]?key").containsMatchIn(lower)
-}
-
-internal fun stripCredentialRedirectHeaders(headers: okhttp3.Headers, sameOrigin: Boolean): okhttp3.Headers {
-    if (sameOrigin) return headers
-    val builder = headers.newBuilder()
-    headers.names().filter(::isNovelCredentialHeader).forEach(builder::removeAll)
-    return builder.build()
-}
 
 /**
  * idj1 小说插件的只读评论抽屉（SPEC_ZH §6.6）：段评与书评都是只读，不发评、不点赞。
@@ -302,8 +286,7 @@ internal class PluginNovelAudioState(private val appContext: Context, private va
                     response.close()
                     if (hops++ >= 5 || location == null) throw IOException("音频重定向异常")
                     val next = request.url.resolve(location) ?: throw IOException("音频重定向地址无效")
-                    val safeHeaders = stripCredentialRedirectHeaders(request.headers, sameOriginForNovelRedirect(request.url, next))
-                    request = request.newBuilder().url(next).headers(safeHeaders).build()
+                    request = request.redirectMedia(next)
                 }
                 @Suppress("UNREACHABLE_CODE")
                 throw IOException("音频重定向异常")

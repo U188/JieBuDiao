@@ -148,6 +148,7 @@ class SettingsStore(ctx: Context) {
 
     fun reloadFromPrefs() {
         skinId = readSkinId()
+        prefetch = sp.getBoolean("prefetchEnabled", true)
         showMangaTab = sp.getBoolean("stv.home.showManga", true)
         showNovelTab = sp.getBoolean("stv.home.showNovel", true)
         showMusicTab = sp.getBoolean("stv.home.showMusic", true)
@@ -525,9 +526,13 @@ class SettingsStore(ctx: Context) {
         get() = sp.getBoolean("stv.hls.adstrip", sp.getBoolean("adStrip", true))
         set(v) { sp.edit().putBoolean("stv.hls.adstrip", v).apply() }
 
+    private var prefetch by mutableStateOf(sp.getBoolean("prefetchEnabled", true))
     var prefetchEnabled: Boolean
-        get() = sp.getBoolean("prefetchEnabled", true)
-        set(v) { sp.edit().putBoolean("prefetchEnabled", v).apply() }
+        get() = prefetch
+        set(value) {
+            prefetch = value
+            sp.edit().putBoolean("prefetchEnabled", value).apply()
+        }
 
     var playbackCacheMB: Int
         get() = sp.getInt("playbackCacheMB", 600).coerceIn(100, 2000)

@@ -18,6 +18,7 @@ data class TvBoard(val id: String, val name: String)
  * 页面只面对这一层，不直接触碰 PluginVideo。
  */
 abstract class TvSource(val id: String, val name: String) {
+    open val searchVersion: Pair<String, String?>? = null
     /** 榜单列表；没有榜单分类时退回全部分类。 */
     abstract val boards: List<TvBoard>
     /** 全部分类（首页子榜 Chip、找剧的片源 / 子榜行）。 */
@@ -42,6 +43,7 @@ abstract class TvSource(val id: String, val name: String) {
 
 /** 已安装视频插件对应的片源。 */
 class PluginTvSource(private val installed: com.iduanju.jiebudiao.plugin.PluginStore.Installed) : TvSource(installed.id, installed.name) {
+    override val searchVersion = installed.version to installed.entryHash
     private fun plugin(): PluginVideo = IdjApp.instance.plugins.video(installed.id)
 
     override val categories: List<CMSCategory> get() = runCatching { plugin().categories }.getOrDefault(emptyList())

@@ -61,6 +61,7 @@ import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -207,7 +208,14 @@ internal fun ChannelMasthead(
                                             onClick = {
                                                 menuToken = null
                                                 scope.launch {
-                                                    withContext(Dispatchers.IO) { app.plugins.remove(pl.id) }
+                                                    try {
+                                                        withContext(Dispatchers.IO) { app.plugins.remove(pl.id) }
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (_: Exception) {
+                                                        onToast("卸载「${pl.name}」失败，请重试")
+                                                        return@launch
+                                                    }
                                                     onToast("已卸载「${pl.name}」")
                                                 }
                                             },

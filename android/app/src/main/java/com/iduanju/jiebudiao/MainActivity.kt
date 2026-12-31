@@ -7,27 +7,55 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import com.iduanju.jiebudiao.music.AppAudioArbiter
 import com.iduanju.jiebudiao.ui.RootScreen
 import com.iduanju.jiebudiao.ui.theme.IdjTheme
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 object PipHost {
     val isInPip = mutableStateOf(false)
     var onUserLeaveHint: (() -> Unit)? = null
 }
 
+internal class RouteRequest(val route: String)
+
+internal fun ComponentActivity.observeHostLifecycle() {
+    val webdav = IdjApp.instance.webdav
+    lifecycle.addObserver(AppAudioArbiter)
+    lifecycleScope.launch {
+        delay(2_200L)
+        webdav.autoSyncIfNeeded()
+    }
+    lifecycle.addObserver(object : DefaultLifecycleObserver {
+        override fun onStop(owner: LifecycleOwner) {
+            owner.lifecycleScope.launch { webdav.autoSyncIfNeeded() }
+        }
+    })
+}
+
 class MainActivity : ComponentActivity() {
-    private val incomingRoute = mutableStateOf<String?>(null)
+    private val pendingRoutes = mutableStateListOf<RouteRequest>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        incomingRoute.value = intent?.getStringExtra("route")
+        if (savedInstanceState == null) {
+            intent?.getStringExtra("route")?.let { pendingRoutes.add(RouteRequest(it)) }
+        } else {
+            savedInstanceState.getStringArrayList("pendingRoutes")?.mapTo(pendingRoutes, ::RouteRequest)
+        }
         if (com.iduanju.jiebudiao.ui.tv.TvModePrefs.shouldRedirectToTv(this, intent)) {
             com.iduanju.jiebudiao.ui.tv.TvModePrefs.openTvActivity(this)
             return
         }
+        observeHostLifecycle()
         enableEdgeToEdge()
         val defaultOrientation = com.iduanju.jiebudiao.ui.player.defaultAppOrientation(this)
         if (requestedOrientation != defaultOrientation) runCatching { requestedOrientation = defaultOrientation }
@@ -44,7 +72,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             IdjTheme(skinId = IdjApp.instance.settings.skinId) {
                 Surface(Modifier.fillMaxSize(), color = IdjThemeColors.bg) {
-                    RootScreen(initialRoute = incomingRoute.value)
+                    RootScreen(pendingRoutes.firstOrNull()) { pendingRoutes.remove(it) }
                 }
             }
         }
@@ -53,10 +81,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        incomingRoute.value = intent.getStringExtra("route")
-        if (incomingRoute.value == "audiobook/player") {
-            IdjApp.instance.audiobookPlayer.showPlayer = IdjApp.instance.audiobookPlayer.book != null
-        }
+        intent.getStringExtra("route")?.let { pendingRoutes.add(RouteRequest(it)) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putStringArrayList("pendingRoutes", pendingRoutes.mapTo(ArrayList()) { it.route })
+        super.onSaveInstanceState(outState)
     }
 
     override fun onUserLeaveHint() {

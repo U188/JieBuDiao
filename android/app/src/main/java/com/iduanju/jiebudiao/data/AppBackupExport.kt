@@ -3,10 +3,11 @@ package com.iduanju.jiebudiao.data
 import android.content.Context
 import android.util.Base64
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.audiobook.AudiobookLibraryState
+import com.iduanju.jiebudiao.core.util.isAtomicWritePart
 import com.iduanju.jiebudiao.core.cms.CMSCategory
 import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.core.hls.HLSAdFilter
-import com.iduanju.jiebudiao.core.manga.MangaItem
 import com.iduanju.jiebudiao.core.novel.LegadoCookies
 import com.iduanju.jiebudiao.core.novel.LegadoLogin
 import com.iduanju.jiebudiao.core.novel.LegadoReplaceStore
@@ -20,7 +21,6 @@ import com.iduanju.jiebudiao.core.sync.SyncV2Archive
 import com.iduanju.jiebudiao.core.tvbox.LenientJson
 import com.iduanju.jiebudiao.core.tvbox.RepoRecord
 import com.iduanju.jiebudiao.core.tvbox.TVBoxState
-import com.iduanju.jiebudiao.manga.MangaStore
 import com.iduanju.jiebudiao.music.LXDeclaredPlatform
 import com.iduanju.jiebudiao.music.LXMusicSourceConfig
 import com.iduanju.jiebudiao.music.MusicEntitlement
@@ -146,7 +146,7 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         app.lxMusicStore
         app.musicFreeStore
     }
-    withContext(Dispatchers.Main.immediate) {
+    val progress = withContext(Dispatchers.Main.immediate) {
         if (!forDocOnly) {
             app.musicStore.prepareLibrary()
             app.musicStore.flushForBackup()
@@ -154,10 +154,16 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         NovelProgressStore.flushForBackup()
         app.library.flush()
         app.tvbox.flushForBackup()
+        if (forDocOnly) null else {
+            app.audiobookStore.flushForBackup()
+            app.manga.flushForBackup()
+            ProgressSnapshot(app)
+        }
     }
 
     val portable = withContext(Dispatchers.Main.immediate) { buildPortable(ctx, app, forDocOnly) }
     return withContext(Dispatchers.IO) {
+        val progressPrefs = progress?.encode(portable).orEmpty()
         val ver = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "1.6"
         val root = JSONObject()
         root.put("magic", MAGIC_STRING)
@@ -170,7 +176,7 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         preserving?.pluginsIndexBase64?.takeIf { it.isNotEmpty() }?.let { root.put("pluginsIndexBase64", it) }
 
         // 1. Android SharedPreferences lossless snapshot (strictly excluding WebDAV & Hongguo web credentials).
-        val prefsObj = exportAndroidPrefs(ctx, forDocOnly)
+        val prefsObj = exportAndroidPrefs(ctx, forDocOnly, progressPrefs)
         root.put("androidPrefsBase64", b64(prefsObj.toString().toByteArray(Charsets.UTF_8)))
 
         // 2. Installed plugin files (bundle.idjplugin, storage.json, plus peer unpacked files for cross-platform stability)
@@ -183,7 +189,7 @@ internal suspend fun AppBackup.createBackupJsonImpl(
                     if (isSafeSingleName(k) && k != "plugin.log") filesMap.put(k, v)
                 }
                 val files = dir.listFiles() ?: throw BackupException("无法读取插件目录，备份未完成")
-                files.filter { it.isFile && it.name != "plugin.log" && isSafeSingleName(it.name) }.sortedBy { it.name }.forEach { file ->
+                files.filter { it.isFile && !it.isAtomicWritePart() && it.name != "plugin.log" && isSafeSingleName(it.name) }.sortedBy { it.name }.forEach { file ->
                     val required = file.name in setOf("bundle.idjplugin", "storage.json", "cookies.json")
                     if (file.length() > (4 shl 20)) {
                         if (required) throw BackupException("插件数据超过 4 MB，备份未完成")
@@ -603,6 +609,30 @@ private fun AppBackup.addPortableNovels(ctx: Context, out: JSONObject) {
     }
 }
 
+private class ProgressSnapshot(app: IdjApp) {
+    private val audio = app.audiobookStore.backupSnapshot()
+    private val favorites = app.manga.favorites.map { it.copy() }
+    private val favoriteMeta = app.manga.favMeta()
+    private val progress = app.manga.progress.toMap().values.map { it.copy(item = it.item.copy()) }
+    private val progressMeta = app.manga.progressMeta()
+
+    fun encode(portable: JSONObject): Map<String, Map<String, String>> {
+        val items = JSONArray(favorites.map { it.json() })
+        val added = favoriteMeta.toJSON()
+        val recent = progress.sortedByDescending { it.at }.take(100)
+        val deleted = progressMeta.toJSON()
+        portable.put("mangaFavorites", items).put("mangaFavMeta", added)
+        portable.put("mangaProgress", JSONArray(recent.map { it.toJSON("updatedAtMs") })).put("mangaProgressMeta", deleted)
+        return mapOf(
+            AudiobookLibraryState.PREFS to audio.toPrefs(),
+            "idj" to mapOf(
+                "stv.manga.favorites" to items.toString(), "stv.manga.favMeta" to added.toString(),
+                "stv.manga.progress" to JSONArray(recent.map { it.toJSON() }).toString(), "stv.manga.progressMeta" to deleted.toString(),
+            ),
+        )
+    }
+}
+
 private suspend fun AppBackup.addPortableLibrary(ctx: Context, app: IdjApp, out: JSONObject) {
     val history = app.library.history.toList()
     val historyMeta = app.library.watchHistoryMeta()
@@ -610,10 +640,6 @@ private suspend fun AppBackup.addPortableLibrary(ctx: Context, app: IdjApp, out:
     val favMeta = app.library.favoritesMeta()
     val searches = app.library.searchHistory.toList()
     val searchMeta = app.library.searchHistoryMeta()
-    val mangaFavorites = app.manga.favorites.toList()
-    val mangaFavMeta = app.manga.favMeta()
-    val mangaProgress = app.manga.progress.toMap().values
-    val mangaMeta = app.manga.progressMeta()
     val songs = app.musicStore.favorites
     val recents = app.musicStore.recents
     val playlists = app.musicStore.playlists
@@ -658,20 +684,6 @@ private suspend fun AppBackup.addPortableLibrary(ctx: Context, app: IdjApp, out:
         // Search history + LWW deletion tombstones
         out.put("searchHistory", JSONArray(searches))
         out.put("searchHistoryMeta", searchMeta.toJSON())
-
-        // Manga favorites (with tombstones) & progress (with tombstones)
-        out.put("mangaFavorites", JSONArray(mangaFavorites.map { it.json() }))
-        out.put("mangaFavMeta", mangaFavMeta.toJSON())
-        out.put("mangaProgress", JSONArray(mangaProgress.sortedByDescending { it.at }.take(100).map { p ->
-            JSONObject()
-                .put("item", p.item.json())
-                .put("chapterId", p.chapterId)
-                .put("chapterTitle", p.chapterTitle)
-                .put("page", p.page)
-                .put("pages", p.pages)
-                .put("updatedAtMs", p.at)
-        }))
-        out.put("mangaProgressMeta", mangaMeta.toJSON())
 
         addPortableNovels(ctx, out)
 
@@ -773,12 +785,16 @@ internal fun AppBackup.shouldBackupPrefKey(prefName: String, key: String): Boole
     return true
 }
 
-internal fun AppBackup.exportAndroidPrefs(ctx: Context, forDocOnly: Boolean = false): JSONObject {
+internal fun AppBackup.exportAndroidPrefs(
+    ctx: Context,
+    forDocOnly: Boolean = false,
+    snapshot: Map<String, Map<String, String>> = emptyMap(),
+): JSONObject {
     val out = JSONObject()
     for (name in BACKUP_PREFS) {
         val sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
         val entries = JSONObject()
-        val all = sp.all
+        val all = snapshot[name]?.let { sp.all + it } ?: sp.all
         for (k in all.keys.sorted()) {
             if (forDocOnly && !SyncPrefKeys.isThreeWayScalar(name, k) && !SyncPrefKeys.isSportsFollow(name, k) &&
                 !(name == "idj" && k == LegacyChannelPrefs.RULES)) continue

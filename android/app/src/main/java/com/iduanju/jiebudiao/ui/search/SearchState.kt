@@ -67,6 +67,7 @@ import com.iduanju.jiebudiao.core.hongguo.HGRankGenre
 import com.iduanju.jiebudiao.core.hongguo.HGRankSub
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.core.util.SearchResultGrouper
+import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.home.HomePosterCard
@@ -125,8 +126,38 @@ internal object AndroidPinyinMatcher {
     }
 }
 
-internal object HotCache { var hot: List<HGSeries> = emptyList() }
-internal fun clearSearchHotCache() { HotCache.hot = emptyList() }
+internal object HotCache {
+    var generation by mutableIntStateOf(0)
+        private set
+    private var sources = emptyList<PluginStore.Installed>()
+    private var hot = emptyList<HGSeries>()
+
+    fun get(candidates: List<PluginStore.Installed>) = if (sources == candidates) hot else emptyList()
+
+    fun put(candidates: List<PluginStore.Installed>, items: List<HGSeries>) {
+        sources = candidates
+        hot = items
+    }
+
+    fun clear() {
+        put(emptyList(), emptyList())
+        generation++
+    }
+}
+internal fun clearSearchHotCache() = HotCache.clear()
+
+internal fun videoSearchPermits() = Semaphore(8)
+
+internal data class VideoSearchRequest(val source: String, val page: Int = 1, val cursor: String? = null) {
+    fun next(result: HGPage, added: Boolean): VideoSearchRequest? {
+        if (!result.hasMore) return null
+        val nextCursor = result.nextCursor?.takeIf { it.isNotBlank() }
+        if (nextCursor != null || cursor != null) {
+            if (nextCursor == null || nextCursor == cursor) return null
+        } else if (!added || source == "hongguo") return null
+        return copy(page = page + 1, cursor = nextCursor)
+    }
+}
 
 /** Kept with the page: opening a drama and coming back shows the same query, source, results and scroll position. */
 class SearchState : ViewModel() {
@@ -136,21 +167,12 @@ class SearchState : ViewModel() {
     val items = mutableStateListOf<HGSeries>()
     val itemSources = mutableStateMapOf<String, String>()
     val groupSameTitle = mutableStateOf(true)
-    private data class Request(val source: String, val page: Int = 1, val cursor: String? = null) {
-        fun next(result: HGPage): Request? {
-            if (!result.hasMore) return null
-            val nextCursor = result.nextCursor?.takeIf { it.isNotBlank() }
-            if (nextCursor != null || cursor != null) {
-                if (nextCursor == null || nextCursor == cursor) return null
-            } else if (result.items.isEmpty() || source == "hongguo") return null
-            return copy(page = page + 1, cursor = nextCursor)
-        }
-    }
 
-    private val permits = Semaphore(8)
+    private val permits = videoSearchPermits()
+    internal var sourceVersions = emptyMap<String, Pair<String, String?>>()
     private var job: Job? = null
-    private val pending = mutableListOf<Request>()
-    private val failed = linkedMapOf<Request, Throwable>()
+    private val pending = mutableListOf<VideoSearchRequest>()
+    private val failed = linkedMapOf<VideoSearchRequest, Throwable>()
     var manualMore by mutableStateOf(false)
         private set
     val hasMore = mutableStateOf(false)
@@ -180,7 +202,7 @@ class SearchState : ViewModel() {
         if (keyword.isEmpty() || (!reset && loading.value)) return
         if (reset) {
             clearResults()
-            targets.distinct().mapTo(pending) { Request(it) }
+            targets.distinct().mapTo(pending) { VideoSearchRequest(it) }
         }
         val requests = (if (retry) failed.keys else pending).filter { it.source in targets }
         if (requests.isEmpty()) {
@@ -216,11 +238,12 @@ class SearchState : ViewModel() {
                         continue
                     }
                     val page = result.getOrThrow()
-                    request.next(page)?.let(pending::add)
+                    val before = fresh.size
                     for (item in page.items) if (seen.add(item.seriesId)) {
                         itemSources[item.seriesId] = request.source
                         fresh.add(item)
                     }
+                    request.next(page, fresh.size > before)?.let(pending::add)
                 }
                 val ranked = if (aggregate || reset) withContext(Dispatchers.Default) {
                     SearchResultGrouper.rankByQuery(fresh, keyword)
@@ -241,7 +264,7 @@ class SearchState : ViewModel() {
         }
     }
 
-    private suspend fun search(request: Request, keyword: String): HGPage {
+    private suspend fun search(request: VideoSearchRequest, keyword: String): HGPage {
         val app = IdjApp.instance
         val (target, page, cursor) = request
         return when {
@@ -253,7 +276,7 @@ class SearchState : ViewModel() {
             else -> try {
                 app.plugins.video(target.removePrefix("plugin:")).search(keyword, page, cursor)
             } catch (error: com.iduanju.jiebudiao.core.plugin.PluginException) {
-                throw Exception(error.friendly)
+                throw com.iduanju.jiebudiao.core.util.ProviderException(error.friendly, error)
             }
         }
     }

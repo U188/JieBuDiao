@@ -4,12 +4,17 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.iduanju.jiebudiao.core.manga.*
+import com.iduanju.jiebudiao.data.ProgressWriter
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** iOS MangaStore: favourites, 继续阅读 (recent) and per-title progress. Offline chapters are not ported. */
 class MangaStore(ctx: Context) {
-    data class Progress(val item: MangaItem, val chapterId: String, val chapterTitle: String, val page: Int, val pages: Int, val at: Long)
+    data class Progress(val item: MangaItem, val chapterId: String, val chapterTitle: String, val page: Int, val pages: Int, val at: Long) {
+        fun toJSON(timeKey: String = "at"): JSONObject = JSONObject()
+            .put("item", item.json()).put("chapterId", chapterId).put("chapterTitle", chapterTitle)
+            .put("page", page).put("pages", pages).put(timeKey, at)
+    }
     data class ProgressMeta(
         val deleted: Map<String, Long> = emptyMap(),
     ) {
@@ -51,8 +56,15 @@ class MangaStore(ctx: Context) {
     private val favDeleted = LinkedHashMap<String, Long>()
     val progress = mutableStateMapOf<String, Progress>()
     private val progressDeleted = LinkedHashMap<String, Long>()
+    private val writer = ProgressWriter()
     /** Items handed between screens by id (nav routes carry only the id). */
-    val cache = HashMap<String, MangaItem>()
+    private val cache = object : LinkedHashMap<String, MangaItem>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MangaItem>) = size > 32
+    }
+    internal var readerDetail: Pair<MangaProvider, MangaDetail>? = null
+
+    internal fun itemFor(id: String): MangaItem = cache[id] ?: progress[id]?.item ?: favorites.firstOrNull { it.id == id }
+        ?: MangaItem(id.substringBefore(':'), id.substringAfter(':'), "", "")
     /** Enabled comic plugins only (zero built-in third-party manga sources; adult ones behind adult gate). */
     val providers: List<MangaProvider> get() {
         val app = com.iduanju.jiebudiao.IdjApp.instance
@@ -80,6 +92,7 @@ class MangaStore(ctx: Context) {
     fun progressMeta(): ProgressMeta = ProgressMeta(progressDeleted.toMap())
 
     fun reloadFromPrefs() {
+        writer.cancel()
         favorites.clear()
         favAdded.clear()
         favDeleted.clear()
@@ -104,6 +117,7 @@ class MangaStore(ctx: Context) {
             favAdded.remove(m.id)
             favDeleted[m.id] = maxOf(now, prevAdd + 1L, (favDeleted[m.id] ?: 0L) + 1L)
         } else {
+            if (m.title.isBlank()) return
             val prevDel = favDeleted[m.id] ?: 0L
             favorites.add(0, m)
             favAdded[m.id] = maxOf(now, prevDel + 1L)
@@ -143,14 +157,19 @@ class MangaStore(ctx: Context) {
         }
     }
 
-    private fun persistProgress() {
-        sp.edit()
-            .putString("stv.manga.progress", JSONArray(recent.take(100).map { p ->
-                JSONObject().put("item", p.item.json()).put("chapterId", p.chapterId).put("chapterTitle", p.chapterTitle)
-                    .put("page", p.page).put("pages", p.pages).put("at", p.at)
-            }).toString())
-            .putString("stv.manga.progressMeta", progressMeta().toJSON().toString())
-            .apply()
+    internal fun flushProgress() = writer.flush()
+    internal suspend fun flushForBackup() = writer.flushForBackup()
+
+    private fun persistProgress(deferred: Boolean = false) {
+        val snapshot = progress.toMap()
+        val meta = progressMeta()
+        fun encode() = sp.edit()
+            .putString("stv.manga.progress", JSONArray(snapshot.values.sortedByDescending { it.at }.take(100).map { it.toJSON() }).toString())
+            .putString("stv.manga.progressMeta", meta.toJSON().toString())
+        if (deferred) writer.schedule(::encode) else {
+            writer.cancel()
+            encode().apply()
+        }
     }
 
     companion object {
@@ -189,30 +208,44 @@ class MangaStore(ctx: Context) {
             for ((k, v) in incomingMeta.added) if (v > (added[k] ?: 0L)) added[k] = v
             val deleted = LinkedHashMap(localMeta.deleted)
             for ((k, v) in incomingMeta.deleted) if (v > (deleted[k] ?: 0L)) deleted[k] = v
-            val byId = LinkedHashMap<String, MangaItem>()
-            for (m in incomingItems + localItems) if (!byId.containsKey(m.id)) byId[m.id] = m
-            val aliveIds = ArrayList<String>()
-            for (id in byId.keys) {
-                val a = added[id] ?: 0L
-                val d = deleted[id] ?: 0L
-                if (d > 0L && a <= d) continue
-                if (d > 0L && a > d) deleted.remove(id)
-                aliveIds += id
+            val alive = LinkedHashMap<String, MangaItem>()
+            fun collect(items: List<MangaItem>, meta: FavMeta) {
+                for (item in items) {
+                    val id = item.id
+                    val removed = deleted[id] ?: 0L
+                    if (removed > 0L && (added[id] ?: 0L) <= removed) continue
+                    deleted.remove(id)
+                    val other = alive[id]
+                    if (other == null) {
+                        alive[id] = item
+                        continue
+                    }
+                    val newer = (meta.added[id] ?: 0L) > (localMeta.added[id] ?: 0L)
+                    val preferred = if (newer) item else other
+                    val fallback = if (newer) other else item
+                    alive[id] = preferred.copy(
+                        title = preferred.title.ifBlank { fallback.title },
+                        cover = preferred.cover.ifBlank { fallback.cover },
+                        author = preferred.author.ifBlank { fallback.author },
+                        tags = preferred.tags.ifEmpty { fallback.tags },
+                        latest = preferred.latest.ifBlank { fallback.latest },
+                    )
+                }
             }
-            aliveIds.sortByDescending { added[it] ?: 0L }
-            val aliveSet = aliveIds.toHashSet()
-            val trimmedAdded = added.filterKeys { it in aliveSet }
+            collect(localItems, localMeta)
+            collect(incomingItems, incomingMeta)
+            val trimmedAdded = added.filterKeys { it in alive }
             val trimmedDeleted = if (deleted.size > 400) deleted.entries.sortedByDescending { it.value }.take(400).associate { it.key to it.value } else deleted
-            return aliveIds.mapNotNull { byId[it] } to FavMeta(trimmedAdded, trimmedDeleted)
+            return alive.values.sortedByDescending { added[it.id] ?: 0L } to FavMeta(trimmedAdded, trimmedDeleted)
         }
     }
     fun record(m: MangaItem, c: MangaChapter, page: Int, of: Int) {
         val now = System.currentTimeMillis()
         val prevDel = progressDeleted[m.id] ?: 0L
-        val ts = maxOf(now, prevDel + 1L)
+        val ts = maxOf(now, prevDel + 1L, (progress[m.id]?.at ?: 0L) + 1L)
         progress[m.id] = Progress(m, c.chapterId, c.title, page, of, ts)
         if (prevDel > 0L) progressDeleted.remove(m.id)
-        persistProgress()
+        persistProgress(deferred = true)
     }
 
     fun removeProgress(id: String) {

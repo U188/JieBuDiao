@@ -5,12 +5,15 @@ import com.iduanju.jiebudiao.core.util.Base64Codec
 import com.iduanju.jiebudiao.core.sync.SyncV2Archive
 import com.iduanju.jiebudiao.core.sync.SyncV2BlobCache
 import com.iduanju.jiebudiao.core.sync.SyncV2Deflate
+import com.iduanju.jiebudiao.core.sync.SyncV2FormatException
 import com.iduanju.jiebudiao.core.sync.SyncV2Hash
 import com.iduanju.jiebudiao.core.sync.SyncV2Manifest
 import com.iduanju.jiebudiao.core.sync.SyncV2Plan
 import com.iduanju.jiebudiao.core.sync.SyncV2Planner
 import com.iduanju.jiebudiao.core.sync.SyncV2Segment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -28,6 +31,7 @@ internal class SyncV2Flow(
         val manifestBytes: ByteArray?,
         val previous: SyncV2Manifest?,
         val etag: String?,
+        val previousKnown: Boolean = true,
     )
 
     private class LoadedRemote(
@@ -67,6 +71,7 @@ internal class SyncV2Flow(
         val merged = gateway.merge(local, null, remoteDoc)
         val summary = gateway.applyMerged(remote.root, local, merged)
         afterApply { gateway.saveBase(remoteDoc, remoteDoc.tombstones) }
+        trimCache(remote.meta)
         return summary
     }
 
@@ -152,9 +157,14 @@ internal class SyncV2Flow(
     /** 规划、上传缺失 blob、写前一代与当前 manifest；412 返回 null 由调用方整轮重来。 */
     private suspend fun commitStaged(meta: RemoteMeta?, staged: StagedCommit): Int? {
         val localManifest = SyncV2Archive.describe(staged.segments)
-        val plan = SyncV2Planner.plan(meta?.manifest, meta?.previous, localManifest, cache.hashes())
+        checkBudget(localManifest)
+        val plan = io {
+            cache.rememberExport(localManifest.blobHashes())
+            SyncV2Planner.plan(meta?.manifest, meta?.previous, localManifest, cache.hashes())
+        }
         if (!plan.putManifest) {
             gateway.saveBase(staged.doc, staged.kept)
+            trimCache(meta)
             return NO_UPLOAD
         }
         var uploaded = 0
@@ -164,7 +174,8 @@ internal class SyncV2Flow(
             uploaded += raw.size
         }
         if (meta?.manifestBytes != null) {
-            io { transport.putFile(SyncV2Manifest.PREVIOUS_PATH, meta.manifestBytes, UploadPrecondition.None) }
+            if (meta.etag == null && io { transport.getManifest()?.let { decodeManifest(it.bytes) } } != meta.manifest) return null
+            if (!io { transport.putFile(SyncV2Manifest.PREVIOUS_PATH, meta.manifestBytes, UploadPrecondition.None) }) return null
         }
         val committed = io { transport.putFile(SyncV2Manifest.MANIFEST_PATH, localManifest.encode(), manifestPrecondition(meta)) }
         if (!committed) return null
@@ -183,13 +194,41 @@ internal class SyncV2Flow(
     /** 提交后清理：缓存保留新旧两代与本地导出引用的段，远端孤儿 blob 删除失败不影响已提交的 manifest。 */
     private suspend fun pruneAndDelete(meta: RemoteMeta?, localManifest: SyncV2Manifest, plan: SyncV2Plan) {
         val keep = localManifest.blobHashes() + meta?.manifest?.blobHashes().orEmpty() + meta?.previous?.blobHashes().orEmpty()
-        io { cache.prune(keep) }
-        plan.obsoleteBlobs.forEach { sha -> runCatching { io { transport.deleteBlob(sha) } } }
+        io {
+            if (plan.obsoleteBlobs.isNotEmpty()) {
+                try {
+                    val previous = transport.getPreviousManifest() ?: return@io
+                    if (decodeManifest(previous.bytes) != meta?.manifest) return@io
+                    val current = transport.getManifest() ?: return@io
+                    if (decodeManifest(current.bytes) != localManifest) return@io
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return@io
+                }
+            }
+            for (sha in plan.obsoleteBlobs) {
+                currentCoroutineContext().ensureActive()
+                runCatching { transport.deleteBlob(sha) }
+            }
+            cache.prune(keep)
+        }
     }
 
     private fun manifestPrecondition(meta: RemoteMeta?): UploadPrecondition {
         if (meta?.manifest == null) return UploadPrecondition.IfAbsent
         return meta.etag?.let { UploadPrecondition.IfMatch(it) } ?: UploadPrecondition.None
+    }
+
+    private suspend fun trimCache(meta: RemoteMeta?) {
+        if (meta?.manifest == null || !meta.previousKnown) return
+        io { cache.trimIfNeeded(meta.manifest.blobHashes() + meta.previous?.blobHashes().orEmpty()) }
+    }
+
+    private fun checkBudget(manifest: SyncV2Manifest) {
+        if (manifest.segments.values.sumOf { it.bytes } > IdjsFileSet.MAX_SEGMENT_BYTES) {
+            throw WebDAVSync.SyncException("同步段总大小超过 96 MiB，无法处理")
+        }
     }
 
     private fun splitOrFail(root: JSONObject): Map<String, ByteArray> =
@@ -239,10 +278,17 @@ internal class SyncV2Flow(
         val snapshot = io { transport.getManifest() }
         if (snapshot != null) {
             val manifest = decodeManifest(snapshot.bytes)
-            val previous = io { transport.getPreviousManifest() }?.let { runCatching { SyncV2Manifest.decode(it.bytes) }.getOrNull() }
-            val root = runCatching { SyncV2Archive.join(download(manifest)) }
-                .getOrElse { throw WebDAVSync.SyncException("云端同步段无法还原：${it.message.orEmpty()}") }
-            return LoadedRemote(root, RemoteMeta(manifest, snapshot.bytes, previous, snapshot.etag))
+            checkBudget(manifest)
+            val previousFile = io { transport.getPreviousManifest() }
+            val previous = previousFile?.let { runCatching { SyncV2Manifest.decode(it.bytes) }.getOrNull() }
+            val root = io {
+                cache.preserveLegacyExports()
+                val segments = download(manifest)
+                currentCoroutineContext().ensureActive()
+                runCatching { SyncV2Archive.join(segments) }
+                    .getOrElse { throw WebDAVSync.SyncException("云端同步段无法还原：${it.message.orEmpty()}") }
+            }
+            return LoadedRemote(root, RemoteMeta(manifest, snapshot.bytes, previous, snapshot.etag, previousFile == null || previous != null))
         }
         val v1 = io { transport.getV1() } ?: return null
         return LoadedRemote(parseV1(v1.bytes), RemoteMeta(null, null, null, v1.etag))
@@ -259,23 +305,33 @@ internal class SyncV2Flow(
     }
 
     /** 网络与文件读写一律离开主线程：UI 路径直接调用 [syncNow] 时 Android 会抛 NetworkOnMainThreadException。 */
-    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
     /** 只下载缓存里没有（或缓存校验不过）的段；任一段失败都不返回半份归档。 */
-    private suspend fun download(manifest: SyncV2Manifest): Map<String, ByteArray> = withContext(Dispatchers.IO) {
+    private suspend fun download(manifest: SyncV2Manifest): Map<String, ByteArray> {
         val segments = LinkedHashMap<String, ByteArray>()
         for (name in SyncV2Manifest.SEGMENT_NAMES) {
+            currentCoroutineContext().ensureActive()
             val descriptor = manifest.segment(name)
             segments[name] = cache.read(descriptor.sha256, descriptor.bytes) ?: fetchSegment(name, descriptor)
         }
-        segments
+        return segments
     }
 
-    private fun fetchSegment(name: String, descriptor: SyncV2Segment): ByteArray {
-        val blob = transport.getBlob(descriptor.sha256) ?: throw WebDAVSync.SyncException("云端缺少同步段：$name")
-        val raw = runCatching { SyncV2Deflate.inflate(blob) }
-            .getOrElse { throw WebDAVSync.SyncException("同步段 $name 解压失败：${it.message.orEmpty()}") }
+    private suspend fun fetchSegment(name: String, descriptor: SyncV2Segment): ByteArray {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val blob = transport.getBlob(descriptor)
+        context.ensureActive()
+        if (blob == null) throw WebDAVSync.SyncException("云端缺少同步段：$name")
+        val raw = try {
+            SyncV2Deflate.inflate(blob, descriptor.bytes) { context.ensureActive() }
+        } catch (error: SyncV2FormatException) {
+            throw WebDAVSync.SyncException("同步段 $name 解压失败：${error.message.orEmpty()}")
+        }
+        context.ensureActive()
         if (SyncV2Hash.mismatch(descriptor, raw)) throw WebDAVSync.SyncException("同步段 $name 校验失败，请先重新同步")
+        context.ensureActive()
         cache.store(raw)
         return raw
     }

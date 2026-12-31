@@ -84,7 +84,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -104,8 +103,11 @@ fun SearchScreen(
     val vm: SearchState = viewModel()
     var query by vm.query
     var submitted by vm.submitted
-    var hot by remember { mutableStateOf(HotCache.hot) }
-    var hotErr by remember { mutableStateOf<String?>(null) }
+    val hotSources by remember { derivedStateOf { ia.plugins.videoPlugins(ia.cms.adultUnlocked) } }
+    val hotGeneration = HotCache.generation
+    var hot by remember(hotSources, hotGeneration) { mutableStateOf(HotCache.get(hotSources)) }
+    var hotErr by remember(hotSources, hotGeneration) { mutableStateOf<String?>(null) }
+    var hotRetry by remember { mutableIntStateOf(0) }
     var seed by remember { mutableIntStateOf(0) }
     var reelSlot by rememberSaveable { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf(false) }
@@ -129,6 +131,10 @@ fun SearchScreen(
             if (st.enableCMS) ia.cms.visibleSites.map { "cms:" + it.key to st.displayLabel("cms:" + it.key, it.name) } else emptyList()
     } }
 
+    val versions by remember { derivedStateOf {
+        val ids = sources.mapTo(HashSet()) { it.first }
+        ia.plugins.plugins.filter { "plugin:${it.id}" in ids }.associate { "plugin:${it.id}" to (it.version to it.entryHash) }
+    } }
     var groupSameTitle by vm.groupSameTitle
     var showSourcePicker by remember { mutableStateOf(false) }
     var scopeMenuOpen by remember { mutableStateOf(false) }
@@ -200,38 +206,38 @@ fun SearchScreen(
             sources.filter { (id, name) -> AndroidPinyinMatcher.matches(name, id, kw) }.take(6)
         } else emptyList()
     }
-    var liveSuggestions by remember { mutableStateOf<List<HGSeries>>(emptyList()) }
+    var liveSuggestions by remember(source, versions[source]) { mutableStateOf<List<HGSeries>>(emptyList()) }
 
-    LaunchedEffect(query, source, submitted) {
+    LaunchedEffect(query, source, submitted, versions[source]) {
+        liveSuggestions = emptyList()
         val q = query.trim()
         if (q.isEmpty() || submitted.isNotEmpty() || !source.startsWith("plugin:")) {
-            liveSuggestions = emptyList()
             return@LaunchedEffect
         }
-        val pid = source.removePrefix("plugin:")
-        if (!ia.plugins.hasCapability(pid, "suggestions")) {
-            liveSuggestions = emptyList()
-            return@LaunchedEffect
-        }
+        val selected = source
+        val version = versions[selected] ?: return@LaunchedEffect
+        val pid = selected.removePrefix("plugin:")
         delay(220)
-        liveSuggestions = withContext(Dispatchers.IO) {
+        val suggestions = withContext(Dispatchers.IO) {
+            if (!ia.plugins.hasCapability(pid, "suggestions")) return@withContext emptyList()
             runCatching { ia.plugins.video(pid).suggestions(q, 10) }.getOrDefault(emptyList())
+        }
+        if (source == selected && versions[selected] == version && query.trim() == q && submitted.isEmpty()) {
+            liveSuggestions = suggestions
         }
     }
 
-    suspend fun loadHot() {
+    LaunchedEffect(hotSources, hotGeneration, hotRetry) {
+        val candidates = hotSources
+        if (candidates.isEmpty() || hot.isNotEmpty()) return@LaunchedEffect
+        fun current() = hotGeneration == HotCache.generation && candidates == hotSources
         hotErr = null
-        val candidates = ia.plugins.videoPlugins(ia.cms.adultUnlocked)
-        val firstPlugin = candidates.firstOrNull { !it.adult && ia.plugins.hasCapability(it.id, "peopleRank") }
+        val firstPlugin = withContext(Dispatchers.IO) { candidates.firstOrNull { !it.adult && ia.plugins.hasCapability(it.id, "peopleRank") } }
             ?: candidates.firstOrNull { !it.adult }
-            ?: candidates.firstOrNull()
-        if (firstPlugin == null) {
-            hot = emptyList()
-            HotCache.hot = emptyList()
-            return
-        }
+            ?: candidates.first()
+        if (!current()) return@LaunchedEffect
         try {
-            hot = withContext(Dispatchers.IO) {
+            val results = withContext(Dispatchers.IO) {
                 val prov = ia.plugins.video(firstPlugin.id)
                 val first = if (prov.categories.isEmpty()) prov.list("", 1) else null
                 val hotCat = prov.categories.firstOrNull { it.id.contains("hot_search") }
@@ -252,16 +258,18 @@ fun SearchScreen(
                     (first ?: prov.list("", 1)).items.take(23)
                 }
             }
-            HotCache.hot = hot
+            if (current()) {
+                hot = results
+                HotCache.put(candidates, results)
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            hotErr = e.message ?: "加载失败"
+            if (current()) hotErr = e.message ?: "加载失败"
         }
     }
-    val uiScope = rememberCoroutineScope()
 
-    fun loadMore(reset: Boolean, retry: Boolean = false) {
+    fun loadMore(reset: Boolean, retry: Boolean = false, refreshVersionsOnly: Boolean = false) {
         val ids = sources.map { it.first }
         val targets = when {
             source == "__all__" -> {
@@ -279,10 +287,14 @@ fun SearchScreen(
             }
             else -> ids.filter { it == source }
         }
-        vm.load(targets, reset, retry)
+        val targetVersions = targets.mapNotNull { id -> versions[id]?.let { id to it } }.toMap()
+        val changed = vm.sourceVersions != targetVersions
+        if (refreshVersionsOnly && !changed) return
+        vm.sourceVersions = targetVersions
+        vm.load(targets, reset || changed, retry && !changed)
     }
 
-    LaunchedEffect(sources, initialSource) {
+    LaunchedEffect(sources, initialSource, versions) {
         // folder:type:<group>（短剧/直播等大类）也是合法范围：只要该类型仍有可见插件，不能因 sources 变化被重置
         val typeGroupOk = source.startsWith("folder:type:") &&
             HomeTypeGroup.ofType(source.removePrefix("folder:").removePrefix("type:"))
@@ -294,8 +306,9 @@ fun SearchScreen(
                 ?: if (sources.size > 1) "__all__" else sources.first().first
             items.clear()
             if (submitted.isNotEmpty()) loadMore(true)
+        } else if (submitted.isNotEmpty()) {
+            loadMore(false, refreshVersionsOnly = true)
         }
-        if (hot.isEmpty() && sources.isNotEmpty()) loadHot()
     }
 
     fun submit(q0: String = query) {
@@ -466,7 +479,7 @@ fun SearchScreen(
                                 onReelSlot = { reelSlot = it },
                                 seed = seed,
                                 onRefreshSeed = { seed++ },
-                                onRetryHot = { uiScope.launch { loadHot() } },
+                                onRetryHot = { hotRetry++ },
                                 topPadding = topBarH,
                                 bottomPadding = bottomPad,
                                 onPick = { submit(it) },

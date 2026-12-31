@@ -280,10 +280,35 @@ object PlayerPrefs {
     fun setAutoContinueNextDrama(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("auto_continue_next_drama", on).apply()
     fun getAutoNext(ctx: Context): Boolean = prefs(ctx).getBoolean("auto_next", true)
     fun setAutoNext(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("auto_next", on).apply()
-    fun getBackgroundPlay(ctx: Context): Boolean = prefs(ctx).getBoolean("background_play", false)
-    fun setBackgroundPlay(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("background_play", on).apply()
-    fun getDanmaku(ctx: Context): Boolean = prefs(ctx).getBoolean("danmaku_on", true)
-    fun setDanmaku(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("danmaku_on", on).apply()
+    private val shared by lazy { prefs(com.iduanju.jiebudiao.IdjApp.instance) }
+    private val backgroundState by lazy { androidx.compose.runtime.mutableStateOf(shared.getBoolean("background_play", false)) }
+    private val danmakuState by lazy { androidx.compose.runtime.mutableStateOf(shared.getBoolean("danmaku_on", true)) }
+
+    var backgroundPlay: Boolean
+        get() = backgroundState.value
+        set(value) {
+            shared.edit().putBoolean("background_play", value).apply()
+            updateBackground(value)
+        }
+
+    var danmaku: Boolean
+        get() = danmakuState.value
+        set(value) {
+            shared.edit().putBoolean("danmaku_on", value).apply()
+            danmakuState.value = value
+        }
+
+    private fun updateBackground(value: Boolean) {
+        if (backgroundState.value == value) return
+        backgroundState.value = value
+        PlayerSession.refreshBackgroundPlay()
+    }
+
+    internal fun reloadFromPrefs() {
+        updateBackground(shared.getBoolean("background_play", false))
+        danmakuState.value = shared.getBoolean("danmaku_on", true)
+        DanmakuPrefs.reloadFromPrefs()
+    }
     fun getAmbientMode(ctx: Context): Boolean = getAmbientLevel(ctx) > 0
     fun setAmbientMode(ctx: Context, on: Boolean) = setAmbientLevel(ctx, if (on) 2 else 0)
 }

@@ -2,6 +2,7 @@ package com.iduanju.jiebudiao.update
 
 import kotlinx.coroutines.launch
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -13,7 +14,10 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import com.iduanju.jiebudiao.core.plugin.PluginInstallHttp
 import com.iduanju.jiebudiao.core.update.AppRelease
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
@@ -26,10 +30,22 @@ import java.security.MessageDigest
 class AppUpdater(private val ctx: Context) {
     /** App-lifetime scope (ctx is the Application): dialogs closing or rotating never cancel a download. */
     private val asyncScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
-    fun downloadAsync(r: AppRelease) = asyncScope.launch { download(r) }
+    private val cleanup = asyncScope.launch(Dispatchers.IO) { File(ctx.cacheDir, "updates/download.part").delete() }
+    private var downloadJob: Job? = null
+    @Volatile private var downloadCall: okhttp3.Call? = null
+
+    fun downloadAsync(release: AppRelease) {
+        if (phase is Phase.Downloading) return
+        downloadJob = asyncScope.launch { download(release) }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        downloadCall?.cancel()
+    }
     /** Result of the last manual check for the UI to show once (no UI callback is held at app scope). */
     var pendingCheckMessage by mutableStateOf<String?>(null)
-    fun manualCheckAsync() = asyncScope.launch { pendingCheckMessage = manualCheck() ?: "已是最新版本" }
+    fun manualCheckAsync() = asyncScope.launch { manualCheck()?.let { pendingCheckMessage = it } }
     sealed interface Phase {
         data object Idle : Phase
         data class Downloading(val read: Long, val total: Long) : Phase
@@ -93,6 +109,8 @@ class AppUpdater(private val ctx: Context) {
             val r = fetchNewer()
             sp.edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
             if (r == null) "已是最新版本（${currentVersion.joinToString(".")}）" else { present(r); null }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             val hint = if (mirrorPrefix.isEmpty()) "（国内网络可在「更新加速镜像」配置 GitHub 加速前缀）" else ""
             "检查更新失败：${e.message ?: e.javaClass.simpleName}$hint"
@@ -145,10 +163,10 @@ class AppUpdater(private val ctx: Context) {
 
     private fun apkFile(r: AppRelease) = File(dir, "iDuanJu-${r.versionName}-android.apk")
 
-    suspend fun download(r: AppRelease) {
-        if (phase is Phase.Downloading) return
+    private suspend fun download(r: AppRelease) {
         phase = Phase.Downloading(0, r.apkSize)
-        phase = runCatching {
+        phase = try {
+            cleanup.join()
             withContext(Dispatchers.IO) {
                 dir.listFiles()?.forEach { it.delete() } // old APKs
                 val part = File(dir, "download.part")
@@ -165,7 +183,10 @@ class AppUpdater(private val ctx: Context) {
                     try {
                         part.delete()
                         val md = MessageDigest.getInstance("SHA-256")
-                        http.newCall(Request.Builder().url(targetUrl).header("User-Agent", "iDuanJu-Android").build()).execute().use { resp ->
+                        val call = http.newCall(Request.Builder().url(targetUrl).header("User-Agent", "iDuanJu-Android").build())
+                        downloadCall = call
+                        ensureActive()
+                        call.execute().use { resp ->
                             if (!resp.isSuccessful) error("HTTP ${resp.code}")
                             val body = resp.body!!
                             val total = body.contentLength().takeIf { it > 0 } ?: r.apkSize
@@ -175,6 +196,7 @@ class AppUpdater(private val ctx: Context) {
                                 part.outputStream().use { out ->
                                     val buf = ByteArray(64 * 1024)
                                     while (true) {
+                                        ensureActive()
                                         val n = inp.read(buf); if (n < 0) break
                                         out.write(buf, 0, n); md.update(buf, 0, n); read += n
                                         if (read - lastPost > 256 * 1024) { lastPost = read; withContext(Dispatchers.Main) { phase = Phase.Downloading(read, total) } }
@@ -191,33 +213,50 @@ class AppUpdater(private val ctx: Context) {
                             part.delete()
                             error("校验失败（SHA-256 不一致）")
                         }
+                        ensureActive()
                         val f = apkFile(r)
                         check(part.renameTo(f)) { "保存安装包失败" }
                         return@withContext Phase.Ready(f)
                     } catch (e: Exception) {
-                        part.delete()
+                        ensureActive()
                         lastError = e
+                    } finally {
+                        downloadCall = null
+                        part.delete()
                     }
                 }
                 throw lastError ?: IllegalStateException("下载失败")
             }
-        }.getOrElse {
+        } catch (cancelled: CancellationException) {
+            phase = Phase.Idle
+            throw cancelled
+        } catch (failure: Exception) {
             val hint = if (mirrorPrefix.isEmpty()) "（可在「我的 → 关于与更新 → 更新加速镜像」配置加速前缀）" else ""
-            Phase.Failed("下载失败：${it.message ?: it.javaClass.simpleName}$hint")
+            Phase.Failed("下载失败：${failure.message ?: failure.javaClass.simpleName}$hint")
         }
     }
 
-    /** True if the system installer was opened; false if we sent the user to 「安装未知应用」 first. */
-    fun install(file: File): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
-            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return false
+    fun install(file: File): String? {
+        if (!file.isFile) {
+            phase = Phase.Failed("安装包已被清理，请重新下载")
+            return null
         }
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.updates", file)
-        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-        return true
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+                ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "请允许 戒不掉「安装未知应用」，返回后再点一次「安装」。"
+            } else {
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.updates", file)
+                ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                null
+            }
+        } catch (_: ActivityNotFoundException) {
+            "此设备无法打开安装页面，请使用系统安装器手动安装"
+        } catch (_: SecurityException) {
+            "系统已阻止安装，请检查安装权限"
+        }
     }
 
     companion object {

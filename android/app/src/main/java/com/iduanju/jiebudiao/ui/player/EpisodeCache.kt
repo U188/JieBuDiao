@@ -20,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -258,6 +259,21 @@ internal object PlaybackCacheKeys {
         java.security.MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 }
 
+internal class VideoCacheEntry<Value>(val value: Value, val at: Long = android.os.SystemClock.elapsedRealtime()) {
+    fun fresh(ttl: Long) = android.os.SystemClock.elapsedRealtime() - at < ttl
+}
+
+internal fun <Value> ConcurrentHashMap<String, VideoCacheEntry<Value>>.putRecent(
+    key: String, value: Value, ttl: Long, limit: Int,
+) = synchronized(this) {
+    val entry = VideoCacheEntry(value)
+    forEach { (id, hit) -> if (entry.at - hit.at >= ttl) remove(id, hit) }
+    if (size >= limit && !containsKey(key)) {
+        entries.minByOrNull { it.value.at }?.let { remove(it.key, it.value) }
+    }
+    this[key] = entry
+}
+
 /**
  * Resolving, opening and warming up episodes.
  *
@@ -280,15 +296,12 @@ object EpisodeCache {
         val task = scope.async(block = block)
         return try { task.await() } finally { task.cancel() }
     }
-    private class Stamped<T>(val value: T, val at: Long = System.currentTimeMillis()) {
-        fun fresh(ttl: Long) = System.currentTimeMillis() - at < ttl
-    }
-    private val resolved = ConcurrentHashMap<String, Stamped<HGResolvedVideo>>()
+    private val resolved = ConcurrentHashMap<String, VideoCacheEntry<HGResolvedVideo>>()
     private class Resolving(val vid: String, val task: Deferred<HGResolvedVideo>)
     private val resolving = ConcurrentHashMap<String, Resolving>()
     private val inflight = ConcurrentHashMap<String, Deferred<Playable>>()
     /** Opened Playables by vid. Presence means "opened", not "head bytes downloaded" — see [warmTracker]. */
-    private val ready = ConcurrentHashMap<String, Stamped<Playable>>()
+    private val ready = ConcurrentHashMap<String, VideoCacheEntry<Playable>>()
     /** Head-byte warm-up progress per vid; gates the startup-log `ready` label. */
     private val warmTracker = WarmTracker()
     /** Decrypted episodes on disk by vid, so a re-watch needs no network at all. */
@@ -367,19 +380,18 @@ object EpisodeCache {
                 val id = p.uri.removePrefix("$CENC_SCHEME://")
                 val cf = CencStore.get(id)
                 when {
-                    cf == null || cf.isClosed -> ready.remove(vid)
+                    cf == null || cf.isClosed -> ready.remove(vid, hit)
                     cf.complete && cf.target.length() > 0 -> {
                         val local = Playable(cf.target.absolutePath, p.quality, p.codec, true, subtitles = p.subtitles, sniffMs = p.sniffMs, plMs = p.plMs, preview = p.preview, bitrateBps = p.bitrateBps)
-                        ready.replace(vid, hit, Stamped(local))
+                        ready.replace(vid, hit, VideoCacheEntry(local))
                         return local
                     }
                     cf.isFailed || !hit.fresh(RESOLVE_TTL_MS) -> {
-                        ready.remove(vid)
-                        CencStore.remove(id)
+                        ready.remove(vid, hit)
                     }
                     else -> return p
                 }
-            } else if (hit.fresh(RESOLVE_TTL_MS)) return p else ready.remove(vid)
+            } else if (hit.fresh(RESOLVE_TTL_MS)) return p else ready.remove(vid, hit)
         }
         val f = disk[safeName(vid)] ?: return null
         if (f.length() <= 0) { disk.remove(safeName(vid)); return null }
@@ -425,7 +437,7 @@ object EpisodeCache {
             val r = if (TVBoxId.isTVBox(ep.vid)) runInterruptible { com.iduanju.jiebudiao.data.Catalog.resolve(ep, force) } else com.iduanju.jiebudiao.data.Catalog.resolve(ep, force)
             synchronized(resolving) {
                 ensureActive()
-                if (r.streams.isNotEmpty()) resolved[k] = Stamped(r)
+                if (r.streams.isNotEmpty()) resolved.putRecent(k, r, RESOLVE_TTL_MS, 96)
             }
             r
         }.also { task ->
@@ -565,8 +577,8 @@ object EpisodeCache {
         CencStore.open(id, urls, endpointPluginId, lan) {
             CencFile(id, urls, mapOf("User-Agent" to "com.phoenix.read/73932"), s.key, f, endpointPluginId, lan) { file ->
                 disk[safeName(vid)] = file
-                trim(file)
                 scope.launch { cacheFirstFrame(vid, file.absolutePath) }
+                trimWhenIdle()
                 done.tryEmit(vid)
             }
         }
@@ -574,7 +586,7 @@ object EpisodeCache {
     }
 
     /** Remembers what the player opened, so coming back to the episode is instant. */
-    fun remember(vid: String, p: Playable) { if (!p.live) ready[vid] = Stamped(p) }
+    fun remember(vid: String, p: Playable) { if (!p.live) ready.putRecent(vid, p, RESOLVE_TTL_MS, 96) }
 
     internal fun invalidatePlugin(pluginId: String) {
         fun matches(vid: String) = Catalog.accountPluginId(vid) == pluginId
@@ -723,15 +735,53 @@ object EpisodeCache {
         out.filter { it.startsWith("http", true) }
     }.getOrDefault(emptyList())
 
-    /** Preserve the file returned to the player even when it alone exceeds the budget. */
-    private fun trim(keep: File) {
-        val files = dir().listFiles()?.filter { it != keep && !it.name.endsWith(".part") }?.sortedBy { it.lastModified() } ?: return
-        var total = files.sumOf { it.length() } + keep.length()
-        val budget = IdjApp.instance.settings.playbackCacheMB.toLong() shl 20
-        for (f in files) {
-            if (total < budget) break
-            total -= f.length()
-            if (f.delete()) disk.remove(f.name.substringBefore('.'), f)
+    private val trimLock = Any()
+    private var trimming = false
+    private var trimRequested = false
+
+    internal fun trimWhenIdle() {
+        if (PlayerSession.hasActiveSession) return
+        synchronized(trimLock) {
+            trimRequested = true
+            if (trimming) return
+            trimming = true
         }
+        scope.launch {
+            val self = coroutineContext.job
+            while (!PlayerSession.hasActiveSession) {
+                ensureActive()
+                synchronized(trimLock) { trimRequested = false }
+                val pending = work.children.filter { it !== self }.toList()
+                if (pending.isEmpty() && trim()) break
+                pending.joinAll()
+            }
+        }.invokeOnCompletion { failure ->
+            val again = synchronized(trimLock) {
+                trimming = false
+                trimRequested
+            }
+            if (failure == null && again) trimWhenIdle()
+        }
+    }
+
+    @Synchronized private fun trim(): Boolean {
+        if (PlayerSession.hasActiveSession) return true
+        if (work.children.count() > 1) return false
+        val extensions = setOf("mp4", "m3u8", "key")
+        val files = dir().listFiles()?.filter { it.isFile && it.extension in extensions } ?: return true
+        var total = files.sumOf { it.length() }
+        val budget = IdjApp.instance.settings.playbackCacheMB.toLong() shl 20
+        if (total <= budget) return true
+        for (file in files.sortedWith(compareBy<File> { it.extension == "key" }.thenBy { it.lastModified() })) {
+            if (total <= budget || PlayerSession.hasActiveSession) break
+            if (work.children.count() > 1) return false
+            if (file.extension == "key" && File(file.parentFile, file.nameWithoutExtension + ".m3u8").exists()) continue
+            val bytes = file.length()
+            if (file.extension == "mp4" && !CencStore.releaseIfIdle(md5(file.name))) continue
+            if (!file.delete()) continue
+            total -= bytes
+            disk.remove(file.name.substringBefore('.'), file)
+        }
+        return true
     }
 }

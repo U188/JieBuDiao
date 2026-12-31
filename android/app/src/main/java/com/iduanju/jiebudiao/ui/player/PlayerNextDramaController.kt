@@ -84,6 +84,9 @@ internal class NextDramaController(private val ctx: Context, private val session
 
     fun cancel() { countdownOn = false; session.hint = "已取消连刷，上滑仍可播放推荐" }
 
+    private fun canPrefetch() = capable && enabled && session.playRequested && session.canContinue &&
+        IdjApp.instance.settings.prefetchEnabled
+
     @Composable
     fun Effects(paused: Boolean) {
         val n = session.episodes.size
@@ -105,15 +108,20 @@ internal class NextDramaController(private val ctx: Context, private val session
                 awaiting = false; countdownOn = false
                 return@LaunchedEffect
             }
-            PlayerNextDrama.prefetchDetail(p.series.seriesId)
+            if (canPrefetch()) PlayerNextDrama.prefetchDetail(p.series.seriesId)
         }
         // On the final episode, resolve the pick's episode 1 too (≥ 8 s after this episode's own resolve, so the
         // back-to-back player registrations are never soft-rejected).
-        LaunchedEffect(onFinal, pick?.series?.seriesId, enabled) {
-            val p = pick
-            if (!onFinal || !enabled || p == null || !IdjApp.instance.settings.prefetchEnabled) return@LaunchedEffect
+        val prepare = onFinal && pick != null && canPrefetch()
+        val episodeId = session.episode?.vid
+        val target = pick?.series?.seriesId
+        LaunchedEffect(prepare, target, episodeId) {
+            if (!prepare || target == null) return@LaunchedEffect
+            fun eligible() = canPrefetch() && session.episode?.vid == episodeId && !session.hasNext && pick?.series?.seriesId == target
             delay(8_000)
-            PlayerNextDrama.prefetchDetail(p.series.seriesId)?.let { PlayerNextDrama.prepareFirstEpisode(it) }
+            if (!eligible()) return@LaunchedEffect
+            val detail = PlayerNextDrama.prefetchDetail(target) ?: return@LaunchedEffect
+            if (eligible()) PlayerNextDrama.prepareFirstEpisode(detail)
         }
         LaunchedEffect(awaiting, pick, loading) {
             if (!awaiting) return@LaunchedEffect

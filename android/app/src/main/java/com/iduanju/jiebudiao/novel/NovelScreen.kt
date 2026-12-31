@@ -126,8 +126,7 @@ fun NovelScreen(
     var prefetch by remember { mutableIntStateOf(prefs.getInt("prefetch",3)) }
     var showDownload by remember { mutableStateOf(false) }
     var switchFrom by remember { mutableStateOf<Int?>(null) }
-    var readGeneration by vm::readGeneration
-    var readJob by vm::readJob
+    val readGeneration by vm::readGeneration
     var readerOpen by remember { mutableStateOf(false) }
     var rankGeneration by vm::rankGeneration
     var rankJob by vm::rankJob
@@ -144,7 +143,7 @@ fun NovelScreen(
     var importResult by remember { mutableStateOf<String?>(null) }
     var sourceRevision by remember { mutableIntStateOf(0) }
     var sourceFile by remember { mutableStateOf(false) }
-    val cacheRoot = remember { File(context.filesDir,"novel-cache-v2") }
+    val cacheRoot = com.iduanju.jiebudiao.IdjApp.instance.novelCacheDir
     val cache = com.iduanju.jiebudiao.IdjApp.instance.novelCache
     val localLib = com.iduanju.jiebudiao.IdjApp.instance.localBooks
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -316,8 +315,7 @@ fun NovelScreen(
     DisposableEffect(Unit) {
         onDispose {
             rankGeneration++
-            readGeneration++
-            readJob?.cancel()
+            vm.cancelRead()
             rankJob?.cancel()
             prefetchJob?.cancel()
             searchResults.clear()
@@ -522,7 +520,8 @@ fun NovelScreen(
         error = null
         switchFrom = null
     }
-    fun openResult(id: String, book: NovelHit) {
+    suspend fun prepareResult(id: String, book: NovelHit) {
+        val saved = withContext(Dispatchers.IO) { cache.savedBook(id, book.url) }
         continuingFromShelf = false
         visibleChapter = -1
         localBook = false
@@ -533,17 +532,15 @@ fun NovelScreen(
         }
         bookSource = id
         currentBook = book
-        val saved = ShelfMemo.books(cache, cacheRoot).firstOrNull { it.source == id && it.book.url == book.url }
         val toc = saved?.chapters.orEmpty()
         bookDetails = saved?.details
         chapters = toc
         savedBook = saved != null
         error = null
     }
+    fun openResult(id: String, book: NovelHit) = launchRead { prepareResult(id, book) }
     fun back() {
-        if (readJob?.isActive == true) vm.busy = false
-        readGeneration++
-        readJob?.cancel()
+        vm.cancelRead()
         prefetchJob?.cancel()
         when {
             readerOpen || text.isNotEmpty() -> {
@@ -586,7 +583,7 @@ fun NovelScreen(
     NovelPlayback.state?.let { active ->
         NovelMediaPlayer(active) {
             if (active.queue.key == "${source?.id}|${currentBook?.url}") chapterIndex = active.index
-            readGeneration++; NovelPlayback.stop()
+            vm.cancelRead(); NovelPlayback.stop()
             if (continuingFromShelf) { continuingFromShelf = false; currentBook = null }
         }
         return
@@ -654,12 +651,11 @@ fun NovelScreen(
                 awaitSources()
                 val sc = sources.firstOrNull { it.id == id } ?: error("书源已删除")
                 val details = withContext(Dispatchers.IO) { NovelSources.details(sc, book.url) }
+                if (bookSource != id || currentBook?.url != book.url) return@LaunchedEffect
                 bookDetails = details
                 if (details.chapters.isNotEmpty()) {
                     chapters = details.chapters
-                    withContext(Dispatchers.IO) {
-                        if (ShelfMemo.books(cache, cacheRoot).any { it.source == id && it.book.url == book.url }) cache.saveBook(id, book, details.chapters, details)
-                    }
+                    withContext(Dispatchers.IO) { cache.refreshBook(id, book, details) }
                 } else if (chapters.isEmpty()) error = "这本书没有可读目录，可切换书源后重试。"
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "详情加载失败" }
@@ -747,8 +743,9 @@ fun NovelScreen(
                     if (entry.isLocal) {
                         openLocalEntry(entry)
                     } else {
-                        openResult(entry.sourceId, entry.book)
-                        if (chapters.isNotEmpty()) launchRead {
+                        launchRead {
+                            prepareResult(entry.sourceId, entry.book)
+                            if (chapters.isEmpty()) return@launchRead
                             awaitSources()
                             val sc = sources.firstOrNull { it.id == entry.sourceId } ?: return@launchRead
                             val savedRec = NovelProgressStore.readAll(prefs)["${entry.sourceId}|${entry.book.url}"]

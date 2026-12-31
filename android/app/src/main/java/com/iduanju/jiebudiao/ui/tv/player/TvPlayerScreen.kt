@@ -79,11 +79,8 @@ fun TvPlayerScreen(seriesId: String, startEp: Int, lineId: String? = null) {
     val toast = LocalTvToast.current
     val panels = remember(host, session) { TvPlayerPanels(host, session) }
     DisposableEffect(panels) { onDispose { panels.close() } }
-    val prefsContext = ctx.applicationContext
-    var danmaku by remember(prefsContext) { mutableStateOf(PlayerPrefs.getDanmaku(prefsContext)) }
     val toggleDanmaku: () -> Unit = {
-        danmaku = !danmaku
-        PlayerPrefs.setDanmaku(prefsContext, danmaku)
+        PlayerPrefs.danmaku = !PlayerPrefs.danmaku
     }
     val handlers = playerHandlers(
         session = session,
@@ -92,7 +89,7 @@ fun TvPlayerScreen(seriesId: String, startEp: Int, lineId: String? = null) {
         onDanmaku = toggleDanmaku,
         onDanmakuSettings = {
             panels.danmaku(
-                isEnabled = { danmaku },
+                isEnabled = { PlayerPrefs.danmaku },
                 onToggleEnabled = toggleDanmaku,
                 onToast = toast::show,
             )
@@ -104,7 +101,7 @@ fun TvPlayerScreen(seriesId: String, startEp: Int, lineId: String? = null) {
     // Let the overlay own navigation; otherwise a stale seek focus can consume Left/Right.
     TvPageKeys { !host.isShowing && keys.handleKey(it) }
     TvPageBack { keys.handleBack() }
-    TvPlayerStage(seriesId, startEp, session, keys, danmaku, panels.isDanmakuPanelOpen, handlers)
+    TvPlayerStage(seriesId, startEp, session, keys, PlayerPrefs.danmaku, panels.isDanmakuPanelOpen, handlers)
 }
 
 @Composable
@@ -208,7 +205,6 @@ private fun ResumeNotice(session: PlayerSession, startEp: Int, toast: TvToast) {
 
 @Composable
 private fun PlayerLifecycle(session: PlayerSession) {
-    val ctx = LocalContext.current.applicationContext
     val owner = LocalLifecycleOwner.current
     val activity = LocalContext.current.findActivity()
     DisposableEffect(session, owner) {
@@ -217,7 +213,7 @@ private fun PlayerLifecycle(session: PlayerSession) {
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
             tvPlayerCanResolve(
                 inPip = inPip,
-                backgroundPlay = PlayerPrefs.getBackgroundPlay(ctx),
+                backgroundPlay = PlayerPrefs.backgroundPlay,
                 lifecycleStarted = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
             )
         }
@@ -226,7 +222,7 @@ private fun PlayerLifecycle(session: PlayerSession) {
                 Lifecycle.Event.ON_STOP -> {
                     val inPip = PipHost.isInPip.value ||
                         (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
-                    if (!inPip && !PlayerPrefs.getBackgroundPlay(ctx)) {
+                    if (!inPip && !PlayerPrefs.backgroundPlay) {
                         session.pauseForBackground()
                     }
                 }

@@ -158,9 +158,13 @@ internal class CencFile(
         changed.signalAll()
     }
 
-    fun detach() = lock.withLock {
-        readers = (readers - 1).coerceAtLeast(0)
-        lastDetach = System.currentTimeMillis()
+    fun detach() {
+        val released = lock.withLock {
+            readers = (readers - 1).coerceAtLeast(0)
+            lastDetach = System.currentTimeMillis()
+            readers == 0 && complete && !closed
+        }
+        if (released) EpisodeCache.trimWhenIdle()
     }
 
     val idle: Boolean get() = lock.withLock { readers == 0 }
@@ -392,12 +396,13 @@ internal class CencFile(
     }
 
     private fun finish() {
-        synchronized(io) {
+        val published = synchronized(io) {
             if (closed) return
             runCatching { raf?.fd?.sync() }
-            if (part.renameTo(target)) onComplete(target)
+            part.renameTo(target)
         }
         lock.withLock { complete = true; changed.signalAll() }
+        if (published) onComplete(target)
     }
 
     /** Layouts the streaming path cannot handle (fragmented, scattered aux info, no range support). */
@@ -435,6 +440,13 @@ internal object CencStore {
 
     @Synchronized fun remove(id: String) {
         files.remove(id)?.shutdown()
+    }
+
+    @Synchronized fun releaseIfIdle(id: String): Boolean {
+        val file = files[id] ?: return true
+        if (!file.idle || !file.complete) return false
+        remove(id)
+        return true
     }
 
     @Synchronized fun clearIfIdle(): Boolean {

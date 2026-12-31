@@ -59,7 +59,7 @@ fun TvSearchScreen(vm: TvSearchState = viewModel()) {
     val sources = remember(app.plugins.plugins.toList(), app.cms.adultUnlocked) { TvSourceRepo.enabled() }
     val navigate = LocalTvNavigate.current
     val open: (String) -> Unit = { vm.rememberQuery(); navigate(Routes.detail(it)) }
-    LaunchedEffect(sources) { vm.loadHot(sources) }
+    LaunchedEffect(sources, sources.map { it.searchVersion }) { vm.loadHot(sources) }
     SearchAutoSubmit(vm, sources)
     TvPage(routeKey = TvRoutes.SEARCH, initialFocus = { FIRST_SEARCH_KEY }) {
         SearchEditingKeys(vm)

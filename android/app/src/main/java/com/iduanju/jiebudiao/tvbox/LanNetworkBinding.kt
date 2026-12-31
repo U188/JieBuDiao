@@ -21,8 +21,9 @@ object LanNetworkBinding {
     const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
     fun socketFactory(ctx: Context, preferPhysical: Boolean = false): SocketFactory? = runCatching {
-        val cm = ctx.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return null
-        val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        if (Build.VERSION.SDK_INT < 23 && !preferPhysical) return null
+        val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+        val activeCaps = if (Build.VERSION.SDK_INT >= 23) cm.activeNetwork?.let(cm::getNetworkCapabilities) else null
         val defaultHijacked = activeCaps == null ||
             activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
             (!activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&

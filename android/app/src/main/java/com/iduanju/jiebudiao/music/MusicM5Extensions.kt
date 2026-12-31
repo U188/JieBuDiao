@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.music
 
 import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -241,7 +242,7 @@ private fun ImportSource(page: M5Page, vm: MusicSettingsViewModel) {
         GlassTextField(address, { address = it; vm.importError = null }, label = "链接", enabled = !vm.busy, error = vm.importError)
         M5Actions {
             M5Action("从剪贴板读取", !vm.busy) {
-                val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.primaryClip
                 val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
                 vm.importError = null
                 when {

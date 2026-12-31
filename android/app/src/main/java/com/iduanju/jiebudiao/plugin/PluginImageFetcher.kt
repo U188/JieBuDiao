@@ -4,7 +4,9 @@ package com.iduanju.jiebudiao.plugin
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import coil.ImageLoader
@@ -24,6 +26,8 @@ import com.iduanju.jiebudiao.core.plugin.PluginMedia
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Response
@@ -92,8 +96,19 @@ private fun DiskCache.writeCover(key: String, data: ByteArray, expires: Long) {
  * cookies, ≤30 MB, transforms.
  */
 class PluginImageFetcher(private val ref: String, private val options: Options, private val loader: ImageLoader) : Fetcher {
+    private companion object {
+        val stripePermit = Semaphore(1)
+        const val MAX_PIXELS = 6L * 1024 * 1024
+    }
+
     override suspend fun fetch(): FetchResult {
-        val r = PluginMedia.parse(ref) ?: error("图片地址无效")
+        val image = PluginMedia.parse(ref) ?: error("图片地址无效")
+        return if (image.transform?.optString("type") == "stripes") {
+            stripePermit.withPermit { fetchImage(image) }
+        } else fetchImage(image)
+    }
+
+    private suspend fun fetchImage(r: PluginMedia.Ref): FetchResult {
         val plugin = IdjApp.instance.plugins.plugins.firstOrNull { it.id == r.plugin && it.enabled } ?: error("插件未启用")
         var url = r.url.toHttpUrlOrNull() ?: error("图片地址无效")
         val kind = CoverCrypto.kind(r.url)
@@ -162,10 +177,7 @@ class PluginImageFetcher(private val ref: String, private val options: Options, 
                 "xor" -> data = PluginMedia.xor(t, data)
                 "hex" -> data = PluginMedia.hex(data)
                 "stripes" -> {
-                    val bmp = unscrambleBitmap(data, t.optInt("segments"))
-                    if (bmp != null) {
-                        return DrawableResult(BitmapDrawable(options.context.resources, bmp), false, DataSource.NETWORK)
-                    }
+                    unscrambleBitmap(data, t.optInt("segments"))?.let { return it }
                 }
             }
         } else {
@@ -174,16 +186,40 @@ class PluginImageFetcher(private val ref: String, private val options: Options, 
         return SourceResult(ImageSource(Buffer().write(data), options.context), null, DataSource.NETWORK)
     }
 
-    private fun unscrambleBitmap(data: ByteArray, n: Int): Bitmap? {
-        if (n <= 1) return null
-        val src = BitmapFactory.decodeByteArray(data, 0, data.size) ?: error("图片无法解码")
-        val plan = PluginMedia.stripes(src.height, n)
-        if (plan.isEmpty()) return src
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        for ((sy, dy, h) in plan) c.drawBitmap(src, Rect(0, sy, src.width, sy + h), Rect(0, dy, src.width, dy + h), null)
-        src.recycle()
-        return out
+    private suspend fun unscrambleBitmap(data: ByteArray, segments: Int): DrawableResult? {
+        if (segments <= 1) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (height < segments || width <= 0) return null
+        require(segments <= 8192) { "图片条带数量过多" }
+        val target = (options.size.width as? coil.size.Dimension.Pixels)?.px ?: width
+        val scale = minOf(1.0, target.toDouble() / width, 8192.0 / maxOf(width, height),
+            kotlin.math.sqrt(MAX_PIXELS.toDouble() / width / height))
+        val outWidth = (width * scale).toInt().coerceAtLeast(1)
+        val outHeight = (height * scale).toInt().coerceAtLeast(1)
+        val decode = BitmapFactory.Options().apply {
+            inSampleSize = Integer.highestOneBit((1.0 / scale).toInt())
+        }
+        val decoder = if (android.os.Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(data, 0, data.size)
+            else BitmapRegionDecoder.newInstance(data, 0, data.size, false)
+        try {
+            val output = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(output)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            fun edge(row: Int) = ((row.toLong() * outHeight + height / 2) / height).toInt()
+            for ((source, destination, rows) in PluginMedia.stripes(height, segments)) {
+                currentCoroutineContext().ensureActive()
+                val rect = Rect(0, edge(destination), outWidth, edge(destination + rows))
+                if (rect.isEmpty) continue
+                val stripe = decoder.decodeRegion(Rect(0, source, width, source + rows), decode) ?: error("图片条带无法解码")
+                try { canvas.drawBitmap(stripe, null, rect, paint) } finally { stripe.recycle() }
+            }
+            return DrawableResult(BitmapDrawable(options.context.resources, output), scale < 1.0, DataSource.NETWORK)
+        } finally {
+            decoder.recycle()
+        }
     }
 
     class Factory : Fetcher.Factory<android.net.Uri> {

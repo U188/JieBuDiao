@@ -46,6 +46,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -78,8 +80,8 @@ object PlayerNextDrama {
     private val skipped: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private class Pool(val items: List<HGSeries>, val at: Long)
     private val pools = ConcurrentHashMap<HGRankGenre, Pool>()
-    private val details = ConcurrentHashMap<String, Pair<HGSeriesDetail, Long>>()
-    private val streams = ConcurrentHashMap<String, Pair<Deferred<Playable>, Long>>()
+    private val details = ConcurrentHashMap<String, VideoCacheEntry<HGSeriesDetail>>()
+    private val streams = ConcurrentHashMap<String, VideoCacheEntry<Deferred<Playable>>>()
 
     internal fun invalidatePlugin(pluginId: String) {
         details.keys.removeAll { Catalog.accountPluginId(it) == pluginId }
@@ -183,7 +185,7 @@ object PlayerNextDrama {
 
     /** 热播 + 推荐 boards of [genre], merged in board order, de-duplicated; failures just shrink the pool. */
     private suspend fun pool(genre: HGRankGenre): List<HGSeries> {
-        pools[genre]?.takeIf { System.currentTimeMillis() - it.at < POOL_TTL_MS }?.let { return it.items }
+        pools[genre]?.takeIf { android.os.SystemClock.elapsedRealtime() - it.at < POOL_TTL_MS }?.let { return it.items }
         val hg = IdjApp.instance.hongguo
         val boards = coroutineScope {
             listOf(HGRankSub.hot, HGRankSub.recommend).filter { it in genre.subs }.map { sub ->
@@ -193,7 +195,7 @@ object PlayerNextDrama {
             }.map { it.await() }
         }
         val merged = boards.flatten().distinctBy { it.seriesId }.filter { it.seriesId.isNotEmpty() }
-        if (merged.isNotEmpty()) pools[genre] = Pool(merged, System.currentTimeMillis())
+        if (merged.isNotEmpty()) pools[genre] = Pool(merged, android.os.SystemClock.elapsedRealtime())
         return merged
     }
 
@@ -201,28 +203,37 @@ object PlayerNextDrama {
     suspend fun prefetchDetail(seriesId: String): HGSeriesDetail? {
         val pluginId = Catalog.accountPluginId(seriesId)
         val generation = pluginId?.let { IdjApp.instance.pluginAccounts.generation(it) }
-        details[seriesId]?.takeIf { System.currentTimeMillis() - it.second < DETAIL_TTL_MS }?.let { return it.first }
+        details[seriesId]?.takeIf { it.fresh(DETAIL_TTL_MS) }?.let { return it.value }
+        fun source() = pluginId?.let { id -> IdjApp.instance.plugins.plugins.firstOrNull { it.id == id } }
+        val installed = source()
         return withContext(Dispatchers.IO) {
             try { Catalog.detail(seriesId, web = false) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        }?.takeIf { pluginId == null || IdjApp.instance.pluginAccounts.generation(pluginId) == generation }
-            ?.also { details[seriesId] = it to System.currentTimeMillis() }
+        }?.takeIf { pluginId == null || (IdjApp.instance.pluginAccounts.generation(pluginId) == generation && source() == installed) }
+            ?.also { details.putRecent(seriesId, it, DETAIL_TTL_MS, 16) }
     }
 
     /** Consumed once by PlayerScreen when it opens [seriesId]. */
     fun takeDetail(seriesId: String): HGSeriesDetail? =
-        details.remove(seriesId)?.takeIf { System.currentTimeMillis() - it.second < DETAIL_TTL_MS }?.first
+        details.remove(seriesId)?.takeIf { it.fresh(DETAIL_TTL_MS) }?.value
 
     /** Resolve (and for CENC download + decrypt) episode 1 ahead of the switch. */
     fun prepareFirstEpisode(detail: HGSeriesDetail) {
         val ep = detail.episodes.firstOrNull() ?: return
-        streams.entries.removeAll { System.currentTimeMillis() - it.value.second > STREAM_TTL_MS }
-        if (streams[ep.vid]?.first?.isCancelled == false) return
-        streams[ep.vid] = EpisodeCache.get(ep) to System.currentTimeMillis()
+        if (streams[ep.vid]?.let { it.fresh(STREAM_TTL_MS) && !it.value.isCancelled } == true) return
+        streams.putRecent(ep.vid, EpisodeCache.get(ep), STREAM_TTL_MS, 16)
     }
 
     /** A recent prepared stream for [vid], consumed once. */
-    fun takePrepared(vid: String): Deferred<Playable>? =
-        streams.remove(vid)?.takeIf { System.currentTimeMillis() - it.second < STREAM_TTL_MS }?.first
+    suspend fun takePrepared(vid: String): Playable? {
+        val entry = streams.remove(vid)?.takeIf { it.fresh(STREAM_TTL_MS) } ?: return null
+        try {
+            entry.value.await()
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            return null
+        }
+        return EpisodeCache.peek(vid)
+    }
 }
 
 /** 播完连刷推荐 countdown card: poster, title, meta, tags; 立即播放 fills up as the countdown runs. */

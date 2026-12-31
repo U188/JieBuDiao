@@ -56,11 +56,13 @@ private const val AUTOSUBMIT_DELAY_MS = 400L
 /** 输入内容变化后自动搜索（原型是输入即结果）；输入法打开时不打断。 */
 @Composable
 fun SearchAutoSubmit(vm: TvSearchState, sources: List<com.iduanju.jiebudiao.ui.tv.source.TvSource>) {
-    LaunchedEffect(vm.query.trim(), vm.sourceId, sources, vm.submitVersion) {
+    val request = vm.key(sources)
+    LaunchedEffect(request) {
+        vm.invalidateChanged(request)
         kotlinx.coroutines.delay(AUTOSUBMIT_DELAY_MS)
         vm.search(sources)
     }
-    LaunchedEffect(vm.query.trim(), vm.sourceId, sources, vm.submitVersion) {
+    LaunchedEffect(request) {
         kotlinx.coroutines.delay(AUTOSUBMIT_DELAY_MS)
         vm.loadSuggestions(sources)
     }

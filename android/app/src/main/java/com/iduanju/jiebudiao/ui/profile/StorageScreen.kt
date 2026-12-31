@@ -72,7 +72,7 @@ private suspend fun clearCache(part: CachePart): String = when (part) {
     }
     CachePart.Cover -> {
         val loaders = imageLoaders()
-        loaders.forEach { it.memoryCache?.clear() }
+        loaders.mapNotNull { it.memoryCache }.distinct().forEach { it.clear() }
         withContext(Dispatchers.IO) { loaders.mapNotNull { it.diskCache }.distinct().forEach { it.clear() } }
         "封面缓存已清空"
     }
@@ -123,6 +123,7 @@ internal fun StorageScreen(onBack: () -> Unit) {
             }
         }
         if (playing && usage?.containsKey(CachePart.Video) == true) ProfileNote("退出视频播放后才能清理播放缓存。")
+        RetainedContent()
         ProfileSection("诊断与维护")
         ProfileCard {
             LinkRow(DiagnosticLog.Start.title, Icons.Outlined.Timeline, sub = "最近 100 条起播分段计时") { log = DiagnosticLog.Start }
@@ -153,13 +154,35 @@ internal fun StorageScreen(onBack: () -> Unit) {
 }
 
 @Composable
+private fun RetainedContent() {
+    val app = IdjApp.instance
+    var books by remember { mutableStateOf(emptyMap<String, Long>()) }
+    LaunchedEffect(app) {
+        app.musicStore.refreshCacheStats()
+        books = withContext(Dispatchers.IO) {
+            fun bytes(directory: java.io.File) = directory.walkTopDown().maxDepth(2)
+                .filter { it.isFile && it.extension != "part" }.sumOf { it.length() }
+            mapOf("本地书籍" to bytes(app.localBooksDir), "小说章节与书架" to bytes(app.novelCacheDir))
+        }
+    }
+    val retained = (books + ("音乐缓存" to app.musicStore.cacheBytes)).filterValues { it > 0L }
+    if (retained.isEmpty()) return
+    ProfileSection("单独管理")
+    ProfileCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            retained.forEach { (title, size) -> PreferenceLabel(title, cacheSize(size)) }
+        }
+    }
+}
+
+@Composable
 private fun UsageSummary(parts: Map<CachePart, Long>) {
     val colors = IdjThemeColors
     val total = parts.values.sum()
     val size = cacheSize(total)
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("本机缓存", color = colors.secondary, style = IdjType.workTitle)
+            Text("可清理缓存", color = colors.secondary, style = IdjType.workTitle)
             FlowRow(itemVerticalAlignment = Alignment.Bottom) {
                 Text(size.substringBefore(' '), style = IdjType.matchScore.copy(fontSize = 34.sp, lineHeight = 42.sp),
                     fontWeight = FontWeight.Bold, color = colors.text)

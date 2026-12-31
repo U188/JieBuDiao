@@ -44,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import com.iduanju.jiebudiao.playback.redirectMedia
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -53,18 +54,6 @@ import java.io.File
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
-
-internal fun sameOriginForPluginRedirect(from: HttpUrl, to: HttpUrl): Boolean =
-    from.scheme == to.scheme && from.host == to.host && from.port == to.port
-
-internal fun isCredentialRedirectHeader(name: String): Boolean {
-    val lower = name.lowercase(java.util.Locale.ROOT)
-    if (lower in setOf("authorization", "proxy-authorization", "cookie", "cookie2", "referer")) return true
-    return Regex("(^|[-_])(token|key|secret|auth|session|password|passwd|pwd)([-_]|$)|api[-_]?key").containsMatchIn(lower)
-}
-
-internal fun redirectHeaders(headers: Map<String, String>, sameOrigin: Boolean): Map<String, String> =
-    if (sameOrigin) headers else headers.filterKeys { !isCredentialRedirectHeader(it) }
 
 /**
  * Redirect follower for an ordinary attributed plugin stream: playback/download paths are
@@ -92,16 +81,7 @@ private class StreamRedirects(private val pythonOrigin: PythonProxyOrigin? = nul
             if (location.isNullOrBlank() || hops++ >= MAX_REDIRECTS) return response
             val next = url.resolve(location) ?: return response
             response.close()
-            // Credentials are scoped to an origin (scheme, host, and effective port).
-            val sameOrigin = sameOriginForPluginRedirect(url, next)
-            // Never let redirect-provided URL userinfo synthesize/replace Authorization.
-            val safeNext = next.newBuilder().username("").password("").build()
-            val builder = request.newBuilder().url(safeNext)
-            if (!sameOrigin) {
-                val safeHeaders = redirectHeaders(request.headers.names().associateWith { request.header(it).orEmpty() }, sameOrigin = false)
-                request.headers.names().filter { it !in safeHeaders }.forEach(builder::removeHeader)
-            }
-            request = builder.build()
+            request = request.redirectMedia(next)
         }
     }
 

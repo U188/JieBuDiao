@@ -131,7 +131,16 @@ class NovelCache(private val root: File) {
         }
         return out
     }
-    fun books(): List<Saved> = root.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { directory ->
+    fun books(): List<Saved> = root.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull(::readBook)
+
+    fun savedBook(source: String, book: String): Saved? = readBook(dir(source, book))
+        ?.takeIf { it.source == source && it.book.url == book }
+
+    @Synchronized fun refreshBook(source: String, book: NovelHit, details: NovelBookDetails) {
+        if (File(dir(source, book.url), "book.json").isFile) saveBook(source, book, details.chapters, details)
+    }
+
+    private fun readBook(directory: File): Saved? =
         runCatching { val j=JSONObject(File(directory,"book.json").readText());val a=j.getJSONArray("chapters")
             val toc = (0 until a.length()).map { index ->
                 val chapter = a.getJSONObject(index)
@@ -150,7 +159,6 @@ class NovelCache(private val root: File) {
                 if (j.has("sortOrder")) j.optInt("sortOrder") else null,
             )
         }.getOrNull()
-    }
     /** 写入插件书架的 pinned / sortOrder / 分组（云端 `accountBookshelf` 的元数据）。 */
     @Synchronized fun updateShelfMeta(source: String, book: String, group: String? = null, pinned: Boolean? = null, sortOrder: Int? = null) {
         val file = File(dir(source, book), "book.json")

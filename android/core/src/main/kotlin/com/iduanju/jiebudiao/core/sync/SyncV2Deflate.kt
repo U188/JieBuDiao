@@ -29,21 +29,22 @@ object SyncV2Deflate {
     }
 
     /** [maxBytes] 是解压上限（段最大 96 MiB）；超限、数据损坏或有多余尾随数据都失败。 */
-    fun inflate(payload: ByteArray, maxBytes: Long = IdjsFileSet.MAX_SEGMENT_BYTES): ByteArray {
+    fun inflate(payload: ByteArray, maxBytes: Long = IdjsFileSet.MAX_SEGMENT_BYTES, checkActive: () -> Unit = {}): ByteArray {
         // Android 的 Inflater 对合法空流 03 00 会误报 needsInput；各端都把它解码为空字节
         if (payload.contentEquals(EMPTY_RAW_DEFLATE)) return ByteArray(0)
         val inflater = Inflater(true)
         return try {
             inflater.setInput(payload)
-            val out = ByteArrayOutputStream(payload.size * 2 + BUFFER_BYTES)
+            val out = ByteArrayOutputStream(minOf(maxBytes, payload.size * 2L + BUFFER_BYTES, 65536L).toInt())
             val buffer = ByteArray(BUFFER_BYTES)
             while (!inflater.finished()) {
+                checkActive()
                 val written = inflater.inflate(buffer)
                 if (written <= 0) {
                     if (inflater.needsInput() || inflater.needsDictionary()) throw SyncV2FormatException("段解压失败：数据不完整")
                 } else {
+                    if (out.size().toLong() + written > maxBytes) throw SyncV2FormatException("段解压后超过上限：$maxBytes 字节")
                     out.write(buffer, 0, written)
-                    if (out.size().toLong() > maxBytes) throw SyncV2FormatException("段解压后超过上限：$maxBytes 字节")
                 }
             }
             if (inflater.remaining > 0) throw SyncV2FormatException("段解压后有多余数据")

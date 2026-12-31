@@ -622,7 +622,7 @@ class PluginAccountManager(ctx: Context) {
             if (chapterId.isNullOrBlank() || total <= 0) {
                 val source = com.iduanju.jiebudiao.core.plugin.PluginNovelSource.key(pluginId)
                 val cache = IdjApp.instance.novelCache
-                val saved = runCatching { cache.books().firstOrNull { it.source == source && it.book.url == bookId } }.getOrNull()
+                val saved = cache.savedBook(source, bookId)
                 if (saved != null && saved.chapters.isNotEmpty()) {
                     if (total <= 0) total = saved.chapters.size
                     if (chapterId.isNullOrBlank() && chapterIndex in saved.chapters.indices) {

@@ -310,7 +310,7 @@ class PluginNovel(private val inst: PluginInstance) {
     private fun call(fn: String, arg: JSONObject, timeout: Double = 30.0): JSONObject = try {
         inst.call(fn, arg, timeout) as? JSONObject ?: JSONObject()
     } catch (e: PluginException) {
-        throw ProviderException(e.friendly)
+        throw ProviderException(e.friendly, e)
     }
 
     fun home(): Pair<List<PluginOutCategory>, List<NovelHit>> {

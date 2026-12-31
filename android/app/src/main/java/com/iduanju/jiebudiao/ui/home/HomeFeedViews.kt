@@ -169,7 +169,13 @@ private fun EditorialTab(
         val revision = FeedGridCache.generation(plugin?.let { "plugin:${it.id}" } ?: tabKey)
         LaunchedEffect(first.id, revision) { BoardCache.load(first) }
         val app = IdjApp.instance
-        val action = onOpen.takeIf { plugin == null || (plugin.enabled && app.plugins.hasCapability(plugin.id, "detail")) }
+        var hasDetail by remember(plugin) { mutableStateOf(plugin?.capabilities?.contains("detail")) }
+        LaunchedEffect(plugin) {
+            if (plugin != null && plugin.enabled && hasDetail == null) {
+                hasDetail = app.plugins.loadManifest(plugin)?.capabilities?.contains("detail")
+            }
+        }
+        val action = onOpen.takeIf { plugin == null || (plugin.enabled && hasDetail == true) }
         val watching by remember(isPrimary) { derivedStateOf { if (isPrimary) app.library.continueWatching.take(10) else emptyList() } }
         val scope = rememberCoroutineScope()
         val focus = rememberSaveable { mutableStateOf<String?>(null) }

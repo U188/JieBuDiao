@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.novel
 
 import com.iduanju.jiebudiao.core.novel.*
+import com.iduanju.jiebudiao.core.plugin.PluginException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,10 +26,12 @@ import kotlinx.coroutines.withContext
  * downloads live in [viewModelScope] so they survive configuration changes.
  */
 class NovelViewModel : ViewModel() {
-    var busy by mutableStateOf(false)
+    private var working by mutableStateOf(false)
+    private var readJob by mutableStateOf<Job?>(null)
+    val busy get() = working || readJob != null
     var error by mutableStateOf<String?>(null)
     var readGeneration by mutableIntStateOf(0)
-    var readJob by mutableStateOf<Job?>(null)
+        private set
     var rankGeneration by mutableIntStateOf(0)
     var rankJob by mutableStateOf<Job?>(null)
     var rankBusy by mutableStateOf(false)
@@ -77,17 +81,21 @@ class NovelViewModel : ViewModel() {
                     val active = currentCoroutineContext()
                     for (indices in downloadPlan.chunked(batch)) {
                         active.ensureActive()
-                        val fetched = if (batch > 1) runCatching {
+                        val fetched = if (batch > 1) try {
                             NovelSources.contentBatch(source, indices.map { chapters[it] }, book.url, book.name)
-                        }.getOrDefault(emptyMap()) else emptyMap()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            emptyMap()
+                        } else emptyMap()
                         for (index in indices) {
                             val chapter = chapters[index]
                             fun load() = cache.load(source.id, book.url, chapter.url, { active.ensureActive() }, revision) {
                                 fetched[chapter.url] ?: NovelSources.content(source, chapter, chapters.getOrNull(index + 1)?.url, book.url, book.name)
                             }
                             try { load() } catch (exception: Exception) {
-                                val message = exception.message.orEmpty()
-                                if (listOf("频繁", "最多", "E_RATE_LIMIT").none { it in message }) throw exception
+                                val pluginError = exception as? PluginException ?: exception.cause as? PluginException
+                                if (exception is CancellationException || pluginError?.code != "E_RATE_LIMIT") throw exception
                                 kotlinx.coroutines.delay(1800)
                                 load()
                             }
@@ -128,22 +136,31 @@ class NovelViewModel : ViewModel() {
 
     fun work(block: suspend () -> Unit) {
         if (busy) return
-        busy = true; error = null
+        working = true; error = null
         viewModelScope.launch {
             try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "操作失败" }
-            finally { busy = false }
+            finally { working = false }
         }
+    }
+
+    fun cancelRead() {
+        readGeneration++
+        val previous = readJob
+        readJob = null
+        previous?.cancel()
     }
 
     // Chapter jumps always preempt any slow in-flight chapter load instead of silently dropping clicks.
     fun launchRead(block: suspend () -> Unit) {
-        readJob?.cancel()
-        val token = ++readGeneration
-        busy = true; error = null
-        readJob = viewModelScope.launch {
+        cancelRead()
+        val token = readGeneration
+        error = null
+        val task = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { if (token == readGeneration) error = e.message ?: "章节读取失败" }
-            finally { if (token == readGeneration) busy = false }
+            finally { if (token == readGeneration) readJob = null }
         }
+        readJob = task
+        task.start()
     }
 
     // Rank/search jobs are cancellable and generation-scoped. An old source response (including
@@ -158,8 +175,7 @@ class NovelViewModel : ViewModel() {
 
     override fun onCleared() {
         rankGeneration++
-        readGeneration++
-        readJob?.cancel()
+        cancelRead()
         rankJob?.cancel()
         prefetchJob?.cancel()
         downloadJob?.cancel()

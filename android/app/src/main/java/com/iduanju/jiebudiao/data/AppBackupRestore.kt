@@ -17,6 +17,7 @@ import com.iduanju.jiebudiao.core.novel.NovelChapter
 import com.iduanju.jiebudiao.core.novel.NovelHit
 import com.iduanju.jiebudiao.core.plugin.DomainRule
 import com.iduanju.jiebudiao.core.plugin.PluginBundle
+import com.iduanju.jiebudiao.core.plugin.PluginManifest
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.core.sync.SyncDocument
 import com.iduanju.jiebudiao.core.sync.SyncDocumentJson
@@ -70,6 +71,8 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syn
     homeRefreshGate.begin(homeFingerprint(app))
     withContext(Dispatchers.Main.immediate) {
         NovelProgressStore.flushForBackup()
+        app.audiobookStore.flushForBackup()
+        app.manga.flushForBackup()
         app.musicStore.flushForBackup()
         app.library.flush()
         app.tvbox.flushForBackup()
@@ -247,10 +250,8 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syn
             }
         }
         for ((_, bundleText, _) in reconstructedBundles) {
-            runCatching {
-                val parsed = PluginBundle.parse(bundleText)
-                upsertPluginIndex(ctx, parsed, true, "同步", null)
-            }
+            val parsed = runCatching { PluginBundle.parse(bundleText) }.getOrNull() ?: continue
+            upsertPluginIndex(ctx, parsed, true, "同步", null)
         }
 
         val music = portable?.optJSONObject("music")
@@ -275,6 +276,7 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject, syn
         app.musicStore.reloadFromPrefs()
         app.contentFilter.reloadFromPrefs()
         root.optJSONObject("portable")?.let { pulled.addAll(mergePortable(ctx, app, it)) }
+        com.iduanju.jiebudiao.ui.player.PlayerPrefs.reloadFromPrefs()
         app.musicStore.flushForBackup()
         NovelSyncBus.notifySynced()
     }
@@ -375,7 +377,10 @@ private fun AppBackup.upsertPluginIndex(
     val idx = list.indexOfFirst { it.id == m.id }
     val prevExtra = if (idx >= 0) list[idx].extraDomains else emptyList()
     val mergedExtra = incomingExtraDomains ?: prevExtra
-    val rec = PluginStore.Installed(m.id, m.name, m.typeRaw, m.adult, m.version, enabled, origin, mergedExtra)
+    val rec = PluginStore.Installed(
+        m.id, m.name, m.typeRaw, m.adult, m.version, enabled, origin, mergedExtra,
+        m.capabilities, PluginManifest.fileHash(bundle.source.toByteArray(Charsets.UTF_8)), m.homeGroupKey, m.homeGroupLabel,
+    )
     if (idx >= 0) list[idx] = rec else list += rec
     if (!sp.edit().putString(PluginStore.KEY, JSONArray(list.map { it.toJSON() }).toString()).commit()) {
         throw BackupException("无法保存插件列表")
@@ -738,6 +743,7 @@ private fun AppBackup.mergePortableNovels(
 
     val progMap = NovelProgressStore.readStored(novelSp)
     val ed = novelSp.edit()
+    val readingTimes = mutableMapOf<String, Long>()
 
     // 1. Merge incoming progress (keyed by canonical key -> Android progress key `source|bookUrl`)
     if (incProg != null) {
@@ -765,8 +771,8 @@ private fun AppBackup.mergePortableNovels(
             }
             if (readTimeSec > 0.0) {
                 val incMs = (readTimeSec * 1000.0).toLong()
-                val curMs = novelSp.getLong("reader.time.$pKey", 0L)
-                if (incMs > curMs) ed.putLong("reader.time.$pKey", incMs)
+                val timeKey = "reader.time.$pKey"
+                readingTimes[timeKey] = maxOf(incMs, readingTimes[timeKey] ?: 0L)
             }
         }
     }
@@ -849,6 +855,7 @@ private fun AppBackup.mergePortableNovels(
             if (matched != null || local != null) ed.putString("last", lastJson.toString())
         }
     }
+    NovelProgressStore.mergeReadingTimes(novelSp, readingTimes)
     NovelProgressStore.writeMerged(ed, progMap, deletedBooks)
 }
 
@@ -876,6 +883,7 @@ private suspend fun AppBackup.mergeAndroidPrefs(
         val incoming = allPrefs.optJSONObject(name) ?: continue
         val sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
         val ed = sp.edit()
+        val readingTimes = mutableMapOf<String, Long>()
         val keys = incoming.keys()
         while (keys.hasNext()) {
             val k = keys.next()
@@ -896,10 +904,8 @@ private suspend fun AppBackup.mergeAndroidPrefs(
                 name == "novel" && (k == NovelProgressStore.KEY_BOOK_PROGRESS || k == NovelProgressStore.KEY_SHELF_META || k == "last") -> {
                     // Handled atomically after the key loop.
                 }
-                name == "novel" && k.startsWith("reader.time.") && type == "l" -> {
-                    val cur = sp.getLong(k, 0L)
-                    val inc = entry.optLong("v", 0L)
-                    if (inc > cur) ed.putLong(k, inc)
+                name == "novel" && k.startsWith("reader.time.") -> {
+                    if (type == "l") readingTimes[k] = entry.optLong("v", 0L)
                 }
                 name == "novel" && k.startsWith("reader.offset.") && sp.contains(k) -> Unit
                 name == "idj" && k == PluginStore.KEY && type == "s" -> {
@@ -1052,6 +1058,7 @@ private suspend fun AppBackup.mergeAndroidPrefs(
                     incoming.optJSONObject("last")?.optString("v")?.takeIf { it.isNotBlank() }?.let { ed.putString("last", it) }
                 }
             }
+            NovelProgressStore.mergeReadingTimes(sp, readingTimes)
             if (!ed.commit()) throw BackupException("无法写入小说设置")
         } else if (!ed.commit()) throw BackupException("无法写入本地设置：$name")
         if (name == AudiobookLibraryState.PREFS) {

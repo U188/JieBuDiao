@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
+import com.iduanju.jiebudiao.playback.SleepTimer
 import androidx.compose.runtime.*
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
@@ -405,7 +406,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
         exo?.seekTo(position.coerceIn(0, durationMs))
         positionMs = position.coerceIn(0, durationMs)
         completed = false
-        saveProgress()
+        captureProgress()
     }
 
     fun setSpeed(speed: Float) { store.updateSpeed(speed); exo?.setPlaybackSpeed(store.speed) }
@@ -414,7 +415,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
     fun setSleep(minutes: Int?) {
         sleepPresetMinutes = minutes
         sleepRemainingSec = minutes?.takeIf { it > 0 }?.times(60)
-        sleepAt = sleepRemainingSec?.let { SystemClock.elapsedRealtime() + it * 1000L }
+        sleepAt = minutes?.takeIf { it > 0 }?.let { SleepTimer.deadline(it) }
         if (minutes != null) startTicker()
     }
 
@@ -432,12 +433,12 @@ class AudiobookPlayerController(private val context: Context, private val store:
                 if (loadedChapterId != null && loadedChapterId == chapterId && p != null) {
                     positionMs = p.currentPosition.coerceAtLeast(0)
                     durationMs = p.duration.coerceAtLeast(0)
-                    if (p.isPlaying && SystemClock.elapsedRealtime() - lastSave >= 5000) saveProgress()
+                    if (p.isPlaying && SystemClock.elapsedRealtime() - lastSave >= 5000) captureProgress()
                 }
                 sleepAt?.let { deadline ->
-                    val remaining = deadline - SystemClock.elapsedRealtime()
+                    val remaining = SleepTimer.secondsLeft(deadline)
                     if (remaining <= 0) { pause(); setSleep(null) }
-                    else sleepRemainingSec = ((remaining + 999) / 1000).toInt()
+                    else sleepRemainingSec = remaining
                 }
                 if (!playing && !loading && sleepAt == null) break
                 delay(500)
@@ -446,6 +447,11 @@ class AudiobookPlayerController(private val context: Context, private val store:
     }
 
     fun saveProgress() {
+        captureProgress()
+        store.flushProgress()
+    }
+
+    private fun captureProgress() {
         val b = book ?: return
         val ch = chapter ?: return
         val p = exo ?: return

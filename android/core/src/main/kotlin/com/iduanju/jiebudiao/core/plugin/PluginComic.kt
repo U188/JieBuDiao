@@ -100,7 +100,7 @@ class PluginComic(private val pid: String, override val label: String, private v
         val runtime = instance()
         description = runtime.bundle.manifest.description
         runtime.call(fn, a)
-    } catch (e: PluginException) { throw ProviderException(e.friendly) }
+    } catch (e: PluginException) { throw ProviderException(e.friendly, e) }
 
     override fun list(c: MangaCategory, page: Int): MangaPage {
         if (c.id == HOME) {

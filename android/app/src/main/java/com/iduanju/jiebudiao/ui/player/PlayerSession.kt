@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import com.iduanju.jiebudiao.playback.SleepTimer
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -449,7 +450,8 @@ class PlayerSession internal constructor(
     /** 0 = off, -1 = after the current episode, > 0 = minutes. */
     var sleepMode by mutableIntStateOf(0)
         private set
-    var sleepEndMs by mutableLongStateOf(0L)
+    private var sleepEndMs = 0L
+    var sleepMinutesLeft by mutableIntStateOf(0)
         private set
     var audioTracks by mutableStateOf<List<TrackChoice>>(emptyList())
         private set
@@ -488,7 +490,7 @@ class PlayerSession internal constructor(
     internal val playRequested: Boolean get() = pauseReason == null && error == null && !ended &&
         (resolving || queue?.loading == true || playing || active.playWhenReady && (buffering || active.playbackState == Player.STATE_READY))
     internal val canContinue: Boolean get() = pauseReason == null && !released && ownsAudio && inForeground()
-    private val backgroundPlay = PlayerPrefs.getBackgroundPlay(ctx)
+    private val backgroundPlay get() = PlayerPrefs.backgroundPlay
     /** Segmented startup timing of the current load attempt (observation only). */
     private var startupTrace: StartupLog.Trace? = null
     private var startupGen = 0L
@@ -668,7 +670,7 @@ class PlayerSession internal constructor(
             VideoPlaybackService.finishPreparation()
         } else if (!VideoPlaybackService.preparing) {
             scope.launch {
-                if (ownsAudio && active.playWhenReady && VideoPlaybackService.prepare(ctx)) {
+                if (backgroundPlay && ownsAudio && active.playWhenReady && VideoPlaybackService.prepare(ctx)) {
                     VideoPlaybackService.finishPreparation()
                 }
             }
@@ -681,6 +683,7 @@ class PlayerSession internal constructor(
         loadJob?.cancel()
         watchJob?.cancel()
         stallJob?.cancel()
+        prefetchJob?.cancel()
         status = ""
         if (!queued) {
             resolving = false
@@ -703,15 +706,22 @@ class PlayerSession internal constructor(
         AppAudioArbiter.claim(AppAudioArbiter.Owner.VIDEO)
     }
 
+    private fun configureMediaSession() {
+        if (tvPlayback && !backgroundPlay) {
+            mediaSession?.release()
+            mediaSession = null
+        } else if (mediaSession == null) {
+            mediaSession = PlayerMediaSession(ctx, ::togglePlay, ::next, ::prev, ::seekTo) { pausePlayback() }
+        }
+    }
+
     internal fun start() {
         current?.let { previous ->
             previous.liveDanmaku = null
             if (previous.player !== player) previous.pauseForHandoff()
         }
         current = this
-        if (!tvPlayback || backgroundPlay) {
-            mediaSession = PlayerMediaSession(ctx, ::togglePlay, ::next, ::prev, ::seekTo) { pausePlayback() }
-        }
+        configureMediaSession()
         AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.VIDEO to ::pauseForHandoff
         claimAudio()
         player.addListener(listener)
@@ -756,6 +766,7 @@ class PlayerSession internal constructor(
             preloadWarmStates.clear()
             player.release()
         }
+        EpisodeCache.trimWhenIdle()
     }
 
     /** The queue owner published a new chapter / state. */
@@ -962,6 +973,18 @@ class PlayerSession internal constructor(
         preloadWarmStates.clear()
     }
 
+    private fun trimPreloads() {
+        val manager = preloadManager ?: return
+        val entries = preloadByIndex.iterator()
+        while (entries.hasNext()) {
+            val (index, entry) = entries.next()
+            if (index == epIndex || PreloadPolicy.statusForIndex(index, epIndex) != null) continue
+            entries.remove()
+            if (preloadVidOf(entry.second) == null) manager.remove(entry.second)
+        }
+        preloadWarmStates.keys.retainAll(preloadByIndex.values.map { it.first }.toSet())
+    }
+
     private fun switchLine(index: Int) {
         val previousVid = episode?.vid
         val number = episode?.ep
@@ -1070,7 +1093,7 @@ class PlayerSession internal constructor(
         active.pause()
         syncMediaSession()
         loadJob = scope.launch(start = CoroutineStart.LAZY) {
-            if (preparation != null && !VideoPlaybackService.prepare(ctx, preparation) && canContinue) {
+            if (preparation != null && !VideoPlaybackService.prepare(ctx, preparation) && backgroundPlay && canContinue) {
                 hint = "系统暂不允许后台播放，请保持应用在前台"
             }
             currentCoroutineContext().ensureActive()
@@ -1094,7 +1117,7 @@ class PlayerSession internal constructor(
                         stream = r.streams.firstOrNull { it.quality == quick.quality && it.codec == quick.codec }
                     }
                     reused = quick.hls || !quick.uri.startsWith("/")
-                    openedAt = System.currentTimeMillis()
+                    openedAt = android.os.SystemClock.elapsedRealtime()
                     play(ep, quick, startAt)
                     return@launch
                 }
@@ -1102,9 +1125,7 @@ class PlayerSession internal constructor(
                 // resolveMs counts from here, so waiting on a prepared episode is part of it.
                 val resolveStart = StartupLog.now()
                 // Episode 1 of a 播完连刷推荐 drama is usually already prepared; fall back to a fresh resolve on any failure.
-                val prepared = if (usePrepared) PlayerNextDrama.takePrepared(ep.vid)?.let { pre ->
-                    try { pre.await() } catch (e: Exception) { currentCoroutineContext().ensureActive(); null }
-                } else null
+                val prepared = if (usePrepared) PlayerNextDrama.takePrepared(ep.vid) else null
                 val program = replay
                 val resolvedHit = if (refresh || program != null) null else EpisodeCache.peekResolved(ep)
                 reused = prepared != null || resolvedHit != null
@@ -1131,7 +1152,7 @@ class PlayerSession internal constructor(
                 }
                 trace.pickMs = StartupLog.now() - pickStart
                 stream = s
-                openedAt = System.currentTimeMillis()
+                openedAt = android.os.SystemClock.elapsedRealtime()
                 // r.duration (seconds) lets open() estimate the stream bitrate from size
                 // over duration when the source declares none (D2/D3 startup tiering).
                 val p = prepared?.takeIf { it.quality == s.quality } ?: EpisodeCache.open(ep.vid, s, channelList, forceSniff, r.duration.toInt()) { message ->
@@ -1208,7 +1229,7 @@ class PlayerSession internal constructor(
         playable = p
         quality = p.quality
         status = ""
-        loadedAt = System.currentTimeMillis()
+        loadedAt = android.os.SystemClock.elapsedRealtime()
         // C4: the playing episode's cache key is eviction-protected while it plays.
         MediaHeadCache.setActiveKey(p.cacheKey)
         if (p.pythonProxyOrigin == null && !p.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(p.uri, p.headers, p.hls || channelList, p.endpointPluginId)
@@ -1239,6 +1260,7 @@ class PlayerSession internal constructor(
             (if (p.kind == MediaKind.Progressive) p.cacheKey else null)?.takeIf { it.isNotEmpty() } ?: p.uri,
         )
         if (startAt > 0L) player.setMediaSource(source, startAt) else player.setMediaSource(source)
+        trimPreloads()
         playerWithPreload?.setCurrentPlayingIndex(epIndex)
         mediaReady = true
         active.setPlaybackSpeed(if (live) 1f else if (holding || holdLocked) holdSpeed else speed)
@@ -1246,7 +1268,7 @@ class PlayerSession internal constructor(
         active.prepare()
         startResolvedPlayback()
         if (active.playWhenReady) watchFirstFrame()
-        prefetch(ep)
+        prefetch()
         if (channelList) recordProgress(force = true)
     }
 
@@ -1301,24 +1323,28 @@ class PlayerSession internal constructor(
      * by distance (+1 loads its first seconds, +2 only selects tracks — see PreloadPolicy). The rhythm
      * is unchanged: a short delay, the first frame first, long titles only near their end.
      */
-    private fun prefetch(ep: HGEpisode) {
+    private fun prefetch() {
         // resolving a TVBox episode may open a hidden page or run scripts: not while another one plays
-        if (!useVidCache || queued || fixture || com.iduanju.jiebudiao.data.Catalog.isTVBox(seriesId) || !IdjApp.instance.settings.prefetchEnabled) return
+        if (!useVidCache || queued || fixture || live || !hasNext || prefetchJob?.isActive == true || com.iduanju.jiebudiao.data.Catalog.isTVBox(seriesId)) return
         val index = epIndex
+        val generation = loadGeneration
+        fun eligible() = generation == loadGeneration && epIndex == index && canContinue && mediaReady && !ended && error == null &&
+            active.playWhenReady && IdjApp.instance.settings.prefetchEnabled
+        if (!eligible()) return
         prefetchJob = scope.launch {
             delay(3_000)
-            while (!firstFrame) delay(500)
+            while (eligible() && !firstFrame) delay(500)
             val long = clock.dur > 15 * 60_000L
             // Long titles: only near the end, so a signed address does not expire before it is used.
-            while (long && clock.dur - clock.pos > 90_000L) delay(2_000)
-            while (rangePlayback?.canPrefetch == false) delay(500)
-            if (epIndex != index) return@launch
+            while (eligible() && long && clock.dur - clock.pos > 90_000L) delay(2_000)
+            while (eligible() && rangePlayback?.canPrefetch == false) delay(500)
+            if (!eligible()) return@launch
             val prefer = lib.preferredQuality(seriesId)
-            episodes.getOrNull(index + 1)?.let { prefetchEpisode(index + 1, it, prefer) }
-            if (!long) {
+            episodes.getOrNull(index + 1)?.let { prefetchEpisode(index + 1, it, prefer, ::eligible) }
+            if (!long && eligible() && index + 2 < episodes.size) {
                 delay(4_500)
-                while (rangePlayback?.canPrefetch == false) delay(500)
-                if (epIndex == index) episodes.getOrNull(index + 2)?.let { prefetchEpisode(index + 2, it, prefer) }
+                while (eligible() && rangePlayback?.canPrefetch == false) delay(500)
+                if (eligible()) episodes.getOrNull(index + 2)?.let { prefetchEpisode(index + 2, it, prefer, ::eligible) }
             }
         }
     }
@@ -1327,7 +1353,7 @@ class PlayerSession internal constructor(
      * One ahead-episode: resolve + open via [EpisodeCache.get], then enqueue its media item with the
      * preload manager. CENC keeps the CencStore full-prefetch road via [EpisodeCache.preload].
      */
-    private suspend fun prefetchEpisode(index: Int, ep: HGEpisode, prefer: String?) {
+    private suspend fun prefetchEpisode(index: Int, ep: HGEpisode, prefer: String?, eligible: () -> Boolean) {
         val manager = preloadManager
         if (manager == null) {
             EpisodeCache.preload(ep, prefer)
@@ -1342,7 +1368,7 @@ class PlayerSession internal constructor(
             setPreloadWarmState(ep.vid, WarmState.Failed)
             return
         }
-        if (released || episodes.getOrNull(index)?.vid != ep.vid) return
+        if (!eligible() || episodes.getOrNull(index)?.vid != ep.vid) return
         when {
             p.uri.startsWith("$CENC_SCHEME://") -> EpisodeCache.preload(ep, prefer)
             p.live -> Unit // live plays from its own address; nothing to stage
@@ -1365,7 +1391,7 @@ class PlayerSession internal constructor(
         val generation = loadGeneration
         watchJob = scope.launch {
             // opening (container check, playlist) is part of the limit
-            delay(((if (live) LIVE_FIRST_FRAME_MS else FIRST_FRAME_MS) - (System.currentTimeMillis() - openedAt)).coerceAtLeast(MIN_FIRST_FRAME_MS))
+            delay(((if (live) LIVE_FIRST_FRAME_MS else FIRST_FRAME_MS) - (android.os.SystemClock.elapsedRealtime() - openedAt)).coerceAtLeast(MIN_FIRST_FRAME_MS))
             if (generation != loadGeneration || !canContinue || firstFrame || !mediaReady || playsUnseen()) return@launch
             // Some OEM codecs reuse the surface across back-to-back episodes without firing onRenderedFirstFrame again.
             if (active.playbackState == Player.STATE_READY && active.isPlaying && active.currentPosition > startedAt + 400L) {
@@ -1600,7 +1626,7 @@ class PlayerSession internal constructor(
         val decoderFailure = videoDecoderFailure
         val rendererDecoderFailure = DecoderCaps.isDecoderError(decoderErrorCode)
         // A signed address that outlived its validity: resolve again once before blaming the source.
-        val expired = if (reused) http != null && http in 400..499 else (http == 401 || http == 403 || http == 404 || http == 410) && System.currentTimeMillis() - loadedAt > 30_000L
+        val expired = if (reused) http != null && http in 400..499 else (http == 401 || http == 403 || http == 404 || http == 410) && android.os.SystemClock.elapsedRealtime() - loadedAt > 30_000L
         startupTrace?.let { t ->
             t.http = StartupLog.httpClass(http)
             t.fail = when {
@@ -1738,6 +1764,7 @@ class PlayerSession internal constructor(
         if (live && active.playbackState != Player.STATE_IDLE) active.seekToDefaultPosition()
         if (active.playbackState == Player.STATE_IDLE) active.prepare()
         active.play()
+        prefetch()
         if (!firstFrame) watchFirstFrame()
         else if (active.playbackState == Player.STATE_BUFFERING) watchStall()
     }
@@ -1828,7 +1855,8 @@ class PlayerSession internal constructor(
 
     fun setSleep(mode: Int, quiet: Boolean = false) {
         sleepMode = mode
-        sleepEndMs = if (mode > 0) System.currentTimeMillis() + mode * 60_000L else 0L
+        sleepEndMs = if (mode > 0) SleepTimer.deadline(mode) else 0L
+        sleepMinutesLeft = mode.coerceAtLeast(0)
         wakePoll()
         if (!quiet) hint = when (mode) {
             0 -> "定时关闭：已取消"
@@ -1875,7 +1903,9 @@ class PlayerSession internal constructor(
     // ── clock / progress ────────────────────────────────────────────────────────────────────────────────
 
     private fun expireSleep(): Boolean {
-        if (sleepMode <= 0 || sleepEndMs <= 0L || System.currentTimeMillis() < sleepEndMs) return false
+        if (sleepMode <= 0) return false
+        sleepMinutesLeft = (SleepTimer.secondsLeft(sleepEndMs) + 59) / 60
+        if (sleepMinutesLeft > 0) return false
         pausePlayback(PauseReason.Timer)
         setSleep(0, quiet = true)
         hint = "定时关闭已暂停"
@@ -1951,6 +1981,18 @@ class PlayerSession internal constructor(
         /** Started last: while one screen fades into the next, both sessions are there for a moment. */
         @Volatile private var current: PlayerSession? = null
         val hasActiveSession: Boolean get() = current != null
+        internal fun refreshBackgroundPlay() {
+            val session = current ?: return
+            if (!session.backgroundPlay) {
+                VideoPlaybackService.stop()
+                if (!session.inForeground()) {
+                    if (session.queued) com.iduanju.jiebudiao.novel.NovelPlayback.setVideoPlaybackAllowed(false)
+                    else session.pauseForBackground()
+                }
+            }
+            session.configureMediaSession()
+            session.syncMediaSession()
+        }
         internal fun invalidatePlugin(pluginId: String) {
             val session = current ?: return
             if (session.queued) return

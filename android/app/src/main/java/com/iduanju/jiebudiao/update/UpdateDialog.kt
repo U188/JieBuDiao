@@ -55,7 +55,7 @@ fun UpdateDialog(u: AppUpdater) {
     val confirm = when (phase) {
         is AppUpdater.Phase.Downloading -> DialogAction("下载中…", ButtonTone.Primary, loading = true) {}
         is AppUpdater.Phase.Ready -> DialogAction("安装", ButtonTone.Primary) {
-            if (!u.install(phase.file)) hint = "请允许 戒不掉「安装未知应用」，返回后再点一次「安装」。"
+            hint = u.install(phase.file)
         }
         is AppUpdater.Phase.Failed -> DialogAction("重试", ButtonTone.Primary) { u.downloadAsync(r) }
         AppUpdater.Phase.Idle -> DialogAction(idleLabel, ButtonTone.Primary) { u.downloadAsync(r) }
@@ -71,7 +71,9 @@ fun UpdateDialog(u: AppUpdater) {
         },
         actions = buildList {
             add(confirm)
-            if (!downloading) {
+            if (downloading) {
+                add(DialogAction("取消下载", onClick = u::cancelDownload))
+            } else {
                 add(DialogAction(if (isDowngrade || isSame) "取消" else "稍后") { u.dismiss() })
                 if (!isDowngrade && !isSame) {
                     add(DialogAction("忽略此版本", ButtonTone.Plain) { u.ignore(r) })

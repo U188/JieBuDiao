@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.data.SearchHistoryStore
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
@@ -28,28 +27,36 @@ internal fun audiobookSearchRoute(query: String, sourceId: String, currentOnly: 
     "audiobook/search?q=${Uri.encode(query)}&source=${Uri.encode(sourceId)}&current=$currentOnly"
 
 @Composable
-internal fun rememberAudiobookSearchSources(): List<AudiobookSearchSource> {
+internal fun rememberAudiobookSearchSources(): List<AudiobookSearchSource>? {
     val plugins = IdjApp.instance.plugins
     val installed = plugins.audiobookPlugins()
-    return remember(installed) {
-        installed.map { plugin ->
-            AudiobookSearchSource(plugin.id, plugin.name, "${plugin.version}:${plugin.entryHash}",
-                plugins.hasCapability(plugin.id, "search"), plugins.manifest(plugin.id)?.raw?.optString("searchNotice").orEmpty().take(300))
+    fun sources() = installed.map { plugin ->
+        val manifest = plugins.cachedManifest(plugin)
+        AudiobookSearchSource(plugin.id, plugin.name, "${plugin.version}:${plugin.entryHash}",
+            (plugin.capabilities ?: manifest?.capabilities)?.contains("search") != false, manifest?.raw?.optString("searchNotice").orEmpty().take(300))
+    }
+    var ready by remember(installed) { mutableStateOf(installed.all { plugins.cachedManifest(it) != null }) }
+    LaunchedEffect(installed) {
+        if (!ready) {
+            installed.forEach { plugins.loadManifest(it) }
+            ready = plugins.audiobookPlugins() == installed
         }
     }
+    return remember(installed, ready) { if (ready) sources() else null }
 }
 
 @Composable
 fun AudiobookSearchScreen(initialQuery: String, sourceId: String, initialCurrentOnly: Boolean, onBack: () -> Unit) {
     val app = IdjApp.instance
-    val searchHistory = remember(app) { SearchHistoryStore(app, "audiobook") }
+    val searchHistory = app.audiobookSearchHistory
     val go = LocalNavigate.current
     val keyboard = LocalSoftwareKeyboardController.current
     var text by rememberSaveable { mutableStateOf(initialQuery) }
     var currentOnly by rememberSaveable { mutableStateOf(initialCurrentOnly) }
     val model: AudiobookSearchModel = viewModel()
     val controller = model.controller
-    val sources = rememberAudiobookSearchSources()
+    val resolved = rememberAudiobookSearchSources()
+    val sources = resolved.orEmpty()
     val current = sources.firstOrNull { it.id == sourceId }
     val targets = remember(sources, sourceId, currentOnly) {
         if (currentOnly) listOfNotNull(current) else sources.sortedByDescending { it.id == sourceId }
@@ -58,18 +65,19 @@ fun AudiobookSearchScreen(initialQuery: String, sourceId: String, initialCurrent
     val colors = IdjThemeColors
     val field = remember { FocusRequester() }
     var initial by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(resolved != null) {
         if (initial) {
+            if (term.isEmpty() && resolved == null) return@LaunchedEffect
             if (term.isEmpty() && targets.isNotEmpty()) field.requestFocus() else searchHistory.add(term)
             initial = false
         }
     }
-    SubmitAudiobookSearch(term, targets, controller)
+    if (resolved != null) SubmitAudiobookSearch(term, targets, controller)
     fun submit(keyword: String) {
         text = keyword.trim()
         if (text.isEmpty()) return
         searchHistory.add(text)
-        controller.submit(text, targets)
+        if (resolved != null) controller.submit(text, targets)
         keyboard?.hide()
     }
     Box(Modifier.fillMaxSize().background(colors.bg).testTag("audiobookAggregateSearch")
@@ -83,6 +91,10 @@ fun AudiobookSearchScreen(initialQuery: String, sourceId: String, initialCurrent
                 GlassTextButton("搜索", enabled = term.isNotEmpty()) { submit(term) }
             }
             Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp)) {
+                if (resolved == null) {
+                    GlassLoadingBar()
+                    return@Column
+                }
                 AudiobookSearchScope(current?.name, currentOnly) { currentOnly = it }
                 if (term.isEmpty() || targets.isEmpty()) LazyColumn(Modifier.fillMaxWidth()) {
                     if (targets.isEmpty()) item {

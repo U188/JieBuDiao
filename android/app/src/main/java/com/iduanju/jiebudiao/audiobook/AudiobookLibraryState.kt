@@ -82,8 +82,8 @@ internal data class AudiobookLibraryState(
         historyDeleted.values.maxOrNull() ?: 0, favorites.maxOfOrNull { it.updatedAtMs } ?: 0,
         favoriteDeleted.values.maxOrNull() ?: 0, listened.values.maxOfOrNull { it.values.maxOrNull() ?: 0 } ?: 0)
 
-    fun toPrefs(previous: AudiobookLibraryState? = null): Map<String, String> = buildMap {
-        if (history != previous?.history) put("history", JSONArray(history.map { it.toJSON() }).toString())
+    fun toPrefs(previous: AudiobookLibraryState? = null, forceHistory: Boolean = false): Map<String, String> = buildMap {
+        if (forceHistory || history != previous?.history) put("history", JSONArray(history.map { it.toJSON() }).toString())
         if (previous == null || historyDeleted != previous.historyDeleted || historyClearedAt != previous.historyClearedAt) {
             put("historyMeta", JSONObject().put("deleted", JSONObject(historyDeleted)).put("clearedAt", historyClearedAt).toString())
         }

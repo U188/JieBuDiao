@@ -172,8 +172,20 @@ internal fun NovelReaderScreen(
     val observedBottom=WindowInsets.navigationBars.getBottom(density)
     val stableTop=remember(bookKey){observedTop}
     val stableBottom=remember(bookKey){observedBottom}
-    val readStart=remember(bookKey){android.os.SystemClock.elapsedRealtime()}
-    val elapsedBefore=remember(bookKey){prefs.getLong("reader.time.$bookKey",0)}
+    var readStart by remember(bookKey) { mutableStateOf<Long?>(null) }
+    val timeKey = "reader.time.$bookKey"
+    var elapsedBefore by remember(bookKey) { mutableStateOf(prefs.getLong(timeKey, 0L)) }
+    fun readingTime() = elapsedBefore + (readStart?.let { android.os.SystemClock.elapsedRealtime() - it } ?: 0L)
+    androidx.lifecycle.compose.LifecycleStartEffect(bookKey) {
+        elapsedBefore = maxOf(elapsedBefore, prefs.getLong(timeKey, 0L))
+        readStart = android.os.SystemClock.elapsedRealtime()
+        onStopOrDispose {
+            elapsedBefore = readingTime()
+            readStart = null
+            pageView?.cancelTurn()
+            NovelProgressStore.mergeReadingTimes(prefs, mapOf(timeKey to elapsedBefore))
+        }
+    }
     fun change(s: ReaderSettings) {
         if (scrolling && settings.turn != s.turn && s.turn != "scroll") {
             val content = texts[current] ?: return
@@ -202,7 +214,6 @@ internal fun NovelReaderScreen(
         if(w!=null){WindowCompat.setDecorFitsSystemWindows(w,false);applyCutoutShortEdges(w)}
         onDispose{
             w?.let{WindowCompat.getInsetsController(it,view).show(WindowInsetsCompat.Type.statusBars());if(old!=null){it.attributes=it.attributes.apply{screenBrightness=old}};if(oldNav!=null)it.navigationBarColor=oldNav;restoreCutoutMode(it,oldCutout)}
-            prefs.edit().putLong("reader.time.$bookKey",elapsedBefore+android.os.SystemClock.elapsedRealtime()-readStart).apply()
         }
     }
     SideEffect {activity?.window?.let{w->val c=WindowCompat.getInsetsController(w,w.decorView);c.isAppearanceLightStatusBars=settings.theme!=3;c.isAppearanceLightNavigationBars=settings.theme!=3;w.statusBarColor=pal.bg;w.navigationBarColor=pal.bg;if(menu)c.show(WindowInsetsCompat.Type.statusBars()) else c.hide(WindowInsetsCompat.Type.statusBars())}}
@@ -262,7 +273,11 @@ internal fun NovelReaderScreen(
             engine.shutdown()
         }
     }
-    LaunchedEffect(body,chapterIndex){
+    LaunchedEffect(body,chapterIndex,scrolling){
+        if (!scrolling) {
+            texts.clear()
+            textErrors.clear()
+        }
         texts[chapterIndex.coerceAtLeast(0)]=body
         if(jumpTarget?.first==chapterIndex)jumpTarget=null
     }
@@ -293,7 +308,15 @@ internal fun NovelReaderScreen(
             }
         }
     }
-    LaunchedEffect(autoTurn,settings.turn){if(autoTurn&&settings.turn!="scroll")while(isActive){delay(8000);pageView?.next()}}
+    LaunchedEffect(autoTurn, scrolling, readStart, chapterIndex, busy) {
+        val visibleSince = readStart ?: return@LaunchedEffect
+        if (!autoTurn || scrolling || busy) return@LaunchedEffect
+        while (isActive) {
+            delay(8000)
+            if (readStart != visibleSince || !autoTurn) return@LaunchedEffect
+            pageView?.next()
+        }
+    }
     BackHandler { when { menu && tab.isNotEmpty() -> tab = ""; menu -> closeMenu(); else -> exitReader() } }
     val layoutMetrics = com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics.current
     val readerModifier = if (layoutMetrics.readerMaxWidth != androidx.compose.ui.unit.Dp.Unspecified) {
@@ -312,7 +335,7 @@ internal fun NovelReaderScreen(
         // The page is recorded for the glass bars only while they are on screen, so page turns never pay for it.
         Box(Modifier.fillMaxSize().then(if(canGlass&&(menu||menuState.currentState))Modifier.glassBackdropSource(backdrop) else Modifier),contentAlignment=Alignment.TopCenter){
         if(settings.turn!="scroll" && !hasImages)AndroidView(factory={NovelPageView(it).also{v->pageView=v}},modifier=readerModifier.padding(contentPadding).testTag("novel.page").semantics{contentDescription=chapters.getOrNull(chapterIndex)?.title.orEmpty()+"\n"+body},update={v->
-            v.onMenu={toggleMenu()};v.enabledTurns=!busy
+            v.onMenu={toggleMenu()};v.enabledTurns=!busy && readStart != null
             v.onEdge={d->val next=chapterIndex+d;if(next in chapters.indices){endChapter=if(d<0)next else -1;onChapter(next)}}
             v.onPosition={offset,p,n->page=p;pages=n;reportPosition(chapterIndex.coerceAtLeast(0), offset)}
             v.update(bookKey+"|"+chapterIndex+"|"+fontRevision,body,chapters.getOrNull(chapterIndex)?.title.orEmpty(),settings,if(jumpTarget?.first==chapterIndex)jumpTarget!!.second else if(endChapter==chapterIndex)Int.MAX_VALUE else if(lastChapter==chapterIndex)lastOffset else initialOffset, highlight?.takeIf { it.chapter == chapterIndex })
@@ -432,14 +455,14 @@ internal fun NovelReaderScreen(
                                 }}
                             }
                             "light"->{ReaderPillSlider(brightness,{brightness=it;activity?.window?.let{w->w.attributes=w.attributes.apply{screenBrightness=brightness.coerceAtLeast(.01f)}}},settings,"","☀","",Modifier.testTag("novel.brightness"),name="亮度");Text("颜色",fontSize=12.sp,color=secondary);Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){(0..3).forEach{i->Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp)).background(Color(ReaderPalette.of(i).bg)).border(if(i==settings.theme)1.5.dp else .5.dp,if(i==settings.theme)colors.accent else Color.Gray.copy(alpha=.2f),RoundedCornerShape(12.dp)).selectable(i==settings.theme,role=Role.RadioButton){change(settings.copy(theme=i))}.semantics{contentDescription=themeNames[i]}.testTag("novel.theme.$i"),contentAlignment=Alignment.Center){if(i==3)Icon(Icons.Outlined.NightsStay,null,tint=Color(0xFFDCDFE4))}}}}
-                            "info"->ReaderInfoPanel(bookTitle,author,cover,chapters.size,sourceName,addedAt,elapsedBefore+android.os.SystemClock.elapsedRealtime()-readStart,settings)
+                            "info"->ReaderInfoPanel(bookTitle,author,cover,chapters.size,sourceName,addedAt,readingTime(),settings)
                             "progress"->{
                                 val within = lastOffset.toFloat() / (texts[current] ?: body).length.coerceAtLeast(1)
                                 val fraction = ((current + within.coerceIn(0f, 1f)) / chapters.size.coerceAtLeast(1)).coerceIn(0f, 1f)
                                 // A drag only previews; the chapter is loaded once, when the finger lifts.
                                 var scrub by remember{mutableStateOf<Float?>(null)}
                                 val target=scrub?.let{(it*chapters.size).toInt().coerceAtMost(chapters.lastIndex)}
-                                ReaderProgressStats(scrub?:fraction,target?:current,chapters.size,elapsedBefore+android.os.SystemClock.elapsedRealtime()-readStart,settings)
+                                ReaderProgressStats(scrub?:fraction,target?:current,chapters.size,readingTime(),settings)
                                 Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color(pal.track)),verticalAlignment=Alignment.CenterVertically){PlainIconButton(Icons.Outlined.ChevronLeft,"上一章",tint=ink,enabled=current>0){jump(current-1)};ReaderPillSlider(scrub?:fraction,{scrub=it},settings,"","","",Modifier.weight(1f).testTag("novel.progress.slider"),transparent=true,name="阅读进度",onDone={scrub?.let{v->jump((v*chapters.size).toInt().coerceAtMost(chapters.lastIndex))};scrub=null});PlainIconButton(Icons.Outlined.ChevronRight,"下一章",tint=ink,enabled=current<chapters.lastIndex){jump(current+1)}}
                                 Row(horizontalArrangement=Arrangement.spacedBy(14.dp)){
                                     Box(Modifier.weight(1f)){pill("回到本章开头",fill=true){jump(current)}}

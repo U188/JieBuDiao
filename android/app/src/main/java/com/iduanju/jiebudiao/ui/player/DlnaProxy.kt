@@ -229,7 +229,7 @@ internal class DlnaProxy internal constructor(
 
         internal fun resourceRequestHeaders(streamHeaders: Map<String, String>, range: String?, sameOrigin: Boolean = true): Map<String, String> =
             linkedMapOf<String, String>().apply {
-                putAll(redirectHeaders(streamHeaders, sameOrigin))
+                putAll(if (sameOrigin) streamHeaders else streamHeaders.filterKeys { !com.iduanju.jiebudiao.core.plugin.PluginHost.isCredentialHeader(it) })
                 put("Accept-Encoding", "identity")
                 range?.let { put("Range", it) }
             }

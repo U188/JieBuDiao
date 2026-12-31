@@ -106,7 +106,7 @@ fun NovelMediaPlayer(state: NovelPlayback.State, onClose: () -> Unit) {
     DisposableEffect(lifecycle, player, state.video, context, activity) {
         fun updateGate(foreground: Boolean) {
             NovelPlayback.setVideoPlaybackAllowed(
-                !state.video || foreground || com.iduanju.jiebudiao.ui.player.PlayerPrefs.getBackgroundPlay(context),
+                !state.video || foreground || com.iduanju.jiebudiao.ui.player.PlayerPrefs.backgroundPlay,
             )
         }
         updateGate(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)
@@ -115,7 +115,7 @@ fun NovelMediaPlayer(state: NovelPlayback.State, onClose: () -> Unit) {
                 (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    val allowed = pipNow || com.iduanju.jiebudiao.ui.player.PlayerPrefs.getBackgroundPlay(context)
+                    val allowed = pipNow || com.iduanju.jiebudiao.ui.player.PlayerPrefs.backgroundPlay
                     updateGate(allowed)
                     if (state.video && !allowed) player.pause()
                 }
@@ -126,10 +126,10 @@ fun NovelMediaPlayer(state: NovelPlayback.State, onClose: () -> Unit) {
         lifecycle?.addObserver(observer)
         onDispose { lifecycle?.removeObserver(observer) }
     }
-    LaunchedEffect(inPip, state.video) {
+    LaunchedEffect(inPip, state.video, com.iduanju.jiebudiao.ui.player.PlayerPrefs.backgroundPlay) {
         NovelPlayback.setVideoPlaybackAllowed(
             inPip || lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true ||
-                com.iduanju.jiebudiao.ui.player.PlayerPrefs.getBackgroundPlay(context),
+                com.iduanju.jiebudiao.ui.player.PlayerPrefs.backgroundPlay,
         )
     }
     DisposableEffect(player) { onDispose { if (NovelPlayback.state?.video == true) NovelPlayback.stop() } }

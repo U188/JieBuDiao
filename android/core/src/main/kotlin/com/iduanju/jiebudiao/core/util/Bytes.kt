@@ -54,7 +54,7 @@ object GoURL {
         values.keys.sorted().joinToString("&") { queryEscape(it) + "=" + queryEscape(values[it]!!) }
 }
 
-class ProviderException(message: String) : Exception(message) {
+class ProviderException(message: String, cause: Throwable? = null) : Exception(message, cause) {
     companion object {
         fun upstream(m: String) = ProviderException("上游错误：$m")
         fun invalid(m: String) = ProviderException("参数错误：$m")

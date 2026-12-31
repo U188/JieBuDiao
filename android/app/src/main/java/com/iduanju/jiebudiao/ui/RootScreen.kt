@@ -3,6 +3,7 @@ package com.iduanju.jiebudiao.ui
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.iduanju.jiebudiao.RouteRequest
 import com.iduanju.jiebudiao.music.AppAudioArbiter
 import com.iduanju.jiebudiao.music.LocalMusicM2Continuity
 import com.iduanju.jiebudiao.music.MusicDestination
@@ -73,7 +74,6 @@ import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.theme.mediaColors
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 /** The root tab pages: they cross-fade, everything else is pushed. */
 private val RootRoutes = setOf("home", "tvbox", "music", "novel", "audiobook", "sports", "profile")
@@ -144,20 +144,9 @@ fun decideNavigate(route: String, tabRoutes: List<String>): NavigateAction = whe
 val LocalNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
 
 @Composable
-fun RootScreen(initialRoute: String? = null) {
+internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Unit) {
     val nav = rememberNavController()
-    var handledInitial by androidx.compose.runtime.saveable.rememberSaveable(initialRoute) { mutableStateOf(false) }
-    LaunchedEffect(initialRoute) {
-        if (handledInitial) return@LaunchedEffect
-        val to = initialRoute?.takeUnless { it == "home" } ?: return@LaunchedEffect
-        nav.currentBackStackEntryFlow.first() // the graph is set while the first frame is laid out
-        handledInitial = true
-        runCatching { nav.navigate(if (to == "home/music") "music" else to) }
-    }
     val updater = com.iduanju.jiebudiao.IdjApp.instance.updater
-    val webdav = com.iduanju.jiebudiao.IdjApp.instance.webdav
-    val rootScope = rememberCoroutineScope()
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
         // AGSL shaders compile on Frame 2+ asynchronously on RenderThread (and 120Hz frames are ~8ms each),
         // so wait 5 frames + 1.2s of live UI before marking GPU glass/blur effects healthy for this OS build.
@@ -166,22 +155,6 @@ fun RootScreen(initialRoute: String? = null) {
         com.iduanju.jiebudiao.ui.components.GlassRenderSafety.markStartupRenderHealthy()
     }
     LaunchedEffect(Unit) { updater.autoCheck() }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(2_200)
-        webdav.autoSyncIfNeeded()
-    }
-    DisposableEffect(lifecycleOwner, webdav) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) {
-                AppAudioArbiter.appInForeground = true
-            } else if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                AppAudioArbiter.appInForeground = false
-                rootScope.launch { webdav.autoSyncIfNeeded() }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-    }
     // The first player opens without paying for codec lists and native libraries on the main thread.
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1_500)
@@ -287,6 +260,22 @@ fun RootScreen(initialRoute: String? = null) {
                 }
                 NavigateAction.Push -> nav.navigate(r)
             }
+        }
+        val currentNavigate by rememberUpdatedState(navigate)
+        LaunchedEffect(request) {
+            if (request == null) return@LaunchedEffect
+            nav.currentBackStackEntryFlow.first()
+            try {
+                if (request.route == "audiobook/player") {
+                    currentNavigate("audiobook")
+                    audiobookPlayer.showPlayer = audiobookPlayer.book != null
+                } else {
+                    currentNavigate(request.route)
+                }
+            } catch (_: IllegalArgumentException) {
+                android.util.Log.w("RootScreen", "无法打开通知目标")
+            }
+            onConsumed(request)
         }
         val reduceMotion = rememberSystemReduceMotion()
         val fullMusicVisible = musicPlayer.showFullPlayer && musicPlayer.currentTrack != null
@@ -817,9 +806,10 @@ fun RootScreen(initialRoute: String? = null) {
                             }
                         }
                         themedPage("manga/{id}") { e -> com.iduanju.jiebudiao.manga.MangaDetailScreen(e.arguments!!.getString("id")!!, onBack = { nav.popBackStack() },
-                                onRead = { id, i, p -> nav.navigate("mangaRead/" + android.net.Uri.encode(id) + "/$i/$p") }) }
-                        themedPage("mangaRead/{id}/{i}/{p}", arguments = listOf(navArgument("i") { type = NavType.IntType }, navArgument("p") { type = NavType.IntType })) { e ->
-                            com.iduanju.jiebudiao.manga.MangaReaderScreen(e.arguments!!.getString("id")!!, e.arguments!!.getInt("i"), e.arguments!!.getInt("p"), onBack = { nav.popBackStack() }) }
+                                onRead = { id, chapter, page -> nav.navigate("mangaRead/${android.net.Uri.encode(id)}/${android.net.Uri.encode(chapter)}/$page") }) }
+                        themedPage("mangaRead/{id}/{chapter}/{p}", arguments = listOf(navArgument("p") { type = NavType.IntType })) { entry ->
+                            val args = requireNotNull(entry.arguments)
+                            com.iduanju.jiebudiao.manga.MangaReaderScreen(args.getString("id")!!, args.getString("chapter")!!, args.getInt("p"), onBack = { nav.popBackStack() }) }
                         for (pattern in listOf(Routes.PLAYER, Routes.FROM_START)) {
                             val fromStart = pattern == Routes.FROM_START
                             composable(
