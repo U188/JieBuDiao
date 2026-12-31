@@ -27,7 +27,7 @@ internal data class AudiobookLibraryState(
         val progress = (history + other.history).groupBy { it.book.key }.values.map { versions ->
             versions.maxWith(compareBy<AudiobookProgress> { it.updatedAtMs }.thenBy { it.toJSON().toString() })
         }.filter { it.updatedAtMs > maxOf(cleared, deleted[it.book.key] ?: 0) }
-            .sortedWith(compareByDescending<AudiobookProgress> { it.updatedAtMs }.thenBy { it.book.key }).take(HISTORY_LIMIT)
+            .sortedWith(compareByDescending<AudiobookProgress> { it.updatedAtMs }.thenBy { it.book.key })
         val saved = (favorites + other.favorites).groupBy { it.book.key }.values.map { versions ->
             versions.maxWith(compareBy<AudiobookFavorite> { it.updatedAtMs }.thenBy { it.toJSON().toString() })
         }.filter { it.updatedAtMs > (favDeleted[it.book.key] ?: 0) }
@@ -51,7 +51,6 @@ internal data class AudiobookLibraryState(
             for (entry in history) {
                 if (entry.book.pluginId == book.pluginId && entry.book.id == book.id) continue
                 add(entry)
-                if (size == HISTORY_LIMIT) break
             }
         })
     }
@@ -97,7 +96,6 @@ internal data class AudiobookLibraryState(
     }
 
     companion object {
-        private const val HISTORY_LIMIT = 100
         const val PREFS = "idj_audiobook"
         val KEYS = setOf("history", "historyMeta", "favorites", "favoriteMeta", "listened")
         private fun mergeClocks(a: Map<String, Long>, b: Map<String, Long>) =

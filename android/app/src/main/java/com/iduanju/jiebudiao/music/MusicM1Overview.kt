@@ -61,7 +61,7 @@ internal fun MusicM1Overview(
             open()
         }
     }
-    val populated = if (charts) session.charts.isNotEmpty() else !session.recommendations?.playlists.isNullOrEmpty()
+    val populated = if (charts) session.charts.isNotEmpty() else session.recommendations.items.isNotEmpty()
     BoxWithConstraints(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         val width = maxWidth.coerceAtMost(540.dp)
         Column(Modifier.width(width).fillMaxHeight()) {

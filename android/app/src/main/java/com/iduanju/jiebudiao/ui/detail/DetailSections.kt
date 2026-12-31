@@ -425,7 +425,19 @@ private fun ChannelSection(channels: List<HGEpisode>, sid: String, resume: Watch
     if (groups.size > 1) LazyRow(Modifier.padding(top = 10.dp), contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(groups, key = { it }) { name -> ToneChip(name, name == group, neutral = true, small = true) { channelGroup = name } }
     }
-    val shown = remember(channels, group) { channels.indices.filter { group == null || channels[it].page == group }.take(90) }
+    val matching = remember(channels, group) { channels.indices.filter { group == null || channels[it].page == group } }
+    val ranges = remember(matching.size) { EpisodeGroups.ranges(matching.size, groupLimit = 90) }
+    var selected by rememberSaveable(sid, group) {
+        val position = matching.indexOf(resume?.episodeIndex ?: -1)
+        mutableIntStateOf(ranges.indexOfFirst { position in it }.coerceAtLeast(0))
+    }
+    val range = ranges.getOrNull(selected) ?: ranges.firstOrNull() ?: return
+    if (ranges.size > 1) LazyRow(Modifier.padding(top = 10.dp), contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        itemsIndexed(ranges) { index, part ->
+            ToneChip("${part.first + 1}–${part.last + 1}", part == range, neutral = true, small = true) { selected = index }
+        }
+    }
+    val shown = matching.subList(range.first, range.last + 1)
     EpisodeRows(channels, shown, textColumns(LocalLayoutMetrics.current.episodeCols), resume?.episodeIndex, textual = true,
         modifier = Modifier.padding(horizontal = inset).padding(top = 10.dp)) { index -> onPlay(sid, channels[index].ep) }
 }

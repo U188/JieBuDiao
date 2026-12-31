@@ -81,16 +81,26 @@ internal class MusicM1DailyPage(
     var hook by mutableStateOf<String?>(null)
     var firstVisible = 0
     var offset = 0
+    var batch = 1
+        private set
+    private val seen = home?.tracks.orEmpty().mapTo(hashSetOf()) { it.id }
 
-    fun update(fresh: MusicProviderHub.DailyRecResult) {
-        val tracks = fresh.tracks
+    fun update(fresh: MusicProviderHub.DailyRecResult?, number: Int = 1) {
+        if (number == 1 && fresh != null) seen.clear()
+        val tracks = fresh?.tracks.orEmpty().filter { seen.add(it.id) }
+        if (fresh == null || tracks.isEmpty()) {
+            if (number > 1) result = result?.copy(hasMore = false)
+            if (result != null) GlassToast.show(if (number > 1) "已经到底了" else "暂无新推荐")
+            return
+        }
+        batch = number
         if (result?.tracks?.firstOrNull()?.id != tracks.first().id) hook = null
         if (tracks.none { it.id == focusId }) focusId = tracks.first().id
         if (result?.tracks != tracks) {
             saved = false
             shuffled = null
         }
-        result = fresh
+        result = fresh.copy(tracks = tracks, subtitle = "${source.name} · ${tracks.size} 首")
     }
 
     fun toggleOrder(original: List<MusicTrack>) {
@@ -125,37 +135,38 @@ internal fun MusicM1DailyScreen(
     }
     Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         key(page) {
-            var loading by remember { mutableStateOf(page != null && page.result == null) }
+            var requested by remember { mutableIntStateOf(if (page != null && page.result == null) 1 else 0) }
+            val loading = requested > 0
             var failed by remember { mutableStateOf(false) }
-            val refresh: () -> Unit = { loading = true }
+            val refresh: () -> Unit = { requested = 1 }
             LaunchedEffect(cached) {
                 if (page != null && cached != null && cached != page.home) {
                     page.home = cached
                     page.update(cached)
                 }
             }
-            LaunchedEffect(loading) {
+            LaunchedEffect(requested) {
                 if (!loading || page == null) return@LaunchedEffect
                 failed = false
                 try {
                     val catalog = page.source
-                    val fresh = catalog.daily() ?: catalog.chartDaily(catalog.charts())
+                    val fresh = catalog.daily(requested) ?: if (requested == 1) catalog.chartDaily(catalog.charts()) else null
                     ensureActive()
-                    if (fresh != null && fresh.tracks.isNotEmpty()) page.update(fresh)
-                    else if (page.result != null) GlassToast.show("暂无新推荐")
+                    page.update(fresh, requested)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     failed = true
                     if (page.result != null) GlassToast.show("曲单更新失败")
                 } finally {
-                    loading = false
+                    requested = 0
                 }
             }
             Column(Modifier.widthIn(max = 540.dp).fillMaxSize()) {
                 val result = page?.result
                 MusicM1DailyBar(result?.origin?.title ?: "每日推荐", sources, source, loading, picker, onBack,
-                    onPick = { picker = true }, onSelect = select, onRefresh = refresh)
+                    onPick = { picker = true }, onSelect = select, onRefresh = refresh,
+                    swap = if (page != null && result?.hasMore == true) ({ requested = page.batch + 1 }) else null)
                 when {
                     page != null && result != null -> DailyList(page, result, loading, refresh)
                     loading -> DailyLoading()
@@ -215,6 +226,11 @@ private fun DailyList(
     val sameQueue = player.matchesQueue(tracks)
     val currentId = player.currentTrack?.id?.takeIf { player.hasActiveSession }
     val list = rememberLazyListState(page.firstVisible, page.offset)
+    var previousBatch by remember { mutableIntStateOf(page.batch) }
+    LaunchedEffect(page.batch) {
+        if (previousBatch != page.batch) list.requestScrollToItem(0)
+        previousBatch = page.batch
+    }
     val scope = rememberCoroutineScope()
     val pad = dailyPadding()
     val metrics = LocalLayoutMetrics.current

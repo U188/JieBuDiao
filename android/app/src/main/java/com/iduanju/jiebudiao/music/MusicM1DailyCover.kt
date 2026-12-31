@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,7 +70,7 @@ private fun Modifier.dailySwipe(enabled: Boolean, onStep: (Int) -> Unit): Modifi
 @Composable
 internal fun MusicM1DailyBar(
     title: String, sources: List<MusicCatalogSource>, source: MusicCatalogSource?, loading: Boolean, expanded: Boolean,
-    onBack: () -> Unit, onPick: () -> Unit, onSelect: (String) -> Unit, onRefresh: () -> Unit,
+    onBack: () -> Unit, onPick: () -> Unit, onSelect: (String) -> Unit, onRefresh: () -> Unit, swap: (() -> Unit)?,
 ) {
     val colors = IdjThemeColors
     val pad = dailyPadding()
@@ -83,7 +84,9 @@ internal fun MusicM1DailyBar(
             Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) {
                 if (sources.isNotEmpty()) MusicCatalogSwitch(sources, source, expanded, onSelect, onPick, compact = compact)
             }
-            if (source != null) IconButton(onRefresh, Modifier.size(48.dp), enabled = !loading) {
+            if (swap != null) TextButton(swap, enabled = !loading) {
+                if (loading) GlassSpinner(size = 20.dp) else Text("换一批", style = IdjType.action)
+            } else if (source != null) IconButton(onRefresh, Modifier.size(48.dp), enabled = !loading) {
                 if (loading) GlassSpinner(size = 20.dp, color = colors.accent)
                 else Icon(Icons.Filled.Refresh, "刷新曲单", tint = colors.text)
             }

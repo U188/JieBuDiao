@@ -18,6 +18,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Date
 
+private const val ALARM_WINDOW = 100
+private const val KEY_WAITING_IDS = "waitingAlarmIds"
+
 /** Schedules local match reminders from the last known sports snapshot. */
 class SportsReminderScheduler(private val context: Context) {
     private val appContext = context.applicationContext
@@ -47,8 +50,16 @@ class SportsReminderScheduler(private val context: Context) {
         scheduleRows(rows, nowMs, true)
     }
 
-    internal fun scheduled(key: SportsEntityKey): Boolean =
-        "${key.pluginId}:${key.entityId}" in preferences.getStringSet(KEY_ALARM_IDS, emptySet()).orEmpty()
+    internal fun scheduled(key: SportsEntityKey): Boolean {
+        val id = "${key.pluginId}:${key.entityId}"
+        return id in preferences.getStringSet(KEY_ALARM_IDS, emptySet()).orEmpty() ||
+            id in preferences.getStringSet(KEY_WAITING_IDS, emptySet()).orEmpty()
+    }
+
+    internal fun refill() {
+        if (preferences.getStringSet(KEY_WAITING_IDS, emptySet()).isNullOrEmpty()) return
+        scheduleRows(decode(preferences.getString(KEY_MATCHES, "[]")), System.currentTimeMillis(), false)
+    }
 
     private fun scheduleRows(rows: List<SportsReminderMatch>, nowMs: Long, force: Boolean) {
         val sent = preferences.getStringSet(KEY_SENT, emptySet()).orEmpty()
@@ -62,11 +73,15 @@ class SportsReminderScheduler(private val context: Context) {
             (row.hasTeam && followed.follows(key.copy(leagueId = row.leagueId))) ||
                 (row.matchId.isNotBlank() && SportsEntityKey(key.pluginId, row.matchId) in matches) ||
                 row.leagueId?.takeIf(String::isNotBlank)?.let { SportsEntityKey(key.pluginId, it) in leagues } == true
-        }, nowMs).filterNot { "${it.kickoffMs}:${alarmId(it)}" in active }.take(100)
-        if (!force && candidates.map(::alarmId).toSet() == preferences.getStringSet(KEY_ALARM_IDS, emptySet())) return
-        cancelScheduled()
-        val scheduledIds = candidates.mapTo(linkedSetOf()) { schedule(it, nowMs) }
-        preferences.edit().putStringSet(KEY_ALARM_IDS, scheduledIds).apply()
+        }, nowMs).filterNot { "${it.kickoffMs}:${alarmId(it)}" in active }
+        val window = candidates.take(ALARM_WINDOW)
+        val waiting = candidates.drop(ALARM_WINDOW).mapTo(linkedSetOf(), ::alarmId)
+        val registered = preferences.getStringSet(KEY_ALARM_IDS, emptySet()).orEmpty()
+        val scheduledIds = window.mapTo(linkedSetOf(), ::alarmId)
+        if (!force && registered == scheduledIds && waiting == preferences.getStringSet(KEY_WAITING_IDS, emptySet())) return
+        cancelScheduled(if (force) registered else registered - scheduledIds)
+        window.forEach { if (force || alarmId(it) !in registered) schedule(it, nowMs) }
+        preferences.edit().putStringSet(KEY_ALARM_IDS, scheduledIds).putStringSet(KEY_WAITING_IDS, waiting).apply()
     }
 
     private fun schedule(candidate: SportsReminderCandidate, nowMs: Long): String {
@@ -95,8 +110,8 @@ class SportsReminderScheduler(private val context: Context) {
         return alarmId
     }
 
-    private fun cancelScheduled() {
-        preferences.getStringSet(KEY_ALARM_IDS, emptySet()).orEmpty().forEach { alarmId ->
+    private fun cancelScheduled(ids: Set<String>) {
+        ids.forEach { alarmId ->
             val intent = Intent(appContext, SportsReminderReceiver::class.java).setAction("$ACTION_PREFIX:$alarmId")
             PendingIntent.getBroadcast(
                 appContext,
@@ -217,6 +232,7 @@ class SportsReminderReceiver : BroadcastReceiver() {
         if (open != null) builder.setContentIntent(open)
         runCatching { notificationManager.notify(alarmId, alarmId.hashCode(), builder.build()) }.onSuccess {
             preferences.edit().putStringSet(SportsReminderScheduler.KEY_SENT, sent + delivery).apply()
+            SportsReminderScheduler(appContext).refill()
         }
     }
 

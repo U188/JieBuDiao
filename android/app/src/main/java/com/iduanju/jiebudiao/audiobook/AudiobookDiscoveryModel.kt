@@ -95,7 +95,7 @@ internal class AudioDiscoverySession(val source: AudioDiscoverySource) {
 /** Only the visible source loads. Cancelled or obsolete calls never publish their results. */
 internal class AudiobookDiscoveryController(
     private val scope: CoroutineScope,
-    private val loadHome: suspend (String) -> AudiobookBrowsePage,
+    private val loadHome: suspend (String, Int, String?) -> AudiobookBrowsePage,
     private val loadCategory: suspend (String, String, Int, String?) -> AudiobookBrowsePage,
     private val timeoutMs: Long = 30_000,
 ) {
@@ -134,8 +134,12 @@ internal class AudiobookDiscoveryController(
     }
 
     private fun bootstrap(session: AudioDiscoverySession, refresh: Boolean = false) {
-        start(session, session.home, false, { loadHome(session.source.id) }) { result ->
+        start(session, session.home, false, { loadHome(session.source.id, 1, null) }) { result ->
             session.home.update(result)
+            session.home.nextPage = 2
+            session.home.cursor = result.nextCursor
+            session.home.cursors.clear()
+            result.nextCursor?.let { session.home.cursors.add(it) }
             session.choices = if (session.source.category) result.discoveryChoices() else emptyMap()
             if (refresh) session.clearPages()
             session.initial = if (session.home.books.isNotEmpty()) null else
@@ -175,23 +179,25 @@ internal class AudiobookDiscoveryController(
     fun retry() {
         val s = active ?: return
         if (!s.source.home || s.page.busy) return
-        if (s.selected == null) bootstrap(s, refresh = true)
+        if (s.selected == null && !s.page.failedMore) bootstrap(s, refresh = true)
         else load(s, more = s.page.failedMore, refresh = !s.page.failedMore)
     }
 
     fun loadMore() {
         val s = active ?: return
-        if (s.selected != null && s.page.content?.hasMore == true && !s.page.busy && s.page.error == null) load(s, more = true)
+        if (s.page.content?.hasMore == true && !s.page.busy && s.page.error == null) load(s, more = true)
     }
 
     private fun load(s: AudioDiscoverySession, more: Boolean = false, refresh: Boolean = false) {
-        val choice = s.selection ?: return
-        val category = choice.category
+        val choice = s.selection
         val state = s.page
         if (state.busy || (!more && !refresh && state.content != null)) return
         val page = if (more) state.nextPage else 1
         val cursor = if (more) state.cursor else null
-        start(s, state, more, { loadCategory(s.source.id, category.id, page, cursor) }) { result ->
+        start(s, state, more, {
+            if (choice == null) loadHome(s.source.id, page, cursor)
+            else loadCategory(s.source.id, choice.category.id, page, cursor)
+        }) { result ->
             val old = state.content
             if (more && old != null) {
                 val books = (state.books + result.allBooks()).distinctBy { it.key }
@@ -203,7 +209,8 @@ internal class AudiobookDiscoveryController(
                 state.update(result)
                 state.cursors.clear()
             }
-            val children = result.discoveryChoices(choice.parents + category).filterKeys { it !in s.choices }
+            val path = if (choice == null) emptyList() else choice.parents + choice.category
+            val children = if (s.source.category) result.discoveryChoices(path).filterKeys { it !in s.choices } else emptyMap()
             if (children.isNotEmpty()) s.choices = s.choices + children
             state.nextPage = page + 1; state.cursor = result.nextCursor
             result.nextCursor?.let { state.cursors.add(it) }
@@ -236,6 +243,6 @@ internal class AudiobookDiscoveryController(
 
 class AudiobookDiscoveryModel : ViewModel() {
     internal val controller = AudiobookDiscoveryController(viewModelScope,
-        { id -> runInterruptible(Dispatchers.IO) { com.iduanju.jiebudiao.IdjApp.instance.plugins.audiobook(id).home() } },
+        { id, page, cursor -> runInterruptible(Dispatchers.IO) { com.iduanju.jiebudiao.IdjApp.instance.plugins.audiobook(id).home(page, cursor) } },
         { id, cat, page, cursor -> runInterruptible(Dispatchers.IO) { com.iduanju.jiebudiao.IdjApp.instance.plugins.audiobook(id).category(cat, page, cursor) } })
 }

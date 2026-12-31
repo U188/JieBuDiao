@@ -118,16 +118,16 @@ class NovelCache(private val root: File) {
     }
     data class SearchHit(val chapter:Int,val offset:Int,val snippet:String)
     /** Search real cached text only; opening a TOC must never download the entire book. */
-    fun search(source:String,book:String,toc:List<NovelChapter>,query:String,limit:Int=200):List<SearchHit> {
+    fun search(source:String,book:String,toc:List<NovelChapter>,query:String):List<SearchHit> {
         val q=query.trim();if(q.isEmpty())return emptyList()
         val out=ArrayList<SearchHit>()
         for((i,ch) in toc.withIndex()) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("正文搜索已取消")
             val text=read(source,book,ch.url)?.lineSequence()?.map{it.trim()}?.filter{it.isNotBlank()}?.joinToString("\n")?:continue
-            var at=0
-            while(out.size<limit){val found=text.indexOf(q,at,ignoreCase=true);if(found<0)break
-                val start=(found-16).coerceAtLeast(0);out+=SearchHit(i,found,text.substring(start,minOf(text.length,start+60)).replace('\n',' '));at=found+q.length
-            }
-            if(out.size>=limit)break
+            val found = text.indexOf(q, ignoreCase = true)
+            if (found < 0) continue
+            val start = (found - 16).coerceAtLeast(0)
+            out += SearchHit(i, found, text.substring(start, minOf(text.length, start + 60)).replace('\n', ' '))
         }
         return out
     }

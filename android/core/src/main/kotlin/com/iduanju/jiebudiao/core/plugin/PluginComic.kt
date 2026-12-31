@@ -80,6 +80,7 @@ class PluginComic(private val pid: String, override val label: String, private v
     override val source get() = "p.$pid"
     override val imageHeaders = emptyMap<String, String>()
     var cats: List<MangaCategory> = emptyList(); private set
+    private var homeCategory: MangaCategory? = null
     override val categories get() = listOf(MangaCategory(HOME, "推荐")) + cats
     companion object { const val HOME = "__home" }
 
@@ -95,7 +96,11 @@ class PluginComic(private val pid: String, override val label: String, private v
         return MangaItem(source, id, title, PluginMedia.ref(pid, PluginOut.url(o.opt("cover")), PluginOut.headers(o.opt("coverHeaders")), transformOf(o.opt("coverTransform"))),
             PluginOut.s(o.opt("author"), 80), tags, PluginOut.s(o.opt("remarks"), 40))
     }
-    private fun page(v: Any?): MangaPage { val o = v as? JSONObject ?: JSONObject(); val items = PluginOut.objs(o.opt("items"), 500).mapNotNull(::item); return MangaPage(items, o.optBoolean("hasMore") && items.isNotEmpty()) }
+    private fun page(v: Any?): MangaPage {
+        val result = v as? JSONObject ?: JSONObject()
+        val items = PluginOut.objs(result.opt("items")).mapNotNull(::item)
+        return MangaPage(items, PluginOut.hasMore(result) && items.isNotEmpty())
+    }
     private fun call(fn: String, a: JSONObject) = try {
         val runtime = instance()
         description = runtime.bundle.manifest.description
@@ -104,12 +109,11 @@ class PluginComic(private val pid: String, override val label: String, private v
 
     override fun list(c: MangaCategory, page: Int): MangaPage {
         if (c.id == HOME) {
-            if (page > 1) return MangaPage(emptyList(), false)
-            val r = call("home", JSONObject()) as? JSONObject ?: JSONObject()
+            if (page > 1) homeCategory?.let { return list(it, page) }
+            val r = call("home", JSONObject().put("page", page)) as? JSONObject ?: JSONObject()
             cats = PluginOut.categories(r.opt("categories")).map { MangaCategory(it.id, it.name) }
-            if ((r.optJSONArray("items")?.length() ?: 0) > 0) return page(r)
-            val first = cats.firstOrNull() ?: return MangaPage(emptyList(), false)
-            return page(call("category", JSONObject().put("id", first.id).put("page", 1).put("filters", JSONObject())))
+            homeCategory = if (page == 1 && (r.optJSONArray("items")?.length() ?: 0) == 0) cats.firstOrNull { it.id != HOME } else null
+            return homeCategory?.let { list(it, page) } ?: page(r)
         }
         return page(call("category", JSONObject().put("id", c.id).put("page", page).put("filters", JSONObject())))
     }
@@ -122,7 +126,7 @@ class PluginComic(private val pid: String, override val label: String, private v
         PluginOut.strings(o.opt("tags")).takeIf { s -> s.isNotEmpty() }?.let { s -> it.tags = s }
         PluginOut.s(o.opt("author"), 80).takeIf { s -> s.isNotEmpty() }?.let { s -> it.author = s }
         if (ContentFilter.isBlocked(listOf(it.title) + it.tags)) throw ProviderException.invalid("该内容已被过滤")
-        val chs = PluginOut.objs(o.opt("chapters"), 5000).mapIndexedNotNull { i, c -> val id = PluginOut.s(c.opt("id")); val n = PluginOut.s(c.opt("name"), 120); if (id.isEmpty()) null else id to n.ifEmpty { "第${i + 1}话" } }
+        val chs = PluginOut.objs(o.opt("chapters")).mapIndexedNotNull { i, c -> val id = PluginOut.s(c.opt("id")); val n = PluginOut.s(c.opt("name"), 120); if (id.isEmpty()) null else id to n.ifEmpty { "第${i + 1}话" } }
             .mapIndexed { i, (id, n) -> MangaChapter(id, n, i) }
         val status = when (o.optString("status")) { "completed" -> "已完结"; "ongoing" -> "连载中"; else -> "" }
         return MangaDetail(it, PluginOut.s(o.opt("desc"), 4000), status, chs)
@@ -133,8 +137,7 @@ class PluginComic(private val pid: String, override val label: String, private v
         val rawArr = o.optJSONArray("images")
         val imgs = buildList {
             if (rawArr != null) {
-                val limit = minOf(rawArr.length(), 2000)
-                for (idx in 0 until limit) {
+                for (idx in 0 until rawArr.length()) {
                     val raw = rawArr.opt(idx)
                     // Page refs carry the user-action mark (compat); address
                     // gates are open, so nothing prompts at load time.

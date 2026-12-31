@@ -23,7 +23,6 @@ internal data class BookMatches(val editions: List<SearchEdition>) {
  * - Fixed worker pool (never spawns thousands of coroutines at once)
  * - Per-source hard timeout + interruptible IO (a hung source cannot starve workers or freeze UI)
  * - O(1) hash-bucket deduplication on Dispatchers.Default (eliminates O(N^2) main-thread stalls)
- * - 250 ms UI snapshot throttling + memory caps (prevents Compose recomposition storms & OOM)
  */
 internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
     var groups by mutableStateOf(emptyList<BookMatches>())
@@ -36,6 +35,20 @@ internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
         private set
     var running by mutableStateOf(false)
         private set
+    var hasMore by mutableStateOf(false)
+        private set
+    private class Branch(val source: NovelSource) {
+        val seen = HashSet<String>()
+        var page = 1
+        var more = true
+        var failed = false
+    }
+    private class Session(val scope: CoroutineScope, val term: String, val branches: List<Branch>) {
+        val buckets = ArrayList<MutableList<SearchEdition>>()
+        val sourceIds = ArrayList<HashSet<String>>()
+        val byName = HashMap<String, MutableList<Int>>()
+    }
+    private var session: Session? = null
     private var job: Job? = null
     private var generation = 0
 
@@ -43,6 +56,8 @@ internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
         generation++
         job?.cancel()
         job = null
+        session = null
+        hasMore = false
         groups = emptyList()
         total = 0
         finished = 0
@@ -53,36 +68,42 @@ internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
     /** Stops in-flight workers while preserving results already collected. */
     fun stop() {
         job?.cancel()
-        job = null
-        running = false
     }
 
     fun submit(scope: CoroutineScope, sources: List<NovelSource>, query: String) {
         val term = query.trim()
         if (term.isEmpty()) return
         clear()
-        val token = generation
-        val searchable = sources.filter { it.searchable }
-        total = searchable.size
+        val branches = sources.filter { it.searchable }.distinctBy { it.id }.map(::Branch)
+        session = Session(scope, term, branches)
+        loadMore()
+    }
+
+    fun loadMore(retry: Boolean = false) {
+        if (running) return
+        val current = session ?: return
+        val term = current.term
+        val searchable = current.branches.filter { it.more && it.failed == retry }
         if (searchable.isEmpty()) return
+        val token = generation
+        total = searchable.size
+        finished = 0
         running = true
 
-        job = scope.launch(Dispatchers.Default) {
+        job = current.scope.launch(Dispatchers.Default) {
             val mergeLock = Any()
-            val buckets = ArrayList<MutableList<SearchEdition>>(128)
-            val sourceIds = ArrayList<HashSet<String>>(128)
-            val byName = HashMap<String, MutableList<Int>>(128)
+            val buckets = current.buckets
+            val sourceIds = current.sourceIds
+            val byName = current.byName
             val doneCount = AtomicInteger(0)
-            val failCount = AtomicInteger(0)
+            val failCount = AtomicInteger(current.branches.count { it.failed })
             val dirty = AtomicBoolean(false)
             val firstHits = AtomicBoolean(false)
 
             fun addHits(source: NovelSource, hits: List<NovelHit>) {
                 if (hits.isEmpty()) return
                 synchronized(mergeLock) {
-                    var added = 0
                     for (hit in hits) {
-                        if (added >= MAX_HITS_PER_SOURCE) break
                         if (editionOf != null && !hit.sameWorkAs(editionOf)) continue
                         val editionKey = if (editionOf == null) source.id else source.id + "\n" + hit.url
                         val normName = hit.name.trim()
@@ -104,14 +125,12 @@ internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
                                 buckets[targetIdx].add(SearchEdition(source, hit))
                                 dirty.set(true)
                             }
-                            added++
-                        } else if (buckets.size < MAX_GROUPS) {
+                        } else {
                             val idx = buckets.size
                             buckets.add(mutableListOf(SearchEdition(source, hit)))
                             sourceIds.add(hashSetOf(editionKey))
                             byName.getOrPut(normName) { ArrayList(2) }.add(idx)
                             dirty.set(true)
-                            added++
                         }
                     }
                     if (buckets.isNotEmpty()) firstHits.set(true)
@@ -153,33 +172,37 @@ internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
             }
 
             try {
-                val queue = Channel<NovelSource>(Channel.UNLIMITED)
+                val queue = Channel<Branch>(Channel.UNLIMITED)
                 searchable.forEach { queue.trySend(it) }
                 queue.close()
 
                 val workerCount = minOf(WORKER_COUNT, searchable.size)
                 val workers = List(workerCount) {
                     launch(Dispatchers.IO) {
-                        for (source in queue) {
+                        for (branch in queue) {
                             ensureActive()
-                            var failed = false
-                            val hits = try {
+                            val response = try {
                                 withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
                                     runInterruptible(Dispatchers.IO) {
-                                        NovelSources.search(source, term, batchMode = true)
+                                        NovelSources.searchPage(branch.source, term, branch.page, batchMode = true)
                                     }
-                                } ?: run {
-                                    failed = true
-                                    emptyList()
                                 }
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Throwable) {
-                                failed = true
-                                emptyList()
+                            } catch (_: Exception) {
+                                null
                             }
-                            if (failed) failCount.incrementAndGet()
-                            else addHits(source, hits)
+                            if (response == null) {
+                                if (!branch.failed) failCount.incrementAndGet()
+                                branch.failed = true
+                            } else {
+                                if (branch.failed) failCount.decrementAndGet()
+                                branch.failed = false
+                                val fresh = response.first.filter { branch.seen.add(it.url) }
+                                branch.more = response.second && fresh.isNotEmpty()
+                                branch.page++
+                                addHits(branch.source, fresh)
+                            }
                             doneCount.incrementAndGet()
                         }
                     }
@@ -187,11 +210,13 @@ internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
                 workers.forEach { it.join() }
             } finally {
                 flusher.cancel()
+                val snapshot = buildSnapshot()
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
                     if (token != generation) return@withContext
-                    groups = buildSnapshot()
+                    groups = snapshot
                     finished = doneCount.get()
                     failures = failCount.get()
+                    hasMore = current.branches.any { it.more && !it.failed }
                     running = false
                 }
             }
@@ -202,7 +227,5 @@ internal class NovelSearchResults(private val editionOf: NovelHit? = null) {
         const val WORKER_COUNT = 6
         const val SOURCE_TIMEOUT_MS = 12_000L
         const val UI_FLUSH_INTERVAL_MS = 250L
-        const val MAX_HITS_PER_SOURCE = 25
-        const val MAX_GROUPS = 600
     }
 }

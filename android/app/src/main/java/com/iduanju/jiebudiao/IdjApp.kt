@@ -42,7 +42,7 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
     val musicFreeStore by lazy { com.iduanju.jiebudiao.music.MusicFreePluginStore(this) }
     lateinit var musicPlayer: com.iduanju.jiebudiao.music.MusicPlayerController
         private set
-    internal val audiobookSearchHistory by lazy { com.iduanju.jiebudiao.data.SearchHistoryStore(this, "audiobook") }
+    internal val audiobookSearchHistory by lazy { com.iduanju.jiebudiao.data.SearchHistoryStore(this, "audiobook", Int.MAX_VALUE) }
     lateinit var audiobookStore: com.iduanju.jiebudiao.audiobook.AudiobookStore
         private set
     lateinit var audiobookPlayer: com.iduanju.jiebudiao.audiobook.AudiobookPlayerController

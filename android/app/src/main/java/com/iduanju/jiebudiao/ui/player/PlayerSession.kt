@@ -453,6 +453,7 @@ class PlayerSession internal constructor(
         private set
     var autoNext by mutableStateOf(PlayerPrefs.getAutoNext(ctx))
         private set
+    internal val skip = PlayerSkip(ctx, this)
     /** 0 = off, -1 = after the current episode, > 0 = minutes. */
     var sleepMode by mutableIntStateOf(0)
         private set
@@ -531,6 +532,13 @@ class PlayerSession internal constructor(
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (mediaReady && !released && events.containsAny(Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                skip.available = !tvPlayback && !queued && !channelList && sportsIdentity == null &&
+                    playable?.let { !it.preview && !it.live } == true && !player.isCurrentMediaItemLive &&
+                    player.isCurrentMediaItemSeekable && player.duration > 0L
+                skip.onTimeline(player.duration, startedAt)?.let { startedAt = it }
+            }
             if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
                     Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                     Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_TIMELINE_CHANGED)) syncMediaSession()
@@ -886,14 +894,16 @@ class PlayerSession internal constructor(
 
     // ── navigation ──────────────────────────────────────────────────────────────────────────────────────
 
-    fun select(index: Int) {
+    fun select(index: Int) = select(index, finishedMs = null)
+
+    private fun select(index: Int, finishedMs: Long?) {
         val q = queue
         if (q != null) { claimAudio(); q.select(index); return }
         if (index == epIndex && replay != null) { backToLive(); return }
         if (index == epIndex && error == null && mediaReady) return
         if (index !in episodes.indices) return
         claimAudio()
-        recordProgress(force = true)
+        recordProgress(force = true, finishedMs = finishedMs)
         moveTo(index)
     }
 
@@ -916,6 +926,7 @@ class PlayerSession internal constructor(
         if (index != epIndex) liveDanmaku = null
         if (epIndex >= 0 && epIndex != index) centerSuppressed = true
         val switching = epIndex >= 0
+        skip.beginEpisode(allowIntro = switching || (!forceStartFromBeginning && restoredPosition == null))
         epIndex = index
         watchedMs[0] = 0L
         resetAttempts()
@@ -1027,6 +1038,7 @@ class PlayerSession internal constructor(
         lineIndex = index
         epIndex = episodeIndexOnLine(index, number).takeIf { it >= 0 }
             ?: epIndex.coerceIn(0, (episodes.size - 1).coerceAtLeast(0))
+        if (episode?.ep != number) skip.beginEpisode(allowIntro = true)
         streams = emptyList(); stream = null; danmakuUrl = null
         if (episode?.vid != previousVid) liveDanmaku = null
         refreshed = false; resniffed = false
@@ -1109,6 +1121,8 @@ class PlayerSession internal constructor(
         val generation = ++loadGeneration
         val startAt = if (channelList) positionMs?.takeIf { !live } ?: 0L else positionMs ?: resumeFor(epIndex)
         startedAt = startAt
+        skip.available = false
+        skip.editing = null
         continuousPlayback = transitioned != null
         if (!canContinue) {
             stream = forced
@@ -1274,6 +1288,7 @@ class PlayerSession internal constructor(
 
     private fun queueAutoNext() {
         if (queued || fixture || !useVidCache || !hasNext || !autoNext || sleepMode == -1 || playable?.preview != false) return
+        if (skip.endingAt != null) return
         if (clock.dur - clock.pos !in 1L..PreloadPolicy.LOADED_DURATION_MS || clock.activeSeekTargetMs() != null) return
         if (player.mediaItemCount != 1 || !canContinue || !IdjApp.instance.settings.prefetchEnabled ||
             player.isCurrentMediaItemLive || com.iduanju.jiebudiao.data.Catalog.isTVBox(seriesId)) return
@@ -1421,7 +1436,7 @@ class PlayerSession internal constructor(
             while (eligible() && !firstFrame) delay(500)
             val long = clock.dur > 15 * 60_000L
             // Long titles: only near the end, so a signed address does not expire before it is used.
-            while (eligible() && long && clock.dur - clock.pos > 90_000L) delay(2_000)
+            while (eligible() && long && (skip.endingAt ?: clock.dur) - clock.pos > 90_000L) delay(2_000)
             while (eligible() && rangePlayback?.canPrefetch == false) delay(500)
             if (!eligible()) return@launch
             val prefer = lib.preferredQuality(seriesId)
@@ -1816,10 +1831,7 @@ class PlayerSession internal constructor(
                 ended = true
                 hint = "预览片段已结束"
             }
-            EndedDecision.Action.Next -> {
-                handoff = episodes.getOrNull(epIndex + 1)?.vid?.let { EpisodeCache.peekFirstFrame(it) }
-                next()
-            }
+            EndedDecision.Action.Next -> advanceEpisode()
             EndedDecision.Action.Final -> if (episodes.isNotEmpty()) {
                 ended = true
                 onFinalEnded()
@@ -1829,6 +1841,12 @@ class PlayerSession internal constructor(
     }
 
     // ── transport ───────────────────────────────────────────────────────────────────────────────────────
+
+    private fun advanceEpisode(finishedMs: Long? = null) {
+        val nextEpisode = episodes.getOrNull(epIndex + 1) ?: return
+        handoff = EpisodeCache.peekFirstFrame(nextEpisode.vid)
+        select(epIndex + 1, finishedMs)
+    }
 
     fun togglePlay() {
         if (current !== this || released) return
@@ -1865,7 +1883,7 @@ class PlayerSession internal constructor(
 
     internal fun resumeAfterDlna(positionMs: Long, wasPlaying: Boolean) {
         if (pauseReason != PauseReason.Cast || released || current !== this || expireSleep()) return
-        if (positionMs > 0 && !live) active.seekTo(positionMs)
+        if (positionMs > 0 && !live) seekTo(positionMs)
         if (!ownsAudio || !inForeground() || !Dlna.shouldResumeAfterCast(wasPlaying)) return
         pauseReason = null
         if (mediaReady) resumePrepared() else load(positionMs, forced = stream, forceResolve = true)
@@ -1873,11 +1891,8 @@ class PlayerSession internal constructor(
 
     fun seekBy(deltaMs: Long) {
         if (live) return
-        val max = active.duration.takeIf { it > 0L } ?: clock.dur.takeIf { it > 0L } ?: Long.MAX_VALUE
         val base = clock.activeSeekTargetMs() ?: active.currentPosition.coerceAtLeast(0L)
-        val t = (base + deltaMs).coerceIn(0L, max)
-        if (mediaReady) clock.beginSeekHold(t)
-        active.seekTo(t)
+        seekTo(base + deltaMs)
         hint = if (deltaMs < 0) "-${-deltaMs / 1000}s" else "+${deltaMs / 1000}s"
     }
 
@@ -1885,6 +1900,7 @@ class PlayerSession internal constructor(
         if (live) return
         val max = active.duration.takeIf { it > 0L } ?: clock.dur.coerceAtLeast(0L)
         val t = if (max > 0L) ms.coerceIn(0L, max) else ms.coerceAtLeast(0L)
+        skip.onSeek(t)
         if (mediaReady) clock.beginSeekHold(t)
         active.seekTo(t)
     }
@@ -2034,7 +2050,12 @@ class PlayerSession internal constructor(
                     if (mediaReady) queueAutoNext()
                 }
             }
-            expireSleep()
+            if (!expireSleep() && isPlaying && mediaReady && !skip.scrubbing && skip.editing == null) {
+                val endingAt = skip.endingAt
+                if (endingAt != null && clock.pos >= endingAt && clock.activeSeekTargetMs() == null && canContinue) {
+                    advanceEpisode(finishedMs = clock.dur)
+                }
+            }
             UiEvidence.playerPositionMs = clock.pos; UiEvidence.playerPlaying = isPlaying
             if (++tick % 20 == 0 && isPlaying && !channelList) recordProgress(force = false)
             if (isPlaying || active.playbackState == Player.STATE_BUFFERING) {

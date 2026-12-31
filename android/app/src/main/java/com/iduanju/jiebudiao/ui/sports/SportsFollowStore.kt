@@ -141,7 +141,7 @@ object SportsReminderPlanner {
                 date != null && (row.key?.pluginId to row.matchId) !in updated &&
                 Instant.ofEpochMilli(row.kickoffMs).atZone(zone).toLocalDate() != date
         }
-        return (incoming + retained).filter { it.kickoffMs > nowMs }.sortedBy { it.kickoffMs }.take(5000)
+        return (incoming + retained).filter { it.kickoffMs > nowMs }.sortedBy { it.kickoffMs }
     }
 
     fun plan(matches: Iterable<SportsReminderMatch>, nowMs: Long): List<SportsReminderCandidate> {

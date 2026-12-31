@@ -1043,26 +1043,29 @@ object NovelSources {
         source.pluginId?.let { com.iduanju.jiebudiao.core.plugin.PluginNovelBridge.of(it) }
 
     /** `search` / 分类列表 for a plugin source: empty keyword + category = 分类翻页, empty both = 首页推荐。 */
-    private fun pluginSearch(source: NovelSource, key: String, page: Int, category: NovelCategory?): List<NovelHit> {
+    private fun pluginSearch(source: NovelSource, key: String, page: Int, category: NovelCategory?): Pair<List<NovelHit>, Boolean> {
         val novel = plugin(source) ?: throw IllegalStateException("插件未启用：${source.pluginId}")
         val keyword = key.trim()
         if (keyword.isNotEmpty()) return novel.search(keyword, page)
         val catId = category?.url?.takeIf { it.isNotBlank() }
-        if (catId != null) return novel.category(catId, page).first
+        if (catId != null) return novel.category(catId, page)
         val (cats, items) = novel.home()
-        if (items.isNotEmpty()) return items
-        val first = cats.firstOrNull()?.id ?: return emptyList()
-        return novel.category(first, page).first
+        if (items.isNotEmpty()) return items to false
+        val first = cats.firstOrNull()?.id ?: return emptyList<NovelHit>() to false
+        return novel.category(first, page)
     }
 
-    fun search(source: NovelSource, key: String, page: Int = 1, category: NovelCategory? = null, batchMode: Boolean = false): List<NovelHit> {
+    fun search(source: NovelSource, key: String, page: Int = 1, category: NovelCategory? = null, batchMode: Boolean = false): List<NovelHit> =
+        searchPage(source, key, page, category, batchMode).first
+
+    fun searchPage(source: NovelSource, key: String, page: Int, category: NovelCategory? = null, batchMode: Boolean = false): Pair<List<NovelHit>, Boolean> {
         val prevBatch = inBatchSearch.get()
         if (batchMode) inBatchSearch.set(true)
         try {
             if (Thread.currentThread().isInterrupted) throw InterruptedException("搜索已取消")
             if (source.isPlugin) return pluginSearch(source, key, page, category)
             if (source.isRSS) return LegadoRss.list(source, key, page, category)
-            if (source.isJsSource) return LegadoJsSource.search(source, key, page, category)
+            if (source.isJsSource) return LegadoJsSource.search(source, key, page, category).let { it to it.isNotEmpty() }
             val raw = category?.url ?: source.json.optString("searchUrl")
             require(raw.isNotBlank()) { "书源没有搜索地址" }
             val response = page(raw, source, key, page)
@@ -1075,12 +1078,11 @@ object NovelSources {
             val pattern = source.bookUrlPattern
             if (category == null && pattern.isNotBlank() && runCatching { Regex(pattern).containsMatchIn(base) }.getOrDefault(false)) {
                 val infoHit = runCatching { detailToHit(source, response.text, base) }.getOrNull()
-                if (infoHit != null) return listOf(infoHit)
+                if (infoHit != null) return listOf(infoHit) to false
             }
 
             require(listOf("bookList", "name", "bookUrl").all { rules.optString(it).isNotBlank() }) { "书源缺少列表、书名或详情地址规则" }
-            val nodeLimit = if (batchMode) 40 else 120
-            val hits = nodes(document(response.text), rules.optString("bookList"), source, base, key, page).take(nodeLimit).mapNotNull { node ->
+            val hits = nodes(document(response.text), rules.optString("bookList"), source, base, key, page).mapNotNull { node ->
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("搜索已取消")
                 fun v(k: String) = ruleValue(node, rules.optString(k), source, base, key, page)
                 fun optional(k: String) = runCatching { v(k) }.getOrDefault("")
@@ -1102,9 +1104,9 @@ object NovelSources {
             // Fallback when search jumped straight to the book page (matching iOS `allowDetailFallback`)
             if (hits.isEmpty() && category == null) {
                 val fallback = runCatching { detailToHit(source, response.text, base) }.getOrNull()
-                if (fallback != null) return listOf(fallback)
+                if (fallback != null) return listOf(fallback) to false
             }
-            return hits
+            return hits to hits.isNotEmpty()
         } finally {
             NovelScript.src.remove()
             if (prevBatch == null) inBatchSearch.remove() else inBatchSearch.set(prevBatch)
@@ -1175,8 +1177,11 @@ object NovelSources {
         val formatJs = rules.optString("formatJs").takeIf { it.isNotBlank() && it != "null" }
         val out = arrayListOf<NovelChapter>(); val seen = hashSetOf<String>(); val queue = ArrayDeque(listOf(url))
         NovelScript.withBook(bookURL, bookObj) {
-            while (seen.size < 100 && queue.isNotEmpty()) {
+            val chapterUrls = HashSet<String>()
+            while (queue.isNotEmpty()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("目录加载已取消")
                 url = queue.removeFirst(); if (!seen.add(url)) continue
+                val before = out.size
                 val doc = if (url == bookURL) detail else document(page(url, source).text)
                 for (n in nodes(doc, rules.optString("chapterList"), source, url)) {
                     var title = ruleValue(n, rules.optString("chapterName"), source, url)
@@ -1195,9 +1200,11 @@ object NovelSources {
                             }.getOrNull()?.takeIf { it.isNotBlank() }?.let { title = it }
                         }
                         title = LegadoReplaceStore.applyTitle(title, name, source.id, source.name)
-                        out += NovelChapter(title, absolute(address.ifBlank { url }, url), out.size, isVolume, isVip, isPay, chTime)
+                        val chapterUrl = absolute(address.ifBlank { url }, url)
+                        if (chapterUrls.add(chapterUrl)) out += NovelChapter(title, chapterUrl, out.size, isVolume, isVip, isPay, chTime)
                     }
                 }
+                if (seen.size > 1 && before == out.size) continue
                 val next = ruleValue(doc, rules.optString("nextTocUrl"), source, url)
                 for (link in next.lines().filter { it.isNotBlank() }) {
                     val target = absolute(link, url)
@@ -1212,7 +1219,7 @@ object NovelSources {
             cover = if (cover.isBlank()) "" else runCatching { absolute(cover, bookURL) }.getOrDefault(""),
             kind = kind,
             latest = latest,
-            chapters = out.distinctBy { it.url }.mapIndexed { i, ch -> ch.copy(index = i) },
+            chapters = out,
             wordCount = wordCount,
             updateTime = updateTime,
             downloadUrls = downloadUrls,
@@ -1243,11 +1250,14 @@ object NovelSources {
                 var url = chapter.url; val seen = hashSetOf<String>(); val parts = arrayListOf<String>()
                 var extractedTitle = ""
                 var subText = ""
-                while (seen.size < 30 && seen.add(url)) {
+                while (seen.add(url)) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException("章节加载已取消")
                     val resp = page(url, source, contentWebJs = webJs, contentSourceRegex = sourceRegex)
                     val doc = document(resp.text)
                     val raw = ruleValue(doc, rules.optString("content"), source, resp.url)
-                    parts += cleanContentPreservingImages(raw, resp.url, keepImages = true)
+                    val part = cleanContentPreservingImages(raw, resp.url, keepImages = true)
+                    if (parts.isNotEmpty() && (part.isBlank() || part == parts.last())) break
+                    parts += part
                     if (extractedTitle.isEmpty()) {
                         rules.optString("title").takeIf { it.isNotBlank() && it != "null" }?.let { tRule ->
                             extractedTitle = runCatching { ruleValue(doc, tRule, source, resp.url) }.getOrDefault("")

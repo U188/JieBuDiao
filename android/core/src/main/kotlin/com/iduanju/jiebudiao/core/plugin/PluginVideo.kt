@@ -18,11 +18,9 @@ object PluginOut {
     fun headers(v: Any?): Map<String, String> { val o = v as? JSONObject ?: return emptyMap(); return o.keys().asSequence().filter { it.lowercase() in allowedHeaders }.associateWith { s(o.opt(it), 500) }.filterValues { value -> value.none { it.code<32 || it.code==127 } } }
     fun categories(v: Any?): List<CMSCategory> {
         val a = v as? JSONArray ?: return emptyList()
-        var nodes = 0
         fun parse(rows: JSONArray, depth: Int): List<CMSCategory> {
             if (depth > CMSCategory.MAX_CATEGORY_DEPTH) return emptyList()
-            return (0 until minOf(rows.length(), 60)).mapNotNull { i ->
-                if (++nodes > 500) return@mapNotNull null
+            return (0 until rows.length()).mapNotNull { i ->
                 val c = rows.optJSONObject(i) ?: return@mapNotNull null
                 val id = s(c.opt("id")); val name = s(c.opt("name"), 40)
                 val group = s(c.opt("group"), 30).ifEmpty { null }
@@ -36,7 +34,17 @@ object PluginOut {
         }
         return parse(a, 1)
     }
-    fun objs(v: Any?, max: Int): List<JSONObject> { val a = v as? JSONArray ?: return emptyList(); return (0 until minOf(a.length(), max)).mapNotNull { a.optJSONObject(it) } }
+    fun objs(v: Any?, max: Int = Int.MAX_VALUE): List<JSONObject> {
+        val rows = v as? JSONArray ?: return emptyList()
+        return (0 until minOf(rows.length(), max)).mapNotNull(rows::optJSONObject)
+    }
+
+    fun hasMore(result: JSONObject, key: String = "items", requested: Int = 0): Boolean {
+        val count = result.optJSONArray(key)?.length() ?: 0
+        if (count == 0) return false
+        val size = result.optInt("pageSize", result.optInt("limit", requested))
+        return result.optBoolean("hasMore", size > 0 && count >= size)
+    }
 }
 
 /** iOS JSVideoProvider — maps idj1 video/shortdrama plugin output onto the app's series/episode/stream models. */
@@ -45,6 +53,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
     val pid get() = m.id
     private val media get() = DomainPolicy(m.mediaDomains + m.httpDomains + extraDomains + inst.host.currentExtraDomains())
     var categories: List<CMSCategory> = emptyList(); private set
+    private var homeCategory: String? = null
 
     private fun transformOf(v: Any?): JSONObject? {
         val o = v as? JSONObject ?: return null
@@ -97,22 +106,21 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
 
     private fun page(v: Any?, p: Int, offset: Int? = null): HGPage {
         val o = v as? JSONObject ?: JSONObject()
-        val items = PluginOut.objs(o.opt("items"), 500).mapNotNull(::series)
-        val nextOff = o.optInt("nextOffset", if (offset == null) p + 1 else offset + items.size)
+        val items = PluginOut.objs(o.opt("items")).mapNotNull(::series)
+        val nextOff = o.optInt("nextOffset", if (offset == null) p + 1 else offset + (o.optJSONArray("items")?.length() ?: 0))
         val nextCur = PluginOut.s(o.opt("nextCursor"), 500).ifEmpty { null }
         val sess = PluginOut.s(o.opt("sessionId"), 500).ifEmpty { null }
-        return HGPage(items, o.optBoolean("hasMore") && items.isNotEmpty(), nextOff, nextCur, sess)
+        return HGPage(items, PluginOut.hasMore(o) && items.isNotEmpty(), nextOff, nextCur, sess)
     }
 
     /** categoryId "" = 推荐 (home). */
     fun list(categoryId: String, p: Int): HGPage {
         if (categoryId.isEmpty()) {
-            if (p > 1) return HGPage(emptyList(), false)
-            val r = inst.call("home", JSONObject()) as? JSONObject ?: JSONObject()
+            if (p > 1) homeCategory?.let { return list(it, p) }
+            val r = inst.call("home", JSONObject().put("page", p)) as? JSONObject ?: JSONObject()
             categories = PluginOut.categories(r.opt("categories"))
-            if ((r.optJSONArray("items")?.length() ?: 0) > 0) return page(r, 1)
-            val first = categories.firstOrNull() ?: return HGPage(emptyList(), false)
-            return page(inst.call("category", JSONObject().put("id", first.id).put("page", 1).put("filters", JSONObject())), 1)
+            homeCategory = if (p == 1 && (r.optJSONArray("items")?.length() ?: 0) == 0) categories.firstOrNull()?.id else null
+            return homeCategory?.let { list(it, p) } ?: page(r, p)
         }
         return page(inst.call("category", JSONObject().put("id", categoryId).put("page", p).put("filters", JSONObject())), p)
     }
@@ -130,10 +138,10 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
     /** Optional multi-dimensional filter panel (`filterPanel({ genre })`). */
     fun filterPanel(genre: String = ""): HGPanel {
         val o = inst.call("filterPanel", JSONObject().put("genre", genre)) as? JSONObject ?: JSONObject()
-        val rows = PluginOut.objs(o.opt("rows"), 20).mapNotNull { r ->
+        val rows = PluginOut.objs(o.opt("rows")).mapNotNull { r ->
             val type = PluginOut.s(r.opt("type"), 60)
             val name = PluginOut.s(r.opt("name"), 40).ifEmpty { type }
-            val items = PluginOut.objs(r.opt("items"), 100).mapNotNull { it ->
+            val items = PluginOut.objs(r.opt("items")).mapNotNull { it ->
                 val id = PluginOut.s(it.opt("id"), 80)
                 val label = PluginOut.s(it.opt("name"), 40)
                 if (id.isEmpty() || label.isEmpty() || ContentFilter.isBlocked(listOf(label))) null else HGFilterOption(id, label)
@@ -178,7 +186,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             JSONObject().put("offset", offset).put("sessionId", sessionId).put("limit", limit).put("startRank", startRank),
             20.0
         ) as? JSONObject ?: JSONObject()
-        val actors = PluginOut.objs(o.opt("items"), 100).mapIndexedNotNull { idx, raw ->
+        val actors = PluginOut.objs(o.opt("items")).mapIndexedNotNull { idx, raw ->
             val id = PluginOut.s(raw.opt("id"), 80)
             val name = PluginOut.s(raw.opt("name"), 80)
             if (id.isEmpty() || name.isEmpty() || ContentFilter.isBlocked(listOf(name))) return@mapIndexedNotNull null
@@ -192,12 +200,12 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                 works = subTitles, change = raw.optInt("change", 3), changeNum = raw.optInt("changeNum", 0),
             )
         }
-        val nextOff = o.optInt("nextOffset", offset + actors.size)
+        val nextOff = o.optInt("nextOffset", offset + (o.optJSONArray("items")?.length() ?: 0))
         val sess = PluginOut.s(o.opt("sessionId"), 500).ifEmpty { sessionId }
         return HGActorRankPage(
             actors = actors,
             date = PluginOut.s(o.opt("rankDate"), 40),
-            hasMore = o.optBoolean("hasMore") && actors.isNotEmpty(),
+            hasMore = PluginOut.hasMore(o, requested = limit) && actors.isNotEmpty(),
             nextOffset = nextOff,
             sessionId = sess,
         )
@@ -215,14 +223,14 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             intro = PluginOut.s(p.opt("intro"), 2000),
             pluginId = pid,
         )
-        val related = PluginOut.objs(o.opt("related"), 40).mapNotNull { r ->
+        val related = PluginOut.objs(o.opt("related")).mapNotNull { r ->
             val rid = PluginOut.s(r.opt("id"), 80); val rname = PluginOut.s(r.opt("name"), 80)
             if (rid.isEmpty() || rname.isEmpty()) null else HGCelebrity(
                 id = rid, name = rname, avatar = cover(PluginOut.url(r.opt("avatar"))),
                 role = PluginOut.s(r.opt("role"), 80), intro = PluginOut.s(r.opt("intro"), 500), pluginId = pid,
             )
         }
-        val works = PluginOut.objs(o.opt("works"), 300).mapNotNull(::series).distinctBy { it.seriesId }
+        val works = PluginOut.objs(o.opt("works")).mapNotNull(::series).distinctBy { it.seriesId }
         val total = maxOf(o.optInt("total", 0), works.size)
         return HGActorProfile(actor, related) to HGActorWorks(works, total)
     }
@@ -246,14 +254,14 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         val tags = PluginOut.strings(o.opt("tags"))
         if (ContentFilter.isBlocked(listOf(title) + tags)) throw ProviderException.unsupported("该内容已被过滤")
         val isLiveRoom = m.type == PluginType.live || o.optBoolean("live", false)
-        val rawLines = PluginOut.objs(o.opt("lines"), 20)
+        val rawLines = PluginOut.objs(o.opt("lines"))
         val playLines = rawLines.mapIndexedNotNull { li, line ->
             val lineName = PluginOut.s(line.opt("name"), 40).ifEmpty { "线路 ${li + 1}" }
             // Collect raw (eid, duration, raw name) first: sorting must run on
             // the original names, before fallback naming ("第N集" would encode
             // the pre-sort position) and before renumbering ep. Whole triples
             // move together so duration/vid travel with their episode.
-            val rawEps = PluginOut.objs(line.opt("episodes"), 3000).mapNotNull { e ->
+            val rawEps = PluginOut.objs(line.opt("episodes")).mapNotNull { e ->
                 val eid = PluginOut.s(e.opt("id"), 2000); if (eid.isEmpty()) null
                 else Triple(eid, e.optInt("duration"), PluginOut.s(e.opt("name"), 80))
             }
@@ -265,7 +273,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             if (lineEps.isEmpty()) null else HGPlayLine(id = "l$li", name = lineName, episodes = lineEps)
         }
         val eps = playLines.firstOrNull()?.episodes.orEmpty()
-        val cast = PluginOut.objs(o.opt("cast"), 40).mapNotNull { c ->
+        val cast = PluginOut.objs(o.opt("cast")).mapNotNull { c ->
             val cname = PluginOut.s(c.opt("name"), 80)
             if (cname.isEmpty()) null else HGCelebrity(
                 id = PluginOut.s(c.opt("id"), 80), name = cname,
@@ -274,7 +282,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                 pluginId = pid,
             )
         }
-        val rawSeasons = PluginOut.objs(o.opt("seasons"), 30).mapNotNull(::series).distinctBy { it.seriesId }
+        val rawSeasons = PluginOut.objs(o.opt("seasons")).mapNotNull(::series).distinctBy { it.seriesId }
         val seasons = if (rawSeasons.any { com.iduanju.jiebudiao.core.hongguo.SeasonParser.parse(it.title).explicit }) {
             com.iduanju.jiebudiao.core.hongguo.SeasonParser.sorted(rawSeasons)
         } else {
@@ -292,7 +300,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             onlineTime = o.optLong("onlineTime", 0L),
             totalEps = maxOf(o.optInt("totalEps", 0), eps.size),
             episodes = eps,
-            relatedSeries = if (isLiveRoom && seasons.isEmpty()) PluginOut.objs(o.opt("related"), 60).mapNotNull(::series).distinctBy { it.seriesId } else seasons,
+            relatedSeries = if (isLiveRoom && seasons.isEmpty()) PluginOut.objs(o.opt("related")).mapNotNull(::series).distinctBy { it.seriesId } else seasons,
             cast = cast,
             tags = tags,
             favoriteCount = o.optLong("favoriteCount", 0L),
@@ -319,7 +327,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                 onCheckEndpoint = { u -> inst.host.allowed(u) },
             ),
             nestedItems = if (PluginOut.s(o.opt("mode"), 20).equals("list", ignoreCase = true)) {
-                PluginOut.objs(o.opt("items"), 120).mapNotNull(::series).distinctBy { it.seriesId }
+                PluginOut.objs(o.opt("items")).mapNotNull(::series).distinctBy { it.seriesId }
             } else emptyList(),
             isLive = isLiveRoom,
         )
@@ -341,7 +349,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         val o = inst.call("play", JSONObject().put("line", ep.page ?: "").put("episodeId", eid).put("id", sidRaw)) as? JSONObject ?: JSONObject()
         // Subtitles (top-level per SPEC, or per-stream `subtitles`/`subs`): any
         // http/https address passes through unchanged, same as danmaku.
-        fun subtitlesOf(raw: Any?): List<HGSubtitle> = PluginOut.objs(raw, 20).mapNotNull { s ->
+        fun subtitlesOf(raw: Any?): List<HGSubtitle> = PluginOut.objs(raw).mapNotNull { s ->
             val su = PluginOut.url(s.opt("url"))
             if (su.isEmpty() || !allowsAuxUrl(su)) {
                 if (su.isNotEmpty()) inst.host.log("✕ 丢弃地址不合法的字幕地址 ${su.take(60)}")
@@ -355,7 +363,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
                 format = PluginOut.s(s.opt("format"), 40).ifEmpty { null },
             )
         }
-        val streams = PluginOut.objs(o.opt("streams"), 12).mapIndexedNotNull { i, st ->
+        val streams = PluginOut.objs(o.opt("streams")).mapIndexedNotNull { i, st ->
             val u = PluginOut.url(st.opt("url"))
             val url = runCatching { java.net.URI(u) }.getOrNull(); val host = url?.host
             // Address gates are open: any http/https stream URL passes through
@@ -558,7 +566,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             onCheckHost: ((String) -> Boolean)? = null,
             onCheckEndpoint: ((String) -> Boolean)? = null,
         ): List<HGDetailBlock> {
-            val list = PluginOut.objs(raw, 80)
+            val list = PluginOut.objs(raw)
             if (list.isEmpty()) return emptyList()
             fun transformOfObj(v: Any?): JSONObject? {
                 val o = v as? JSONObject ?: return null

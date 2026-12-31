@@ -263,7 +263,15 @@ private fun SearchResults(search: SearchPane, site: TVBoxSiteRef, open: (VodItem
     val shown = if (search.only.isEmpty()) search.items else search.items.filter { it.uid == search.only }
     if (!search.all) LoadMore(search.grid, !search.loading && search.error == null) { search.more(site.uid) }
     PosterGrid(search.grid, shown, landscape = false, open = open, label = if (search.all) { item -> search.sites[item.uid]?.first.orEmpty() } else null,
-        footer = { ListStatus(search.loading && !search.all || search.loading && search.items.isEmpty(), shown.isEmpty(), search.error, "没有找到「${search.submitted}」", null) })
+        footer = {
+            if (search.all && !search.loading && (search.canAppend || search.retryable)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                    if (search.canAppend) MiniButton("加载更多") { search.moreSites() }
+                    if (search.retryable) MiniButton("重试失败站点") { search.moreSites(retry = true) }
+                }
+            } else ListStatus(search.loading && (!search.all || search.items.isEmpty()), shown.isEmpty(), search.error,
+                "没有找到「${search.submitted}」") { if (search.all) search.moreSites() else search.more(site.uid) }
+        })
 }
 
 /** The next page when the end comes near. [idle]: also when that happened while something was still loading. */
@@ -272,7 +280,7 @@ private fun LoadMore(grid: LazyGridState, idle: Boolean, load: () -> Unit) {
     val latest by rememberUpdatedState(load)
     val near by remember(grid) { derivedStateOf { grid.layoutInfo.let { i -> i.totalItemsCount > 0 && (i.visibleItemsInfo.lastOrNull()?.index ?: 0) >= i.totalItemsCount - 8 } } }
     val total by remember(grid) { derivedStateOf { grid.layoutInfo.totalItemsCount } }
-    LaunchedEffect(near, total, idle) { if (idle && near && total > 3) latest() }
+    LaunchedEffect(near, total, idle) { if (idle && near && total > 1) latest() }
 }
 
 /** Poster wall; landscape sites get 16:9 cards. Keys are stable, covers load at cell size. */

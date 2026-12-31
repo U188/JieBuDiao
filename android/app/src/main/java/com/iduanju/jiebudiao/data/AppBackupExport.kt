@@ -521,7 +521,6 @@ private fun AppBackup.addPortableNovels(ctx: Context, out: JSONObject) {
 
     val novelBooksArr = JSONArray()
     val novelProgArr = JSONArray()
-    var chapterBudget = 24000
     for (saved in savedBooks) {
         val cKey = "web|${saved.source}|${saved.book.url}"
         val pKey = "${saved.source}|${saved.book.url}"
@@ -537,12 +536,9 @@ private fun AppBackup.addPortableNovels(ctx: Context, out: JSONObject) {
             .put("addedAtMs", saved.addedAt)
         if (author.isNotBlank()) bJson.put("author", author)
         if (cover.isNotBlank()) bJson.put("coverURL", cover)
-        if (saved.chapters.isNotEmpty() && chapterBudget > 0) {
-            val count = minOf(saved.chapters.size, chapterBudget)
-            chapterBudget -= count
+        if (saved.chapters.isNotEmpty()) {
             val chArr = JSONArray()
-            for (i in 0 until count) {
-                val ch = saved.chapters[i]
+            for (ch in saved.chapters) {
                 chArr.put(JSONObject().put("title", ch.title).put("url", ch.url))
             }
             bJson.put("chapters", chArr)
@@ -623,7 +619,7 @@ private class ProgressSnapshot(app: IdjApp) {
     fun encode(portable: JSONObject): Map<String, Map<String, String>> {
         val items = JSONArray(favorites.map { it.json() })
         val added = favoriteMeta.toJSON()
-        val recent = progress.sortedByDescending { it.at }.take(100)
+        val recent = progress.sortedByDescending { it.at }
         val deleted = progressMeta.toJSON()
         portable.put("mangaFavorites", items).put("mangaFavMeta", added)
         portable.put("mangaProgress", JSONArray(recent.map { it.toJSON("updatedAtMs") })).put("mangaProgressMeta", deleted)

@@ -128,8 +128,15 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
     // First-frame handoff never outlives two seconds.
     LaunchedEffect(session.handoff) { if (session.handoff != null) { delay(2_000); session.handoff = null } }
     val scrubbing by remember(seekPreview) { derivedStateOf { seekPreview.active } }
-    LaunchedEffect(ui.showChrome, session.playing, ui.panel, scrubbing, ui.channelDrawer) {
-        if (ui.showChrome && session.playing && ui.panel == null && !scrubbing && !ui.channelDrawer && !(BuildConfig.DEBUG && UiEvidence.keepChrome)) { delay(4_000); ui.showChrome = false }
+    SideEffect { session.skip.scrubbing = scrubbing }
+    LaunchedEffect(session.skip.notice, session.firstFrame) {
+        if (session.skip.notice != null && session.firstFrame) {
+            delay(4_000)
+            session.skip.notice = null
+        }
+    }
+    LaunchedEffect(ui.showChrome, session.playing, ui.panel, scrubbing, ui.channelDrawer, session.skip.editing) {
+        if (ui.showChrome && session.playing && ui.panel == null && !scrubbing && !ui.channelDrawer && session.skip.editing == null && !(BuildConfig.DEBUG && UiEvidence.keepChrome)) { delay(4_000); ui.showChrome = false }
     }
     // Leaving landscape closes the drawer; the panel takes over in portrait.
     LaunchedEffect(dims.landscape) { if (!dims.landscape) ui.channelDrawer = false }
@@ -223,12 +230,12 @@ private fun PlayerStage(
         val alpha = { fade.value }
         // Composed only while visible or fading, so a hidden HUD costs nothing.
         val present by remember { derivedStateOf { fade.value > 0.005f } }
+        val scrubbing by remember(seekPreview) { derivedStateOf { seekPreview.active } }
         if (present) {
             val locked by rememberUpdatedState(ui.locked)
             val danmakuOpen by rememberUpdatedState(ui.panel == PlayerPanel.Danmaku)
             val bottomAlpha = { if (locked || danmakuOpen) 0f else fade.value }
             ChromeScrims({ if (locked) 0f else fade.value }, if (session.shuttle) null else bottomAlpha, dims)
-            val scrubbing by remember(seekPreview) { derivedStateOf { seekPreview.active } }
             if (!ui.locked && !(session.shuttle && scrubbing)) TopBar(session, ui, enhance, dims, label, chromeOn, padCapable, alpha, onBack, onPip, cast.active != null, { if (cast.active != null) cast.dialog = true else cast.open() })
             if (!ui.locked && ui.panel != PlayerPanel.Danmaku) BottomConsole(
                 session, ui, dims, label, chromeOn, seekPreview, backdrop, alpha,
@@ -258,7 +265,11 @@ private fun PlayerStage(
         )
         // Immersive playback stays completely clean; timeline is shown only when full controls are visible.
         // Floating seek-bar thumbnail above the thumb while scrubbing; draw-only, no touches.
+        if (session.shuttle && !ui.locked && ui.panel == null && !session.holding && !scrubbing && !nextDrama.countdownOn) {
+            SkipOverlay(session, ui.showChrome, dims.landscape, Modifier.align(Alignment.BottomCenter))
+        }
         if (!session.live) SeekPreviewOverlay(state = seekPreview, extractor = session.seekExtractor, durationProvider = { session.clock.dur },
+            regionLabel = { target, duration -> if (session.skip.available) session.skip.marks.region(target, duration)?.title else null },
             coverUrl = session.detail?.cover.orEmpty(), portraitVideo = isPortraitMedia(session), shuttle = session.shuttle)
         nextDrama.CountdownCard(!ui.locked, ui.panel != null, backdrop, Modifier.align(Alignment.Center).padding(horizontal = 24.dp))
         if (session.channelList) ChannelDrawer(session, ui, dims, ui.channelDrawer && !ui.locked, backdrop, Modifier.align(Alignment.CenterEnd))

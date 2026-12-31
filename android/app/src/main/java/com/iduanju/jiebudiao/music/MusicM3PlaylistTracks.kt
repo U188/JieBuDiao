@@ -35,9 +35,8 @@ internal val MusicTrack.m3Title: String
         return if (version.isBlank() || title.contains(version, ignoreCase = true)) title else "$title · $version"
     }
 
-internal class M3PlaylistFind(private val list: LazyListState, private val tracks: List<MusicTrack>) {
-    private val all = tracks.indices.toList()
-    private val searchable by lazy { tracks.map { "${it.m3Title} ${it.artist} ${it.album} ${it.sourceDisplayLabel}".lowercase() } }
+internal class M3PlaylistFind(private val list: LazyListState, tracks: State<List<MusicTrack>>) {
+    private val searchable by derivedStateOf { tracks.value.map { "${it.m3Title} ${it.artist} ${it.album} ${it.sourceDisplayLabel}".lowercase() } }
     private var index = 0
     private var offset = 0
     var stripHeight = 0
@@ -45,8 +44,19 @@ internal class M3PlaylistFind(private val list: LazyListState, private val track
         private set
     var field by mutableStateOf(TextFieldValue())
         private set
-    var visible by mutableStateOf(all)
-        private set
+    private var term by mutableStateOf("")
+    val visible by derivedStateOf {
+        val indices = tracks.value.indices
+        when {
+            term.isEmpty() -> indices.toList()
+            term.matches(Regex("#\\d+")) -> listOfNotNull(term.drop(1).toIntOrNull()?.minus(1)?.takeIf { it in indices })
+            else -> {
+                val words = term.split(Regex("\\s+"))
+                val rows = searchable
+                indices.filter { slot -> words.all { it in rows[slot] } }
+            }
+        }
+    }
 
     fun begin() {
         index = list.firstVisibleItemIndex
@@ -58,25 +68,14 @@ internal class M3PlaylistFind(private val list: LazyListState, private val track
         val previous = field
         field = value
         if (value.composition != null || (previous.composition == null && value.text == previous.text)) return
-        val term = value.text.trim().lowercase()
-        if (term.isEmpty()) {
-            visible = all
-            list.requestScrollToItem(index, offset)
-            return
-        }
-        visible = if (term.matches(Regex("#\\d+"))) {
-            listOfNotNull(term.drop(1).toIntOrNull()?.takeIf { it in 1..tracks.size }?.minus(1))
-        } else {
-            val words = term.split(Regex("\\s+"))
-            all.filter { slot -> words.all { it in searchable[slot] } }
-        }
-        list.requestScrollToItem(1)
+        term = value.text.trim().lowercase()
+        if (term.isEmpty()) list.requestScrollToItem(index, offset) else list.requestScrollToItem(1)
     }
 
     fun close() {
         open = false
         field = TextFieldValue()
-        visible = all
+        term = ""
         list.requestScrollToItem(index, offset)
     }
 

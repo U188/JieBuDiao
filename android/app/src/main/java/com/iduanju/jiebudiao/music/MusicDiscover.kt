@@ -6,7 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,7 +70,8 @@ internal fun DiscoverTab(
     val radar = session.fm?.tracks.orEmpty()
     val local = if (source?.isNas == true) store.nasTracks else emptyList()
     val quick = daily.isNotEmpty() || radar.isNotEmpty() || local.isNotEmpty()
-    val sheets = session.recommendations?.playlists.orEmpty()
+    val recommendations = session.recommendations
+    val sheets = recommendations.items
     val moods = source != null && !source.isNas && source.supportsSearch
     val owner = LocalLifecycleOwner.current
     val request = player.playRequestId
@@ -121,9 +124,12 @@ internal fun DiscoverTab(
                     if (hasPlaylists) item("playlists") {
                         if (quick) Spacer(Modifier.height(spread.sectionGap))
                         if (sheets.isNotEmpty()) {
-                            BatchShelf("推荐歌单", sheets, 3, onOpenPlaylists) { batch ->
-                                MusicM1SpreadPlaylists(batch, spread, onOpenPlaylist)
-                            }
+                            ShelfHeading("推荐歌单", onOpen = onOpenPlaylists,
+                                note = if (recommendations.loading) "加载中…" else null,
+                                shuffle = if (!recommendations.loading && recommendations.hasMore) {
+                                    { session.nextPlaylists(replace = true) }
+                                } else null)
+                            MusicM1SpreadPlaylists(sheets.take(3), spread, onOpenPlaylist)
                         } else ShelfHeading("推荐歌单")
                         if (CatalogSection.Playlists in session.failures) RetrySection(session, CatalogSection.Playlists)
                     }
@@ -166,11 +172,11 @@ internal fun DiscoverTab(
                     if (charts.size > 1) item("charts") {
                         Spacer(Modifier.height(spread.sectionGap))
                         ShelfHeading("精品榜单", action = "全部榜单", onOpen = onOpenCharts)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spread.shelfGap)) {
-                            charts.take(3).forEachIndexed { index, entry ->
-                                ChartLink(entry, index, Modifier.weight(1f)) { onOpenChart(entry) }
+                        val tileWidth = (width - pad * 2 - spread.shelfGap * 2) / 3
+                        LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spread.shelfGap)) {
+                            itemsIndexed(charts, key = { _, chart -> chart.id }) { index, entry ->
+                                ChartLink(entry, index, Modifier.width(tileWidth)) { onOpenChart(entry) }
                             }
-                            if (charts.size == 2) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -362,7 +368,7 @@ private fun ChartLink(chart: MusicChart, index: Int, modifier: Modifier, onClick
     val colors = IdjThemeColors
     val shape = RoundedCornerShape(14.dp)
     Column(modifier.pressClick(onClick = onClick), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1.32f).spreadShadow(shape).clip(shape).background(chartTones[index]).drawBehind {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.32f).spreadShadow(shape).clip(shape).background(chartTones[index % chartTones.size]).drawBehind {
             repeat(16) { ring -> drawCircle(Color.White.copy(.3f), (5 + ring * 6).dp.toPx(),
                 Offset(size.width * .85f, size.height * 1.08f), style = Stroke(.8.dp.toPx())) }
         }.padding(10.dp), contentAlignment = Alignment.BottomStart) {

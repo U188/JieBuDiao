@@ -52,22 +52,24 @@ object LegadoRss {
         }.filter{it.link.isNotBlank()}
         return articles to next
     }
-    fun list(source:NovelSource,key:String,page:Int,category:NovelCategory?):List<NovelHit> {
+    fun list(source:NovelSource,key:String,page:Int,category:NovelCategory?):Pair<List<NovelHit>,Boolean> {
         val raw=if(key.isNotBlank())source.json.optString("searchUrl").also{require(it.isNotBlank()){ "此订阅源没有搜索规则" }} else category?.url?:categories(source).first().url
         val cache=state(source);val pages=cache.optJSONObject("next")?:JSONObject()
-        val address=if(page==1)raw else pages.optString(raw).takeIf{it.isNotBlank()}?:return emptyList()
+        val address=if(page==1)raw else pages.optString(raw).takeIf{it.isNotBlank()}?:return emptyList<NovelHit>() to false
         val response=NovelSources.page(address,source,key,page)
         val (rows,next)=parse(source,response.text,raw,response.url)
         val entries=cache.optJSONObject("articles")?:JSONObject()
+        if (page == 1 && entries.length() > 200) {
+            val current = rows.mapTo(HashSet()) { it.link }
+            entries.keys().asSequence().filterNot { it in current }.toList().dropLast(200).forEach(entries::remove)
+        }
         for(a in rows) {
             val prior=entries.optJSONObject(a.link)
             val row=JSONObject().put("title",a.title).put("link",a.link).put("pubDate",a.pubDate).put("image",a.image.orEmpty()).put("description",a.description?:JSONObject.NULL).put("content",a.content?:JSONObject.NULL).put("read",prior?.optBoolean("read")?:false)
             entries.put(a.link,row)
         }
-        // Bound persistent feed cache, without discarding inline article body during a refresh.
-        while(entries.length()>200)entries.remove(entries.keys().next())
         pages.put(raw,next.orEmpty());cache.put("articles",entries).put("next",pages);save(source,cache)
-        return rows.map{NovelHit(it.title,it.pubDate,it.link,it.image.orEmpty(),"RSS","")}.distinctBy{it.url}
+        return rows.map{NovelHit(it.title,it.pubDate,it.link,it.image.orEmpty(),"RSS","")}.distinctBy{it.url} to !next.isNullOrBlank()
     }
     fun article(source:NovelSource,url:String):JSONObject = state(source).optJSONObject("articles")?.optJSONObject(url)
         ?: error("文章缓存不存在，请先刷新该订阅分类")

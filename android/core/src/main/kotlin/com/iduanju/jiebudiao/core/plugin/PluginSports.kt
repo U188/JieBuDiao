@@ -3,8 +3,6 @@ package com.iduanju.jiebudiao.core.plugin
 import org.json.JSONArray
 import org.json.JSONObject
 
-private const val MAX_SPORTS_MATCHES = 500
-
 data class SportsLeague(
     val id: String,
     val name: String,
@@ -94,8 +92,6 @@ data class SportsPlayerDetail(val player: SportsPlayer, val team: SportsSide?, v
 data class SportsMatchDetail(val match: SportsMatch, val periodScores: JSONObject?, val stats: List<JSONObject>, val homeRoster: List<SportsPlayer>, val awayRoster: List<SportsPlayer>, val news: List<SportsNews>, val blocks: List<SportsBlock>, val events: List<JSONObject> = emptyList())
 
 internal object SportsContract {
-    private const val MAX_ROWS = 500
-
     fun effectiveCapabilities(declared: Set<String>, runtime: Set<String>, exports: Set<String>): Set<String> =
         declared.intersect(runtime).intersect(exports)
 
@@ -110,7 +106,7 @@ internal object SportsContract {
     }
 
     fun lines(rows: JSONArray?): List<SportsLine> = rows?.let { array ->
-        (0 until minOf(array.length(), 32)).mapNotNull { index ->
+        (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val id = PluginOut.s(item.opt("id"), 160)
             val name = PluginOut.s(item.opt("name"), 120)
@@ -118,10 +114,6 @@ internal object SportsContract {
             if (id.isEmpty() || name.isEmpty() || kind !in setOf("live", "replay")) null
             else SportsLine(id, name, kind, item.optString("quality").takeIf(String::isNotBlank)?.take(60))
         }
-    }.orEmpty()
-
-    fun objects(rows: JSONArray?, limit: Int): List<JSONObject> = rows?.let { array ->
-        (0 until minOf(array.length(), limit)).mapNotNull(array::optJSONObject)
     }.orEmpty()
 
     fun unique(rows: List<JSONObject>, id: (JSONObject) -> String): List<JSONObject> {
@@ -167,7 +159,7 @@ class PluginSports(val inst: PluginInstance) {
             refresh?.optInt("minIntervalSec", 0)?.coerceIn(0, 3600) ?: 0,
         )
         val rawRows = root.optJSONArray("leagues") ?: throw PluginException("E_PARSE", "赛事联赛响应缺少 leagues")
-        val rows = SportsContract.unique(SportsContract.objects(rawRows, 64)) { PluginOut.s(it.opt("id"), 160) }
+        val rows = SportsContract.unique(PluginOut.objs(rawRows)) { PluginOut.s(it.opt("id"), 160) }
         val leagues = rows.mapNotNull { row ->
             val id = PluginOut.s(row.opt("id"), 160)
             val name = PluginOut.s(row.opt("name"), 200)
@@ -194,14 +186,14 @@ class PluginSports(val inst: PluginInstance) {
     fun standings(leagueId: String): SportsStandings {
         requireCapability("standings")
         val root = call("standings", JSONObject().put("leagueId", leagueId))
-        val groups = SportsContract.objects(root.optJSONArray("groups"), 16).mapNotNull { group ->
-            val columns = SportsContract.objects(group.optJSONArray("columns"), 12).mapNotNull { col ->
+        val groups = PluginOut.objs(root.optJSONArray("groups")).mapNotNull { group ->
+            val columns = PluginOut.objs(group.optJSONArray("columns")).mapNotNull { col ->
                 val key = PluginOut.s(col.opt("key"), 80); val label = PluginOut.s(col.opt("label"), 80)
                 if (key.isEmpty() || label.isEmpty()) null else SportsColumn(key, label,
                     col.optString("align").takeIf { it in setOf("start", "center", "end") } ?: "center",
                     col.optString("width").takeIf { it in setOf("narrow", "normal", "wide") } ?: "normal", col.optBoolean("emphasis"))
             }
-            val rows = SportsContract.unique(SportsContract.objects(group.optJSONArray("rows"), 200)) { r -> r.optJSONObject("team")?.let { PluginOut.s(it.opt("id"), 160) + ":" + PluginOut.s(it.opt("name"), 200) }.orEmpty() }
+            val rows = SportsContract.unique(PluginOut.objs(group.optJSONArray("rows"))) { r -> r.optJSONObject("team")?.let { PluginOut.s(it.opt("id"), 160) + ":" + PluginOut.s(it.opt("name"), 200) }.orEmpty() }
                 .mapNotNull(::standingRow)
             if (columns.isEmpty() || rows.isEmpty()) null else SportsStandingGroup(group.optString("name").takeIf(String::isNotBlank)?.take(120), columns, rows)
         }
@@ -213,7 +205,7 @@ class PluginSports(val inst: PluginInstance) {
         val rows = call("teams", JSONObject().put("leagueId", leagueId)).optJSONArray("teams")
             ?: throw PluginException("E_PARSE", "球队响应缺少 teams")
         val seen = mutableSetOf<String>()
-        return SportsContract.objects(rows, 200).mapNotNull(::team).filter { it.id.isEmpty() || seen.add(it.id) }
+        return PluginOut.objs(rows).mapNotNull(::team).filter { it.id.isEmpty() || seen.add(it.id) }
     }
 
     fun team(teamId: String, leagueId: String? = null): SportsTeamDetail {
@@ -223,7 +215,7 @@ class PluginSports(val inst: PluginInstance) {
         val model = team(subject(root, "team", leagueId)) ?: throw PluginException("E_PARSE", "球队响应缺少 id/name")
         if (model.id.isEmpty() || model.id != teamId) throw PluginException("E_PARSE", "球队详情 ID 与请求不一致")
         return SportsTeamDetail(model, text(root, "desc", 2000), text(root, "venue", 200), text(root, "coach", 200),
-            SportsContract.objects(root.optJSONArray("roster"), 100).mapNotNull(::player), parseMatches(root.optJSONArray("matches")),
+            PluginOut.objs(root.optJSONArray("roster")).mapNotNull(::player), parseMatches(root.optJSONArray("matches")),
             parseNews(root.optJSONArray("news")), parseBlocks(root.optJSONArray("blocks")), root.optBoolean("followable", true),
             root.optJSONArray("failedSections")?.strings(16).orEmpty().intersect(setOf("matches", "standings", "news")))
     }
@@ -238,11 +230,11 @@ class PluginSports(val inst: PluginInstance) {
         val affiliation = root.optJSONObject("team")
         val returnedTeamId = affiliation?.let { text(it, "id", 160) }
         if (teamId != null && returnedTeamId != null && returnedTeamId != teamId) throw PluginException("E_PARSE", "球员所属球队与请求不一致")
-        val stats = SportsContract.objects(root.optJSONArray("stats"), 100).mapNotNull { row ->
+        val stats = PluginOut.objs(root.optJSONArray("stats")).mapNotNull { row ->
             val label = PluginOut.s(row.opt("label"), 100); val value = PluginOut.s(row.opt("value"), 100)
             if (label.isEmpty() || value.isEmpty()) null else SportsStat(label, value, text(row, "sub", 100))
         }
-        val career = SportsContract.objects(root.optJSONArray("career"), 100).mapNotNull { row ->
+        val career = PluginOut.objs(root.optJSONArray("career")).mapNotNull { row ->
             val label = PluginOut.s(row.opt("label"), 100); val value = PluginOut.s(row.opt("value"), 200)
             if (label.isEmpty() || value.isEmpty()) null else SportsLabelValue(label, value)
         }
@@ -273,7 +265,7 @@ class PluginSports(val inst: PluginInstance) {
             match.copy(leagueId = leagueId, hasReplay = true)
         }
         if (rows.length() > 0 && matches.isEmpty()) throw PluginException("E_PARSE", "录像列表均缺少必需字段")
-        return SportsReplayPage(matches, page, root.getBoolean("hasMore"))
+        return SportsReplayPage(matches, page, root.getBoolean("hasMore") && matches.isNotEmpty())
     }
 
     fun news(leagueId: String? = null, page: Int = 1): SportsNewsPage {
@@ -281,7 +273,7 @@ class PluginSports(val inst: PluginInstance) {
         val safePage = page.coerceAtLeast(1)
         val root = call("news", JSONObject().put("page", safePage).apply { leagueId?.let { put("leagueId", it) } })
         val rows = root.optJSONArray("items") ?: throw PluginException("E_PARSE", "资讯响应缺少 items")
-        return SportsNewsPage(parseNews(rows), root.optInt("page", safePage).coerceAtLeast(1), root.optBoolean("hasMore"))
+        return SportsNewsPage(parseNews(rows), root.optInt("page", safePage).coerceAtLeast(1), PluginOut.hasMore(root))
     }
 
     fun newsDetail(id: String): List<SportsBlock> {
@@ -289,11 +281,20 @@ class PluginSports(val inst: PluginInstance) {
         return parseBlocks(call("newsDetail", JSONObject().put("id", id)).optJSONArray("blocks"))
     }
 
-    fun match(matchId: String, leagueId: String? = null): SportsMatch = matchDetail(matchId, leagueId).match
+    fun match(matchId: String, leagueId: String? = null, lineId: String? = null): SportsMatch =
+        requestMatch(matchId, leagueId, linesOnly = true, lineId = lineId).match
 
-    fun matchDetail(matchId: String, leagueId: String? = null): SportsMatchDetail {
+    fun matchDetail(matchId: String, leagueId: String? = null): SportsMatchDetail = requestMatch(matchId, leagueId, linesOnly = false)
+
+    private fun requestMatch(matchId: String, leagueId: String?, linesOnly: Boolean, lineId: String? = null): SportsMatchDetail {
         requireCapability("match")
-        val root = call("match", JSONObject().put("matchId", matchId).apply { leagueId?.let { put("leagueId", it) } }, 15.0)
+        val root = call("match", JSONObject().put("matchId", matchId).apply {
+            leagueId?.let { put("leagueId", it) }
+            if (linesOnly) {
+                put("linesOnly", true)
+                lineId?.let { put("lineId", it) }
+            }
+        }, 15.0)
         val row = SportsContract.matchRow(root) ?: throw PluginException("E_PARSE", "比赛详情缺少 match")
         val match = parseMatch(row) ?: throw PluginException("E_PARSE", "比赛详情缺少有效比赛 ID")
         if (match.id != matchId) throw PluginException("E_PARSE", "比赛详情 ID 与请求不一致")
@@ -302,10 +303,10 @@ class PluginSports(val inst: PluginInstance) {
         val roster = root.optJSONObject("roster") ?: row.optJSONObject("roster")
         val lines = match.lines
         return SportsMatchDetail(match.copy(lines = lines), root.optJSONObject("periodScores") ?: row.optJSONObject("periodScores"),
-            SportsContract.objects(statRows, 100), SportsContract.objects(roster?.optJSONArray("home"), 100).mapNotNull(::player),
-            SportsContract.objects(roster?.optJSONArray("away"), 100).mapNotNull(::player),
+            PluginOut.objs(statRows), PluginOut.objs(roster?.optJSONArray("home")).mapNotNull(::player),
+            PluginOut.objs(roster?.optJSONArray("away")).mapNotNull(::player),
             parseNews(root.optJSONArray("news") ?: row.optJSONArray("news")), parseBlocks(root.optJSONArray("blocks") ?: row.optJSONArray("blocks")),
-            SportsContract.objects(root.optJSONArray("events") ?: row.optJSONArray("events"), 300))
+            PluginOut.objs(root.optJSONArray("events") ?: row.optJSONArray("events")))
     }
 
     fun lines(matchId: String): List<SportsLine> = match(matchId).lines
@@ -323,7 +324,7 @@ class PluginSports(val inst: PluginInstance) {
             leagueId?.let { put("leagueId", it) }; date?.let { put("date", it) }; tz?.let { put("tz", it) }
         })
         val rows = root.optJSONArray("matches") ?: throw PluginException("E_PARSE", "赛事列表响应缺少 matches")
-        val matches = SportsContract.unique(SportsContract.objects(rows, MAX_SPORTS_MATCHES)) { PluginOut.s(it.opt("id"), 160) }
+        val matches = SportsContract.unique(PluginOut.objs(rows)) { PluginOut.s(it.opt("id"), 160) }
             .mapNotNull(::parseMatch)
         if (rows.length() > 0 && matches.isEmpty()) throw PluginException("E_PARSE", "赛事列表均缺少必需字段")
         return matches.map { if (it.leagueId == null && leagueId != null) it.copy(leagueId = leagueId) else it }
@@ -355,7 +356,7 @@ class PluginSports(val inst: PluginInstance) {
         val team = side(row.optJSONObject("team")) ?: return null
         val rawValues = row.optJSONObject("values") ?: JSONObject()
         val values = LinkedHashMap<String, String>()
-        rawValues.keys().asSequence().take(12).forEach { key ->
+        rawValues.keys().forEach { key ->
             val value = rawValues.opt(key)
             if (value is String || value is Number) values[key.take(80)] = value.toString().take(100)
         }
@@ -385,19 +386,19 @@ class PluginSports(val inst: PluginInstance) {
             row.opt("score")?.takeUnless { it == JSONObject.NULL }?.toString()?.take(40), text(row, "scoreText", 80), row.opt("winner")?.let { row.optBoolean("winner") })
     }
 
-    private fun parseNews(rows: JSONArray?): List<SportsNews> = SportsContract.unique(SportsContract.objects(rows, 100)) { PluginOut.s(it.opt("id"), 160) }.mapNotNull { row ->
+    private fun parseNews(rows: JSONArray?): List<SportsNews> = SportsContract.unique(PluginOut.objs(rows)) { PluginOut.s(it.opt("id"), 160) }.mapNotNull { row ->
         val id = PluginOut.s(row.opt("id"), 160); val title = PluginOut.s(row.opt("title"), 200)
         if (id.isEmpty() || title.isEmpty()) return@mapNotNull null
         SportsNews(id, title, text(row, "summary", 2000), PluginOut.url(row.opt("cover")).takeIf(String::isNotEmpty), text(row, "source", 120),
             timestamp(row.opt("publishedAt")).takeIf { row.has("publishedAt") }, text(row, "leagueId", 160), text(row, "detailId", 160), parseBlocks(row.optJSONArray("blocks")))
     }
 
-    private fun parseBlocks(rows: JSONArray?): List<SportsBlock> = SportsContract.objects(rows, 100).mapNotNull { row ->
+    private fun parseBlocks(rows: JSONArray?): List<SportsBlock> = PluginOut.objs(rows).mapNotNull { row ->
         val type = PluginOut.s(row.opt("type"), 80)
         if (type.isEmpty()) null else SportsBlock(type, row.optInt("v", 1).coerceAtLeast(1), text(row, "title", 200), text(row, "id", 160), JSONObject(row.toString()))
     }
 
-    private fun parseMatches(rows: JSONArray?): List<SportsMatch> = SportsContract.unique(SportsContract.objects(rows, MAX_SPORTS_MATCHES)) { PluginOut.s(it.opt("id"), 160) }.mapNotNull(::parseMatch)
+    private fun parseMatches(rows: JSONArray?): List<SportsMatch> = SportsContract.unique(PluginOut.objs(rows)) { PluginOut.s(it.opt("id"), 160) }.mapNotNull(::parseMatch)
 
     private fun requireCapability(capability: String) { if (!supports(capability)) throw unsupported(capability) }
     private fun unsupported(capability: String) = PluginException("E_UNSUPPORTED", "插件未声明赛事能力：$capability")

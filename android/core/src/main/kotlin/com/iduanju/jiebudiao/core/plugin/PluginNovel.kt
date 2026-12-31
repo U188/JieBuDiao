@@ -69,11 +69,11 @@ object PluginNovelOut {
         )
     }
 
-    fun hits(pluginId: String, arr: Any?, limit: Int = 500): List<NovelHit> {
+    fun hits(pluginId: String, arr: Any?): List<NovelHit> {
         val a = arr as? JSONArray ?: return emptyList()
-        val out = ArrayList<NovelHit>(minOf(a.length(), limit))
+        val out = ArrayList<NovelHit>(a.length())
         val seen = HashSet<String>()
-        for (i in 0 until minOf(a.length(), limit)) {
+        for (i in 0 until a.length()) {
             val o = a.optJSONObject(i) ?: continue
             val hit = hit(pluginId, o) ?: continue
             if (seen.add(hit.url)) out += hit
@@ -84,9 +84,9 @@ object PluginNovelOut {
     /** Old → new, gap-free indices; a row without `index` continues from the previous row. */
     fun chapters(arr: Any?, startIndex: Int = 0): List<NovelChapter> {
         val a = arr as? JSONArray ?: return emptyList()
-        val out = ArrayList<NovelChapter>(minOf(a.length(), 5000))
+        val out = ArrayList<NovelChapter>(a.length())
         val seen = HashSet<String>()
-        for (i in 0 until minOf(a.length(), 5000)) {
+        for (i in 0 until a.length()) {
             val o = a.optJSONObject(i) ?: continue
             val id = PluginOut.s(o.opt("id"), 300)
             if (id.isEmpty() || !seen.add(id)) continue
@@ -163,7 +163,7 @@ data class PluginNovelContent(
             val rawParas = o.optJSONArray("paragraphs")
             if (rawParas != null) {
                 var nextIdx = 0
-                for (i in 0 until minOf(rawParas.length(), 5000)) {
+                for (i in 0 until rawParas.length()) {
                     val row = rawParas.opt(i)
                     val text: String
                     var count = 0
@@ -171,7 +171,7 @@ data class PluginNovelContent(
                     when (row) {
                         is String -> text = row.trim()
                         is JSONObject -> {
-                            text = PluginOut.s(row.opt("text"), 20_000)
+                            text = PluginOut.s(row.opt("text"), Int.MAX_VALUE)
                             count = row.optInt("commentCount", 0)
                             explicitIdx = PluginNovelOut.int(row.opt("index"))
                         }
@@ -188,7 +188,7 @@ data class PluginNovelContent(
             val images = ArrayList<String>()
             val rawImages = o.optJSONArray("images")
             if (rawImages != null) {
-                for (i in 0 until minOf(rawImages.length(), 200)) {
+                for (i in 0 until rawImages.length()) {
                     val row = rawImages.opt(i)
                     val url = when (row) {
                         is String -> PluginOut.url(row)
@@ -207,7 +207,7 @@ data class PluginNovelContent(
             return PluginNovelContent(
                 title = PluginOut.s(o.opt("title"), 200),
                 paragraphs = paragraphs,
-                text = PluginOut.s(o.opt("text"), 2_000_000),
+                text = PluginOut.s(o.opt("text"), Int.MAX_VALUE),
                 images = images,
                 authorNote = PluginOut.s(o.opt("authorNote"), 2000),
                 commentCounts = counts,
@@ -315,7 +315,7 @@ class PluginNovel(private val inst: PluginInstance) {
 
     fun home(): Pair<List<PluginOutCategory>, List<NovelHit>> {
         val o = call("home", JSONObject(), 20.0)
-        val cats = PluginOut.objs(o.opt("categories"), 60).mapNotNull { c ->
+        val cats = PluginOut.objs(o.opt("categories")).mapNotNull { c ->
             val id = PluginOut.s(c.opt("id")); val name = PluginOut.s(c.opt("name"), 40)
             if (id.isEmpty() || name.isEmpty() || ContentFilter.isBlocked(listOf(name, id))) null
             else PluginOutCategory(id, name, c.optBoolean("isRank", false), PluginOut.s(c.opt("group"), 30).ifEmpty { null })
@@ -326,14 +326,14 @@ class PluginNovel(private val inst: PluginInstance) {
     fun category(id: String, page: Int): Pair<List<NovelHit>, Boolean> {
         val o = call("category", JSONObject().put("id", id).put("page", maxOf(1, page)), 25.0)
         val items = PluginNovelOut.hits(pluginId, o.opt("items"))
-        return items to (o.optBoolean("hasMore", false) && items.isNotEmpty())
+        return items to (PluginOut.hasMore(o) && items.isNotEmpty())
     }
 
-    fun search(keyword: String, page: Int): List<NovelHit> {
+    fun search(keyword: String, page: Int): Pair<List<NovelHit>, Boolean> {
         val kw = keyword.trim()
-        if (kw.isEmpty()) return emptyList()
+        if (kw.isEmpty()) return emptyList<NovelHit>() to false
         val o = call("search", JSONObject().put("keyword", kw).put("page", maxOf(1, page)), 25.0)
-        return PluginNovelOut.hits(pluginId, o.opt("items"))
+        return PluginNovelOut.hits(pluginId, o.opt("items")) to PluginOut.hasMore(o)
     }
 
     fun chapters(bookId: String): List<NovelChapter> {
@@ -342,8 +342,8 @@ class PluginNovel(private val inst: PluginInstance) {
         val seenCursors = HashSet<String>()
         var page = 1
         var cursor: String? = null
-        var guard = 0
-        while (guard++ < 50) {
+        while (true) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("目录加载已取消")
             val arg = JSONObject().put("id", bookId).put("page", page)
             cursor?.let { arg.put("cursor", it) }
             val o = call("chapters", arg, 30.0)
@@ -355,7 +355,7 @@ class PluginNovel(private val inst: PluginInstance) {
                     added++
                 }
             }
-            if (!o.optBoolean("hasMore", false) || added == 0) break
+            if (!PluginOut.hasMore(o, "chapters") || added == 0) break
             val next = PluginOut.s(o.opt("nextCursor"), 200).ifEmpty { null }
             if (next != null) {
                 if (!seenCursors.add(next)) break
@@ -371,7 +371,7 @@ class PluginNovel(private val inst: PluginInstance) {
     fun detail(book: NovelHit): NovelBookDetails {
         val o = call("detail", JSONObject().put("id", book.url), 25.0)
         val inline = PluginNovelOut.chapters(o.opt("chapters"))
-        val chapters = if (inline.isNotEmpty()) inline else chapters(book.url)
+        val chapters = if (inline.isNotEmpty() && !o.optBoolean("hasMore")) inline else chapters(book.url)
         return PluginNovelOut.details(pluginId, book, o, chapters)
     }
 
@@ -382,10 +382,10 @@ class PluginNovel(private val inst: PluginInstance) {
         return parsed
     }
 
-    fun reviews(bookId: String, page: Int = 1): List<PluginNovelReview> {
-        if (!supports("reviews")) return emptyList()
+    fun reviews(bookId: String, page: Int = 1): Pair<List<PluginNovelReview>, Boolean> {
+        if (!supports("reviews")) return emptyList<PluginNovelReview>() to false
         val o = call("reviews", JSONObject().put("bookId", bookId).put("page", maxOf(1, page)), 20.0)
-        return reviewRows(o)
+        return reviewRows(o) to PluginOut.hasMore(o)
     }
 
     fun paragraphComments(bookId: String, chapterId: String, paraIndex: Int): List<PluginNovelReview> {
@@ -394,11 +394,11 @@ class PluginNovel(private val inst: PluginInstance) {
         return reviewRows(o)
     }
 
-    private fun reviewRows(o: JSONObject): List<PluginNovelReview> = PluginOut.objs(o.opt("items"), 200).mapNotNull { r ->
-        val content = PluginOut.s(r.opt("content"), 4000)
+    private fun reviewRows(o: JSONObject): List<PluginNovelReview> = PluginOut.objs(o.opt("items")).mapNotNull { r ->
+        val content = PluginOut.s(r.opt("content"), Int.MAX_VALUE)
         if (content.isEmpty()) return@mapNotNull null
         PluginNovelReview(
-            id = PluginOut.s(r.opt("id"), 200).ifEmpty { "${pluginId}:${System.nanoTime()}" },
+            id = PluginOut.s(r.opt("id"), 200).ifEmpty { "${r.optString("author")}:${r.optLong("createdAtMs")}:$content" },
             author = PluginOut.s(r.opt("author"), 80),
             // Avatar always an idjimg ref (headers carrier), address unchanged.
             avatar = PluginOut.url(r.opt("avatar")).let { if (it.isEmpty()) "" else PluginMedia.ref(pluginId, it, PluginOut.headers(r.opt("avatarHeaders"))) },
@@ -407,7 +407,7 @@ class PluginNovel(private val inst: PluginInstance) {
             likes = PluginNovelOut.int(r.opt("likes")) ?: 0,
             createdAtMs = PluginNovelOut.long(r.opt("createdAtMs")) ?: 0L,
         )
-    }
+    }.distinctBy { it.id }
 
     /**
      * 有声书 / AI 音色：`audioPlay` 返回可播放地址 + 允许的请求头。地址门全放行：
@@ -427,7 +427,7 @@ class PluginNovel(private val inst: PluginInstance) {
         ) {
             throw ProviderException.upstream("音频地址不合法")
         }
-        val tones = PluginOut.objs(o.opt("tones"), 50).mapNotNull { t ->
+        val tones = PluginOut.objs(o.opt("tones")).mapNotNull { t ->
             val id = PluginOut.s(t.opt("id"), 100); val name = PluginOut.s(t.opt("name"), 40)
             if (id.isEmpty() || name.isEmpty()) null else PluginNovelAudioTone(id, name)
         }
@@ -444,11 +444,11 @@ class PluginNovel(private val inst: PluginInstance) {
         val arg = JSONObject().put("page", maxOf(1, page))
         group?.takeIf { it.isNotBlank() }?.let { arg.put("group", it) }
         val o = call("accountBookshelf", arg, 25.0)
-        val groups = PluginOut.objs(o.opt("groups"), 50).mapNotNull { g ->
+        val groups = PluginOut.objs(o.opt("groups")).mapNotNull { g ->
             val id = PluginOut.s(g.opt("id"), 100); val name = PluginOut.s(g.opt("name"), 40)
             if (id.isEmpty() || name.isEmpty()) null else PluginNovelShelfGroup(id, name, PluginNovelOut.int(g.opt("count")))
         }
-        val items = PluginOut.objs(o.opt("items"), 500).mapNotNull { PluginNovelShelfItem.of(it) }
+        val items = PluginOut.objs(o.opt("items")).mapNotNull { PluginNovelShelfItem.of(it) }
             .distinctBy { it.id }
             .map {
                 val c = it.cover
@@ -459,7 +459,7 @@ class PluginNovel(private val inst: PluginInstance) {
                 }
                 it.copy(cover = wrapped)
             }
-        return PluginNovelShelf(groups, items, o.optBoolean("hasMore", false) && items.isNotEmpty())
+        return PluginNovelShelf(groups, items, PluginOut.hasMore(o) && items.isNotEmpty())
     }
 
     fun setBookshelf(bookId: String, inShelf: Boolean, groupId: String? = null): String {

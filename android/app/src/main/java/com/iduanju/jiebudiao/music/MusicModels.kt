@@ -9,11 +9,14 @@ import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.iduanju.jiebudiao.core.util.replaceAtomically
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -499,7 +502,8 @@ class MusicStore(private val ctx: Context) {
             // 2. Recents merged newest-first
             val recById = LinkedHashMap<String, MusicTrack>()
             for (t in localRecents + incomingRecents) if (!recById.containsKey(t.id)) recById[t.id] = t
-            val mergedRecents = recById.keys.sortedByDescending { recentsAt[it] ?: 0L }.take(120).mapNotNull { recById[it] }
+            val mergedRecents = recById.values.sortedByDescending { recentsAt[it.id] ?: 0L }
+            recentsAt.keys.retainAll(recById.keys)
 
             // 3. Playlists merged by id, union tracks, honoring deletions
             val plById = LinkedHashMap<String, MusicPlaylist>()
@@ -729,13 +733,12 @@ class MusicStore(private val ctx: Context) {
 
     fun recordRecent(track: MusicTrack) {
         val now = System.currentTimeMillis()
-        val next = recents.filterNot { it.id == track.id }.toMutableList()
-        next.add(0, track)
-        if (next.size > 120) next.subList(120, next.size).clear()
+        val next = buildList {
+            add(track)
+            recents.filterNotTo(this) { it.id == track.id }
+        }
         val playedAt = LinkedHashMap(syncMeta.recentsPlayedAt)
         playedAt[track.id] = maxOf(now, (playedAt[track.id] ?: 0L) + 1L)
-        val activeIds = next.mapTo(HashSet()) { it.id }
-        playedAt.keys.retainAll(activeIds)
         lists.value.recents = next
         syncMeta = syncMeta.copy(recentsPlayedAt = playedAt)
         save(RECENTS_KEY, next, syncMeta)
@@ -887,10 +890,12 @@ class MusicStore(private val ctx: Context) {
     fun updateCloudPlaylistTracks(playlistId: String, tracks: List<MusicTrack>) {
         if (tracks.isEmpty()) return
         val idx = cloudPlaylists.indexOfFirst { it.id == playlistId }
-        if (idx < 0 || cloudPlaylists[idx].tracks == tracks) return
+        if (idx < 0) return
+        val preview = tracks.take(300)
+        val cur = cloudPlaylists[idx]
+        if (cur.tracks == preview && cur.trackCountHint >= tracks.size) return
         val next = cloudPlaylists.toMutableList()
-        val cur = next[idx]
-        next[idx] = cur.copy(tracks = tracks, trackCountHint = maxOf(cur.trackCountHint, tracks.size))
+        next[idx] = cur.copy(tracks = preview, trackCountHint = maxOf(cur.trackCountHint, tracks.size))
         cacheCloudPlaylists(next)
     }
 
@@ -898,6 +903,23 @@ class MusicStore(private val ctx: Context) {
         if (cloudPlaylists == next) return
         lists.value.cloudPlaylists = next
         save(CLOUD_PLAYLISTS_KEY, next)
+    }
+
+    private suspend fun readCloudPlaylists(pluginId: String): List<MusicPlaylist>? = try {
+        val plugin = PluginMusic(pluginId)
+        val lists = linkedMapOf<String, MusicPlaylist>()
+        var page = 1
+        do {
+            currentCoroutineContext().ensureActive()
+            val batch = plugin.accountPlaylists(page++)
+            val previous = lists.size
+            batch.items.forEach { lists.putIfAbsent(it.id, it) }
+        } while (batch.hasMore && lists.size > previous)
+        lists.values.toList()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
     }
 
     suspend fun syncCloudPlaylists(): Int = withContext(Dispatchers.Main.immediate) {
@@ -920,7 +942,7 @@ class MusicStore(private val ctx: Context) {
         val accountFingerprint = loginFingerprint
         try {
             val fetched = withContext(Dispatchers.IO) {
-                loggedIn.associate { rec -> rec.id to PluginMusic(rec.id).accountPlaylists() }
+                loggedIn.associate { rec -> rec.id to readCloudPlaylists(rec.id) }
             }
             if (generation != cloudPlaylistGeneration || accountFingerprint != loginFingerprint) return@withContext cloudPlaylists.size
             cloudSyncFailures = fetched.filterValues { it == null }.keys
@@ -1113,6 +1135,8 @@ class MusicStore(private val ctx: Context) {
         return null
     }
 
+    internal val musicCacheBudget: Long get() = settings.maxCacheMB.coerceAtLeast(128) * 1024L * 1024L
+
     internal fun writeMusicCache(capture: MusicCacheCapture, chunks: Channel<ByteArray>) {
         ioScope.launch(cacheDisk) {
             var partial: File? = null
@@ -1139,7 +1163,7 @@ class MusicStore(private val ctx: Context) {
                         output.write(chunk)
                     }
                 }
-                if (!capture.ready.await() || !eligible()) return@launch
+                if (!capture.ready.await() || !eligible() || file.length() > musicCacheBudget) return@launch
                 if (!capture.publish(chunks, file, File(cacheDir, "$stem.$format"))) return@launch
                 for (other in musicCacheFormats) if (other != format) File(cacheDir, "$stem.$other").delete()
                 updateCacheStats(trim = true)
@@ -1180,7 +1204,7 @@ class MusicStore(private val ctx: Context) {
             if (size >= MUSIC_CACHE_MIN_BYTES) stems.add(file.nameWithoutExtension)
             size
         }
-        val limit = settings.maxCacheMB.coerceAtLeast(128).toLong() * 1024 * 1024
+        val limit = musicCacheBudget
         if (trim && bytes > limit) {
             val oldest = files.map { it to it.lastModified() }.sortedBy { it.second }
             for ((file, _) in oldest) {

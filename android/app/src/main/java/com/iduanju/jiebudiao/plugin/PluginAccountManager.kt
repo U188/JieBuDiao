@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -313,6 +314,30 @@ class PluginAccountManager(ctx: Context) {
         syncAccount(pluginId, force, session(pluginId) ?: return)
     }
 
+    private suspend fun accountRows(pluginId: String, expected: Long, method: String): List<JSONObject>? =
+        withContext(Dispatchers.IO) {
+            val video = IdjApp.instance.plugins.video(pluginId)
+            val rows = LinkedHashMap<String, JSONObject>()
+            val pageSize = 200
+            var page = 1
+            while (true) {
+                ensureActive()
+                if (session(pluginId) != expected) return@withContext null
+                val result = video.callRaw(method, JSONObject().put("page", page).put("limit", pageSize), 20.0)
+                val before = rows.size
+                for (row in PluginOut.objs(result.opt("items"))) {
+                    val id = if (method == "accountHistory") row.opt("seriesId") ?: row.opt("id") else row.opt("id") ?: row.opt("seriesId")
+                    val key = PluginOut.s(id)
+                    if (key.isBlank()) continue
+                    val previous = rows[key]
+                    if (previous == null || row.optLong("updatedAtMs") > previous.optLong("updatedAtMs")) rows[key] = row
+                }
+                if (rows.size == before || !PluginOut.hasMore(result, requested = pageSize)) break
+                page++
+            }
+            rows.values.toList()
+        }
+
     private suspend fun syncAccount(pluginId: String, force: Boolean, expected: Long) {
         if (!shouldPull(pluginId, expected, pluginId, force)) return
         val ia = IdjApp.instance
@@ -323,12 +348,9 @@ class PluginAccountManager(ctx: Context) {
         try {
             if (ia.plugins.hasCapability(pluginId, "accountHistory") || ia.plugins.hasCapability(pluginId, "account")) {
                 try {
-                    val o = withContext(Dispatchers.IO) {
-                        ia.plugins.video(pluginId).callRaw("accountHistory", JSONObject().put("page", 1), 20.0)
-                    }
-                    val rawItems = PluginOut.objs(o.opt("items"), 200)
+                    val rawItems = accountRows(pluginId, expected, "accountHistory") ?: return
                     val list = rawItems.mapIndexedNotNull { idx, it ->
-                        val rawSid = PluginOut.s(it.opt("seriesId") ?: it.opt("id"), 120)
+                        val rawSid = PluginOut.s(it.opt("seriesId") ?: it.opt("id"))
                         val title = PluginOut.s(it.opt("title"), 200)
                         if (rawSid.isEmpty() || ContentFilter.isBlocked(listOf(title))) return@mapIndexedNotNull null
                         val ep = maxOf(1, it.optInt("episodeNumber", 1))
@@ -352,7 +374,8 @@ class PluginAccountManager(ctx: Context) {
                             ifCurrent(pluginId, expected) { ia.library.mergeCloudWatchHistory(list, restoreCleared = force) }
                         } ?: return
                     }
-                } catch (e: Exception) {
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (e: Exception) {
                     firstErr = (e as? PluginException)?.friendly ?: e.message
                     ia.plugins.log(pluginId, "拉取观看历史失败：${e.message}")
                 }
@@ -361,12 +384,9 @@ class PluginAccountManager(ctx: Context) {
             if (session(pluginId) != expected) return
             if (ia.plugins.hasCapability(pluginId, "accountFavorites") || ia.plugins.hasCapability(pluginId, "account")) {
                 try {
-                    val o = withContext(Dispatchers.IO) {
-                        ia.plugins.video(pluginId).callRaw("accountFavorites", JSONObject().put("page", 1), 20.0)
-                    }
-                    val rawFavs = PluginOut.objs(o.opt("items"), 200)
+                    val rawFavs = accountRows(pluginId, expected, "accountFavorites") ?: return
                     val list = rawFavs.mapIndexedNotNull { idx, it ->
-                        val rawSid = PluginOut.s(it.opt("id") ?: it.opt("seriesId"), 120)
+                        val rawSid = PluginOut.s(it.opt("id") ?: it.opt("seriesId"))
                         val title = PluginOut.s(it.opt("title"), 200)
                         if (rawSid.isEmpty() || title.isEmpty() || ContentFilter.isBlocked(listOf(title))) return@mapIndexedNotNull null
                         val cover = PluginOut.url(it.opt("cover"))
@@ -377,7 +397,8 @@ class PluginAccountManager(ctx: Context) {
                         withContext(Dispatchers.Main) { ifCurrent(pluginId, expected) { ia.library.mergeCloudFavorites(list) } } ?: return
                         syncedFav = list.size
                     }
-                } catch (e: Exception) {
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (e: Exception) {
                     if (firstErr == null) firstErr = (e as? PluginException)?.friendly ?: e.message
                     ia.plugins.log(pluginId, "拉取云端收藏失败：${e.message}")
                 }
@@ -507,7 +528,8 @@ class PluginAccountManager(ctx: Context) {
                 val acc = ArrayList<PluginNovelShelfItem>()
                 val seen = HashSet<String>()
                 var p = 1
-                while (p <= 20) {
+                while (true) {
+                    ensureActive()
                     if (session(pluginId) != expected) return@withContext null
                     val pageShelf = novel.bookshelf(page = p)
                     var added = 0

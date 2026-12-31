@@ -305,6 +305,9 @@ private fun M3Results(
                     onSelect = { select(record) }, onInfo = { info = record }, onMenu = { menu = record.track })
             }
         }
+        if (!source.isNas) item("search-footer") {
+            MusicPageFooter(search.pager(group), listState) { search.more(group) }
+        }
     }
     if (browsing && editions.size > 1) M3FlipSheet(editions, mark, tracks, reference, onDismiss = { browsing = false }) {
         browsing = false

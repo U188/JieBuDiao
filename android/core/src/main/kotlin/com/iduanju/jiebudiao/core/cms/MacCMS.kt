@@ -184,7 +184,10 @@ object MacCMS {
     fun page(o: JSONObject, site: String, p: Int): HGPage {
         val items = parseItems(o, site)
         val pageCount = s(o.opt("pagecount")).toIntOrNull() ?: 0
-        return HGPage(items, hasMore = items.isNotEmpty() && (if (pageCount == 0) items.size >= 10 else p < pageCount), nextOffset = p + 1)
+        val rawCount = o.optJSONArray("list")?.length() ?: 0
+        val size = o.optInt("limit", o.optInt("pageSize"))
+        val more = o.optBoolean("hasMore", if (pageCount > 0) p < pageCount else size <= 0 || rawCount >= size)
+        return HGPage(items, hasMore = items.isNotEmpty() && more, nextOffset = p + 1)
     }
 
     data class Line(val name: String, val eps: List<Pair<String, String>>)
@@ -223,7 +226,7 @@ object MacCMS {
         return HGSeriesDetail(seriesId = s0.seriesId, title = title, cover = cover.ifEmpty { s0.cover },
             desc = listOf(meta, desc).filter { it.isNotEmpty() }.joinToString("\n"),
             author = s(v.opt("vod_director"), 60),
-            actors = s(v.opt("vod_actor"), 300).split(Regex("[,，/]")).map { it.trim() }.filter { it.isNotEmpty() }.take(12),
+            actors = s(v.opt("vod_actor"), Int.MAX_VALUE).split(Regex("[,，/]")).map { it.trim() }.filter { it.isNotEmpty() },
             totalEps = eps.size, episodes = eps, tags = tags.map { it.trim() }.filter { it.isNotEmpty() },
             episodeLabel = if (eps.size > 1) "共${eps.size}集" else "长视频", source = siteName)
     }

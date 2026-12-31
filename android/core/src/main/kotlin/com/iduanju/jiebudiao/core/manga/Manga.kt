@@ -187,10 +187,19 @@ class MangaDexProvider : MangaProvider {
         val a = d?.optJSONObject("attributes") ?: JSONObject()
         val desc = a.optJSONObject("description")?.let { x -> x.optString("zh").ifEmpty { x.optString("zh-hk") }.ifEmpty { x.optString("en") } } ?: ""
         val feed = ArrayList<JSONObject>(); var off = 0
+        val seen = HashSet<String>()
         while (true) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val f = MangaHTTP.json("$api/manga/${m.mangaId}/feed?limit=500&offset=$off&" + langs.joinToString("&") { "translatedLanguage%5B%5D=$it" } + "&$ratings&order%5Bvolume%5D=asc&order%5Bchapter%5D=asc", headers)
-            val arr = f.optJSONArray("data") ?: JSONArray(); for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(feed::add); off += arr.length()
-            if (off >= f.optInt("total") || arr.length() == 0 || off >= 2000) break
+            val arr = f.optJSONArray("data") ?: JSONArray()
+            val before = feed.size
+            for (index in 0 until arr.length()) {
+                val row = arr.optJSONObject(index) ?: continue
+                val id = row.optString("id")
+                if (id.isNotBlank() && seen.add(id)) feed.add(row)
+            }
+            off += arr.length()
+            if (feed.size == before || (if (f.has("total")) off >= f.optInt("total") else arr.length() < 500)) break
         }
         return MangaDetail(it, desc, a.optString("status"), chapters(feed))
     }

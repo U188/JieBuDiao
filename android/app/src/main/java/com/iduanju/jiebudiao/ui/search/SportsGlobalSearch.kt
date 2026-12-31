@@ -83,11 +83,9 @@ object SportsGlobalSearch {
         pluginId: String,
         sourceName: String,
         query: String,
-        maxResults: Int = 100,
     ): SportsGlobalSearchAggregation {
         val needle = query.trim()
         if (needle.isEmpty()) return SportsGlobalSearchAggregation(emptyList())
-        val limit = maxResults.coerceIn(1, 500)
         val results = LinkedHashMap<String, SportsGlobalSearchResult>()
         val failures = ArrayList<String>()
 
@@ -131,8 +129,7 @@ object SportsGlobalSearch {
 
         return SportsGlobalSearchAggregation(
             results = results.values
-                .sortedWith(compareBy<SportsGlobalSearchResult> { it.entityKind.ordinal }.thenBy { it.title.lowercase() }.thenBy { it.stableId })
-                .take(limit),
+                .sortedWith(compareBy<SportsGlobalSearchResult> { it.entityKind.ordinal }.thenBy { it.title.lowercase() }.thenBy { it.stableId }),
             failedBlocks = failures.distinct(),
         )
     }

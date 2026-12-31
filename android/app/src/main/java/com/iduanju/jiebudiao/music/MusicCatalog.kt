@@ -32,35 +32,41 @@ internal data class MusicCatalogSource(
         return items.filter { it.tracks.isNotEmpty() || (detail && !it.remoteId.isNullOrBlank()) }.distinctBy { it.id }
     }
 
-    suspend fun search(query: String): List<MusicTrack> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String): List<MusicTrack> = searchPage(query, 1).items
+
+    suspend fun searchPage(query: String, page: Int): MusicPage<MusicTrack> = withContext(Dispatchers.IO) {
         val term = query.trim()
-        if (term.isEmpty()) return@withContext emptyList()
+        if (term.isEmpty()) return@withContext MusicPage()
         when {
-            isNas -> searchNasTracks(IdjApp.instance.musicStore.nasTracks, term)
-            isMusicFree -> musicFree?.let { MusicFreeRuntime.search(it, term, 1, 18) }.orEmpty()
-            else -> PluginMusic(id).search(term, 18)
-        }.distinctBy { it.id }
+            isNas -> MusicPage(searchNasTracks(IdjApp.instance.musicStore.nasTracks, term).distinctBy { it.id })
+            isMusicFree -> MusicFreeRuntime.searchPage(checkNotNull(musicFree), term, page)
+            else -> PluginMusic(id).searchPage(term, page)
+        }
     }
 
-    suspend fun searchPlaylists(query: String): List<MusicPlaylist> = withContext(Dispatchers.IO) {
-        openable(native?.searchPlaylists(query, 1, 16).orEmpty())
+    suspend fun searchPlaylists(query: String, page: Int): MusicPage<MusicPlaylist> = withContext(Dispatchers.IO) {
+        val result = native?.searchPlaylists(query, page) ?: return@withContext MusicPage()
+        result.copy(items = openable(result.items))
     }
 
     suspend fun charts(): List<MusicChart> = withContext(Dispatchers.IO) {
-        native?.charts(10) ?: musicFree?.let { MusicFreeRuntime.fetchCharts(it, 4) }.orEmpty()
+        native?.charts() ?: musicFree?.let { MusicFreeRuntime.fetchCharts(it) }.orEmpty()
     }
 
-    suspend fun playlists(): MusicProviderHub.RecommendPlaylistsResult = withContext(Dispatchers.IO) {
-        val (items, personal) = native?.playlists(12)
-            ?: (musicFree?.let { MusicFreeRuntime.fetchRecommendedPlaylists(it, 10) }.orEmpty() to false)
-        MusicProviderHub.RecommendPlaylistsResult(openable(items), personal)
+    suspend fun playlists(page: Int): MusicPage<MusicPlaylist> = withContext(Dispatchers.IO) {
+        val result = native?.playlists(page) ?: MusicFreeRuntime.fetchRecommendedPlaylists(checkNotNull(musicFree), page)
+        result.copy(items = openable(result.items))
     }
 
-    suspend fun daily(): MusicProviderHub.DailyRecResult? = withContext(Dispatchers.IO) {
-        val (items, personal) = native?.daily(30) ?: (emptyList<MusicTrack>() to false)
-        if (items.isEmpty()) return@withContext null
-        val origin = if (personal) MusicProviderHub.DailyOrigin.PersonalDaily else MusicProviderHub.DailyOrigin.PublicDaily
-        MusicProviderHub.DailyRecResult(items, origin, "$name · ${items.size} 首")
+    suspend fun playlistDetail(remoteId: String, page: Int): MusicPage<MusicTrack> = withContext(Dispatchers.IO) {
+        native?.playlistDetail(remoteId, page) ?: MusicFreeRuntime.fetchPlaylistTracks(checkNotNull(musicFree), remoteId, page)
+    }
+
+    suspend fun daily(page: Int = 1): MusicProviderHub.DailyRecResult? = withContext(Dispatchers.IO) {
+        val batch = native?.daily(page) ?: return@withContext null
+        if (batch.items.isEmpty()) return@withContext null
+        val origin = if (batch.personalized) MusicProviderHub.DailyOrigin.PersonalDaily else MusicProviderHub.DailyOrigin.PublicDaily
+        MusicProviderHub.DailyRecResult(batch.items, origin, "$name · ${batch.items.size} 首", batch.hasMore)
     }
 
     fun chartDaily(charts: List<MusicChart>): MusicProviderHub.DailyRecResult? {

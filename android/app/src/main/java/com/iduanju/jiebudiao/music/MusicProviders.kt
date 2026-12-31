@@ -86,6 +86,7 @@ object MusicProviderHub {
         val tracks: List<MusicTrack>,
         val origin: DailyOrigin,
         val subtitle: String,
+        val hasMore: Boolean = false,
     )
 
     internal fun rememberChart(chart: MusicChart) {
@@ -104,11 +105,6 @@ object MusicProviderHub {
         val tracks: List<MusicTrack>,
         val isPersonalized: Boolean,
         val sourceLabel: String,
-    )
-
-    data class RecommendPlaylistsResult(
-        val playlists: List<MusicPlaylist>,
-        val isPersonalized: Boolean,
     )
 
     fun findCachedRemotePlaylist(id: String): MusicPlaylist? = remotePlaylistsById.get(id)
@@ -140,25 +136,6 @@ object MusicProviderHub {
             artistId = arId,
             albumId = alId,
         )
-    }
-
-    suspend fun fetchRemotePlaylistTracks(
-        source: MusicSourceKind,
-        remoteId: String,
-        cookie: String?,
-        pluginId: String? = null,
-    ): List<MusicTrack> = withContext(Dispatchers.IO) {
-        val rid = remoteId.trim()
-        if (rid.isEmpty()) return@withContext emptyList()
-        val owner = pluginId?.takeIf { it.isNotBlank() } ?: source.legacyMusicPluginId
-        if (owner != null) {
-            if (owner.startsWith("mf:")) {
-                val mf = com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.plugin(owner) ?: return@withContext emptyList()
-                return@withContext MusicFreeRuntime.fetchPlaylistTracks(mf, rid)
-            }
-            return@withContext PluginMusic(owner).playlistDetail(rid)
-        }
-        emptyList()
     }
 
     internal fun fetchNetEasePlaylistTracks(id: String, cookie: String?): List<MusicTrack> {
@@ -601,6 +578,5 @@ object MusicProviderHub {
 
 
     internal const val NAS_PAGE_SIZE = 200
-    internal const val NAS_MAX_TRACKS = 10_000
 
 }

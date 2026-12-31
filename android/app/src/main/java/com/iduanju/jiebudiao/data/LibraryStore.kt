@@ -115,7 +115,6 @@ data class FavoritesMeta(
 /** iOS LibraryStore: history (continue watching) + favourites + per-series playback choices. Main thread only. */
 class LibraryStore(ctx: Context) {
     private val sp = ctx.getSharedPreferences("library", Context.MODE_PRIVATE)
-    // Progress is recorded every few seconds while playing: serialising up to 200 entries must not cost a frame.
     private val disk = Dispatchers.IO.limitedParallelism(1)
     private val io = CoroutineScope(SupervisorJob() + disk)
     private var pendingSave: Job? = null
@@ -241,7 +240,6 @@ class LibraryStore(ctx: Context) {
         val now = nextSearchTime()
         searchHistory.remove(term)
         searchHistory.add(0, term)
-        while (searchHistory.size > SEARCH_HISTORY_LIMIT) searchHistory.removeAt(SEARCH_HISTORY_LIMIT)
         searchAdded[term] = now
         searchDeleted.remove(term)
         trimSearchMeta()
@@ -301,7 +299,6 @@ class LibraryStore(ctx: Context) {
         val normalized = p.copy(seriesId = sid, updatedAt = ts)
         history.removeAll { it.seriesId == sid }
         history.add(0, normalized)
-        while (history.size > 200) history.removeAt(history.size - 1)
         updatePeek(normalized.seriesId, normalized.title, normalized.cover)
         save()
     }
@@ -544,7 +541,6 @@ class LibraryStore(ctx: Context) {
                 localMeta = searchHistoryMeta(),
                 incomingItems = incomingSearch,
                 incomingMeta = incomingSearchMeta,
-                limit = SEARCH_HISTORY_LIMIT,
             )
             searchHistory.clear()
             searchHistory.addAll(mergedItems)
@@ -568,7 +564,6 @@ class LibraryStore(ctx: Context) {
     private fun choose(key: String, map: LinkedHashMap<String, String>, sid: String, value: String?) {
         map.remove(sid)
         if (!value.isNullOrEmpty()) map[sid] = value
-        while (map.size > 300) map.remove(map.keys.first())
         sp.edit().putString(key, JSONObject(map as Map<*, *>).toString()).apply()
     }
     private fun readMap(key: String, into: MutableMap<String, String>) {
@@ -608,7 +603,6 @@ class LibraryStore(ctx: Context) {
     }
 
     companion object {
-        const val SEARCH_HISTORY_LIMIT = 20
         const val SYNTHETIC_CLOUD_TS_MAX = 999L
         private const val MAX_SEARCH_TOMBSTONES = 100
         private const val MAX_HISTORY_TOMBSTONES = 500
@@ -747,7 +741,7 @@ class LibraryStore(ctx: Context) {
                     alive += item
                 }
             }
-            val sorted = alive.sortedByDescending { it.updatedAt }.take(200)
+            val sorted = alive.sortedByDescending { it.updatedAt }
             val trimmedDeleted = if (deleted.size > MAX_HISTORY_TOMBSTONES) {
                 deleted.entries.sortedByDescending { it.value }.take(MAX_HISTORY_TOMBSTONES).associate { it.key to it.value }
             } else deleted
@@ -825,7 +819,6 @@ class LibraryStore(ctx: Context) {
             localMeta: SearchHistoryMeta,
             incomingItems: List<String>,
             incomingMeta: SearchHistoryMeta,
-            limit: Int = SEARCH_HISTORY_LIMIT,
         ): Pair<List<String>, SearchHistoryMeta> {
             val clearedAt = maxOf(localMeta.clearedAt, incomingMeta.clearedAt)
             val deleted = LinkedHashMap<String, Long>()
@@ -855,7 +848,7 @@ class LibraryStore(ctx: Context) {
                 } else {
                     true
                 }
-            }.sortedByDescending { added[it] ?: 0L }.take(limit)
+            }.sortedByDescending { added[it] ?: 0L }
 
             val aliveSet = alive.toHashSet()
             val trimmedAdded = added.filterKeys { it in aliveSet }

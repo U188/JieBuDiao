@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -63,7 +64,6 @@ internal fun PluginNovelCommentsSheet(
     onDismiss: () -> Unit,
 ) {
     val c = IdjThemeColors
-    val scope = rememberCoroutineScope()
     val hasPara = "paragraphComments" in capabilities
     val hasReviews = "reviews" in capabilities
     val vm: PluginNovelReviewViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "plugin-novel-review")
@@ -79,9 +79,8 @@ internal fun PluginNovelCommentsSheet(
 
     fun message(e: Exception) = (e as? ProviderException)?.message ?: e.message ?: "加载失败"
 
-    LaunchedEffect(pluginId, bookId, chapterId, tab) {
+    fun load(page: Int = 1) {
         val lk = "$pluginId|$bookId|$chapterId|$tab"
-        if (vm.loadedKey == lk) return@LaunchedEffect
         vm.loadedKey = lk
         vm.loadJob?.cancel()
         val g = ++vm.gen
@@ -110,34 +109,24 @@ internal fun PluginNovelCommentsSheet(
                     plugin.paragraphComments(bookId, chapterId, selectedPara)
                 }
             } else {
-                reviews = withContext(Dispatchers.IO) { plugin.reviews(bookId, 1) }
+                val (batch, more) = withContext(Dispatchers.IO) { plugin.reviews(bookId, page) }
+                val prior = if (page == 1) emptyList() else reviews
+                reviews = (prior + batch).distinctBy { it.id }
+                vm.reviewPage = page
+                vm.hasMore = more && reviews.size > prior.size
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Exception) {
             error = message(e)
-            vm.loadedKey = null
+            if (page == 1) vm.loadedKey = null
         } finally {
             if (g == vm.gen) busy = false
         }
         }
     }
 
-    fun selectPara(index: Int) {
-        if (busy) return
-        selectedPara = index
-        vm.scope.launch {
-            busy = true
-            error = null
-            try {
-                val plugin = withContext(Dispatchers.IO) { PluginNovelBridge.of(pluginId) }
-                    ?: throw ProviderException.upstream("插件未启用")
-                paraComments = withContext(Dispatchers.IO) { plugin.paragraphComments(bookId, chapterId, index) }
-            } catch (e: Exception) {
-                error = message(e)
-            } finally {
-                busy = false
-            }
-        }
+    LaunchedEffect(pluginId, bookId, chapterId, tab) {
+        if (vm.loadedKey != "$pluginId|$bookId|$chapterId|$tab") load()
     }
 
     GlassBottomSheet(onDismiss, title = "只读评论 · $bookTitle", contentPadding = PaddingValues(horizontal = 16.dp)) {
@@ -147,27 +136,33 @@ internal fun PluginNovelCommentsSheet(
                     ToneChip("段评", tab == 0, small = true) { if (tab != 0) { tab = 0; paraComments = emptyList() } }
                 }
                 if (hasReviews) {
-                    ToneChip("书评", tab == 1, small = true) { if (tab != 1) { tab = 1; reviews = emptyList() } }
+                    ToneChip("书评", tab == 1, small = true) { if (tab != 1) { tab = 1; reviews = emptyList(); vm.reviewPage = 0; vm.hasMore = false } }
                 }
                 Spacer(Modifier.weight(1f))
                 Text("只读", color = c.tertiary, fontSize = 11.sp)
             }
             Text(chapterTitle, color = c.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (busy) GlassLoadingBar(Modifier.padding(vertical = 8.dp))
-            error?.let { Text(it, color = c.danger, fontSize = 13.sp) }
+            error?.let { message ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(message, Modifier.weight(1f), color = c.danger, fontSize = 13.sp)
+                    GlassTextButton("重试") { load(if (tab == 0) 1 else vm.reviewPage + 1) }
+                }
+            }
             if (tab == 0) {
                 val withComments = paragraphs.filter { it.third > 0 }
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for ((idx, _, count) in (if (withComments.isEmpty()) paragraphs.take(24) else withComments)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(withComments.ifEmpty { paragraphs }) { (idx, _, count) ->
                         ToneChip(
                             if (count > 0) "第${idx + 1}段 ($count)" else "第${idx + 1}段",
                             selectedPara == idx,
                             small = true,
                         ) {
-                            selectPara(idx)
+                            if (!busy) {
+                                selectedPara = idx
+                                paraComments = emptyList()
+                                load()
+                            }
                         }
                     }
                 }
@@ -195,6 +190,9 @@ internal fun PluginNovelCommentsSheet(
             } else {
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(reviews, key = { it.id }) { row -> CommentRow(row) }
+                    if (!busy && error == null && vm.hasMore) item {
+                        GlassTextButton("加载更多书评") { load(vm.reviewPage + 1) }
+                    }
                     if (!busy && reviews.isEmpty() && error == null) {
                         item { Text("还没有书评", color = c.tertiary, fontSize = 12.sp) }
                     }
@@ -468,6 +466,8 @@ internal class PluginNovelReviewViewModel : androidx.lifecycle.ViewModel() {
     var selectedPara by mutableStateOf(0)
     var paraComments by mutableStateOf<List<PluginNovelReview>>(emptyList())
     var reviews by mutableStateOf<List<PluginNovelReview>>(emptyList())
+    var reviewPage = 0
+    var hasMore by mutableStateOf(false)
     var busy by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
     private var inited = false
@@ -485,5 +485,6 @@ internal class PluginNovelReviewViewModel : androidx.lifecycle.ViewModel() {
         gen++; loadJob?.cancel(); loadJob = null; loadedKey = null; inited = false
         paragraphs = emptyList(); paragraphsKey = ""; selectedPara = 0
         paraComments = emptyList(); reviews = emptyList(); busy = true; error = null
+        reviewPage = 0; hasMore = false
     }
 }

@@ -115,7 +115,6 @@ internal fun ShuttleConsole(
         val large = width >= 670.dp
         val compact = width < 550.dp
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            if (!scrubbing) SkipIntro(session, enabled)
             if (!landscape) {
                 Row(Modifier.fillMaxWidth().height(46.dp).graphicsLayer { this.alpha = if (scrubbing) 0f else 1f },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -389,6 +388,17 @@ private fun ShuttleRail(session: PlayerSession, preview: SeekPreviewState, lands
         drawPath(track, Color(0x4DFFFFFF), style = stroke)
         if (end > start) drawPath(arc(start, end), Color(0x50FFFFFF), style = stroke)
         if (progress > 0f) drawPath(arc(0f, progress), progressInk, style = stroke)
+        val marks = session.skip.marks
+        if (session.skip.available && marks.validFor(duration)) {
+            fun segment(from: Float, to: Float, boundary: Float) {
+                drawPath(arc(from, to), Color(0xA68DB7CF), style = stroke)
+                val center = point(boundary)
+                val half = Offset(0f, 3.5.dp.toPx())
+                drawLine(Color(0xFFE5F4FF), center - half, center + half, 1.5.dp.toPx(), StrokeCap.Round)
+            }
+            if (marks.intro > 0L) segment(0f, fraction(marks.intro), fraction(marks.intro))
+            if (marks.outro > 0L) segment(fraction(duration - marks.outro), 1f, fraction(duration - marks.outro))
+        }
         if (press > 0f) {
             val ticks = (width / 25.dp.toPx()).roundToInt().coerceAtLeast(1) * 5
             val tickColor = Color.White.copy(.7f * press)

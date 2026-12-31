@@ -220,6 +220,9 @@ internal class MusicHomeViewModel(private val state: androidx.lifecycle.SavedSta
     fun dailyFor(source: MusicCatalogSource, date: LocalDate): MusicProviderHub.DailyRecResult? =
         current?.takeIf { it.source == source && it.dailyDate == date }?.daily
 
+    fun chartsFor(chart: MusicChart): List<MusicChart> =
+        current?.takeIf { it.source?.id == chart.pluginId }?.charts.orEmpty()
+
     fun sessionFor(source: MusicCatalogSource?): MusicCatalogSession {
         current?.let { previous ->
             if (previous.source == source) return previous
@@ -239,15 +242,19 @@ internal enum class CatalogSection(val label: String) {
 }
 
 internal class MusicCatalogSession(val source: MusicCatalogSource?, private val scope: CoroutineScope) {
-    val search = MusicSearchController(scope, { source?.search(it).orEmpty() }, { source?.searchPlaylists(it).orEmpty() })
+    val search = MusicSearchController(scope,
+        { term, page -> source?.searchPage(term, page) ?: MusicPage() },
+        { term, page -> source?.searchPlaylists(term, page) ?: MusicPage() })
     var charts by mutableStateOf<List<MusicChart>>(emptyList())
         private set
     var daily by mutableStateOf<MusicProviderHub.DailyRecResult?>(null)
         private set
     var dailyDate by mutableStateOf<LocalDate?>(null)
         private set
-    var recommendations by mutableStateOf<MusicProviderHub.RecommendPlaylistsResult?>(null)
+    val recommendations = MusicPager(MusicPlaylist::id)
+    var playlistBatch by mutableIntStateOf(0)
         private set
+    private var playlistJob: Job? = null
     var fm by mutableStateOf<MusicProviderHub.PersonalFMResult?>(null)
         private set
     var loading by mutableStateOf(false)
@@ -264,7 +271,22 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
         loadJob = null
         loading = false
         refreshing = false
-        if (search.searching) search.clear()
+        playlistJob?.cancel()
+        search.cancel()
+    }
+
+    fun nextPlaylists(replace: Boolean = false) {
+        val catalog = source ?: return
+        if (recommendations.loading || !recommendations.hasMore) return
+        playlistJob = scope.launch {
+            val loaded = recommendations.load(replace = replace, fetch = catalog::playlists)
+            if (loaded) failures = failures - CatalogSection.Playlists
+            if (replace) when {
+                loaded -> playlistBatch++
+                recommendations.failed -> GlassToast.show("换批失败，已保留原歌单")
+                else -> GlassToast.show("已经到底了")
+            }
+        }
     }
 
     fun refreshIfNeeded(force: Boolean = false, retry: CatalogSection? = null) {
@@ -291,10 +313,14 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
                             dailyDate = today
                         }
                         CatalogSection.Charts -> charts = catalog.charts().filter { it.tracks.isNotEmpty() }.distinctBy { it.id }
-                        CatalogSection.Playlists -> recommendations = catalog.playlists()
+                        CatalogSection.Playlists -> {
+                            if (recommendations.loading) return
+                            if (recommendations.load(refresh = true, fetch = catalog::playlists)) playlistBatch++
+                        }
                         CatalogSection.Radio -> fm = catalog.fm()
                     }
-                    failures = failures - section
+                    failures = if (section == CatalogSection.Playlists && recommendations.failed) failures + section
+                        else failures - section
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (_: Exception) {
@@ -304,7 +330,7 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
                 val populated = when (section) {
                     CatalogSection.Charts -> charts.isNotEmpty()
                     CatalogSection.Daily -> !daily?.tracks.isNullOrEmpty()
-                    CatalogSection.Playlists -> !recommendations?.playlists.isNullOrEmpty()
+                    CatalogSection.Playlists -> recommendations.items.isNotEmpty()
                     CatalogSection.Radio -> !fm?.tracks.isNullOrEmpty()
                 }
                 val ttlSeconds = if (populated && section !in failures) 900L else 45L

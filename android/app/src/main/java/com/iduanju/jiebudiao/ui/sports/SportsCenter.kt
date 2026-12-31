@@ -27,7 +27,7 @@ internal data class SportsChoice(
     val leagueId: String?, val date: String? = null,
 ) {
     fun open(play: (String, String, String) -> Unit) {
-        Catalog.rememberSportsFixture(plugin, match, leagueId, date)
+        Catalog.rememberSportsFixture(plugin, match, leagueId, date, line.id)
         play(plugin, match, line.id)
     }
 }

@@ -94,22 +94,33 @@ class PluginMusic(private val pluginId: String) {
         )
     }
 
-    private fun parseTracks(raw: Any?, limit: Int = 200): List<MusicTrack> =
-        PluginOut.objs(raw, limit).mapNotNull(::parseTrack).distinctBy { it.id }
-
-    fun search(query: String, limit: Int = 20): List<MusicTrack> {
-        if (!plugins.hasCapability(pluginId, "search")) return emptyList()
-        val raw = runCatching {
-            inst().call("search", JSONObject().put("keyword", query).put("page", 1).put("limit", limit), 15.0)
-        }.getOrNull() ?: return emptyList()
-        return when (raw) {
-            is JSONObject -> parseTracks(raw.opt("items"), limit)
-            is JSONArray -> parseTracks(raw, limit)
-            else -> emptyList()
-        }
+    private fun parseTracks(raw: Any?, limit: Int? = null): List<MusicTrack> {
+        val rows = raw as? JSONArray ?: return emptyList()
+        return PluginOut.objs(rows, limit ?: rows.length()).mapNotNull(::parseTrack).distinctBy { it.id }
     }
 
-    fun charts(limit: Int = 10): List<MusicChart> {
+    private fun <Item> requestPage(
+        method: String, page: Int, limit: Int, args: JSONObject = JSONObject(), timeout: Double = 20.0,
+        parse: (JSONArray) -> List<Item>,
+    ): MusicPage<Item> {
+        if (!plugins.hasCapability(pluginId, method)) {
+            check(method != "accountPlaylists")
+            return MusicPage()
+        }
+        val raw = inst().call(method, args.put("page", page).put("limit", limit), timeout)
+        val response = raw as? JSONObject
+        val rows = (if (method == "playlistDetail") response?.optJSONArray("tracks") else null)
+            ?: response?.optJSONArray("items") ?: raw as? JSONArray ?: error("$method 未返回列表")
+        val more = response?.opt("hasMore") as? Boolean ?: (rows.length() >= limit)
+        return MusicPage(parse(rows), more, response?.optBoolean("personalized", false) == true)
+    }
+
+    fun search(query: String, limit: Int = 30): List<MusicTrack> = searchPage(query, 1, limit).items
+
+    internal fun searchPage(query: String, page: Int, limit: Int = 30): MusicPage<MusicTrack> =
+        requestPage("search", page, limit, JSONObject().put("keyword", query), 15.0) { parseTracks(it, limit) }
+
+    fun charts(limit: Int = 100): List<MusicChart> {
         if (!plugins.hasCapability(pluginId, "charts")) return emptyList()
         val raw = inst().call("charts", JSONObject().put("limit", limit), 20.0)
         val arr = when (raw) {
@@ -144,18 +155,26 @@ class PluginMusic(private val pluginId: String) {
         }
     }
 
-    private fun parsePlaylistItems(raw: Any?, limit: Int): List<MusicPlaylist> {
+    private fun parsePlaylistItems(raw: JSONArray, limit: Int, cloud: Boolean = false): List<MusicPlaylist> {
+        val previewLimit = when {
+            cloud -> 300
+            plugins.hasCapability(pluginId, "playlistDetail") -> 200
+            else -> null
+        }
         return PluginOut.objs(raw, limit).mapNotNull { item ->
             val rid = PluginOut.s(item.opt("id"), 120)
             val name = PluginOut.s(item.opt("name"), 160)
             if (rid.isEmpty() || name.isEmpty()) return@mapNotNull null
-            val tracks = parseTracks(item.opt("tracks"), 200)
+            val tracks = parseTracks(item.opt("tracks"), previewLimit)
             val cnt = maxOf(item.optInt("trackCount", 0), tracks.size)
             val playCount = PluginOut.s(item.opt("playCountText"), 40).ifEmpty { null }
             val sub = PluginOut.s(item.opt("subtitle"), 120)
-                .ifEmpty { pluginName + (playCount?.let { " · $it" } ?: "") }
+                .ifEmpty {
+                    if (cloud) "$pluginName · 云端歌单" + if (cnt > 0) " · $cnt 首" else ""
+                    else pluginName + playCount?.let { " · $it" }.orEmpty()
+                }
             MusicPlaylist(
-                id = "plugin:$pluginId:pl:$rid",
+                id = if (cloud) "cloud:plugin:$pluginId:$rid" else "plugin:$pluginId:pl:$rid",
                 name = name,
                 subtitle = sub,
                 coverURL = coverRef(item.opt("cover"), item.opt("coverHeaders")),
@@ -170,81 +189,26 @@ class PluginMusic(private val pluginId: String) {
         }
     }
 
-    fun playlists(limit: Int = 12): Pair<List<MusicPlaylist>, Boolean> {
-        if (!plugins.hasCapability(pluginId, "playlists")) return emptyList<MusicPlaylist>() to false
-        val o = inst().call("playlists", JSONObject().put("limit", limit), 20.0) as? JSONObject
-            ?: return emptyList<MusicPlaylist>() to false
-        val personalized = o.optBoolean("personalized", false)
-        return parsePlaylistItems(o.opt("items"), limit) to personalized
-    }
+    internal fun playlists(page: Int, limit: Int = 24): MusicPage<MusicPlaylist> =
+        requestPage("playlists", page, limit) { parsePlaylistItems(it, limit) }
 
-    fun searchPlaylists(keyword: String, page: Int = 1, limit: Int = 16): List<MusicPlaylist> {
-        val q = keyword.trim()
-        if (q.isEmpty() || !plugins.hasCapability(pluginId, "searchPlaylists")) return emptyList()
-        val raw = runCatching {
-            inst().call(
-                "searchPlaylists",
-                JSONObject().put("keyword", q).put("page", page).put("limit", limit),
-                18.0,
-            )
-        }.getOrNull() ?: return emptyList()
-        val items = when (raw) {
-            is JSONObject -> raw.opt("items") ?: raw
-            else -> raw
-        }
-        return parsePlaylistItems(items, limit)
-    }
-
-    fun playlistDetail(remoteId: String): List<MusicTrack> {
-        if (!plugins.hasCapability(pluginId, "playlistDetail")) return emptyList()
-        val raw = runCatching {
-            inst().call("playlistDetail", JSONObject().put("id", remoteId), 20.0)
-        }.getOrNull() ?: return emptyList()
-        return when (raw) {
-            is JSONObject -> parseTracks(raw.opt("tracks") ?: raw.opt("items"), 500)
-            is JSONArray -> parseTracks(raw, 500)
-            else -> emptyList()
+    internal fun searchPlaylists(keyword: String, page: Int, limit: Int = 24): MusicPage<MusicPlaylist> {
+        if (keyword.isBlank()) return MusicPage()
+        return requestPage("searchPlaylists", page, limit, JSONObject().put("keyword", keyword.trim()), 18.0) {
+            parsePlaylistItems(it, limit)
         }
     }
 
-    fun accountPlaylists(): List<MusicPlaylist>? {
-        if (!plugins.hasCapability(pluginId, "accountPlaylists")) return null
-        val raw = runCatching {
-            inst().call("accountPlaylists", JSONObject(), 20.0)
-        }.getOrNull() ?: return null
-        val arr = when (raw) {
-            is JSONObject -> raw.optJSONArray("items")
-            is JSONArray -> raw
-            else -> null
-        } ?: return null
-        return PluginOut.objs(arr, 100).mapNotNull { item ->
-            val rid = PluginOut.s(item.opt("id"), 120)
-            val name = PluginOut.s(item.opt("name"), 160)
-            if (rid.isEmpty() || name.isEmpty()) return@mapNotNull null
-            val tracks = parseTracks(item.opt("tracks"), 300)
-            val cnt = maxOf(item.optInt("trackCount", 0), tracks.size)
-            MusicPlaylist(
-                id = "cloud:plugin:$pluginId:$rid",
-                name = name,
-                subtitle = PluginOut.s(item.opt("subtitle"), 120)
-                    .ifEmpty { "$pluginName · 云端歌单" + if (cnt > 0) " · $cnt 首" else "" },
-                coverURL = coverRef(item.opt("cover"), item.opt("coverHeaders")),
-                tracks = tracks,
-                sourceId = MusicSourceKind.PLUGIN.id,
-                remoteId = rid,
-                trackCountHint = cnt,
-                isSubscribed = item.optBoolean("isSubscribed", false),
-                pluginId = pluginId,
-            )
-        }
-    }
+    internal fun playlistDetail(remoteId: String, page: Int, limit: Int = 500): MusicPage<MusicTrack> =
+        requestPage("playlistDetail", page, limit, JSONObject().put("id", remoteId)) { parseTracks(it, limit) }
 
-    fun daily(limit: Int = 30): Pair<List<MusicTrack>, Boolean> {
-        if (!plugins.hasCapability(pluginId, "daily")) return emptyList<MusicTrack>() to false
-        val o = inst().call("daily", JSONObject().put("limit", limit), 20.0) as? JSONObject
-            ?: return emptyList<MusicTrack>() to false
-        return parseTracks(o.opt("items"), limit) to o.optBoolean("personalized", false)
-    }
+    internal fun accountPlaylists(page: Int): MusicPage<MusicPlaylist> =
+        requestPage("accountPlaylists", page, 50) { rows ->
+            parsePlaylistItems(rows, rows.length(), cloud = true)
+        }
+
+    internal fun daily(page: Int): MusicPage<MusicTrack> =
+        requestPage("daily", page, 30) { parseTracks(it, 30) }
 
     fun fm(limit: Int = 15): Triple<List<MusicTrack>, Boolean, String> {
         if (!plugins.hasCapability(pluginId, "fm")) return Triple(emptyList(), false, "私人 FM")
@@ -278,7 +242,7 @@ class PluginMusic(private val pluginId: String) {
             inst().call("artist", JSONObject().put("id", artistId.orEmpty()).put("name", name), 18.0) as? JSONObject
         }.getOrNull() ?: return null
         val songs = parseTracks(o.opt("hotSongs") ?: o.opt("tracks"), 100)
-        val albums = PluginOut.objs(o.opt("albums"), 50).mapNotNull { a ->
+        val albums = PluginOut.objs(o.opt("albums"), 200).mapNotNull { a ->
             val aname = PluginOut.s(a.opt("name"), 160)
             if (aname.isEmpty()) return@mapNotNull null
             MusicAlbumSummary(
@@ -310,7 +274,7 @@ class PluginMusic(private val pluginId: String) {
         val o = runCatching {
             inst().call("album", JSONObject().put("id", albumId.orEmpty()).put("name", name).put("artist", artist), 18.0) as? JSONObject
         }.getOrNull() ?: return null
-        val songs = parseTracks(o.opt("tracks") ?: o.opt("items"), 200)
+        val songs = parseTracks(o.optJSONArray("tracks") ?: o.optJSONArray("items"))
         if (songs.isEmpty()) return null
         return MusicAlbumDetail(
             id = PluginOut.s(o.opt("id"), 120).ifEmpty { albumId ?: name },

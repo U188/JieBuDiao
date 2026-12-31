@@ -167,8 +167,11 @@ class SearchPane(private val scope: CoroutineScope) {
         private set
     var total by mutableIntStateOf(0)
         private set
-    var failed by mutableIntStateOf(0)
-        private set
+    private val pending = mutableStateMapOf<String, Int>()
+    private val failures = mutableStateMapOf<String, Int>()
+    val failed get() = failures.size
+    val retryable get() = failures.keys.any { only.isEmpty() || it == only }
+    val canAppend get() = pending.keys.any { only.isEmpty() || it == only }
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -183,7 +186,11 @@ class SearchPane(private val scope: CoroutineScope) {
 
     fun clear() { job?.cancel(); query = ""; submitted = ""; reset() }
 
-    private fun reset() { items.clear(); sites.clear(); seen.clear(); only = ""; done = 0; total = 0; failed = 0; page = 0; hasMore = false; error = null; loading = false }
+    private fun reset() {
+        run++
+        items.clear(); sites.clear(); seen.clear(); pending.clear(); failures.clear()
+        only = ""; done = 0; total = 0; page = 0; hasMore = false; error = null; loading = false
+    }
 
     fun submit(current: String, searchable: List<TVBoxSiteRef>) {
         val q = query.trim()
@@ -192,17 +199,39 @@ class SearchPane(private val scope: CoroutineScope) {
         submitted = q
         if (q.isEmpty()) return
         if (!all) { more(current); return }
+        searchable.forEach { pending[it.uid] = 1 }
+        moreSites()
+    }
+
+    fun moreSites(retry: Boolean = false) {
+        if (!all || loading) return
+        val pages = (if (retry) failures else pending).filterKeys { only.isEmpty() || it == only }
+        if (pages.isEmpty()) return
         val mine = ++run
+        val term = submitted
         loading = true
-        val uids = searchable.map { it.uid }
-        total = uids.size
+        error = null
+        done = 0
+        total = pages.size
         job = scope.launch {
             try {
-                engine.searchAll(uids, q).collect { hit ->
+                engine.searchAll(pages, term).collect { hit ->
+                    if (mine != run) return@collect
+                    val uid = hit.ref.uid
+                    val number = pages.getValue(uid)
                     done++
-                    if (hit.error != null) failed++
+                    pending.remove(uid)
+                    if (hit.error != null) {
+                        failures[uid] = number
+                        return@collect
+                    }
+                    failures.remove(uid)
                     val fresh = hit.items.filter { seen.add(it.sid) }
-                    if (fresh.isNotEmpty()) { sites[hit.ref.uid] = hit.ref.site.name to fresh.size; items.addAll(rank(fresh, q)) }
+                    if (fresh.isNotEmpty()) {
+                        sites[uid] = hit.ref.site.name to (fresh.size + (sites[uid]?.second ?: 0))
+                        items.addAll(rank(fresh, term))
+                        if (hit.hasMore) pending[uid] = number + 1
+                    }
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { error = errorText(e) } finally { if (mine == run) loading = false }
         }
@@ -212,7 +241,7 @@ class SearchPane(private val scope: CoroutineScope) {
     private fun rank(list: List<VodItem>, q: String) = list.sortedBy { if (it.title == q) 0 else if (it.title.startsWith(q)) 1 else if (it.title.contains(q)) 2 else 3 }
 
     fun more(uid: String) {
-        if (all || (page > 0 && (!hasMore || loading))) return
+        if (all || loading || (page > 0 && !hasMore)) return
         val mine = ++run
         loading = true
         error = null

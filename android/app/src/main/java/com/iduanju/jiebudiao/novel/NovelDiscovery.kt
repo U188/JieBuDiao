@@ -90,12 +90,12 @@ internal class DiscoveryState(private val vm: NovelViewModel, val source: NovelS
         val current = source ?: return
         val chosen = category ?: return
         val batch = next
-        val result = withContext(Dispatchers.IO) { NovelSources.search(current, "", batch, chosen) }
+        val (result, hasMore) = withContext(Dispatchers.IO) { NovelSources.searchPage(current, "", batch, chosen) }
         if (token != vm.rankGeneration) return
         val seen = hits.mapTo(HashSet()) { it.url }
         val fresh = result.filter { seen.add(it.url) }
         hits = hits + fresh
-        more = fresh.isNotEmpty()
+        more = hasMore && fresh.isNotEmpty()
         next++
     }
 }

@@ -64,7 +64,7 @@ data class AudiobookDirectory(
         if (page.hasMore && (fresh.isEmpty() || page.nextCursor?.let { it in seenCursors } == true)) {
             throw PluginException("E_PARSE", "目录分页没有前进，请更新听书源后重试")
         }
-        if (chapters.size + fresh.size > 100_000 || nextPage > 2000) {
+        if (chapters.size + fresh.size > 100_000) {
             throw PluginException("E_PARSE", "目录超出加载上限")
         }
         return AudiobookDirectory(chapters + fresh, nextPage + 1, page.nextCursor, page.hasMore,
@@ -88,7 +88,7 @@ data class AudiobookProgress(
     companion object {
         fun merge(local: List<AudiobookProgress>, incoming: List<AudiobookProgress>): List<AudiobookProgress> =
             (local + incoming).groupBy { it.book.key }.values.map { versions -> versions.maxBy { it.updatedAtMs } }
-                .sortedByDescending { it.updatedAtMs }.take(100)
+                .sortedByDescending { it.updatedAtMs }
 
         fun fromJSON(o: JSONObject): AudiobookProgress? {
             val book = o.optJSONObject("book")?.let(Audiobook::fromJSON) ?: return null
@@ -125,7 +125,8 @@ class PluginAudiobook(private val inst: PluginInstance) {
     private fun call(name: String, args: JSONObject): JSONObject =
         inst.call(name, args, 25.0) as? JSONObject ?: throw PluginException("E_PARSE", "$name 未返回有效对象")
 
-    fun home(): AudiobookBrowsePage = parseBrowse(manifest.id, call("home", JSONObject()))
+    fun home(page: Int = 1, cursor: String? = null): AudiobookBrowsePage =
+        parseBrowse(manifest.id, call("home", JSONObject().put("page", page).put("cursor", cursor)))
 
     fun category(id: String, page: Int, cursor: String? = null): AudiobookBrowsePage {
         val args = JSONObject().put("id", id).put("page", page.coerceAtLeast(1))
@@ -136,9 +137,8 @@ class PluginAudiobook(private val inst: PluginInstance) {
     fun search(keyword: String, page: Int): AudiobookSearchPage {
         val o = call("search", JSONObject().put("keyword", keyword.trim()).put("page", page))
         val array = o.optJSONArray("items") ?: throw PluginException("E_PARSE", "搜索结果缺少列表")
-        if (array.length() > 200) throw PluginException("E_PARSE", "单页搜索最多 200 本，请使用分页")
-        val items = PluginOut.objs(array, 200).mapNotNull { parseBook(manifest.id, it) }.distinctBy { it.id }
-        return AudiobookSearchPage(items, o.optBoolean("hasMore") && items.isNotEmpty())
+        val items = PluginOut.objs(array).mapNotNull { parseBook(manifest.id, it) }.distinctBy { it.id }
+        return AudiobookSearchPage(items, PluginOut.hasMore(o) && items.isNotEmpty())
     }
 
     fun detail(id: String): Audiobook {
@@ -170,7 +170,6 @@ class PluginAudiobook(private val inst: PluginInstance) {
                 else -> throw PluginException("E_PARSE", "$key 必须是列表")
             }
             fun books(rows: JSONArray): List<Audiobook> {
-                if (rows.length() > 200) throw PluginException("E_PARSE", "单页书籍最多 200 本，请使用分页")
                 return (0 until rows.length()).mapNotNull { i ->
                     val row = rows.optJSONObject(i) ?: throw PluginException("E_PARSE", "书籍条目必须是对象")
                     if (row.optString("id").isBlank() || row.optString("title").isBlank())
@@ -196,7 +195,6 @@ class PluginAudiobook(private val inst: PluginInstance) {
                 throw PluginException("E_PARSE", "页面缺少分类、分区或书籍列表")
             val cats = categories(array(o, "categories"), 0)
             val sectionRows = array(o, "sections")
-            if (sectionRows.length() > 100) throw PluginException("E_PARSE", "单页分区过多")
             val sectionIds = HashSet<String>()
             val sections = (0 until sectionRows.length()).map { i ->
                 val row = sectionRows.optJSONObject(i) ?: throw PluginException("E_PARSE", "分区必须是对象")
@@ -208,7 +206,8 @@ class PluginAudiobook(private val inst: PluginInstance) {
             val items = books(array(o, "items"))
             val cursor = PluginOut.s(o.opt("nextCursor"), 4096).ifBlank { null }
             // Keep pagination metadata even when content filtering removes a whole page.
-            return AudiobookBrowsePage(cats, sections, items, o.optBoolean("hasMore"), cursor)
+            val more = if (sectionRows.length() > 0) o.optBoolean("hasMore") else PluginOut.hasMore(o)
+            return AudiobookBrowsePage(cats, sections, items, more, cursor)
         }
 
         fun parseBook(pluginId: String, o: JSONObject): Audiobook? {
@@ -226,7 +225,6 @@ class PluginAudiobook(private val inst: PluginInstance) {
 
         fun parseChapters(o: JSONObject): AudiobookChapterPage {
             val array = o.optJSONArray("chapters") ?: throw PluginException("E_PARSE", "缺少章节列表")
-            if (array.length() > 5000) throw PluginException("E_PARSE", "单页目录最多 5000 章，请使用分页")
             val chapters = (0 until array.length()).map { index ->
                 val row = array.optJSONObject(index) ?: throw PluginException("E_PARSE", "章节必须为对象")
                 val id = PluginOut.s(row.opt("id"), 4096)
@@ -234,7 +232,7 @@ class PluginAudiobook(private val inst: PluginInstance) {
                 if (id.isBlank() || title.isBlank()) throw PluginException("E_PARSE", "章节缺少 ID 或标题")
                 AudiobookChapter(id, title, row.optLong("durationMs").coerceAtLeast(0), row.optBoolean("isVip"))
             }.distinctBy { it.id }
-            return AudiobookChapterPage(chapters, o.optBoolean("hasMore"),
+            return AudiobookChapterPage(chapters, PluginOut.hasMore(o, "chapters"),
                 PluginOut.s(o.opt("nextCursor"), 4096).ifBlank { null })
         }
     }

@@ -16,14 +16,13 @@ import java.io.File
 import java.security.MessageDigest
 
 internal const val MUSIC_CACHE_MIN_BYTES = 16_001L
-internal const val MUSIC_CACHE_LIMIT = 45L * 1024 * 1024
 internal val musicCacheFormats = listOf("flac", "wav", "m4a", "mp3", "aac")
 
 internal fun musicCacheStem(track: MusicTrack, digest: MessageDigest = MessageDigest.getInstance("SHA-256")): String =
     digest.digest(track.id.toByteArray()).toHexString(0, 12)
 
 internal fun wholeMusicResponse(code: Int, length: Long, range: String?): Boolean {
-    if (length != -1L && length !in MUSIC_CACHE_MIN_BYTES..MUSIC_CACHE_LIMIT) return false
+    if (length != -1L && length < MUSIC_CACHE_MIN_BYTES) return false
     return when (code) {
         200 -> range == null
         206 -> length > 0 && range == "bytes 0-${length - 1}/$length"
@@ -81,12 +80,13 @@ internal class MusicStreamCache(
     private var used = 0
     private var received = 0L
     private var expected = 0L
+    private val budget = store.musicCacheBudget
 
     override fun open(dataSpec: DataSpec): Long {
         expected = upstream.open(dataSpec)
         val range = upstream.responseHeaders.entries.firstOrNull { it.key.equals("Content-Range", true) }?.value?.firstOrNull()
         if (!capture.cancelled && dataSpec.position == 0L && dataSpec.uri.toString() == capture.url &&
-            dataSpec.length == C.LENGTH_UNSET.toLong() && wholeMusicResponse(upstream.responseCode, expected, range)) {
+            dataSpec.length == C.LENGTH_UNSET.toLong() && expected <= budget && wholeMusicResponse(upstream.responseCode, expected, range)) {
             val channel = capture.begin() ?: return expected
             received = 0L
             used = 0
@@ -100,7 +100,7 @@ internal class MusicStreamCache(
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         val count = upstream.read(buffer, offset, length)
         val channel = chunks ?: return count
-        if (capture.cancelled || received + count > MUSIC_CACHE_LIMIT) {
+        if (capture.cancelled || received + count > budget) {
             discard()
             return count
         }

@@ -12,6 +12,8 @@ import com.iduanju.jiebudiao.plugin.plainJsValue
 import com.whl.quickjs.wrapper.JSObject
 import com.whl.quickjs.wrapper.QuickJSContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -210,10 +212,16 @@ class MusicFreePluginStore(private val context: Context) {
     ): MusicFreeImportSummary = withContext(Dispatchers.IO) {
         val imported = mutableListOf<MusicFreePluginConfig>()
         var failed = 0
-        val count = minOf(arr.length(), 30)
-        for (i in 0 until count) {
-            val item = arr.optJSONObject(i) ?: continue
+        val seen = HashSet<String>()
+        for (index in 0 until arr.length()) {
+            currentCoroutineContext().ensureActive()
+            val item = arr.optJSONObject(index)
+            if (item == null) {
+                failed++
+                continue
+            }
             val rawUrl = item.optString("url").trim()
+            if (!seen.add(rawUrl)) continue
             val u = runCatching { URI(rawUrl) }.getOrNull()
             val sc = u?.scheme?.lowercase(Locale.ROOT).orEmpty()
             if ((sc != "http" && sc != "https") || LXMusicRuntime.isBlockedHost(u?.host.orEmpty())) {
@@ -394,19 +402,23 @@ object MusicFreeRuntime {
         ProbeResult(platform, version, author, srcUrl, caps, searchTypes.ifEmpty { listOf("music") })
     }
 
-    suspend fun search(cfg: MusicFreePluginConfig, query: String, page: Int = 1, limit: Int = 18): List<MusicTrack> =
+    suspend fun search(cfg: MusicFreePluginConfig, query: String, page: Int = 1, limit: Int = 30): List<MusicTrack> =
+        searchPage(cfg, query, page).items.take(limit)
+
+    private fun trackPage(cfg: MusicFreePluginConfig, raw: JSONObject): MusicPage<MusicTrack> {
+        val tracks = raw.getJSONArray("data")
+        val items = (0 until tracks.length()).mapNotNull { index -> tracks.optJSONObject(index)?.let { toTrack(it, cfg) } }
+        return MusicPage(items.distinctBy { it.id }, raw.getBoolean("hasMore"))
+    }
+
+    internal suspend fun searchPage(cfg: MusicFreePluginConfig, query: String, page: Int): MusicPage<MusicTrack> =
         withContext(Dispatchers.IO) {
-            if (!cfg.supports("search")) return@withContext emptyList()
-            val raw = runCatching { runJS(cfg.script, "globalThis.__mfSearch(${JSONObject.quote(query)}, $page)", timeoutSec = 15) }.getOrNull()
-            val arr = (raw as? JSONObject)?.optJSONArray("data") ?: return@withContext emptyList()
-            val out = mutableListOf<MusicTrack>()
-            for (i in 0 until minOf(arr.length(), limit)) {
-                arr.optJSONObject(i)?.let { toTrack(it, cfg) }?.let(out::add)
-            }
-            out
+            if (!cfg.supports("search")) return@withContext MusicPage()
+            val raw = runJS(cfg.script, "globalThis.__mfSearch(${JSONObject.quote(query)}, $page)", timeoutSec = 15)
+            trackPage(cfg, raw as JSONObject)
         }
 
-    suspend fun fetchCharts(cfg: MusicFreePluginConfig, maxBoards: Int = 4): List<MusicChart> = withContext(Dispatchers.IO) {
+    suspend fun fetchCharts(cfg: MusicFreePluginConfig, maxBoards: Int = 100): List<MusicChart> = withContext(Dispatchers.IO) {
         if (!cfg.supports("topLists")) return@withContext emptyList()
         val raw = runJS(cfg.script, "globalThis.__mfCharts($maxBoards)", timeoutSec = 22)
         val arr = raw as? JSONArray ?: return@withContext emptyList()
@@ -416,7 +428,7 @@ object MusicFreeRuntime {
             val board = item.optJSONObject("board") ?: JSONObject()
             val name = board.optString("title").ifBlank { board.optString("name") }.trim()
             val tArr = item.optJSONArray("tracks") ?: continue
-            val tracks = (0 until minOf(tArr.length(), 30)).mapNotNull { idx -> tArr.optJSONObject(idx)?.let { toTrack(it, cfg) } }
+            val tracks = (0 until tArr.length()).mapNotNull { idx -> tArr.optJSONObject(idx)?.let { toTrack(it, cfg) } }.distinctBy { it.id }
             if (name.isEmpty() || tracks.isEmpty()) continue
             val rawId = board.optString("id").ifBlank { name }
             val cover = httpsUrl(board.optString("coverImg").ifBlank { board.optString("artwork") })
@@ -436,17 +448,17 @@ object MusicFreeRuntime {
         out
     }
 
-    suspend fun fetchRecommendedPlaylists(cfg: MusicFreePluginConfig, limit: Int = 10): List<MusicPlaylist> =
+    internal suspend fun fetchRecommendedPlaylists(cfg: MusicFreePluginConfig, page: Int): MusicPage<MusicPlaylist> =
         withContext(Dispatchers.IO) {
-            if (!cfg.supports("recommendSheets")) return@withContext emptyList()
-            val raw = runJS(cfg.script, "globalThis.__mfRecommendSheets($limit)", timeoutSec = 18)
-            val arr = raw as? JSONArray ?: return@withContext emptyList()
+            if (!cfg.supports("recommendSheets")) return@withContext MusicPage()
+            val raw = runJS(cfg.script, "globalThis.__mfRecommendSheets($page)", timeoutSec = 18) as JSONObject
+            val arr = raw.getJSONArray("data")
             val out = mutableListOf<MusicPlaylist>()
             for (i in 0 until arr.length()) {
                 val sheet = arr.optJSONObject(i) ?: continue
                 val title = sheet.optString("title").ifBlank { sheet.optString("name") }.trim()
                 if (title.isEmpty()) continue
-                val rawId = sheet.optString("id").ifBlank { UUID.randomUUID().toString() }
+                val rawId = sheet.optString("id").ifBlank { title + ":" + sheet.optString("artist") }
                 val cover = httpsUrl(sheet.optString("artwork").ifBlank { sheet.optString("coverImg") })
                 val count = sheet.optInt("worksNum", sheet.optInt("worksNums", 0))
                 val playCnt = sheet.optDouble("playCount", 0.0)
@@ -465,14 +477,13 @@ object MusicFreeRuntime {
                     pluginId = cfg.pluginID,
                 )
             }
-            out
+            MusicPage(out, raw.getBoolean("hasMore"))
         }
 
-    suspend fun fetchPlaylistTracks(cfg: MusicFreePluginConfig, sheetPayload: String): List<MusicTrack> =
+    internal suspend fun fetchPlaylistTracks(cfg: MusicFreePluginConfig, sheetPayload: String, page: Int): MusicPage<MusicTrack> =
         withContext(Dispatchers.IO) {
-            val raw = runCatching { runJS(cfg.script, "globalThis.__mfSheetInfo(${JSONObject.quote(sheetPayload)})", timeoutSec = 18) }.getOrNull()
-            val arr = raw as? JSONArray ?: return@withContext emptyList()
-            (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { toTrack(it, cfg) } }
+            val raw = runJS(cfg.script, "globalThis.__mfSheetInfo(${JSONObject.quote(sheetPayload)}, $page)", timeoutSec = 18)
+            trackPage(cfg, raw as JSONObject)
         }
 
     suspend fun resolveAudio(
@@ -1249,12 +1260,16 @@ object MusicFreeRuntime {
       supportedSearchType: Array.isArray(p.supportedSearchType) ? p.supportedSearchType.map(String) : ['music'],
     };
   };
+  const mfPage = (result, field = 'data') => {
+    const data = Array.isArray(result) ? result : result && (result[field] || result.data);
+    if (!Array.isArray(data)) throw new Error('MusicFree 未返回列表');
+    const hasMore = typeof result.hasMore === 'boolean' ? result.hasMore
+      : typeof result.isEnd === 'boolean' ? !result.isEnd : data.length > 0;
+    return { data, hasMore };
+  };
   g.__mfSearch = async (query, page) => {
     const p = g.__mfResolvePlugin();
-    if (typeof p.search !== 'function') return { data: [] };
-    const r = await p.search(query, page || 1, 'music');
-    if (Array.isArray(r)) return { data: r };
-    return { data: Array.isArray(r && r.data) ? r.data : [] };
+    return mfPage(await p.search(query, page, 'music'));
   };
   g.__mfCharts = async (maxBoards) => {
     const p = g.__mfResolvePlugin();
@@ -1266,19 +1281,18 @@ object MusicFreeRuntime {
       else if (grp && (grp.id || grp.title)) flat.push(grp);
     }
     const out = [];
-    for (const board of flat.slice(0, maxBoards || 4)) {
+    for (const board of flat.slice(0, maxBoards)) {
       try {
         const det = await p.getTopListDetail(board, 1);
         const tracks = Array.isArray(det && det.musicList) ? det.musicList
           : (Array.isArray(det && det.data) ? det.data : (Array.isArray(det) ? det : []));
-        if (tracks.length) out.push({ board: (det && det.topListItem) || board, tracks: tracks.slice(0, 30) });
+        if (tracks.length) out.push({ board: (det && det.topListItem) || board, tracks: tracks.slice(0, 100) });
       } catch (_) {}
     }
     return out;
   };
-  g.__mfRecommendSheets = async (limit) => {
+  g.__mfRecommendSheets = async (page) => {
     const p = g.__mfResolvePlugin();
-    if (typeof p.getRecommendSheetsByTag !== 'function') return [];
     let tag = { id: '', title: '默认' };
     if (typeof p.getRecommendSheetTags === 'function') {
       try {
@@ -1287,17 +1301,14 @@ object MusicFreeRuntime {
         else if (tags && Array.isArray(tags.data) && tags.data[0] && Array.isArray(tags.data[0].data) && tags.data[0].data[0]) tag = tags.data[0].data[0];
       } catch (_) {}
     }
-    const r = await p.getRecommendSheetsByTag(tag, 1);
-    const list = Array.isArray(r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-    return list.slice(0, limit || 10);
+    return mfPage(await p.getRecommendSheetsByTag(tag, page));
   };
-  g.__mfSheetInfo = async (sheetPayload) => {
+  g.__mfSheetInfo = async (sheetPayload, page) => {
     const p = g.__mfResolvePlugin();
-    if (typeof p.getMusicSheetInfo !== 'function') return [];
+    if (typeof p.getMusicSheetInfo !== 'function') return mfPage([]);
     let sheetObj = { id: sheetPayload };
     try { const parsed = JSON.parse(sheetPayload); if (parsed && typeof parsed === 'object') sheetObj = parsed; } catch (_) {}
-    const r = await p.getMusicSheetInfo(sheetObj, 1);
-    return Array.isArray(r && r.musicList) ? r.musicList : (Array.isArray(r && r.data) ? r.data : []);
+    return mfPage(await p.getMusicSheetInfo(sheetObj, page), 'musicList');
   };
   g.__mfMediaSource = async (musicItem, qualities) => {
     const p = g.__mfResolvePlugin();

@@ -105,7 +105,7 @@ internal fun ColumnScope.NovelSearchPage(
     if (submitted && !results.running && !stopped && results.groups.isEmpty()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             when {
-                results.failures == results.total -> NovelNotice("书源连接失败", "重试") { onSubmit(term) }
+                results.failures > 0 -> NovelNotice("部分书源连接失败", "重试") { results.loadMore(retry = true) }
                 selected.isNotEmpty() -> NovelNotice("没有找到相关书籍", "搜全部书源") { onScope("") }
                 else -> NovelNotice("没有找到相关书籍")
             }
@@ -146,6 +146,7 @@ internal fun ColumnScope.NovelSearchPage(
                 SearchBook(match.first.book, term, index == 0, { onOpen(match.first.source.id, match.first.book) },
                     match, { versions = match })
             }
+            novelSearchFooter(results)
         }
     }
     versions?.let { match ->
@@ -156,6 +157,16 @@ internal fun ColumnScope.NovelSearchPage(
                     onOpen(edition.source.id, edition.book)
                 }
             } }
+        }
+    }
+}
+
+internal fun LazyListScope.novelSearchFooter(results: NovelSearchResults) {
+    if (results.running || (!results.hasMore && results.failures == 0)) return
+    item {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            if (results.hasMore) GlassTextButton("加载更多") { results.loadMore() }
+            if (results.failures > 0) GlassTextButton("重试失败书源") { results.loadMore(retry = true) }
         }
     }
 }

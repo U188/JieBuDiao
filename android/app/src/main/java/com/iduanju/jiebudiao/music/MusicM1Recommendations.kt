@@ -47,6 +47,15 @@ internal class MusicM1RecommendationsPage(val source: MusicCatalogSource) {
     var firstVisible = 0
     var offset = 0
     private val expanded = mutableStateMapOf<Int, String>()
+    private var batch = 0
+
+    fun showBatch(number: Int, list: LazyListState) {
+        if (batch == number) return
+        batch = number
+        openedId = null
+        expanded.clear()
+        list.requestScrollToItem(0)
+    }
 
     fun selection(row: Int, group: List<MusicPlaylist>): Int =
         group.indexOfFirst { it.id == expanded[row] }.coerceAtLeast(0)
@@ -90,10 +99,11 @@ private fun RecommendationList(
     page: MusicM1RecommendationsPage, session: MusicCatalogSession, width: Dp, pad: Dp,
     refresh: () -> Unit, onOpen: (MusicPlaylist) -> Unit,
 ) {
-    val result = session.recommendations ?: return
-    val sheets = result.playlists
+    val result = session.recommendations
+    val sheets = result.items
     val groups = remember(sheets) { sheets.chunked(3) }
     val list = remember(page) { LazyListState(page.firstVisible, page.offset) }
+    LaunchedEffect(session.playlistBatch) { page.showBatch(session.playlistBatch, list) }
     val bottom = rootBottomInset() + 12.dp
     DisposableEffect(list) {
         onDispose {
@@ -101,7 +111,9 @@ private fun RecommendationList(
             page.offset = list.firstVisibleItemScrollOffset
         }
     }
-    RecommendationToolbar(page.listMode, result, pad) { toList ->
+    RecommendationToolbar(page.listMode, result, pad, {
+        if (result.hasMore) session.nextPlaylists(replace = true) else refresh()
+    }) { toList ->
         if (page.listMode != toList) {
             val first = list.firstVisibleItemIndex.coerceAtMost(if (page.listMode) sheets.lastIndex else groups.lastIndex)
             val target = page.changeView(toList, groups, first, list.canScrollBackward)
@@ -109,7 +121,7 @@ private fun RecommendationList(
         }
     }
     when {
-        session.loading -> MusicM1Notice("正在刷新")
+        result.loading && session.refreshing -> MusicM1Notice("正在刷新")
         CatalogSection.Playlists in session.failures -> MusicM1Notice("刷新失败，已保留上次推荐", refresh)
     }
     fun open(row: Int, item: MusicPlaylist) {
@@ -131,14 +143,8 @@ private fun RecommendationList(
                     RecommendationGroup(page, row, group, width) { open(row, it) }
                 }
             }
-            item("recommendations-footer") {
-                Hairline(Modifier.padding(top = 10.dp))
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TextButton(refresh, enabled = !session.loading) {
-                        Icon(Icons.Filled.Refresh, null, Modifier.size(17.dp))
-                        Text("刷新推荐", Modifier.padding(start = 6.dp), style = IdjType.action)
-                    }
-                }
+            if (CatalogSection.Playlists !in session.failures) item("recommendations-footer") {
+                MusicPageFooter(result, list) { session.nextPlaylists() }
             }
         }
     }
@@ -171,7 +177,7 @@ private fun RecommendationGroup(
 
 @Composable
 private fun RecommendationToolbar(
-    listMode: Boolean, result: MusicProviderHub.RecommendPlaylistsResult, pad: Dp, change: (Boolean) -> Unit,
+    listMode: Boolean, result: MusicPager<MusicPlaylist>, pad: Dp, swap: () -> Unit, change: (Boolean) -> Unit,
 ) {
     val colors = IdjThemeColors
     Row(Modifier.fillMaxWidth().padding(horizontal = pad), verticalAlignment = Alignment.CenterVertically,
@@ -185,10 +191,13 @@ private fun RecommendationToolbar(
                 if (active) Spacer(Modifier.align(Alignment.BottomCenter).size(21.dp, 3.dp).background(colors.accent, CircleShape))
             }
         }
-        Spacer(Modifier.weight(1f))
-        val prefix = if (result.isPersonalized) "为你推荐 · " else "共 "
-        Text("$prefix${result.playlists.size} 张", color = colors.secondary, style = IdjType.meta,
+        Text(if (result.personalized) "为你推荐" else "${result.items.size} 张", Modifier.weight(1f),
+            color = colors.secondary, style = IdjType.meta,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextButton(swap, enabled = !result.loading) {
+            if (result.loading) GlassSpinner(size = 17.dp) else Icon(Icons.Filled.Refresh, null, Modifier.size(17.dp))
+            Text(if (result.hasMore) "换一批" else "刷新", Modifier.padding(start = 6.dp), style = IdjType.action)
+        }
     }
 }
 

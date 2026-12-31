@@ -63,8 +63,9 @@ internal data class ReplayFeed(
 ) {
     fun append(page: SportsReplayPage, playable: Boolean, now: Long): ReplayFeed {
         require(page.page == nextPage)
-        return copy(matches = (matches + page.matches).distinctBy { it.id },
-            nextPage = if (page.hasMore) page.page + 1 else null, loading = false, error = null,
+        val merged = (matches + page.matches).distinctBy { it.id }
+        return copy(matches = merged,
+            nextPage = if (page.hasMore && merged.size > matches.size) page.page + 1 else null, loading = false, error = null,
             canPlay = playable, updatedAt = now, retryRefresh = false)
     }
 

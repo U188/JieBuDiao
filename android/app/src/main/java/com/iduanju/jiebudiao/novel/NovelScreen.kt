@@ -47,7 +47,7 @@ fun NovelScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("novel", 0) }
-    val searchHistory = remember(context) { SearchHistoryStore(context, "novel") }
+    val searchHistory = remember(context) { SearchHistoryStore(context, "novel", Int.MAX_VALUE) }
     // Small collections are parsed in place; a big one (megabytes of JSON) off the main thread, see [awaitSources].
     val rawSources = remember { prefs.getString("sources", "[]")!! }
     val knownSources = remember { SourceMemo.peek(rawSources) ?: if (rawSources.length < 64_000) SourceMemo.parse(rawSources) else null }
@@ -478,7 +478,7 @@ fun NovelScreen(
         val book = currentBook ?: return emptyList()
         val id = bookSource
         val toc = chapters
-        return withContext(Dispatchers.IO) { cache.search(id, book.url, toc, term) }
+        return runInterruptible(Dispatchers.IO) { cache.search(id, book.url, toc, term) }
     }
     // Saves the book to the shelf (cache + tombstone + plugin sync) and refreshes the shelf.
     suspend fun persistShelf(book: NovelHit) {
@@ -650,7 +650,7 @@ fun NovelScreen(
             try {
                 awaitSources()
                 val sc = sources.firstOrNull { it.id == id } ?: error("书源已删除")
-                val details = withContext(Dispatchers.IO) { NovelSources.details(sc, book.url) }
+                val details = runInterruptible(Dispatchers.IO) { NovelSources.details(sc, book.url) }
                 if (bookSource != id || currentBook?.url != book.url) return@LaunchedEffect
                 bookDetails = details
                 if (details.chapters.isNotEmpty()) {

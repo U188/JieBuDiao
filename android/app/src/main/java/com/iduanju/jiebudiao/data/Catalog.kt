@@ -34,7 +34,7 @@ object Catalog {
     private val coverAlternatives = android.util.LruCache<String, List<String>>(512)
     private val previewHints = android.util.LruCache<String, Pair<String, String>>(512)
     private val channelHints = java.util.concurrent.ConcurrentHashMap<String, LiveKey>()
-    private class DetailSlot(val sportsLeague: String? = null, val sportsDate: String? = null) {
+    private class DetailSlot(val sportsLeague: String? = null, val sportsDate: String? = null, val sportsLine: String? = null) {
         @Volatile var cached: Pair<HGSeriesDetail, Long>? = null
 
         fun fresh(): HGSeriesDetail? {
@@ -98,9 +98,9 @@ object Catalog {
     }
     fun sportsSeriesId(pluginId: String, matchId: String): String = PluginVideo.sid(pluginId, "sports|$matchId")
 
-    internal fun rememberSportsFixture(pluginId: String, matchId: String, leagueId: String?, date: String?) {
+    internal fun rememberSportsFixture(pluginId: String, matchId: String, leagueId: String?, date: String?, lineId: String) {
         val sid = sportsSeriesId(pluginId, matchId)
-        synchronized(details) { details[sid] = DetailSlot(leagueId, date) }
+        synchronized(details) { details[sid] = DetailSlot(leagueId, date, lineId) }
     }
 
     internal fun parseSportsSeries(sid: String): Pair<String, String>? {
@@ -260,7 +260,7 @@ object Catalog {
             val (pluginId, matchId, lineId) = requireNotNull(parseSportsEpisode(ep.vid))
             val provider = IdjApp.instance.plugins.sports(pluginId)
             friendly {
-                val match = provider.playbackMatch(matchId, detailSlot(sportsSeriesId(pluginId, matchId)))
+                val match = provider.playbackMatch(matchId, detailSlot(sportsSeriesId(pluginId, matchId)), lineId)
                 val line = match.lines.firstOrNull { it.id == lineId }
                     ?: throw PluginException("E_NOT_FOUND", "当前比赛没有所选线路")
                 val response = provider.play(match, line)
@@ -302,10 +302,10 @@ object Catalog {
         }
     }
 
-    private fun PluginSports.playbackMatch(matchId: String, slot: DetailSlot): SportsMatch {
+    private fun PluginSports.playbackMatch(matchId: String, slot: DetailSlot, lineId: String? = slot.sportsLine): SportsMatch {
         ensureReady()
         val league = slot.sportsLeague
-        val match = if (supports("match")) match(matchId, league) else {
+        val match = if (supports("match")) match(matchId, league, lineId) else {
             val date = slot.sportsDate?.takeUnless { it == sportsTodayDate() }
             matches(league, date, date?.let { ZoneId.systemDefault().id })
                 .firstOrNull { it.id == matchId && (league == null || it.leagueId == league) }

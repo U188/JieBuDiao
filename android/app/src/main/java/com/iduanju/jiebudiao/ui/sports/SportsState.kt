@@ -154,8 +154,9 @@ internal fun SportsSection<SportsNewsPage>.mergeNews(
     if (page == 1) return this
     val prior = previous.data
     check(prior != null && prior.hasMore && prior.page + 1 == page) { "资讯页码不连续" }
-    val items = (prior.items + batch.items).forLeague(leagueId).distinctBy { it.id }
-    return copy(data = batch.copy(items = items))
+    val existing = prior.items.forLeague(leagueId)
+    val items = (existing + batch.items.forLeague(leagueId)).distinctBy { it.id }
+    return copy(data = batch.copy(items = items, hasMore = batch.hasMore && items.size > existing.size))
 }
 
 internal fun SportsLeagueState.forDate(date: String) = copy(
@@ -832,7 +833,7 @@ class SportsViewModel(
                     val loaded = if (provider.supports("match")) {
                         val detail = source.loadSection(
                             source.key(SportsCacheKind.MATCH_DETAIL, "matchId" to matchId, "leagueId" to leagueId),
-                            forceRefresh = sameMatch,
+                            forceRefresh = sameMatch || provider.inst.bundle.manifest.settings.isNotEmpty(),
                         ) { provider.matchDetail(matchId, leagueId) }
                         SportsMatchState(
                             detail = detail,

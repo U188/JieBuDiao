@@ -1,6 +1,8 @@
 package com.iduanju.jiebudiao.music
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,8 +22,18 @@ fun MusicAlbumDetailScreen(name: String, albumId: String?, artist: String, artis
 }
 
 @Composable
-internal fun MusicChartScreen(chart: MusicChart?, onBack: () -> Unit) {
-    MusicM3ChartScreen(chart, onBack)
+internal fun MusicChartScreen(model: MusicHomeViewModel, chart: MusicChart?, onBack: () -> Unit) {
+    val charts = remember(model, chart) { chart?.let(model::chartsFor).orEmpty() }
+    val first = charts.indexOfFirst { it.id == chart?.id }
+    if (first < 0 || charts.size < 2) {
+        MusicM3ChartScreen(chart, onBack)
+        return
+    }
+    val pager = rememberPagerState(initialPage = first) { charts.size }
+    LaunchedEffect(first, charts.size) { pager.scrollToPage(first) }
+    HorizontalPager(state = pager, key = { charts[it].id }) { index ->
+        MusicM3ChartScreen(charts[index], onBack)
+    }
 }
 
 @Composable

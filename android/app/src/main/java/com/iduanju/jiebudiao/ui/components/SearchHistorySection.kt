@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 
+internal const val HistoryPageSize = 20
+
 @Composable
 internal fun rememberClearSearchHistory(onClear: () -> Unit): () -> Unit {
     var confirming by remember { mutableStateOf(false) }
@@ -52,6 +54,9 @@ internal fun SearchHistorySection(
 ) {
     if (entries.isEmpty()) return
     var editing by rememberSaveable(tag) { mutableStateOf(false) }
+    var start by rememberSaveable(tag) { mutableIntStateOf(0) }
+    val offset = start.coerceAtMost(entries.lastIndex / HistoryPageSize * HistoryPageSize)
+    val end = minOf(offset + HistoryPageSize, entries.size)
     val requestClear = rememberClearSearchHistory { onClear(); editing = false }
     Column(modifier.fillMaxWidth().testTag("${tag}History")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -64,7 +69,7 @@ internal fun SearchHistorySection(
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            entries.forEach { term ->
+            entries.subList(offset, end).forEach { term ->
                 key(term) {
                     Row(
                         Modifier.widthIn(min = 48.dp, max = 260.dp).clip(CircleShape).background(chipColor)
@@ -84,6 +89,10 @@ internal fun SearchHistorySection(
                     }
                 }
             }
+        }
+        if (entries.size > HistoryPageSize) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(enabled = offset > 0, onClick = { start = offset - HistoryPageSize }) { Text("上一页", color = secondaryColor) }
+            TextButton(enabled = end < entries.size, onClick = { start = end }) { Text("下一页", color = secondaryColor) }
         }
     }
 }

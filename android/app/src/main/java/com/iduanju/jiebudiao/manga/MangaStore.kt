@@ -164,7 +164,7 @@ class MangaStore(ctx: Context) {
         val snapshot = progress.toMap()
         val meta = progressMeta()
         fun encode() = sp.edit()
-            .putString("stv.manga.progress", JSONArray(snapshot.values.sortedByDescending { it.at }.take(100).map { it.toJSON() }).toString())
+            .putString("stv.manga.progress", JSONArray(snapshot.values.sortedByDescending { it.at }.map { it.toJSON() }).toString())
             .putString("stv.manga.progressMeta", meta.toJSON().toString())
         if (deferred) writer.schedule(::encode) else {
             writer.cancel()
@@ -195,7 +195,7 @@ class MangaStore(ctx: Context) {
             }
             alive.sortByDescending { it.at }
             val trimmedDeleted = if (deleted.size > 400) deleted.entries.sortedByDescending { it.value }.take(400).associate { it.key to it.value } else deleted
-            return alive.take(100) to ProgressMeta(trimmedDeleted)
+            return alive to ProgressMeta(trimmedDeleted)
         }
 
         fun mergeFavoritesState(

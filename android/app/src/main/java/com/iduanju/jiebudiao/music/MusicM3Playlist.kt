@@ -29,7 +29,7 @@ import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 internal fun MusicPlaylist.partialResult(tracks: List<MusicTrack>) = isCloud && tracks.isNotEmpty() && tracks.size < trackCountHint
 
@@ -55,32 +55,24 @@ internal fun MusicM3PlaylistScreen(playlist: MusicPlaylist?, origin: String = "�
                     ?: playlist.tracks.firstOrNull()?.sourceDisplayLabel ?: playlist.source?.label.orEmpty()
                 val canLoad = playlist.isCloud && source != null && (source.isMusicFree ||
                     IdjApp.instance.plugins.knownCapability(source.id, "playlistDetail"))
-                var tracks by remember(playlist.tracks) { mutableStateOf(playlist.tracks) }
-                var loading by remember { mutableStateOf(canLoad && tracks.isEmpty()) }
-                var failed by remember { mutableStateOf(false) }
-                LaunchedEffect(loading, playlist.tracks) {
-                    if (!loading) return@LaunchedEffect
-                    failed = false
-                    try {
-                        val result = MusicProviderHub.fetchRemotePlaylistTracks(playlist.source ?: MusicSourceKind.PLUGIN,
-                            playlist.remoteId.orEmpty(), null, owner)
-                        ensureActive()
-                        if (owner == null || catalogForDetail(owner) != source) return@LaunchedEffect
-                        if (result.isNotEmpty() && result.size >= tracks.size) {
-                            tracks = result
-                            if (accountList) store.updateCloudPlaylistTracks(playlist.id, result)
-                        } else if (tracks.isNotEmpty()) failed = true
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        failed = true
-                    } finally {
-                        loading = false
+                val pager = remember(canLoad) { if (canLoad) MusicPager(MusicTrack::id) else null }
+                val scope = rememberCoroutineScope()
+                suspend fun load() {
+                    if (pager == null || source == null) return
+                    val loaded = pager.load(refresh = pager.items.isEmpty()) { page ->
+                        val result = source.playlistDetail(playlist.remoteId.orEmpty(), page)
+                        if (catalogForDetail(source.id) != source) throw CancellationException()
+                        result
+                    }
+                    if (loaded && accountList && pager.page == 1) {
+                        store.updateCloudPlaylistTracks(playlist.id, pager.items)
                     }
                 }
-                key(tracks) {
-                    PlaylistContent(playlist, label, tracks, origin, pad, loading, failed,
-                        retry = if (canLoad) ({ loading = true }) else null, onBack = onBack)
+                LaunchedEffect(pager) { load() }
+                val tracks = pager?.items?.takeIf { it.isNotEmpty() } ?: playlist.tracks
+                key(if (pager == null) tracks else pager.items.isEmpty()) {
+                    PlaylistContent(playlist, label, tracks, origin, pad, pager,
+                        load = { scope.launch { load() } }, onBack = onBack)
                 }
             }
         }
@@ -90,18 +82,20 @@ internal fun MusicM3PlaylistScreen(playlist: MusicPlaylist?, origin: String = "�
 @Composable
 private fun PlaylistContent(
     playlist: MusicPlaylist, source: String, tracks: List<MusicTrack>, origin: String, pad: Dp,
-    loading: Boolean, failed: Boolean, retry: (() -> Unit)?, onBack: () -> Unit,
+    pager: MusicPager<MusicTrack>?, load: () -> Unit, onBack: () -> Unit,
 ) {
     val player = IdjApp.instance.musicPlayer
     val list = rememberLazyListState()
     val focus = LocalFocusManager.current
     val choices = remember { M3PlaylistSelection() }
-    val find = remember { M3PlaylistFind(list, tracks) }
+    val currentTracks = rememberUpdatedState(tracks)
+    val find = remember { M3PlaylistFind(list, currentTracks) }
     var group by rememberSaveable { mutableIntStateOf(0) }
     var showOrder by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
     var saved by rememberSaveable { mutableStateOf(false) }
-    val partial = playlist.partialResult(tracks)
+    val loading = pager != null && (pager.loading || (pager.page == 0 && !pager.failed))
+    val partial = pager?.hasMore == true || playlist.partialResult(tracks)
     val duration = remember(tracks, partial) { if (partial) null else m3Seconds(tracks, tracks.indices) }
     val active = player.currentTrack?.takeIf { player.hasActiveSession }
     val playingIndex = remember(active, tracks) { tracks.indexOfFirst { it.samePlaylistRecording(active) } }
@@ -138,19 +132,17 @@ private fun PlaylistContent(
                     saved = true
                 } else GlassToast.show("已保存到曲库 · 自建歌单")
             }
-            if (partial) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val note = when { loading -> "正在重新加载"; failed -> "重试失败"; else -> "曲目不完整" }
-                Text("仅载入 ${tracks.size} 首，$note", Modifier.weight(1f), style = IdjType.action, color = colors.secondary)
-                if (retry != null) Text("重新加载", Modifier.heightIn(min = 48.dp).pressClick(enabled = !loading, onClick = retry)
-                    .padding(vertical = 13.dp), color = colors.accent, style = IdjType.action)
+            if (tracks.isNotEmpty() && partial && pager?.items.isNullOrEmpty()) {
+                val note = when { loading -> "正在读取曲目"; pager?.failed == true -> "加载失败"; else -> "曲目不完整" }
+                MusicM1Notice("已载入 ${tracks.size} 首，$note", load.takeIf { pager != null && !loading })
             }
             when {
-                tracks.isNotEmpty() -> M3PlaylistPoster(tracks, group, { group = it }, choices)
+                tracks.isNotEmpty() -> M3PlaylistPoster(tracks, group.coerceAtMost(tracks.lastIndex / 6), { group = it }, choices)
                 loading -> PlaylistLoading()
                 !playlist.isCloud -> EmptyState("歌单暂无曲目", actionText = "返回", onAction = onBack)
-                retry == null -> EmptyState("当前来源不支持读取曲目", actionText = "返回", onAction = onBack)
-                failed -> EmptyState("未能载入曲目", actionText = "重新加载", onAction = retry)
-                else -> EmptyState("暂无曲目", actionText = "重新加载", onAction = retry)
+                pager == null -> EmptyState("当前来源不支持读取曲目", actionText = "返回", onAction = onBack)
+                pager.failed -> EmptyState("未能载入曲目", actionText = "重新加载", onAction = load)
+                else -> EmptyState("暂无曲目", actionText = "重新加载", onAction = load)
             }
         }
         if (tracks.isNotEmpty()) {
@@ -159,6 +151,9 @@ private fun PlaylistContent(
             }
             items(find.visible, key = { it }, contentType = { "track" }) { index ->
                 M3PlaylistRow(tracks, index, !playlist.isCloud, choices, index == playingIndex)
+            }
+            if (pager != null && pager.items.isNotEmpty()) item("playlist-footer") {
+                MusicPageFooter(pager, list, auto = find.field.text.isBlank(), onMore = load)
             }
         }
     }

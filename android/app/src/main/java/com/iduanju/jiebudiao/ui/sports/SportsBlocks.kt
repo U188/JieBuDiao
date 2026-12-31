@@ -86,16 +86,14 @@ fun SportsBlocks(
     registry: SportsBlockRegistry = SportsBlockRegistry,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        blocks.asSequence().take(MAX_BLOCKS).forEach { block ->
+        blocks.forEach { block ->
             SportsBlockContent(block = block, registry = registry)
         }
     }
 }
 
-private const val MAX_BLOCKS = 64
 private const val MAX_TEXT_LENGTH = 1200
 private const val MAX_TITLE_LENGTH = 160
-private const val MAX_ITEMS = 24
 
 internal data class StatItem(val label: String, val value: String, val sub: String?)
 internal data class PeriodScore(val label: String, val home: String, val away: String)
@@ -225,7 +223,7 @@ private fun BlockSurface(title: String, content: @Composable () -> Unit) {
 internal fun readStatItems(raw: JSONObject): List<StatItem> {
     val rows = firstArray(raw, "stats", "items", "values")
     val result = if (rows != null) {
-        (0 until minOf(rows.length(), MAX_ITEMS)).mapNotNull { index ->
+        (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val label = firstString(row, "label", "name", "key") ?: return@mapNotNull null
             val value = firstString(row, "value", "score", "data") ?: return@mapNotNull null
@@ -235,7 +233,7 @@ internal fun readStatItems(raw: JSONObject): List<StatItem> {
         val values = raw.optJSONObject("values") ?: raw.optJSONObject("data") ?: return emptyList()
         val items = ArrayList<StatItem>()
         val keys = values.keys()
-        while (keys.hasNext() && items.size < MAX_ITEMS) {
+        while (keys.hasNext()) {
             val key = keys.next()
             val value = safeString(values.opt(key)) ?: continue
             items += StatItem(key.take(MAX_TITLE_LENGTH), value, null)
@@ -250,7 +248,7 @@ internal fun readPeriodScores(raw: JSONObject): List<PeriodScore> {
     val homeScores = raw.optJSONArray("home")
     val awayScores = raw.optJSONArray("away")
     if (columns != null && homeScores != null && awayScores != null) {
-        return (0 until minOf(columns.length(), MAX_ITEMS)).mapNotNull { index ->
+        return (0 until columns.length()).mapNotNull { index ->
             val label = safeString(columns.opt(index)) ?: return@mapNotNull null
             val home = safeString(homeScores.opt(index)) ?: return@mapNotNull null
             val away = safeString(awayScores.opt(index)) ?: return@mapNotNull null
@@ -259,7 +257,7 @@ internal fun readPeriodScores(raw: JSONObject): List<PeriodScore> {
     }
     val rows = firstArray(raw, "periods", "scores", "periodScores")
     if (rows != null) {
-        return (0 until minOf(rows.length(), MAX_ITEMS)).mapNotNull { index ->
+        return (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val label = firstString(row, "label", "period", "name", "quarter") ?: return@mapNotNull null
             val home = firstString(row, "home", "homeScore", "left") ?: return@mapNotNull null
@@ -271,7 +269,7 @@ internal fun readPeriodScores(raw: JSONObject): List<PeriodScore> {
     val values = raw.optJSONObject("periodScores") ?: raw.optJSONObject("scores") ?: return emptyList()
     val result = ArrayList<PeriodScore>()
     val keys = values.keys()
-    while (keys.hasNext() && result.size < MAX_ITEMS) {
+    while (keys.hasNext()) {
         val key = keys.next()
         val value = values.opt(key)
         val pair = scorePair(value) ?: continue

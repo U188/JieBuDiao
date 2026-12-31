@@ -199,9 +199,9 @@ internal class TvActorRankViewModel : androidx.lifecycle.ViewModel() {
                 val page = source.actorRank(offset, session, actors.size)
                 val seen = actors.mapTo(hashSetOf()) { it.id }
                 val fresh = page.actors.filter { seen.add(it.id) }
-                actors = (actors + fresh).take(300)
+                actors = actors + fresh
                 if (page.date.isNotBlank()) date = page.date
-                hasMore = page.hasMore && fresh.isNotEmpty() && actors.size < 300 &&
+                hasMore = page.hasMore && fresh.isNotEmpty() &&
                     (page.nextOffset > offset || page.sessionId != session)
                 offset = page.nextOffset
                 session = page.sessionId

@@ -280,6 +280,15 @@ object PlayerPrefs {
     fun setAutoContinueNextDrama(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("auto_continue_next_drama", on).apply()
     fun getAutoNext(ctx: Context): Boolean = prefs(ctx).getBoolean("auto_next", true)
     fun setAutoNext(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("auto_next", on).apply()
+    internal fun getEpisodeMarks(ctx: Context, seriesId: String): EpisodeMarks = with(prefs(ctx)) {
+        EpisodeMarks(getLong("intro_ms:$seriesId", 0L), getLong("outro_ms:$seriesId", 0L))
+    }
+    internal fun setEpisodeMark(ctx: Context, seriesId: String, part: SkipPart, lengthMs: Long) {
+        val key = if (part == SkipPart.Intro) "intro_ms:$seriesId" else "outro_ms:$seriesId"
+        val editor = prefs(ctx).edit()
+        if (lengthMs == 0L) editor.remove(key) else editor.putLong(key, lengthMs)
+        editor.apply()
+    }
     private val shared by lazy { prefs(com.iduanju.jiebudiao.IdjApp.instance) }
     private val backgroundState by lazy { androidx.compose.runtime.mutableStateOf(shared.getBoolean("background_play", false)) }
     private val danmakuState by lazy { androidx.compose.runtime.mutableStateOf(shared.getBoolean("danmaku_on", true)) }

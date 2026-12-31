@@ -76,7 +76,7 @@ data class LiveData(val ref: LiveRef, val list: LiveList) {
     /** Every name a programme guide may know these channels by. */
     val guideKeys: Set<String> by lazy { list.channels.flatMap { (_, c) -> listOf(c.tvgId, c.tvgName, c.name) }.map(EpgParser::key).filter { it.isNotEmpty() }.toSet() }
 }
-data class SearchHit(val ref: SiteRef, val items: List<VodItem>, val error: String?)
+data class SearchHit(val ref: SiteRef, val items: List<VodItem>, val error: String?, val hasMore: Boolean = false)
 
 /**
  * Everything TVBox behind one object: spider sessions, vod calls with stale-while-revalidate caching, parsing, live lists,
@@ -331,15 +331,16 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
     }
 
     /** Results per site in the order they arrive: bounded parallelism, own deadline per site, no barrier. */
-    fun searchAll(uids: List<String>, key: String, parallel: Int = 8): Flow<SearchHit> = channelFlow {
+    fun searchAll(pages: Map<String, Int>, key: String, parallel: Int = 8): Flow<SearchHit> = channelFlow {
         val gate = Semaphore(parallel)
-        for (uid in uids) {
+        for ((uid, page) in pages) {
             val ref = sites[uid] ?: continue
             launch {
                 gate.withPermit {
                     val hit = try {
-                        val text = call(ref, "搜索", minOf(ref.site.timeoutMs, SEARCH_TIMEOUT_MS)) { it.searchContent(key, true, "1") }
-                        SearchHit(ref, VodMapper.items(VodMapper.root(text, "搜索"), uid, fixer(ref)), null)
+                        val text = call(ref, "搜索", minOf(ref.site.timeoutMs, SEARCH_TIMEOUT_MS)) { it.searchContent(key, true, page.toString()) }
+                        val result = VodMapper.page(VodMapper.root(text, "搜索"), uid, page, fixer(ref))
+                        SearchHit(ref, result.items, null, result.hasMore)
                     } catch (e: CancellationException) { throw e } catch (e: Exception) { SearchHit(ref, emptyList(), SpiderErrors.text(e)) }
                     send(hit)
                 }

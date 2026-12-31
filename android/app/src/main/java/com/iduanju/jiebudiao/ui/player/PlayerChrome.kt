@@ -50,6 +50,7 @@ import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.components.GlassBackdropState
 import com.iduanju.jiebudiao.ui.components.pressClick
+import com.iduanju.jiebudiao.ui.components.pressLongClick
 import com.iduanju.jiebudiao.ui.theme.mediaColors
 import com.iduanju.jiebudiao.ui.theme.mediaSkin
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -214,7 +215,6 @@ internal fun BottomConsole(
                     d.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 24.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = titleShadow,
                 )
-                SkipIntro(session, enabled)
             }
             Spacer(Modifier.height(4.dp))
             MetaRow(session, ui, label, enabled)
@@ -419,7 +419,6 @@ private fun VodControls(session: PlayerSession, ui: PlayerUi, dims: PlayerDimens
     val episodesWord = if (session.queued) "章节" else "选集"
     fun danmaku() { if (dm) { ui.applyDanmaku(!ui.danmaku); session.hint = if (ui.danmaku) "弹幕：开启" else "弹幕：关闭" } }
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SkipIntro(session, enabled)
         Spacer(Modifier.weight(1f))
         LandChip(Icons.Filled.GridView, episodesWord, null, ui.panel == PlayerPanel.Episodes, enabled) { ui.toggle(PlayerPanel.Episodes) }
         LandChip(Icons.Filled.Speed, "倍速", speed, ui.panel == PlayerPanel.Speed || activeSpeed != 1f, enabled) { ui.toggle(PlayerPanel.Speed) }
@@ -427,13 +426,6 @@ private fun VodControls(session: PlayerSession, ui: PlayerUi, dims: PlayerDimens
         LandChip(Icons.Filled.Subtitles, "弹幕", if (dm) (if (ui.danmaku) "开" else "关") else null, dm && ui.danmaku, enabled && dm) { danmaku() }
         LandChip(Icons.Filled.ClosedCaption, "音轨字幕", null, ui.panel == PlayerPanel.Tracks, enabled) { ui.toggle(PlayerPanel.Tracks) }
     }
-}
-
-@Composable
-internal fun SkipIntro(session: PlayerSession, enabled: Boolean) {
-    // derivedStateOf: recomposes only when the chip appears / disappears, not every tick.
-    val show by remember(session) { derivedStateOf { session.clock.pos < 15_000 && session.clock.dur > 45_000 } }
-    if (show) LandChip(Icons.Filled.SkipNext, "跳过片头", null, false, enabled) { session.seekTo(15_000) }
 }
 
 /** Source label · season · episode · current line. */
@@ -604,15 +596,22 @@ internal fun CircleBtn(icon: ImageVector, label: String, enabled: Boolean = true
 
 /** Landscape console chip: icon + title + value; accent capsule when on. Plain wells: the console is the glass. */
 @Composable
-internal fun LandChip(icon: ImageVector, title: String, value: String?, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
+internal fun LandChip(
+    icon: ImageVector, title: String, value: String?, on: Boolean, enabled: Boolean,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+) {
     val pc = mediaColors
+    val label = title + (value?.let { " $it" } ?: "")
+    val action = if (enabled && onLongClick != null) {
+        Modifier.pressLongClick(label = label, longLabel = "清除$title", onLongClick = onLongClick, onClick = onClick)
+    } else Modifier.pressClick(enabled = enabled, label = label, onClick = onClick)
     Row(Modifier.heightIn(min = 34.dp).graphicsLayer { alpha = if (enabled) 1f else 0.45f }
         .clip(CircleShape).background(if (on) pc.accentSoft else Color.White.copy(0.10f))
         .border(0.8.dp, if (on) pc.accentLine else Color.White.copy(0.12f), CircleShape)
-        .pressClick(enabled = enabled, label = title + (value?.let { " $it" } ?: ""), onClick = onClick).padding(horizontal = 13.dp, vertical = 5.dp),
+        .then(action).padding(horizontal = 13.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(icon, null, tint = if (on) pc.accent else Color.White, modifier = Modifier.size(17.dp))
-        Text(title + (value?.let { " $it" } ?: ""), color = if (on) pc.accent else Color.White.copy(0.86f), fontSize = 13.sp, maxLines = 1, softWrap = false)
+        Text(label, color = if (on) pc.accent else Color.White.copy(0.86f), fontSize = 13.sp, maxLines = 1, softWrap = false)
     }
 }
 

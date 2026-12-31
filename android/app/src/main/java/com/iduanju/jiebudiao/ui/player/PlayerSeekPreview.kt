@@ -247,6 +247,7 @@ fun SeekPreviewOverlay(
     portraitVideo: Boolean,
     shuttle: Boolean = false,
     modifier: Modifier = Modifier,
+    regionLabel: (Long, Long) -> String? = { _, _ -> null },
 ) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -298,14 +299,14 @@ fun SeekPreviewOverlay(
         ) {
             val dur = durationProvider().coerceAtLeast(0L)
             val target = ((state.fraction ?: shownFraction[0]) * dur).toLong()
-            if (shuttle) ShuttlePreview(state, frame, coverUrl, portraitVideo, target)
+            if (shuttle) ShuttlePreview(state, frame, coverUrl, portraitVideo, target, regionLabel(target, dur))
             else SeekPreviewCard(frame, coverUrl, imgW, imgH, cardW, target, dur, target - state.startMs)
         }
     }
 }
 
 @Composable
-private fun ShuttlePreview(state: SeekPreviewState, frame: ImageBitmap?, cover: String, portrait: Boolean, target: Long) {
+private fun ShuttlePreview(state: SeekPreviewState, frame: ImageBitmap?, cover: String, portrait: Boolean, target: Long, region: String?) {
     val shape = RoundedCornerShape(17.dp)
     val accent = Color(0xFFB9DFF6)
     Row(Modifier.background(Color(0xDC101B24), shape).border(1.dp, Color(0x24FFFFFF), shape).padding(6.dp),
@@ -332,7 +333,7 @@ private fun ShuttlePreview(state: SeekPreviewState, frame: ImageBitmap?, cover: 
                 }
                 drawLine(accent, Offset(center.x, 2.dp.toPx()), Offset(center.x, size.height - 2.dp.toPx()), 2.dp.toPx())
             }
-            Text(when { state.fine -> "精调中 · 1/5 灵敏度"; state.fromRail -> "上移手指，精细定位"; else -> "松开跳转" },
+            Text(region ?: when { state.fine -> "精调中 · 1/5 灵敏度"; state.fromRail -> "上移手指，精细定位"; else -> "松开跳转" },
                 color = Color(0xFFD5DFE6), fontSize = 11.sp, maxLines = 1)
         }
     }

@@ -123,9 +123,9 @@ private object ActorRanking {
             if (refresh) actors.clear()
             val seen = actors.mapTo(hashSetOf()) { it.id }
             val fresh = page.actors.filter { seen.add(it.id) }
-            actors.addAll(fresh.take(300 - actors.size))
+            actors.addAll(fresh)
             if (refresh || page.date.isNotEmpty()) date = page.date
-            more = page.hasMore && fresh.isNotEmpty() && actors.size < 300
+            more = page.hasMore && fresh.isNotEmpty()
             offset = page.nextOffset
             session = page.sessionId
             loadedPluginId = pid

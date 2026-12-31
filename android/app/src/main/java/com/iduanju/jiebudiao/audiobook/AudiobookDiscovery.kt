@@ -124,7 +124,7 @@ private fun DiscoveryFeed(
     val visible = remember(books, featured, narrator) {
         books.withIndex().filter { (_, book) -> book != featured && (narrator.isEmpty() || book.narrator.trim() == narrator) }
     }
-    val more = session.selected != null && content?.hasMore == true
+    val more = content?.hasMore == true
     ExpandDockAtTop(list)
     GlassPullToRefresh(page.busy && content != null && !page.failedMore, controller::refresh, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("audiobookDiscoveryList"), state = list,

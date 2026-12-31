@@ -759,9 +759,12 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                             )
                         }
                         themedPage("music/chart/{id}") { e ->
+                            val owner = remember(e) {
+                                nav.currentBackStack.value.lastOrNull { it.destination.route == "music" } ?: e
+                            }
                             val chartId = android.net.Uri.decode(e.arguments?.getString("id").orEmpty())
                             val chart = com.iduanju.jiebudiao.music.MusicProviderHub.findCachedChart(chartId)
-                            com.iduanju.jiebudiao.music.MusicChartScreen(chart) { nav.popBackStack() }
+                            com.iduanju.jiebudiao.music.MusicChartScreen(musicHomeModel(owner), chart) { nav.popBackStack() }
                         }
                         themedPage("music/playlist/{id}") { e ->
                             val plId = android.net.Uri.decode(e.arguments?.getString("id").orEmpty())

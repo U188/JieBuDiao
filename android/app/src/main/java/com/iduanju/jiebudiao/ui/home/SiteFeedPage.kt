@@ -68,9 +68,10 @@ internal object FeedGridCache {
                 firstIndex = 0
                 firstOffset = 0
             }
-            items.addAll(result.items.filter { seen.add(it.seriesId) })
+            val fresh = result.items.filter { seen.add(it.seriesId) }
+            items.addAll(fresh)
             page = nextPage
-            hasMore = result.hasMore
+            hasMore = result.hasMore && fresh.isNotEmpty()
             loaded = true
         }
     }

@@ -476,7 +476,7 @@ class HongguoWebAccount(ctx: Context) {
             ?: dataObj?.optJSONArray("list")
             ?: dataObj?.optJSONArray("history")
             ?: return emptyList()
-        val total = minOf(arr.length(), 200)
+        val total = arr.length()
         val out = ArrayList<WatchProgress>()
         for (i in 0 until total) {
             val o = arr.optJSONObject(i) ?: continue

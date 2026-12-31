@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
+import com.iduanju.jiebudiao.ui.components.HistoryPageSize
 import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.tv.components.rememberTvResultReveal
@@ -86,7 +91,12 @@ fun SearchLanding(vm: TvSearchState, onPick: (String) -> Unit, onOpen: (String) 
     val discover = rememberDiscover(vm.hot)
     if (history.isNotEmpty()) TvSectionTitle("历史搜索", Modifier.padding(top = TvDimens.spaceSm))
     if (history.isNotEmpty()) SearchChipRow(Modifier.fillMaxWidth()) {
-        history.forEach { term -> TvChip("search:history:term:$term", term, { onPick(term) }, zone = "search:history") }
+        var start by rememberSaveable { mutableIntStateOf(0) }
+        val offset = start.coerceAtMost(history.lastIndex / HistoryPageSize * HistoryPageSize)
+        val end = minOf(offset + HistoryPageSize, history.size)
+        history.subList(offset, end).forEach { term -> TvChip("search:history:term:$term", term, { onPick(term) }, zone = "search:history") }
+        if (history.size > HistoryPageSize) TvChip("search:history:more", if (end < history.size) "下一页" else "回到首页",
+            { start = if (end < history.size) end else 0 }, zone = "search:history")
         TvChip("search:history:clear", "全部删除", onClearHistory, zone = "search:history", modifier = Modifier.padding(start = TvDimens.spaceSm))
     }
     if (discover.isNotEmpty()) TvSectionTitle("搜索发现", Modifier.padding(top = TvDimens.spaceXl))

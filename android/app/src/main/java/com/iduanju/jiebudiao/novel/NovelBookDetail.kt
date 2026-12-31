@@ -42,7 +42,7 @@ internal fun NovelEditionDialog(
     val scope = rememberCoroutineScope()
     val candidates = remember(sources, sourceId) { sources.filter { it.id != sourceId } }
     val search = remember(book) { NovelSearchResults(book) }
-    LaunchedEffect(search, candidates) { search.submit(this, candidates, book.name) }
+    LaunchedEffect(search, candidates) { search.submit(scope, candidates, book.name) }
     val known = remember(groups, candidates, book) {
         val enabled = candidates.associateBy { it.id }
         groups.firstOrNull { group -> group.editions.any { it.source.id == sourceId && it.book.url == book.url } }
@@ -79,7 +79,8 @@ internal fun NovelEditionDialog(
                     }
                 }
             }
-            if (!search.running && editions.isEmpty()) item {
+            if (!switching && !busy) novelSearchFooter(search)
+            if (!search.running && !search.hasMore && editions.isEmpty()) item {
                 val message = if (search.failures > 0) "${search.failures} 个书源连接失败，未找到可切换版本" else "未找到同名同作者书籍，可启用更多书源后重试"
                 Text(message, color = colors.secondary, style = IdjType.action, modifier = Modifier.padding(vertical = 8.dp))
             }

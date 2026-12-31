@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -19,13 +20,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.core.plugin.SportsMatchDetail
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal fun SportsMatchDetail.periodTable(): List<PeriodScore> {
@@ -39,6 +46,66 @@ internal fun SportsMatchDetail.statTable(): List<PeriodScore> = stats.mapNotNull
     val home = firstString(stat, "home", "homeValue")
     val away = firstString(stat, "away", "awayValue")
     if (home == null && away == null) null else PeriodScore(label, home ?: "—", away ?: "—")
+}
+
+internal data class WatchPage(val name: String, val url: String)
+
+private val pageNumber = Regex("[1-9][0-9]{0,15}")
+
+internal fun SportsMatchDetail.watchPages(): List<WatchPage> = blocks.mapNotNull { block ->
+    if (block.type != "watchPage" || block.version != 1 || block.raw.optString("matchId") != match.id) return@mapNotNull null
+    val number = block.raw.optString("pageId").takeIf(pageNumber::matches) ?: return@mapNotNull null
+    when (block.raw.optString("provider")) {
+        "migu" -> WatchPage("咪咕", "https://www.miguvideo.com/p/live/$number")
+        "jrs" -> WatchPage("JRS", "https://m.sportsteam53.com/play/steam$number.html")
+        "xixi" -> WatchPage("西西直播", "https://www.xixizb.com/matches/$number")
+        else -> null
+    }
+}.distinctBy { it.name }
+
+@Composable
+private fun rememberWatchPages(section: SportsSection<SportsMatchDetail>, members: List<SportsCenterRow>): List<WatchPage> {
+    val detail = section.data ?: return emptyList()
+    if (section.offline || section.stale) return emptyList()
+    val pages = remember(detail) { detail.watchPages() }
+    if (pages.isNotEmpty() || members.size < 2 || section.loading) return pages
+    val peers = members.drop(1).filter { it.source.canLoadMatch && !it.source.matches.offline && !it.source.matches.stale }
+    val otherPages by produceState(emptyList<WatchPage>(), detail.match.id, peers.map { it.key }) {
+        value = withContext(Dispatchers.IO) {
+            peers.flatMap { row ->
+                try {
+                    val api = IdjApp.instance.plugins.sports(row.source.pluginId)
+                    api.ensureReady()
+                    api.matchDetail(row.match.id, row.match.leagueId).watchPages()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }.distinctBy { it.name }
+        }
+    }
+    return otherPages
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExternalWatching(pages: List<WatchPage>) {
+    val context = LocalContext.current
+    val handler = LocalUriHandler.current
+    HorizontalDivider(Modifier.padding(top = 10.dp), color = Rule, thickness = .5.dp)
+    FlowRow(Modifier.fillMaxWidth().padding(start = 8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Text("外部观看", Modifier.padding(end = 8.dp), color = Sand, style = TimeStyle)
+        pages.forEach { page ->
+            SportsAction("${page.name} ↗") {
+                try {
+                    handler.openUri(page.url)
+                } catch (_: IllegalArgumentException) {
+                    Toast.makeText(context, "未找到可打开观赛页的应用", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -60,7 +127,7 @@ internal fun SportsMatchStateScreen(
     val blocks = remember(detail) {
         detail?.blocks.orEmpty().filter { block ->
             if (block.type == "divider") SportsBlockRegistry.rendererFor(block) != null
-            else block.type != "periodScores" && block.hasContent()
+            else block.type != "periodScores" && block.type != "watchPage" && block.hasContent()
         }.dropWhile { it.type == "divider" }.dropLastWhile { it.type == "divider" }
     }
     val events = remember(detail) { detail?.events.orEmpty().mapNotNull { event ->
@@ -130,6 +197,7 @@ private fun MatchHeader(match: SportsMatch, pluginId: String, sourceName: String
     val primary = SportsCenterRow(source, match.copy(leagueId = league))
     val choices = if (state.canPlay && !state.offline) match.availablePlaybackLines().map(primary::choice) else emptyList()
     val members = listOf(primary) + selection?.members.orEmpty().filterNot { it.source.pluginId == pluginId }
+    val pages = rememberWatchPages(section, members)
     val game = SportsCluster(primary, members)
     val merged = members.size > 1
     val sharedAction = rememberHomeActions(rememberSportsTime(), rememberGamePlayback(play))
@@ -152,7 +220,8 @@ private fun MatchHeader(match: SportsMatch, pluginId: String, sourceName: String
                 side?.id?.takeIf(String::isNotBlank)?.let { TeamFollow(SportsEntityKey(pluginId, it, league), side.name) }
             })
         match.venue?.let { Text(it, Modifier.padding(top = 8.dp), color = Sand, style = TimeStyle, textAlign = TextAlign.Center) }
-        if (action == null && !section.loading && section.error == null && state.canPlay && !state.offline &&
+        if (pages.isNotEmpty()) ExternalWatching(pages)
+        if (pages.isEmpty() && action == null && !section.loading && section.error == null && state.canPlay && !state.offline &&
             (match.isLive || match.phase == SportsPhase.FINISHED && match.hasReplay)) {
             HorizontalDivider(Modifier.padding(top = 10.dp), color = Rule, thickness = .5.dp)
             Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
