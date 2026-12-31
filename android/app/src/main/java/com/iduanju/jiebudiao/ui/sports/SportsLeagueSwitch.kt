@@ -75,31 +75,31 @@ internal fun SportsMasthead(options: List<LeagueOption>, selected: LeagueOption?
     EditorialMasthead("赛事", mast) {
         if (options.size == 1) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Badge(badges.single(), Modifier.size(26.dp))
+                Badge(badges.single(), Modifier.size(20.dp))
                 Text(selected.label, style = IdjType.category, color = Ivory, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
             StackedSourceSwitch(selected.label, "切换联赛", index, options.size, ::choose, { onExpanded(true) },
                 Modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" }, expanded) {
-                Box(Modifier.size(39.dp, 30.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.size(31.dp, 22.dp), contentAlignment = Alignment.CenterStart) {
                     val front = badges[index]
                     val back = badges[(index + 1) % badges.size]
                     val alternate = if (front.ball == R.drawable.sports_football) R.drawable.sports_basketball else R.drawable.sports_football
-                    Badge(back.copy(ball = back.ball ?: alternate), Modifier.size(24.dp).rotate(-12f))
+                    Badge(back.copy(ball = back.ball ?: alternate), Modifier.size(18.dp).rotate(-12f))
                     val reduce = LocalReduceMotion.current
                     val motion = remember { Animatable(1f) }
                     LaunchedEffect(selected.key, reduce) {
                         if (!reduce) motion.snapTo(0f)
                         motion.animateTo(1f, tween(if (reduce) 0 else 220))
                     }
-                    Badge(front, Modifier.offset(x = 12.dp).size(29.dp).graphicsLayer {
+                    Badge(front, Modifier.align(Alignment.CenterEnd).size(22.dp).graphicsLayer {
                         val remaining = 1f - motion.value
-                        translationX = -13.dp.toPx() * remaining
+                        translationX = -9.dp.toPx() * remaining
                         rotationZ = 8f - 30f * remaining
                         alpha = 1f - .5f * remaining
                         scaleX = 1f - .1f * remaining
                         scaleY = scaleX
-                    }.background(Ink, CircleShape).padding(1.5.dp))
+                    }.background(Ink, CircleShape).padding(1.dp))
                 }
             }
         }
@@ -125,23 +125,21 @@ private fun LeagueRack(options: List<LeagueOption>, badges: List<LeagueBadge>, i
         Popup(alignment = Alignment.TopCenter, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
             BoxWithConstraints(Modifier.fillMaxWidth().wrapContentHeight(), contentAlignment = Alignment.TopCenter) {
                 val width = minOf(maxWidth, 620.dp)
-                val size = (width * .18f).coerceIn(58.dp, 78.dp)
-                val tile = maxOf(size + 28.dp, (width - 36.dp - 10.dp * (options.size - 1)) / options.size)
+                val tile = maxOf(72.dp, (width - 36.dp - 10.dp * (options.size - 1)) / options.size)
                 LazyRow(Modifier.width(width).discoveryEntrance(page = false)
                     .shadow(16.dp, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)).background(Ink)
                     .semantics { paneTitle = "切换联赛" }.selectableGroup(),
                     state = rememberLazyListState((index - 1).coerceAtLeast(0)),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 20.dp)) {
+                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 16.dp)) {
                     itemsIndexed(options, key = { _, option -> option.key }) { slot, option ->
                         val active = slot == index
                         Column(Modifier.width(tile).selectable(active, role = Role.RadioButton) { choose(slot) },
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Box(Modifier.size(size)) {
-                                Badge(badges[slot], Modifier.fillMaxSize().offset(y = if (active) (-5).dp else 0.dp)
-                                    .scale(if (active) 1.06f else 1f).shadow(6.dp, CircleShape, clip = false))
-                                if (active) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.TopEnd).offset(5.dp, (-6).dp)
-                                    .size(23.dp).background(Ink, CircleShape).padding(2.dp).background(Gold, CircleShape).padding(3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(36.dp)) {
+                                Badge(badges[slot], Modifier.fillMaxSize().shadow(2.dp, CircleShape, clip = false))
+                                if (active) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.TopEnd).offset(5.dp, (-4).dp)
+                                    .size(18.dp).background(Ink, CircleShape).padding(2.dp).background(Gold, CircleShape).padding(2.dp),
                                     tint = IdjThemeColors.onAccent)
                             }
                             Text(option.label, style = IdjType.action, color = if (active) Gold else Sand,

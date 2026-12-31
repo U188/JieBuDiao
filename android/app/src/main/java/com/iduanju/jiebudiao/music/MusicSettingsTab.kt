@@ -80,9 +80,9 @@ internal fun MusicSettingsTab(
                 .clickable(role = Role.Button) { open(M5Page.Accounts) }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (current != null) {
-                    SettingsJacket(sources.indexOf(current), 60.dp)
+                    SettingsJacket(sources.indexOf(current), 44.dp)
                 } else Box(Modifier.size(44.dp).background(colors.accent, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Layers, null, Modifier.size(26.dp), tint = colors.onAccent)
+                    Icon(Icons.Outlined.Layers, null, Modifier.size(22.dp), tint = colors.onAccent)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(M5Page.Accounts.title, style = MusicType.section, color = colors.text)

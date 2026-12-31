@@ -44,10 +44,10 @@ internal fun AudioSourceSwitch(
 ) {
     StackedSourceSwitch(name, action, index, count, onSelect, onClick, modifier, expanded, compact, muted) {
         if (index < 0) Icon(Icons.Filled.Add, null, Modifier.size(19.dp), tint = IdjThemeColors.accent)
-        else if (singleJacket) jacket(index, Modifier.rotate(5f))
-        else Box(Modifier.size(38.dp, 30.dp), contentAlignment = Alignment.CenterStart) {
+        else if (singleJacket || count == 1) jacket(index, Modifier.rotate(5f))
+        else Box(Modifier.size(30.dp, 24.dp), contentAlignment = Alignment.CenterStart) {
             for (step in minOf(2, count - 1) downTo 0) {
-                jacket((index + step) % count, Modifier.offset(x = (13 - 6 * step).dp).rotate(8f - 11f * step))
+                jacket((index + step) % count, Modifier.offset(x = (10 - 5 * step).dp).rotate(8f - 11f * step))
             }
         }
     }
@@ -63,7 +63,7 @@ internal fun MusicCatalogSwitch(
     AudioSourceSwitch(source?.name ?: action, action, sources.indexOf(source), sources.size,
         { onSelect(sources[it].id) }, onPick, modifier.widthIn(min = 48.dp), expanded, compact,
         singleJacket = compact, muted = muted) { slot, placement ->
-        if (!compact) RecordJacket(slot, placement.size(24.dp).border(1.dp, IdjThemeColors.bg, RoundedCornerShape(4.dp)))
+        if (!compact) RecordJacket(slot, placement.size(20.dp).border(1.dp, IdjThemeColors.bg, RoundedCornerShape(3.dp)))
     }
 }
 
@@ -77,22 +77,22 @@ internal fun ColumnScope.MusicSourceRack(
     val count = if (LocalDensity.current.fontScale > 1.25f) 2 else columns
     val index = sources.indexOf(current).coerceAtLeast(0)
     val names = remember(sources) { sources.groupingBy { it.name }.eachCount() }
-    val shape = RoundedCornerShape(11.dp)
+    val shape = RoundedCornerShape(8.dp)
     LazyVerticalGrid(GridCells.Fixed(count), Modifier.weight(1f, fill = false),
         state = rememberLazyGridState(index / count * count), contentPadding = PaddingValues(vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         itemsIndexed(sources, key = { _, entry -> entry.id }) { slot, entry ->
             val active = current == entry
             val detail = if (names[entry.name] != 1) entry.id else note(entry)
             Column(Modifier.selectable(active, role = Role.RadioButton) { onSelect(entry.id) },
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.widthIn(max = 90.dp).fillMaxWidth().aspectRatio(1f).offset(y = if (active) (-4).dp else 0.dp)) {
+                Box(Modifier.widthIn(max = 52.dp).fillMaxWidth().aspectRatio(1f).offset(y = if (active) (-2).dp else 0.dp)) {
                     val outline = if (active) Modifier.border(2.dp, colors.accent, shape) else Modifier
                     RecordJacket(slot, Modifier.matchParentSize().then(outline).padding(4.dp).spreadShadow(shape))
                     if (active) Icon(Icons.Filled.Check, null, Modifier.align(Alignment.TopEnd)
-                        .size(21.dp).background(colors.accent, CircleShape).padding(3.dp), tint = colors.onAccent)
+                        .size(18.dp).background(colors.accent, CircleShape).padding(3.dp), tint = colors.onAccent)
                 }
-                Text(entry.name, Modifier.padding(top = 10.dp), color = if (active) colors.accent else colors.text,
+                Text(entry.name, Modifier.padding(top = 6.dp), color = if (active) colors.accent else colors.text,
                     style = MusicType.credit, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (detail.isNotBlank()) Text(detail, Modifier.padding(top = 4.dp), color = colors.secondary,

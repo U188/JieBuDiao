@@ -48,10 +48,10 @@ internal fun M5Accounts(
                 if (current == null) {
                     M5Heading("暂无可用音源")
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (toned) {
-                            SettingsJacket(catalogs.indexOf(current), 72.dp)
-                        } else Box(Modifier.rotate(-8f).size(62.dp, 76.dp).background(colors.accent, RoundedCornerShape(12.dp)),
+                            SettingsJacket(catalogs.indexOf(current), 52.dp)
+                        } else Box(Modifier.rotate(-8f).size(44.dp, 54.dp).background(colors.accent, RoundedCornerShape(9.dp)),
                             contentAlignment = Alignment.Center) {
                             Text(current.name.take(1), style = IdjType.heroTitle, color = colors.onAccent)
                         }

@@ -44,7 +44,7 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                             M5Note("${configs.size} 台服务器")
                             Text("$total 首已索引", color = if (homeSkin.musicToned) colors.accent else colors.text, style = IdjType.masthead)
                         }
-                        Icon(Icons.Outlined.Storage, null, Modifier.size(62.dp), tint = colors.accent)
+                        Icon(Icons.Outlined.Storage, null, Modifier.size(36.dp), tint = colors.accent)
                     }
                     M5Note("仅同步目录，不下载音频。")
                 }

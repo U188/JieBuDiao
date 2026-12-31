@@ -98,7 +98,7 @@ internal fun NovelImportPage(
                 GlassTextField(text.value, { text.value = it; onReset() }, placeholder = "粘贴书源网址或 JSON", enabled = !busy,
                     singleLine = false, minLines = 5, maxLines = 10)
             } else {
-                Icon(BooksIcon, null, Modifier.padding(top = 52.dp, bottom = 20.dp).size(74.dp), tint = c.secondary)
+                Icon(BooksIcon, null, Modifier.padding(top = 24.dp, bottom = 12.dp).size(40.dp), tint = c.secondary)
                 Text("本地书籍", color = c.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Text("TXT · UTF-8 / GB18030 / UTF-16", Modifier.padding(top = 8.dp), color = c.secondary, fontSize = 13.sp)
             }

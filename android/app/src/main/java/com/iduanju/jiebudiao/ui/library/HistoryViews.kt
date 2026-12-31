@@ -221,7 +221,7 @@ internal fun HistoryEmpty(empty: Boolean, source: String?, onClick: () -> Unit) 
     val colors = IdjThemeColors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 64.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(if (empty) Icons.Outlined.Movie else Icons.Rounded.Search, null, Modifier.size(54.dp).rotate(-9f), tint = colors.accent)
+        Icon(if (empty) Icons.Outlined.Movie else Icons.Rounded.Search, null, Modifier.size(36.dp).rotate(-9f), tint = colors.accent)
         Text(if (empty) "还没有观看记录" else "没有匹配的记录", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(when {
             empty -> "看过的影片会按最近观看时间排在这里。"

@@ -89,7 +89,7 @@ internal fun M5Navigation(title: String, pad: Dp, back: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = (pad - 12.dp).coerceAtLeast(0.dp), end = pad),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) {
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "返回上一级", Modifier.size(28.dp), tint = colors.text)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "返回上一级", tint = colors.text)
         }
         Text(title, Modifier.weight(1f).semantics { heading() }, style = IdjType.navigationTitle, color = colors.text,
             maxLines = 2, overflow = TextOverflow.Ellipsis)

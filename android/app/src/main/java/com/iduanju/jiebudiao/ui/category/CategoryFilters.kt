@@ -49,7 +49,7 @@ internal fun CategoryHeader(
     val sourceInk = if (filtering) colors.secondary else colors.accent
     var showSources by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 53.dp else if (filtering) 58.dp else 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.width(32.dp), iconSize = 19.dp, onClick = onBack)
+        PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", iconSize = 19.dp, onClick = onBack)
         if (filtering) {
             Text("找片", Modifier.semantics { heading() }, color = colors.text, fontSize = if (compact) 21.sp else 23.sp, fontWeight = FontWeight.Bold)
         } else {
@@ -59,12 +59,12 @@ internal fun CategoryHeader(
                 drawScribbleEllipse(marker, 1.6.dp.toPx(), inset = 1.dp.toPx())
             }.padding(horizontal = 9.dp, vertical = 3.dp), color = colors.text, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
         }
-        Box(Modifier.heightIn(min = 44.dp).pressClick(onClick = onSwitch).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = 48.dp).pressClick(onClick = onSwitch).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
             Text(if (filtering) "榜单" else "找片", color = colors.secondary, fontSize = if (filtering) 15.sp else 16.sp, fontWeight = FontWeight.Medium)
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             if (sources.size > 1 && current != null) {
-                Row(Modifier.heightIn(min = 44.dp).pressClick(label = "切换片源：${current.name}") { showSources = true },
+                Row(Modifier.heightIn(min = 48.dp).pressClick(label = "切换片源：${current.name}") { showSources = true },
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(current.name, Modifier.weight(1f, fill = false), color = sourceInk, fontSize = if (compact) 12.sp else 13.sp,
                         fontWeight = if (filtering) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

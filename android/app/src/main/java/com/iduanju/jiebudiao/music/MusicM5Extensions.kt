@@ -62,7 +62,7 @@ private fun MusicFreePage(
         item("summary") {
             M5Card(featured = true) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(48.dp).rotate(-8f), tint = IdjThemeColors.accent)
+                    Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(32.dp).rotate(-8f), tint = IdjThemeColors.accent)
                     Column(Modifier.weight(1f)) {
                         Text("$enabled 个已启用", style = MusicType.section, color = IdjThemeColors.text)
                         M5Note("$usable 个可用于浏览")

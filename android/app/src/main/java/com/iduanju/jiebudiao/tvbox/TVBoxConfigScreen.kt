@@ -9,11 +9,9 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -22,7 +20,6 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
@@ -203,12 +200,12 @@ fun TVBoxConfigScreen(onBack: () -> Unit) {
                     }
                 }
                 if (store.repos.isNotEmpty()) item(key = "repos") {
-                    TvGroup("配置", "点按切换，更多里可以刷新、改名、更改信任或删除。", Section) {
+                    TvGroup("配置", modifier = Section) {
                         store.repos.forEachIndexed { i, r ->
                             if (i > 0) TvDivider()
                             TvRow(r.name, r.error ?: "${r.sites.size} 站点 · ${r.lives.size} 直播 · ${date(r.record.updatedAt)}", selected = r.id == repo?.id, warn = r.error != null, onClick = { store.select(r.id) }) {
                                 if (r.config.hasCode) DSStatus(if (r.trusted) "已信任" else "未信任", if (r.trusted) StatusTone.Ok else StatusTone.Warn)
-                                Icon(Icons.Rounded.MoreHoriz, "更多", Modifier.size(32.dp).clip(CircleShape).clickable { menu = r }.padding(6.dp), tint = c.secondary)
+                                MiniButton("管理") { menu = r }
                             }
                         }
                     }

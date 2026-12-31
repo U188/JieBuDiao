@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -67,6 +66,7 @@ import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.MiniButton
 import com.iduanju.jiebudiao.ui.components.MoreLink
 import com.iduanju.jiebudiao.ui.components.PillButton
+import com.iduanju.jiebudiao.ui.components.PlainIconButton
 import com.iduanju.jiebudiao.ui.components.PosterArt
 import com.iduanju.jiebudiao.ui.components.RoundIconButton
 import com.iduanju.jiebudiao.ui.components.SectionHeader2
@@ -519,7 +519,7 @@ private fun ChannelRow(row: LiveRow, now: String, favorite: Boolean, logoTemplat
     val c = IdjThemeColors
     val ch = row.channel
     val logo = ch.logo.ifEmpty { if (logoTemplate.contains("{name}")) logoTemplate.replace("{name}", ch.guideName) else "" }
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 10.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(56.dp, 40.dp).clip(RoundedCornerShape(10.dp)).background(c.glass).border(1.dp, c.hairline, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
             if (logo.isEmpty()) Text(ch.name.take(4), color = c.secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             else AsyncImage(ImageRequest.Builder(LocalContext.current).data(logo).crossfade(false).build(), null, Modifier.fillMaxSize().padding(5.dp), contentScale = ContentScale.Fit)
@@ -528,6 +528,7 @@ private fun ChannelRow(row: LiveRow, now: String, favorite: Boolean, logoTemplat
             Text(ch.name, color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(now.ifEmpty { if (ch.urls.size > 1) "${row.group.name} · ${ch.urls.size} 条线路" else row.group.name }, color = if (now.isEmpty()) c.tertiary else c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "取消收藏" else "收藏", Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onFavorite).padding(8.dp), tint = if (favorite) c.accentWarm else c.tertiary)
+        PlainIconButton(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "取消收藏" else "收藏",
+            tint = if (favorite) c.accentWarm else c.tertiary, iconSize = 20.dp, onClick = onFavorite)
     }
 }

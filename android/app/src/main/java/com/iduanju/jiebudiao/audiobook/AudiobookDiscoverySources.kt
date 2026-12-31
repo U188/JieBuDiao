@@ -49,7 +49,7 @@ internal fun DiscoveryMasthead(
                     Modifier.widthIn(min = 48.dp).testTag("audiobookSources").semantics {
                         stateDescription = if (expanded) "已展开" else "已收起"
                     }, expanded, compact, singleJacket = audiobookLayout().textOnlyReaders || maxWidth < 110.dp) { slot, placement ->
-                    SourceJacket(slot, placement.size(17.dp, 22.dp).border(1.dp, IdjThemeColors.bg, RoundedCornerShape(2.dp)))
+                    SourceJacket(slot, placement.size(16.dp, 20.dp).border(1.dp, IdjThemeColors.bg, RoundedCornerShape(2.dp)))
                 }
             }
             PlainIconButton(Icons.Rounded.Search, "搜索书名、作者、主播", Modifier.size(48.dp), iconSize = 22.dp, onClick = onSearch)
