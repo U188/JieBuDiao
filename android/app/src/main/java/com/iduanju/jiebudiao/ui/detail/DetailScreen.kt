@@ -90,6 +90,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     }
     val scroll = key(activeSid) { rememberLazyListState() }
     var reversed by rememberSaveable(activeSid) { mutableStateOf(false) }
+    var episodesExpanded by key(activeSid, lineIndex) { rememberSaveable { mutableStateOf(false) } }
     val textual = remember(eps, activeSid) { !activeSid.all { it.isDigit() } && EpisodeNames.textual(eps) }
     LaunchedEffect(d, activeSid) {
         if (d != null && com.iduanju.jiebudiao.BuildConfig.DEBUG && com.iduanju.jiebudiao.ui.UiEvidence.scroll) {
@@ -157,6 +158,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                         detail = d, sid = activeSid, resume = resume, episodes = eps,
                         currentNumber = resumeEp?.ep, lineIndex = lineIndex, onLine = selectLine,
                         reversed = reversed, onReverse = { reversed = !reversed }, textual = textual,
+                        episodesExpanded = episodesExpanded, onToggleEpisodes = { episodesExpanded = !episodesExpanded },
                         inset = metrics.pagePadding, onPlay = play, onOpenSeries = onOpenSeries,
                     )
                     reenable != null -> item {

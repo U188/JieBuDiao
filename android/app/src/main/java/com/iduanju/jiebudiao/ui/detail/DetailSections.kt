@@ -79,6 +79,8 @@ internal fun LazyListScope.detailBody(
     reversed: Boolean,
     onReverse: () -> Unit,
     textual: Boolean,
+    episodesExpanded: Boolean,
+    onToggleEpisodes: () -> Unit,
     inset: Dp,
     onPlay: (String, Int) -> Unit,
     onOpenSeries: (String) -> Unit,
@@ -109,14 +111,16 @@ internal fun LazyListScope.detailBody(
                 }
                 if (episodes.size > 1 || (episodes.isNotEmpty() && detail.lines.size > 1)) {
                     val total = if (detail.lines.size > 1 || textual) episodes.size else maxOf(detail.totalEps, episodes.size)
+                    val rows = (episodes.size + EpisodeColumns - 1) / EpisodeColumns
+                    val visibleRows = if (episodesExpanded) rows else minOf(rows, CollapsedEpisodeRows)
                     item {
                         VideoSectionHeader("选集", "全 $total 集", inset, Modifier.padding(bottom = 7.dp), marker = homeSkin.detailPencil) {
                             if (episodes.size > 1) MoreLink(if (reversed) "倒序" else "正序", Icons.Rounded.SwapVert, onReverse)
+                            if (rows > CollapsedEpisodeRows) ExpandLink(episodesExpanded, onToggleEpisodes)
                         }
                     }
-                    val rows = (episodes.size + EpisodeColumns - 1) / EpisodeColumns
-                    items(rows, contentType = { "episodeRow" }) { row ->
-                        DetailEpisodeRow(episodes, row, row == rows - 1, currentNumber, reversed, textual, inset) { number ->
+                    items(visibleRows, contentType = { "episodeRow" }) { row ->
+                        DetailEpisodeRow(episodes, row, row == visibleRows - 1, currentNumber, reversed, textual, inset) { number ->
                             onPlay(sid, number)
                         }
                     }
@@ -344,6 +348,7 @@ internal fun DetailImagePreview(url: String, onDismiss: () -> Unit) {
 }
 
 private const val EpisodeColumns = 6
+private const val CollapsedEpisodeRows = 3
 
 @Composable
 private fun DetailEpisodeRow(
@@ -513,15 +518,18 @@ internal fun CastShelf(cast: List<com.iduanju.jiebudiao.core.hongguo.HGCelebrity
 }
 
 @Composable
+private fun ExpandLink(expanded: Boolean, onClick: () -> Unit) {
+    MoreLink(if (expanded) "收起" else "展开", if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, onClick)
+}
+
+@Composable
 private fun Intro(text: String, inset: Dp) {
     val colors = IdjThemeColors
     var open by rememberSaveable(text) { mutableStateOf(false) }
     var clamped by remember(text) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(top = 14.dp).animateContentSize(DS.panel())) {
         VideoSectionHeader("剧情简介", inset = inset, modifier = Modifier.heightIn(min = 44.dp), marker = homeSkin.detailPencil) {
-            if (clamped || open) {
-                MoreLink(if (open) "收起" else "展开", if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown) { open = !open }
-            }
+            if (clamped || open) ExpandLink(open) { open = !open }
         }
         Text(text, color = colors.secondary, fontSize = 14.sp, lineHeight = 25.sp,
             maxLines = if (open) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,

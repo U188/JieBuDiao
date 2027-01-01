@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
@@ -239,11 +238,11 @@ fun PluginsScreen(onBack: () -> Unit) {
     }
     Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().padding(bottom = LocalBottomInset.current), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = 16.dp)) {
-            if (!keyboard || activeSub != null) ProfileHeader(activeSub?.name?.ifEmpty { "订阅详情" } ?: "插件", ::back) {
+            if (!keyboard || activeSub != null) ProfileHeader(activeSub?.name?.ifEmpty { "订阅详情" } ?: "插件", ::back, compactIcons = true) {
                 when {
                     activeSub != null -> {
-                        PlainIconButton(Icons.Outlined.Refresh, "刷新此订阅", enabled = !busy, onClick = ::refresh)
-                        PlainIconButton(Icons.Outlined.Delete, "移除订阅", tint = colors.danger, enabled = !busy) {
+                        CompactHeaderIcon(Icons.Outlined.Refresh, "刷新此订阅", enabled = !busy, onClick = ::refresh)
+                        CompactHeaderIcon(Icons.Outlined.Delete, "移除订阅", tint = colors.danger, enabled = !busy) {
                             removing = "sub:" + activeSub.url to activeSub.name.ifEmpty { activeSub.url }
                         }
                     }
@@ -257,12 +256,11 @@ fun PluginsScreen(onBack: () -> Unit) {
                             browser.manage(true)
                         }
                         if (!directory && hasItems && canRefresh) {
-                            PlainIconButton(Icons.Outlined.Refresh, if (tab == PluginTab.Installed) "检查插件更新" else "刷新订阅",
-                                Modifier.background(colors.surface, CircleShape), tint = colors.secondary, enabled = !busy, onClick = ::refresh)
-                            Spacer(Modifier.width(8.dp))
+                            CompactHeaderIcon(Icons.Outlined.Refresh, if (tab == PluginTab.Installed) "检查插件更新" else "刷新订阅",
+                                background = colors.surface, tint = colors.secondary, enabled = !busy, onClick = ::refresh)
                         }
-                        if (hasItems) PlainIconButton(Icons.Outlined.Add, if (tab == PluginTab.Installed) "添加插件" else "添加${tab.title}",
-                            Modifier.background(colors.accent, CircleShape), tint = colors.onAccent, enabled = !busy) { dialog = addDialog }
+                        if (hasItems) CompactHeaderIcon(Icons.Outlined.Add, if (tab == PluginTab.Installed) "添加插件" else "添加${tab.title}",
+                            background = colors.accent, tint = colors.onAccent, enabled = !busy) { dialog = addDialog }
                     }
                 }
             }

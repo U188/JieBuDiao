@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,11 +96,30 @@ internal fun Modifier.profileLayer(hero: Boolean = false): Modifier {
 }
 
 @Composable
-internal fun ProfileHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+internal fun CompactHeaderIcon(
+    icon: ImageVector, label: String, background: Color = Color.Transparent, tint: Color = IdjThemeColors.text,
+    enabled: Boolean = true, onClick: () -> Unit,
+) {
+    val modifier = if (background == Color.Transparent) Modifier else {
+        val fill = if (enabled) background else IdjThemeColors.surface
+        Modifier.drawBehind { drawCircle(fill, radius = 18.dp.toPx()) }
+    }
+    PlainIconButton(icon, label, modifier, tint = tint, iconSize = 18.dp, enabled = enabled, onClick = onClick)
+}
+
+@Composable
+internal fun ProfileHeader(
+    title: String, onBack: () -> Unit, compactIcons: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
     val colors = IdjThemeColors
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-        PlainIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "返回",
-            Modifier.background(colors.surface, CircleShape), tint = colors.text, onClick = onBack)
+        if (compactIcons) {
+            CompactHeaderIcon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "返回", background = colors.surface, onClick = onBack)
+        } else {
+            PlainIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "返回",
+                Modifier.background(colors.surface, CircleShape), tint = colors.text, onClick = onBack)
+        }
         Text(title, Modifier.weight(1f).padding(start = 10.dp).semantics { heading() }, color = colors.text,
             style = IdjType.navigationTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
         actions()

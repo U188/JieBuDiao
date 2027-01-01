@@ -4,7 +4,7 @@
   "definitions": [
     {
       "id": "original",
-      "version": 9,
+      "version": 10,
       "name": "原版",
       "description": "石墨黑白，用明暗衬托封面。",
       "glass": { "liquid": true, "strength": 0.72 },
@@ -33,7 +33,7 @@
           "legacy": { "bg": "#f8f3ea", "surface": "#fffaf3", "surfaceSelected": "#ebd3ac", "text": "#211d17", "secondary": "#70665a", "tertiary": "#776a57", "accent": "#89642e", "onAccent": "#fffaf3", "hairline": "#e8ddcd", "tabbar": "rgba(255,250,243,.96)", "elevated": "#fffdf8", "placeholder": "#ece4d8" }
         },
         "contentAccents": {
-          "video": { "tag": "#292B30", "onTag": "#FFFFFF" },
+          "video": { "tag": "#292B30", "onTag": "#FFFFFF", "ticketEnd": "#CBCED2" },
           "music": { "wash": "#242529", "blush": "#51545B", "text": "#FFFFFF", "detail": "#E1E3E7", "channel": "#40444A" },
           "novel": { "sage": "#C6C9CE", "text": "#17181B", "detail": "#373B42", "tab": "#34363B", "onTab": "#FFFFFF" },
           "audio": { "apricot": "#FDFDFE", "teal": "#D2D5DA", "detail": "#292C32", "ribbon": "#36393E", "onRibbon": "#FFFFFF" },
@@ -65,7 +65,7 @@
           "legacy": { "bg": "#14120f", "surface": "#211e19", "surfaceSelected": "#58442d", "text": "#f3ebdd", "secondary": "#b6a995", "tertiary": "#a69785", "accent": "#d9b98c", "onAccent": "#211d17", "hairline": "#39332a", "tabbar": "rgba(20,18,15,.96)", "elevated": "#2b261f", "placeholder": "#302a22" }
         },
         "contentAccents": {
-          "video": { "tag": "#DFE1E5", "onTag": "#191A1E" },
+          "video": { "tag": "#DFE1E5", "onTag": "#191A1E", "ticketEnd": "#404349" },
           "music": { "wash": "#404248", "blush": "#53565D", "text": "#FFFFFF", "detail": "#E7E9EF", "channel": "#DADDE1" },
           "novel": { "sage": "#393C41", "text": "#FFFFFF", "detail": "#D5D8DE", "tab": "#E5E7EA", "onTab": "#202226" },
           "audio": { "apricot": "#34363C", "teal": "#414449", "detail": "#ECEEF1", "ribbon": "#D5D8DE", "onRibbon": "#191A1E" },
@@ -76,14 +76,14 @@
     },
     {
       "id": "palette",
-      "version": 11,
+      "version": 12,
       "name": "拾色版",
       "description": "雾蓝选中，柔紫唱片与暖杏书台。",
       "glass": { "liquid": true, "strength": 0.72 },
       "badge": "推荐预览",
       "assets": { "profileArtSaturation": 0.72 },
       "light": {
-        "bg": "#E7EFF4",
+        "bg": "#EFF4F8",
         "surface": "#FFFFFF",
         "surfaceSelected": "#E0EBF2",
         "text": "#11283D",
@@ -105,7 +105,7 @@
           "dock": { "selected": "#E3EDF3", "onSelected": "#43657B", "inactive": "#5A6B79" }
         },
         "contentAccents": {
-          "video": { "tag": "#FFDCB1", "onTag": "#793808" },
+          "video": { "tag": "#FFDCB1", "onTag": "#793808", "ticketStart": "#FCFDFE", "ticketEnd": "#DBEAF1" },
           "music": { "wash": "#D6C5F6", "blush": "#F4C2D8", "text": "#382155", "detail": "#5E355E", "channel": "#8A3265", "library": "#28695d", "tapeMarker": "#ffd29a" },
           "novel": { "sage": "#B4D6C4", "text": "#143E34", "detail": "#305441", "tab": "#874622", "onTab": "#FFF5E3" },
           "audio": { "apricot": "#F9C78E", "teal": "#F8D8AB", "detail": "#104E4B", "ribbon": "#155E5A", "onRibbon": "#F4FFFA" },
@@ -114,7 +114,7 @@
         }
       },
       "dark": {
-        "bg": "#101C2A",
+        "bg": "#17212B",
         "surface": "#24394C",
         "surfaceSelected": "#2E4152",
         "text": "#F0F8FF",
@@ -136,7 +136,7 @@
           "dock": { "selected": "#344B5D", "onSelected": "#B5D0DE", "inactive": "#A7BDCC" }
         },
         "contentAccents": {
-          "video": { "tag": "#633C24", "onTag": "#FFD4A3" },
+          "video": { "tag": "#633C24", "onTag": "#FFD4A3", "ticketStart": "#202A33", "ticketEnd": "#2A3C4B" },
           "music": { "wash": "#483762", "blush": "#67354F", "text": "#FFF4FF", "detail": "#EDD2F3", "channel": "#FAA8D1", "library": "#91d2bf", "tapeMarker": "#f5c58d" },
           "novel": { "sage": "#285345", "text": "#E1FFF0", "detail": "#C7EBD9", "tab": "#F5BC86", "onTab": "#542B10" },
           "audio": { "apricot": "#543A2D", "teal": "#624331", "detail": "#B4F1E4", "ribbon": "#89DCCB", "onRibbon": "#0D3933" },
@@ -147,13 +147,13 @@
     },
     {
       "id": "cinnabar",
-      "version": 7,
+      "version": 8,
       "name": "朱砂红",
       "description": "暖瓷底，漆红唱片与朱砂书封。",
       "glass": { "liquid": true, "strength": 0.72 },
       "assets": { "profileArtSaturation": 0.72 },
       "light": {
-        "bg": "#F6ECE4",
+        "bg": "#F9F2EC",
         "surface": "#FFFDFA",
         "surfaceSelected": "#F6E7E2",
         "text": "#2E1916",
@@ -175,7 +175,7 @@
           "dock": { "selected": "#F6E9E4", "onSelected": "#8D544E", "inactive": "#77635F" }
         },
         "contentAccents": {
-          "video": { "tag": "#A02119", "onTag": "#FFF6DF" },
+          "video": { "tag": "#A02119", "onTag": "#FFF6DF", "ticketEnd": "#F6E7E2" },
           "music": { "wash": "#78131C", "blush": "#B73220", "text": "#FFFAEF", "detail": "#FFE3C0", "channel": "#8F291E" },
           "novel": { "sage": "#92201D", "text": "#FFF9EB", "detail": "#FFE1B7", "tab": "#F4D08B", "onTab": "#621911" },
           "audio": { "apricot": "#F6C49F", "teal": "#EFB09F", "detail": "#781F15", "ribbon": "#9E241C", "onRibbon": "#FFE9B8" },
@@ -184,7 +184,7 @@
         }
       },
       "dark": {
-        "bg": "#1F1515",
+        "bg": "#231B1A",
         "surface": "#392A29",
         "surfaceSelected": "#473334",
         "text": "#FFF3E9",
@@ -206,7 +206,7 @@
           "dock": { "selected": "#503A39", "onSelected": "#DFB5AA", "inactive": "#BFAFA8" }
         },
         "contentAccents": {
-          "video": { "tag": "#F6C886", "onTag": "#571913" },
+          "video": { "tag": "#F6C886", "onTag": "#571913", "ticketEnd": "#473334" },
           "music": { "wash": "#60151B", "blush": "#A12B21", "text": "#FFF4E0", "detail": "#FFDCAB", "channel": "#F7BE8B" },
           "novel": { "sage": "#752025", "text": "#FFF5E4", "detail": "#F9DABA", "tab": "#E5AE65", "onTab": "#531314" },
           "audio": { "apricot": "#502C28", "teal": "#61352E", "detail": "#FFCEAF", "ribbon": "#F2BF74", "onRibbon": "#481510" },

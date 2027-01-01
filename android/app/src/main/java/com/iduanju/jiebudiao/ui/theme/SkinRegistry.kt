@@ -116,6 +116,10 @@ internal class SkinBranch(
     val detailHeroEnd = if (header == null) heroEnd else base.surface
     val detailWash = detailHero.takeIf { header != null || hasHeroGradient }
     val ticket = when {
+        "ticketStart" in film || "ticketEnd" in film -> Brush.linearGradient(
+            .25f to (film["ticketStart"] ?: base.surface),
+            1f to (film["ticketEnd"] ?: hero),
+        )
         film["tag"] != null -> Brush.horizontalGradient(.25f to base.surface, 1f to base.selectionFill.copy(.32f).compositeOver(base.surface))
         header != null -> Brush.horizontalGradient(.3f to base.surface, 1f to base.selectionFill)
         hasHeroGradient -> Brush.linearGradient(.25f to base.surface, 1f to hero)
