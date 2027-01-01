@@ -3,7 +3,7 @@
     <style name="Base.Theme.Idj" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowBackground">#111317</item>
+        <item name="android:windowBackground">@color/launch_background</item>
     </style>
     <style name="Theme.Idj" parent="Base.Theme.Idj" />
     <!-- 电视端基础样式：深色无标题栏，横屏全屏，隐藏系统栏 -->

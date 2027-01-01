@@ -62,7 +62,7 @@ class AppUpdater(private val ctx: Context) {
     var phase by mutableStateOf<Phase>(Phase.Idle)
     var checking by mutableStateOf(false)
         private set
-    var autoCheckEnabled by mutableStateOf(sp.getBoolean(KEY_AUTO_CHECK, true))
+    var autoCheckEnabled by mutableStateOf(sp.getBoolean(KEY_AUTO_CHECK, false))
         private set
     var mirrorPrefix by mutableStateOf(
         runCatching { AppRelease.normalizeMirrorPrefix(sp.getString(KEY_MIRROR, "").orEmpty()).orEmpty() }.getOrDefault(""),
@@ -96,9 +96,16 @@ class AppUpdater(private val ctx: Context) {
     suspend fun autoCheck() {
         val now = System.currentTimeMillis()
         if (!AppRelease.shouldAutoCheck(autoCheckEnabled, sp.getLong(KEY_LAST, 0), now, AUTO_INTERVAL_MS)) return
-        val r = runCatching { fetchNewer() }.getOrElse { return }
+        val release = try {
+            fetchNewer()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return
+        }
+        if (!autoCheckEnabled) return
         sp.edit().putLong(KEY_LAST, now).apply()
-        if (r != null && r.tag != sp.getString(KEY_IGNORED, null)) present(r)
+        if (release != null && release.tag != sp.getString(KEY_IGNORED, null)) present(release)
     }
 
     /** 我的 → 检查更新: always queries, ignores 忽略此版本, returns a footer message when there is no dialog. */

@@ -15,7 +15,6 @@ import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.components.GlassConfirm
-import com.iduanju.jiebudiao.ui.components.GlassTextButton
 import com.iduanju.jiebudiao.ui.components.GlassToast
 import com.iduanju.jiebudiao.ui.components.PillButton
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -36,7 +35,7 @@ internal fun PluginAddSheet(onDismiss: () -> Unit, onDialog: (String) -> Unit, o
 @Composable
 internal fun PluginDetailsSheet(
     plugin: PluginStore.Installed, update: PluginSubscription.Entry?, scope: CoroutineScope, busy: Boolean, onDismiss: () -> Unit,
-    onLogin: () -> Unit, onUpdate: () -> Unit, onLog: () -> Unit, onSettings: () -> Unit, onRemove: () -> Unit,
+    onLogin: () -> Unit, onUpdate: () -> Unit, onLog: () -> Unit, onSettings: () -> Unit,
     runTask: (suspend () -> String) -> Unit,
 ) {
     val app = IdjApp.instance
@@ -72,7 +71,6 @@ internal fun PluginDetailsSheet(
         if (!manifest?.settings.isNullOrEmpty()) LinkRow("插件设置", Icons.Outlined.Tune) { onDismiss(); onSettings() }
         LinkRow("运行日志", Icons.AutoMirrored.Outlined.ListAlt) { onDismiss(); onLog() }
         LinkRow("清除插件数据", Icons.Outlined.Storage) { confirmClear = true }
-        GlassTextButton("卸载插件", Modifier.fillMaxWidth(), color = colors.danger, enabled = !busy) { onDismiss(); onRemove() }
     }
     if (confirmClear) GlassConfirm({ confirmClear = false }, "清除插件数据？", "清除", {
         confirmClear = false

@@ -296,8 +296,8 @@ fun PluginsScreen(onBack: () -> Unit) {
                         if (canRefresh) ::refresh else null)
                     tab == PluginTab.Installed -> InstalledPluginList(
                         browser, installed, if (grouped) groups else emptyMap(), updatesMap.keys, loginIds, busy,
-                        onDetails = { detailsId = it }, onUpdate = { updateId = it }, onAdd = { dialog = "add" },
-                        runTask = ::run,
+                        onDetails = { detailsId = it }, onUpdate = { updateId = it },
+                        onRemove = { removing = "plugin:" + it.id to it.name }, onAdd = { dialog = "add" }, runTask = ::run,
                     )
                     tab == PluginTab.Subscriptions -> SubscriptionList(catalog, subscriptions, installedById, pending, busy,
                         onAdd = { dialog = "sub" }, onRemoveFailed = { dialog = "failed" },
@@ -328,7 +328,7 @@ fun PluginsScreen(onBack: () -> Unit) {
         PluginDetailsSheet(plugin, updatesMap[plugin.id]?.second, vm.scope, busy, onDismiss = { detailsId = null },
             onLogin = { loginPluginId = plugin.id }, onUpdate = { updateId = plugin.id },
             onLog = { viewingLogPlugin = plugin.id to plugin.name }, onSettings = { settingsPlugin = plugin.id to plugin.name },
-            onRemove = { removing = "plugin:" + plugin.id to plugin.name }, runTask = ::run)
+            runTask = ::run)
     }
     installedById[updateId]?.let { plugin ->
         updatesMap[plugin.id]?.let { (origin, entry) ->
@@ -342,6 +342,7 @@ fun PluginsScreen(onBack: () -> Unit) {
     PluginsScreenDialogs(
         dialog = dialog,
         adult = adult,
+        busy = busy,
         store = store,
         onDismissDialog = { dialog = null },
         onInputUrl = { text -> dialog = null; run { describe(store.interpret(text)) } },

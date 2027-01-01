@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,7 +33,8 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 @Composable
 private fun CatalogRow(
     icon: ImageVector, title: String, subtitle: String, onOpen: () -> Unit,
-    checked: Boolean? = null, actionLabel: String? = null, trailing: @Composable RowScope.() -> Unit = {},
+    checked: Boolean? = null, actionLabel: String? = null,
+    subtitleAction: @Composable () -> Unit = {}, trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = IdjThemeColors
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -43,8 +45,10 @@ private fun CatalogRow(
             if (LocalDensity.current.fontScale < 1.2f) PluginIcon(icon)
             Column(Modifier.weight(1f)) {
                 Text(title, style = profileRowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.text)
-                Text(subtitle, Modifier.padding(top = 4.dp), style = profileSubtitle, color = colors.secondary,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                FlowRow(Modifier.padding(top = 4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text(subtitle, style = profileSubtitle, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    subtitleAction()
+                }
             }
         }
         trailing()
@@ -93,7 +97,7 @@ private fun ColumnScope.EmptyCatalog(icon: ImageVector, title: String, descripti
 internal fun ColumnScope.InstalledPluginList(
     browser: PluginBrowser, installed: List<PluginStore.Installed>, groups: Map<String, Int>, updates: Set<String>,
     loginIds: Set<String>, busy: Boolean, onDetails: (String) -> Unit, onUpdate: (String) -> Unit,
-    onAdd: () -> Unit, runTask: (suspend () -> String) -> Unit,
+    onRemove: (PluginStore.Installed) -> Unit, onAdd: () -> Unit, runTask: (suspend () -> String) -> Unit,
 ) {
     if (installed.isEmpty()) {
         EmptyCatalog(Icons.Outlined.Extension, "还没有安装插件", "从本地文件导入，或从订阅中选择。", "添加插件", onAdd)
@@ -165,7 +169,18 @@ internal fun ColumnScope.InstalledPluginList(
             if (id !in loginIds) null else if (needsLogin(id)) "未登录" else "已登录")
         CatalogRow(style.icon, plugin.name, tags.joinToString(" · "),
             onOpen = { if (browser.managing) browser.toggle(listOf(id)) else onDetails(id) },
-            checked = if (browser.managing) id in browser.selected else null) {
+            checked = if (browser.managing) id in browser.selected else null,
+            subtitleAction = {
+                if (!browser.managing) {
+                    Text(
+                        "卸载",
+                        Modifier.pressClick(enabled = !busy, label = "卸载${plugin.name}") { onRemove(plugin) }
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        style = profileSubtitle, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        color = if (busy) IdjThemeColors.disabled else IdjThemeColors.secondary,
+                    )
+                }
+            }) {
             if (!browser.managing) {
                 if (id in updates) {
                     GlassTextButton("更新", fontSize = 13.sp, enabled = !busy) { onUpdate(id) }
@@ -293,6 +308,7 @@ internal fun ColumnScope.CmsList(catalog: PluginCatalog, sites: List<CMSSite>, e
 internal fun PluginsScreenDialogs(
     dialog: String?,
     adult: Boolean,
+    busy: Boolean,
     store: PluginStore,
     onDismissDialog: () -> Unit,
     onInputUrl: (String) -> Unit,
@@ -358,6 +374,7 @@ internal fun PluginsScreenDialogs(
             },
             confirmText = action,
             destructive = true,
+            confirmEnabled = !uninstall || !busy,
             onConfirm = { onConfirmRemove(key, name) },
         )
     }
