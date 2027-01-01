@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
         }
         com.iduanju.jiebudiao.ui.components.GlassRenderSafety.beginStartupRenderProbe()
         setContent {
-            IdjTheme(skinId = IdjApp.instance.settings.skinId) {
+            IdjTheme(skin = IdjApp.instance.settings.skins.current) {
                 Surface(Modifier.fillMaxSize(), color = IdjThemeColors.bg) {
                     RootScreen(pendingRoutes.firstOrNull()) { pendingRoutes.remove(it) }
                 }

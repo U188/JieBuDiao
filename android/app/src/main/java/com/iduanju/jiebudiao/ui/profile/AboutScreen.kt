@@ -7,7 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -80,7 +79,7 @@ private fun VersionRow(updater: AppUpdater, check: () -> Unit) {
         val logoSize = if (maxWidth < 300.dp) 44.dp else 50.dp
         FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Image(icon, null, Modifier.size(logoSize).clip(RoundedCornerShape(14.dp)))
+            Image(icon, null, Modifier.size(logoSize).clip(CircleShape))
             Column(Modifier.weight(1f)) {
                 Text("戒不掉", color = colors.text, style = IdjType.sectionTitle)
                 Text("Android · ${updater.currentVersion.joinToString(".")}", Modifier.padding(top = 3.dp), color = colors.secondary, style = profileSubtitle)

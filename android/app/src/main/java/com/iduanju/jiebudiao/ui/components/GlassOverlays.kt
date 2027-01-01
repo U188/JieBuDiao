@@ -58,6 +58,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.SharedOverlay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -439,18 +440,18 @@ fun GlassMenuDivider() = Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp,
 
 /** App-wide short notices. [GlassToastHost] (root) draws them; without a host the system toast is used. */
 object GlassToast {
-    internal class Message(val text: String, val icon: ImageVector?, val durationMs: Long)
+    internal class Message(val text: String, val icon: ImageVector?, val durationMs: Long, val onUndo: (suspend () -> Unit)? = null)
 
     internal var current by mutableStateOf<Message?>(null)
     internal var hosts = 0
 
-    fun show(text: String, icon: ImageVector? = null, long: Boolean = false) {
+    fun show(text: String, icon: ImageVector? = null, long: Boolean = false, onUndo: (suspend () -> Unit)? = null) {
         if (text.isBlank()) return
         if (hosts <= 0) {
             runCatching { android.widget.Toast.makeText(com.iduanju.jiebudiao.IdjApp.instance, text, if (long) android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT).show() }
             return
         }
-        current = Message(text, icon, if (long) 3500L else 2200L)
+        current = Message(text, icon, if (onUndo != null) 6000L else if (long) 3500L else 2200L, onUndo)
     }
 }
 
@@ -461,27 +462,40 @@ fun GlassToastHost(modifier: Modifier = Modifier, backdrop: GlassBackdropState? 
         onDispose { GlassToast.hosts-- }
     }
     val msg = GlassToast.current
-    val last = remember { arrayOfNulls<GlassToast.Message>(1) }
-    if (msg != null) last[0] = msg
+    val scope = rememberCoroutineScope()
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(msg, accessibility) {
         if (msg != null) {
-            delay(accessibility?.calculateRecommendedTimeoutMillis(msg.durationMs, containsIcons = msg.icon != null, containsText = true) ?: msg.durationMs)
+            delay(accessibility?.calculateRecommendedTimeoutMillis(msg.durationMs, containsIcons = msg.icon != null,
+                containsText = true, containsControls = msg.onUndo != null) ?: msg.durationMs)
             if (GlassToast.current === msg) GlassToast.current = null
         }
     }
     val reduceMotion = LocalReduceMotion.current
     AnimatedVisibility(msg != null, modifier, enter = Motion.riseEnter(reduceMotion), exit = Motion.riseExit(reduceMotion)) {
+        val last = remember { arrayOfNulls<GlassToast.Message>(1) }
+        if (msg != null) last[0] = msg
         val m = last[0] ?: return@AnimatedVisibility
         val c = IdjThemeColors
         Row(
             Modifier.widthIn(max = 420.dp).glassSurface(CircleShapeCorner, backdrop = backdrop, shadowRadius = 16.dp, veil = c.textVeil)
                 .semantics { liveRegion = LiveRegionMode.Polite }
-                .padding(horizontal = 18.dp, vertical = 11.dp),
+                .padding(horizontal = 18.dp, vertical = if (m.onUndo == null) 11.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (m.icon != null) Icon(m.icon, null, Modifier.size(18.dp), tint = c.accent)
-            Text(m.text, color = c.text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 4)
+            val textBounds = if (m.onUndo != null) Modifier.weight(1f, fill = false) else Modifier
+            Text(m.text, textBounds, color = c.text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 4)
+            if (m.onUndo != null) GlassTextButton("撤销") {
+                if (GlassToast.current === m) {
+                    GlassToast.current = null
+                    scope.launch {
+                        try { m.onUndo.invoke() }
+                        catch (error: CancellationException) { throw error }
+                        catch (error: Exception) { GlassToast.show(error.message ?: "撤销失败") }
+                    }
+                }
+            }
         }
     }
 }

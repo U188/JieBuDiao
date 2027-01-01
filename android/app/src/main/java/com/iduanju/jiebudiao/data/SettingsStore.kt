@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.iduanju.jiebudiao.ui.theme.bundledSkins
+import java.io.File
 
 data class HomeFolder(
     val id: String,
@@ -21,25 +21,7 @@ data class HomeFolder(
 class SettingsStore(ctx: Context) {
     private val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
 
-    var skinId by mutableStateOf(readSkinId())
-        private set
-
-    private fun readSkinId(): String {
-        val stored = try { sp.getString(KEY_SKIN_ID, null) } catch (_: ClassCastException) { "" }
-        val resolved = bundledSkins.resolve(stored).id
-        if (stored != null && stored != resolved) {
-            android.util.Log.w("SettingsStore", "皮肤 ID 无效，已恢复原版")
-            sp.edit().putString(KEY_SKIN_ID, resolved).apply()
-        }
-        return resolved
-    }
-
-    fun selectSkin(id: String) {
-        val resolved = bundledSkins.resolve(id).id
-        if (skinId == resolved) return
-        sp.edit().putString(KEY_SKIN_ID, resolved).apply()
-        skinId = resolved
-    }
+    internal val skins = SkinStore(File(ctx.noBackupFilesDir, "skins"), sp)
 
     var showMangaTab by mutableStateOf(sp.getBoolean("stv.home.showManga", true))
         private set
@@ -153,7 +135,7 @@ class SettingsStore(ctx: Context) {
     }
 
     fun reloadFromPrefs() {
-        skinId = readSkinId()
+        skins.reloadSelection()
         prefetch = sp.getBoolean("prefetchEnabled", true)
         showMangaTab = sp.getBoolean("stv.home.showManga", true)
         doubleBackToExit = sp.getBoolean(KEY_DOUBLE_BACK_TO_EXIT, true)

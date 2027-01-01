@@ -116,8 +116,7 @@ internal fun ProvideColors(colors: IdjColors, content: @Composable () -> Unit) {
 }
 
 @Composable
-fun IdjTheme(dark: Boolean = isSystemInDarkTheme(), skinId: String? = null, content: @Composable () -> Unit) {
-    val skin = bundledSkins.resolve(skinId)
+internal fun IdjTheme(dark: Boolean = isSystemInDarkTheme(), skin: SkinDefinition = bundledSkins.resolve(null), content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalSkin provides skin) {
         ProvideColors(skin.branch(dark).base, content)
     }

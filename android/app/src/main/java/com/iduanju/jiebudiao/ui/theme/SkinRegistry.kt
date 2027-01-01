@@ -43,9 +43,11 @@ internal class SkinRegistry(json: String) {
     fun resolve(id: String?): SkinDefinition = catalog[id ?: defaultId] ?: original
 }
 
+internal val skinIdPattern = Regex("[a-z][a-z0-9_-]*")
+
 internal fun parseSkinDefinition(entry: JSONObject, path: String = "skin"): SkinDefinition {
     val id = entry.label("id", path)
-    require(id.matches(Regex("[a-z][a-z0-9_-]*"))) { "$path.id: 无效的皮肤 ID: $id" }
+    require(id.matches(skinIdPattern)) { "$path.id: 无效的皮肤 ID: $id" }
     val version = entry.opt("version")
     require(version is Int && version > 0) { "$id.version: 需要正整数" }
     val assets = if (entry.has("assets")) entry.group("assets", id) else null
@@ -60,15 +62,16 @@ internal fun parseSkinDefinition(entry: JSONObject, path: String = "skin"): Skin
     require(strength is Number && strength.toDouble() in 0.0..1.0) { "$id.glass.strength: 通透度应在 0 到 1 之间" }
     val light = BranchInput(entry, id, "light")
     val dark = BranchInput(entry, id, "dark")
+    val author = if (entry.has("author")) entry.label("author", id) else null
     return SkinDefinition(id, version, entry.label("name", id), entry.label("description", id),
-        entry.optString("badge"), saturation.toFloat(), liquid, strength.toFloat(), light.resolve(dark), dark.resolve(light))
+        entry.optString("badge"), saturation.toFloat(), liquid, strength.toFloat(), light.resolve(dark), dark.resolve(light), author)
 }
 
 @Immutable
 internal class SkinDefinition(
     val id: String, val version: Int, val name: String, val description: String, val badge: String,
     val artSaturation: Float, val liquidGlass: Boolean, val glassStrength: Float,
-    private val light: SkinBranch, private val dark: SkinBranch,
+    private val light: SkinBranch, private val dark: SkinBranch, val author: String?,
 ) {
     fun branch(night: Boolean) = if (night) dark else light
 }

@@ -62,7 +62,7 @@ internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) 
                 SwitchRow("首页双次返回退出", null, "2 秒内连续返回两次退出应用", settings.doubleBackToExit, settings::updateDoubleBackToExit)
             }
         } else {
-            SkinPicker(dock, settings::selectSkin)
+            SkinPicker(dock, settings.skins)
             TvModeSwitch()
         }
     }
