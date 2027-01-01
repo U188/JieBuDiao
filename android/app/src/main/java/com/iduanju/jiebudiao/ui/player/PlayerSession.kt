@@ -295,9 +295,11 @@ class PlayerSession internal constructor(
     private val forceStartFromBeginning: Boolean = false,
     restoredPaused: Boolean = false,
     private val restoredPosition: Long? = null,
+    restoredHistoryDeletion: Long? = null,
 ) {
     private val decodeFailures = DecoderCaps.DecodeFailureMemory()
     private val lib = IdjApp.instance.library
+    private val historyDeletion = restoredHistoryDeletion ?: lib.historyDeletion(seriesId)
     val fixture = BuildConfig.DEBUG && PlayerFixture.isFixture(seriesId)
     /** Chapters of a video book: the owner loads them and keeps the player. */
     val queued = queue != null
@@ -748,6 +750,7 @@ class PlayerSession internal constructor(
 
     internal fun savePlayback() = android.os.Bundle().apply {
         putString("series", seriesId)
+        putLong("historyDeletion", historyDeletion)
         putInt("episode", episode?.ep ?: startEp)
         putString("line", line?.id ?: startLineId)
         putBoolean("paused", pauseReason != null || ended || error != null)
@@ -2070,7 +2073,7 @@ class PlayerSession internal constructor(
     }
 
     private fun recordProgress(force: Boolean, finishedMs: Long? = null) {
-        if (queued || seriesId == PlayerFixture.COLOR_BARS) return
+        if (queued || seriesId == PlayerFixture.COLOR_BARS || historyDeletion != lib.historyDeletion(seriesId)) return
         val d = detail ?: return
         val ep = episode ?: return
         val now = System.currentTimeMillis()

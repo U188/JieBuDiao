@@ -172,6 +172,7 @@ internal fun rememberVideoSession(
         forceStartFromBeginning = fromBeginning,
         restoredPaused = saved?.getBoolean("paused") == true,
         restoredPosition = saved?.getLong("position", -1L)?.takeIf { it >= 0 },
+        restoredHistoryDeletion = saved?.getLong("historyDeletion"),
     )
     return rememberSaveable(seriesId, startEp, lineId, fromBeginning, tvPlayback, saver = Saver<PlayerSession, Bundle>(
         save = { it.savePlayback().apply {

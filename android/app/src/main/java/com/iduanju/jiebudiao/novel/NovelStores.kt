@@ -24,6 +24,19 @@ import java.util.concurrent.ConcurrentHashMap
  * visit, so it is parsed once, and written back off the main thread in order.
  */
 internal object SourceMemo {
+    fun enabled(source: NovelSource): Boolean {
+        val app = com.iduanju.jiebudiao.IdjApp.instance
+        val prefs = app.getSharedPreferences("novel", 0)
+        val pluginId = source.pluginId
+        if (pluginId != null) return source.id !in prefs.getStringSet("disabledNovelPlugins", emptySet()).orEmpty() &&
+            app.plugins.novelPlugins(app.cms.adultUnlocked).any { it.id == pluginId }
+        return parse(prefs.getString("sources", "[]").orEmpty()).any { it.id == source.id && it.enabled }
+    }
+
+    fun requireEnabled(source: NovelSource) {
+        if (!enabled(source)) throw java.io.IOException("书源已停用，可阅读已缓存章节，或重新启用、切换书源")
+    }
+
     private val saver = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private var raw: String? = null
     private var list: List<NovelSource> = emptyList()
@@ -274,10 +287,9 @@ object NovelProgressStore {
     @Synchronized
     private fun storePosition(position: Position): Boolean {
         val (prefs, progressKey, canonicalKey, record, last, titleKey) = position
-        val del = readDeletedBooks(prefs)
-        val prevDel = del.remove(canonicalKey) ?: 0L
+        if (canonicalKey in readDeletedBooks(prefs)) return false
         val all = readStored(prefs)
-        if (record.updatedAt < (all[progressKey]?.updatedAt ?: 0L) || record.updatedAt <= prevDel) return false
+        if (record.updatedAt < (all[progressKey]?.updatedAt ?: 0L)) return false
         val next = record
         all[progressKey] = next
         if (titleKey != null && next.updatedAt >= (all[titleKey]?.updatedAt ?: 0L)) all[titleKey] = next
@@ -287,7 +299,6 @@ object NovelProgressStore {
             editor.putInt("reader.offset.$progressKey.${next.chapter}", next.offset)
             if (all.values.none { it.updatedAt > next.updatedAt }) editor.putString("last", last.toString())
         }
-        if (prevDel > 0L) editor.putString(KEY_SHELF_META, encodeDeleted(del))
         editor.apply()
         readerClock = ReaderClock(raw, progressKey, next.updatedAt)
         return true

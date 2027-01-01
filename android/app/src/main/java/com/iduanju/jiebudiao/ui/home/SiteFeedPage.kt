@@ -137,7 +137,7 @@ fun SiteFeedPage(site: CMSSite, onOpen: (String) -> Unit, isPrimary: Boolean = f
     val generation = FeedGridCache.generation(key)
     var homeReady by remember(generation) { mutableStateOf(FeedGridCache.bucket(key, "").loaded) }
     LaunchedEffect(generation, homeReady, site.categories.isEmpty()) {
-        if (homeReady && site.categories.isEmpty()) {
+        if (homeReady && site.categories.isEmpty() && IdjApp.instance.cms.site(site.key)?.enabled == true) {
             val categories = withContext(Dispatchers.IO) { runCatching { MacCMS.fetchCategories(site.api) }.getOrNull() }
             if (!categories.isNullOrEmpty()) IdjApp.instance.cms.cacheCategories(site.key, categories)
         }
@@ -146,6 +146,7 @@ fun SiteFeedPage(site: CMSSite, onOpen: (String) -> Unit, isPrimary: Boolean = f
     FeedGrid(key, cats, { cat, page ->
         val home = cat.isEmpty() && page == 1
         try {
+            check(IdjApp.instance.cms.site(site.key)?.enabled == true) { "该来源已停用或移除" }
             val result = MacCMS.fetch(site.api, buildMap { put("ac", "detail"); put("pg", page.toString()); if (cat.isNotEmpty()) put("t", cat) })
             if (home && generation == FeedGridCache.generation(key)) {
                 MacCMS.parseCategories(result).takeIf { it.isNotEmpty() }?.let { IdjApp.instance.cms.cacheCategories(site.key, it) }

@@ -102,6 +102,13 @@ object TvSourceRepo {
 
     internal fun actorSources(): List<TvSource> = enabled().filter { it.supportsActorRank }
 
+    internal fun isDisabledVideo(sid: String): Boolean {
+        val id = PluginVideo.pluginId(sid) ?: return false
+        val app = IdjApp.instance
+        return app.plugins.plugins.any { it.id == id && !it.enabled && (!it.adult || app.cms.adultUnlocked) &&
+            (it.type == "video" || it.type == "shortdrama") }
+    }
+
     fun enabled(): List<TvSource> {
         val real = IdjApp.instance.plugins.videoPlugins(IdjApp.instance.cms.adultUnlocked)
             .filter { it.enabled && (it.type == "video" || it.type == "shortdrama") }

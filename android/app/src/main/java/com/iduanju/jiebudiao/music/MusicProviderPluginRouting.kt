@@ -34,6 +34,8 @@ suspend fun MusicProviderHub.findAlternatives(
 ): List<MusicAlternative> = withContext(Dispatchers.IO) {
     val track = track.routedToInstalledPlugin()
     val ia = com.iduanju.jiebudiao.IdjApp.instance
+    val account = ia.musicStore.loginFingerprint
+    val nasRevision = ia.musicStore.nasRevision
     val prefQ = ia.musicStore.settings.preferredQuality
     val lxEnabled = runCatching { ia.lxMusicStore.snapshotForResolver().first }.getOrDefault(emptyList())
     val idjPlugins = ia.plugins.musicPlugins("search")
@@ -43,17 +45,19 @@ suspend fun MusicProviderHub.findAlternatives(
         val jobs = ArrayList<kotlinx.coroutines.Deferred<MusicAlternative?>>()
 
         // 1. Personal NAS match
-        bestMatch(track, nasTracks)?.let { m ->
-            m.streamURL?.takeIf { it.isNotBlank() }?.let { u ->
+        bestMatch(track, nasTracks)?.let { match ->
+            directAudio(match)?.let { audio ->
                 jobs += async {
                     MusicAlternative(
-                        id = "alt-nas-${m.id}",
-                        source = m.source,
-                        track = m,
-                        qualityLabel = "NAS 原声 · ${m.qualityLabel}",
-                        entitlement = MusicEntitlement.FULL,
-                        streamURL = u,
-                        sourceLabel = m.sourceDisplayLabel.ifBlank { "个人 NAS" },
+                        id = "alt-nas-${match.id}",
+                        source = audio.actualSource,
+                        track = match,
+                        qualityLabel = audio.qualityLabel,
+                        entitlement = audio.entitlement,
+                        streamURL = audio.url,
+                        headers = audio.headers,
+                        sourceLabel = audio.sourceLabel.ifBlank { "个人 NAS" },
+                        cacheStem = audio.cacheStem,
                     )
                 }
             }
@@ -122,6 +126,7 @@ suspend fun MusicProviderHub.findAlternatives(
         jobs.mapNotNull { runCatching { it.await() }.getOrNull() }
     }
 
+    if (account != ia.musicStore.loginFingerprint || nasRevision != ia.musicStore.nasRevision) return@withContext emptyList()
     val seen = HashSet<String>()
     found
         .filter { it.streamURL.isNotBlank() && seen.add(it.streamURL) }

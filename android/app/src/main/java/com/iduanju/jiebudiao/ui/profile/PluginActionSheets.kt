@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.core.plugin.PluginManifest
 import com.iduanju.jiebudiao.core.plugin.PluginSubscription
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
@@ -33,6 +34,13 @@ internal fun PluginAddSheet(onDismiss: () -> Unit, onDialog: (String) -> Unit, o
 }
 
 @Composable
+internal fun PluginStore.rememberManifest(plugin: PluginStore.Installed): PluginManifest? {
+    val cached = cachedManifest(plugin)
+    if (cached == null) LaunchedEffect(plugin) { loadManifest(plugin) }
+    return cached
+}
+
+@Composable
 internal fun PluginDetailsSheet(
     plugin: PluginStore.Installed, update: PluginSubscription.Entry?, scope: CoroutineScope, busy: Boolean, onDismiss: () -> Unit,
     onLogin: () -> Unit, onUpdate: () -> Unit, onLog: () -> Unit, onSettings: () -> Unit,
@@ -42,7 +50,7 @@ internal fun PluginDetailsSheet(
     val colors = IdjThemeColors
     val accounts = app.pluginAccounts
     val id = plugin.id
-    val manifest = remember(plugin) { app.plugins.manifest(id) }
+    val manifest = app.plugins.rememberManifest(plugin)
     val profile = accounts.profile(id)
     var confirmClear by remember { mutableStateOf(false) }
     GlassBottomSheet(onDismiss, title = plugin.name, doneText = "关闭", scroll = true) {

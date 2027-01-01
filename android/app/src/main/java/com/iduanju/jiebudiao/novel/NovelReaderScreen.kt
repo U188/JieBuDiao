@@ -80,9 +80,21 @@ private fun writeCutoutMode(w: android.view.Window, mode: Int) {
 }
 
 
+@Composable
+private fun rememberReaderCapabilities(pluginId: String?): Set<String> {
+    if (pluginId == null) return emptySet()
+    val store = com.iduanju.jiebudiao.IdjApp.instance.plugins
+    val plugin = store.plugins.firstOrNull { it.id == pluginId } ?: return emptySet()
+    val declared = plugin.capabilities ?: store.cachedManifest(plugin)?.capabilities
+    if (declared == null) {
+        LaunchedEffect(plugin) { store.loadManifest(plugin) }
+        return emptySet()
+    }
+    return remember(declared) { declared.toSet() }
+}
+
 /** Native peer of current iOS NovelReader. Reader canvas and menus are overlaid, never stacked. */
 @OptIn(ExperimentalLayoutApi::class)
-
 @Composable
 internal fun NovelReaderScreen(
     bookKey:String,bookTitle:String,author:String,cover:String,sourceName:String,
@@ -106,11 +118,8 @@ internal fun NovelReaderScreen(
     val pal=ReaderPalette.of(settings.theme);val bg=Color(pal.bg);val panel=Color(pal.panel);val ink=Color(pal.ink);val secondary=Color(pal.secondary)
     var menu by remember(bookKey){mutableStateOf(false)};var tab by remember(bookKey){mutableStateOf("")}
     var showReviews by remember(bookKey){mutableStateOf(false)}
-    // idj1 小说插件的只读评论 / 听书（SPEC_ZH §6.6）：能力只读 manifest 缓存，绝不在主线程组合期启动 QuickJS。
     val pluginId = source?.pluginId
-    val pluginCaps = remember(pluginId) {
-        pluginId?.let { pid -> com.iduanju.jiebudiao.IdjApp.instance.plugins.manifest(pid)?.capabilities.orEmpty().toSet() } ?: emptySet()
-    }
+    val pluginCaps = rememberReaderCapabilities(pluginId)
     val pluginHasComments = pluginId != null && ("paragraphComments" in pluginCaps || "reviews" in pluginCaps)
     val pluginHasAudio = pluginId != null && "audioPlay" in pluginCaps
     val pluginAudioState = remember(bookKey, pluginHasAudio) {

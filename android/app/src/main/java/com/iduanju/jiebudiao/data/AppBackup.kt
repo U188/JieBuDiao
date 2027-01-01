@@ -201,7 +201,6 @@ object AppBackup {
         try {
             withContext(Dispatchers.Main.immediate) { accounts.beginRestore() }
             val preferences = withContext(Dispatchers.IO) {
-                PluginRestoreBatch.recover(ctx.filesDir, ctx.getSharedPreferences("idj", Context.MODE_PRIVATE))
                 preparePluginRestore(ctx, parsed, plugins)
             }
             currentCoroutineContext().ensureActive()

@@ -31,7 +31,14 @@ class TvSearchState : ViewModel() {
     }
     fun retryFailed(sources: List<TvSource>) = searchAsync(sources, retry = true)
 
-    var query by mutableStateOf("")
+    private var text by mutableStateOf("")
+    private var recorded = false
+    var query: String
+        get() = text
+        set(value) {
+            if (value.trim() != text.trim()) recorded = false
+            text = value
+        }
     var sourceId by mutableStateOf<String?>(null)
     val items = mutableStateListOf<HGSeries>()
     var loading by mutableStateOf(false)
@@ -61,7 +68,17 @@ class TvSearchState : ViewModel() {
     internal fun key(sources: List<TvSource>) = SearchKey(query.trim(), targets(sources), submitVersion)
     fun isCurrent(sources: List<TvSource>) = resultKey == key(sources)
     fun currentSuggestions(sources: List<TvSource>) = if (suggestionKey == key(sources)) suggestions else emptyList()
-    fun submit() { submitVersion++ }
+    fun submit() {
+        if (query.isBlank()) return
+        recorded = false
+        rememberQuery()
+        submitVersion++
+    }
+
+    fun pick(term: String) {
+        query = term
+        submit()
+    }
 
     internal fun invalidateChanged(request: SearchKey) {
         if (activeKey == request) return
@@ -187,7 +204,11 @@ class TvSearchState : ViewModel() {
     }
 
     /** 从结果或历史进入详情时记入搜索历史（原型 openResult）。 */
-    fun rememberQuery() { IdjApp.instance.library.addSearch(query) }
+    fun rememberQuery() {
+        if (recorded || query.isBlank()) return
+        IdjApp.instance.library.addSearch(query)
+        recorded = true
+    }
 
     fun selectSource(id: String?) { sourceId = id }
 

@@ -302,6 +302,7 @@ data class MusicAlternative(
     val automaticMatch: Boolean = false,
     val sourceLabel: String = "",
     val lxSourceId: String? = null,
+    internal val cacheStem: String? = musicCacheStem(track, lxSourceId = lxSourceId),
 ) {
     val displaySourceName: String
         get() = sourceLabel.ifBlank { track.sourceDisplayLabel.ifBlank { source.fullName } }
@@ -433,6 +434,7 @@ data class MusicSyncMeta(
     val deletedNas: Map<String, Long> = emptyMap(),
     val sourceUpdatedAt: Map<String, Long> = emptyMap(),
     val sourceLoggedOutAt: Map<String, Long> = emptyMap(),
+    val deletedRecents: Map<String, Long> = emptyMap(),
 )
 
 class MusicStore(private val ctx: Context) {
@@ -474,8 +476,8 @@ class MusicStore(private val ctx: Context) {
             for ((k, v) in incomingMeta.favAdded) if (v > (favAdded[k] ?: 0L)) favAdded[k] = v
             val favDeleted = LinkedHashMap(localMeta.favDeleted)
             for ((k, v) in incomingMeta.favDeleted) if (v > (favDeleted[k] ?: 0L)) favDeleted[k] = v
-            val recentsAt = LinkedHashMap(localMeta.recentsPlayedAt)
-            for ((k, v) in incomingMeta.recentsPlayedAt) if (v > (recentsAt[k] ?: 0L)) recentsAt[k] = v
+            val deletedRecents = LinkedHashMap(localMeta.deletedRecents)
+            incomingMeta.deletedRecents.forEach { (id, time) -> deletedRecents[id] = maxOf(deletedRecents[id] ?: 0L, time) }
             val delPls = LinkedHashMap(localMeta.deletedPlaylists)
             for ((k, v) in incomingMeta.deletedPlaylists) if (v > (delPls[k] ?: 0L)) delPls[k] = v
             val delNas = LinkedHashMap(localMeta.deletedNas)
@@ -501,9 +503,21 @@ class MusicStore(private val ctx: Context) {
 
             // 2. Recents merged newest-first
             val recById = LinkedHashMap<String, MusicTrack>()
-            for (t in localRecents + incomingRecents) if (!recById.containsKey(t.id)) recById[t.id] = t
+            val recentsAt = LinkedHashMap<String, Long>()
+            fun collectRecents(tracks: List<MusicTrack>, meta: MusicSyncMeta) {
+                for (track in tracks) {
+                    val id = track.id
+                    val deleted = deletedRecents[id]
+                    val played = meta.recentsPlayedAt[id] ?: 0L
+                    if (deleted != null && (meta.deletedRecents[id] != deleted || played <= deleted)) continue
+                    if (id in recById && played <= (recentsAt[id] ?: 0L)) continue
+                    recById[id] = track
+                    if (played > 0L) recentsAt[id] = played
+                }
+            }
+            collectRecents(localRecents, localMeta)
+            collectRecents(incomingRecents, incomingMeta)
             val mergedRecents = recById.values.sortedByDescending { recentsAt[it.id] ?: 0L }
-            recentsAt.keys.retainAll(recById.keys)
 
             // 3. Playlists merged by id, union tracks, honoring deletions
             val plById = LinkedHashMap<String, MusicPlaylist>()
@@ -577,6 +591,7 @@ class MusicStore(private val ctx: Context) {
                     favAdded = favAdded,
                     favDeleted = favDeleted,
                     recentsPlayedAt = recentsAt,
+                    deletedRecents = deletedRecents,
                     deletedPlaylists = delPls,
                     deletedNas = delNas,
                     sourceUpdatedAt = srcUpd,
@@ -681,8 +696,7 @@ class MusicStore(private val ctx: Context) {
     }
 
     private fun loadPreferences() {
-        nasConfigs = loadList(NAS_KEY, object : TypeToken<List<MusicNASConfig>>() {}) ?: emptyList()
-        if (nasTracksByConfig.isNotEmpty()) rebuildNASTracks()
+        restoreNasConfigs(loadList(NAS_KEY, object : TypeToken<List<MusicNASConfig>>() {}) ?: emptyList())
         syncMeta = runCatching {
             sp.getString(SYNC_META_KEY, null)?.let { gson.fromJson(it, MusicSyncMeta::class.java) }
         }.getOrNull() ?: MusicSyncMeta()
@@ -731,6 +745,19 @@ class MusicStore(private val ctx: Context) {
         save(FAVORITES_KEY, next, meta)
     }
 
+    internal fun removeRecents(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val removed = syncMeta.deletedRecents.toMutableMap()
+        for (id in ids) {
+            removed[id] = maxOf(now, (syncMeta.recentsPlayedAt[id] ?: 0L) + 1L, (removed[id] ?: 0L) + 1L)
+        }
+        val next = recents.filterNot { it.id in ids }
+        lists.value.recents = next
+        syncMeta = syncMeta.copy(recentsPlayedAt = syncMeta.recentsPlayedAt - ids, deletedRecents = removed)
+        save(RECENTS_KEY, next, syncMeta)
+    }
+
     fun recordRecent(track: MusicTrack) {
         val now = System.currentTimeMillis()
         val next = buildList {
@@ -738,7 +765,7 @@ class MusicStore(private val ctx: Context) {
             recents.filterNotTo(this) { it.id == track.id }
         }
         val playedAt = LinkedHashMap(syncMeta.recentsPlayedAt)
-        playedAt[track.id] = maxOf(now, (playedAt[track.id] ?: 0L) + 1L)
+        playedAt[track.id] = maxOf(now, (playedAt[track.id] ?: 0L) + 1L, (syncMeta.deletedRecents[track.id] ?: 0L) + 1L)
         lists.value.recents = next
         syncMeta = syncMeta.copy(recentsPlayedAt = playedAt)
         save(RECENTS_KEY, next, syncMeta)
@@ -979,7 +1006,10 @@ class MusicStore(private val ctx: Context) {
         }
     }
 
-    fun saveNAS(config: MusicNASConfig) {
+    internal suspend fun connectNAS(config: MusicNASConfig) {
+        val tracks = MusicProviderHub.fetchNASTracks(config)
+        awaitNasIndex()
+        currentCoroutineContext().ensureActive()
         val next = nasConfigs.toMutableList()
         val idx = next.indexOfFirst { it.id == config.id }
         if (idx >= 0) next[idx] = config else next.add(0, config)
@@ -987,11 +1017,12 @@ class MusicStore(private val ctx: Context) {
         delNas.remove(config.id)
         nasConfigs = next
         syncMeta = syncMeta.copy(deletedNas = delNas)
-        save(NAS_KEY, next)
-        save(SYNC_META_KEY, syncMeta)
+        save(NAS_KEY, next, syncMeta)
+        updateNASTracks(tracks, config.id)
     }
 
     fun deleteNAS(id: String) {
+        prepareNasIndex()
         val now = System.currentTimeMillis()
         val next = nasConfigs.filterNot { it.id == id }
         val delNas = LinkedHashMap(syncMeta.deletedNas)
@@ -999,8 +1030,7 @@ class MusicStore(private val ctx: Context) {
         nasConfigs = next
         rebuildNASTracks()
         syncMeta = syncMeta.copy(deletedNas = delNas)
-        save(NAS_KEY, next)
-        save(SYNC_META_KEY, syncMeta)
+        save(NAS_KEY, next, syncMeta)
     }
 
     suspend fun mergeFromBackup(incoming: MergedMusicState) {
@@ -1023,8 +1053,7 @@ class MusicStore(private val ctx: Context) {
             lists.value.favorites = merged.favorites
             lists.value.recents = merged.recents
             lists.value.playlists = merged.playlists
-            nasConfigs = merged.nas
-            if (nasTracksByConfig.isNotEmpty()) rebuildNASTracks()
+            restoreNasConfigs(merged.nas)
             sourcePrefs = merged.sources
             syncMeta = merged.meta
             editor.apply()
@@ -1032,11 +1061,30 @@ class MusicStore(private val ctx: Context) {
         }
     }
 
+    private fun restoreNasConfigs(configs: List<MusicNASConfig>) {
+        if (configs == nasConfigs) return
+        if (nasTracksByConfig.isEmpty()) prepareNasIndex()
+        val previous = nasConfigs.associateBy { it.id }
+        nasConfigs = configs
+        if (nasTracksByConfig.isEmpty()) return
+        for (config in configs) {
+            val old = previous[config.id] ?: continue
+            if (old.kind != config.kind || old.cacheOwner() != config.cacheOwner()) {
+                nasTracksByConfig.remove(config.id)
+                nasSyncs.remove(config.id)
+            }
+        }
+        rebuildNASTracks()
+    }
+
     fun nasIndex(configId: String): List<MusicTrack> = nasTracksByConfig[configId].orEmpty()
 
     fun nasTrackCount(configId: String): Int = nasIndex(configId).size
 
-    fun updateNASTracks(tracks: List<MusicTrack>, configId: String) {
+    internal fun hasNasIndex(configId: String) = configId in nasTracksByConfig
+
+    internal fun updateNASTracks(tracks: List<MusicTrack>, configId: String) {
+        nasSyncs[configId] = NasSync.Updated
         if (nasTracksByConfig[configId] == tracks) return
         nasTracksByConfig[configId] = tracks
         rebuildNASTracks()
@@ -1054,7 +1102,7 @@ class MusicStore(private val ctx: Context) {
 
     internal fun prepareNasIndex() {
         if (nasLoad != null || nasConfigs.isEmpty()) return
-        val ids = nasConfigs.map { it.id }
+        val configs = nasConfigs
         nasLoad = ioScope.launch(nasDisk) {
             val loaded = runCatching {
                 if (!nasTracksCacheFile.isFile) return@runCatching null
@@ -1063,18 +1111,18 @@ class MusicStore(private val ctx: Context) {
             }.getOrNull() ?: return@launch
             if (loaded.isEmpty()) return@launch
             val legacy = loaded["_default"].orEmpty().groupBy { it.libraryDevice }
-            val index = ids.mapNotNull { id -> (loaded[id] ?: legacy[id])?.let { id to it } }.toMap()
+            val index = configs.mapNotNull { config -> (loaded[config.id] ?: legacy[config.id])?.let { config.id to it } }.toMap()
             val tracks = index.values.asSequence().flatten().distinctBy { it.id }.toList()
             withContext(Dispatchers.Main) {
-                if (nasTracksByConfig.isEmpty() && ids == nasConfigs.map { it.id }) {
+                if (nasTracksByConfig.isEmpty() && configs == nasConfigs) {
                     nasTracksByConfig.putAll(index)
                     nasTracks = tracks
                     nasRevision++
                     if (loaded.keys != index.keys) persistNASTracksAsync(index)
                 } else {
                     for (config in nasConfigs) {
-                        if (config.id in nasTracksByConfig) continue
-                        nasTracksByConfig[config.id] = loaded[config.id] ?: legacy[config.id] ?: continue
+                        if (config.id in nasTracksByConfig || config !in configs) continue
+                        nasTracksByConfig[config.id] = index[config.id] ?: continue
                     }
                     rebuildNASTracks()
                 }
@@ -1082,9 +1130,13 @@ class MusicStore(private val ctx: Context) {
         }
     }
 
-    internal suspend fun nasTracksForPlayback(): List<MusicTrack> = withContext(Dispatchers.Main.immediate) {
+    internal suspend fun awaitNasIndex() {
         prepareNasIndex()
         nasLoad?.join()
+    }
+
+    internal suspend fun nasTracksForPlayback(): List<MusicTrack> = withContext(Dispatchers.Main.immediate) {
+        awaitNasIndex()
         nasTracks
     }
 
@@ -1122,14 +1174,20 @@ class MusicStore(private val ctx: Context) {
         return ext.takeIf { it in musicCacheFormats }
     }
 
-    fun cachedFile(track: MusicTrack): File? {
-        if (track.libraryLocal) return null
-        val stem = musicCacheStem(track)
-        for (ext in musicCacheFormats) {
-            val f = File(cacheDir, "$stem.$ext")
-            if (f.isFile && f.length() >= MUSIC_CACHE_MIN_BYTES) {
-                f.setLastModified(System.currentTimeMillis())
-                return f
+    internal fun cachedAudio(track: MusicTrack, lxSourceId: String?, exact: MusicAudioQuality?): MusicProviderHub.ResolvedAudio? {
+        val stem = musicCacheStem(track, lxSourceId = lxSourceId) ?: return null
+        val tiers = if (exact != null) listOf(exact) else MusicAudioQuality.entries.asReversed() + null
+        for (quality in tiers) {
+            for (ext in musicCacheFormats) {
+                val file = File(cacheDir, "$stem.${quality?.id ?: "original"}.$ext")
+                if (!file.isFile || file.length() < MUSIC_CACHE_MIN_BYTES) continue
+                file.setLastModified(System.currentTimeMillis())
+                return MusicProviderHub.ResolvedAudio(
+                    file.toURI().toString(), emptyMap(), track.source,
+                    "${quality?.shortBadge ?: ext.uppercase(Locale.ROOT)} · 离线缓存", MusicEntitlement.FULL,
+                    isCached = true, recordingId = track.id, lxSourceId = lxSourceId, recording = track, quality = quality,
+                    cacheStem = stem,
+                )
             }
         }
         return null
@@ -1144,7 +1202,7 @@ class MusicStore(private val ctx: Context) {
                 fun eligible() = capture.isCurrent(chunks) && (!settings.wifiOnlyCache || ctx.musicNetwork(wifi = true))
                 if (!eligible()) return@launch
                 writing = chunks
-                val stem = musicCacheStem(capture.track)
+                val stem = capture.stem
                 val file = File.createTempFile(stem, ".part", cacheDir)
                 partial = file
                 val first = chunks.receiveCatching().getOrNull() ?: return@launch
@@ -1164,8 +1222,15 @@ class MusicStore(private val ctx: Context) {
                     }
                 }
                 if (!capture.ready.await() || !eligible() || file.length() > musicCacheBudget) return@launch
-                if (!capture.publish(chunks, file, File(cacheDir, "$stem.$format"))) return@launch
-                for (other in musicCacheFormats) if (other != format) File(cacheDir, "$stem.$other").delete()
+                if (stem != musicCacheStem(capture.track, lxSourceId = capture.lxSourceId)) return@launch
+                val tier = capture.quality?.takeUnless { it >= MusicAudioQuality.LOSSLESS && format != "flac" && format != "wav" }
+                val siblings = cacheDir.listFiles().orEmpty().filter { it.name.startsWith("$stem.") && it.extension in musicCacheFormats }
+                fun rank(audio: File) = MusicAudioQuality.entries.indexOfFirst { it.id == audio.nameWithoutExtension.substringAfterLast('.') }
+                val priority = tier?.ordinal ?: -1
+                if (siblings.any { rank(it) > priority && it.length() >= MUSIC_CACHE_MIN_BYTES }) return@launch
+                val target = File(cacheDir, "$stem.${tier?.id ?: "original"}.$format")
+                if (!capture.publish(chunks, file, target)) return@launch
+                siblings.filterNot { it == target }.forEach { it.delete() }
                 updateCacheStats(trim = true)
             } catch (_: java.io.IOException) {
                 return@launch
@@ -1201,7 +1266,7 @@ class MusicStore(private val ctx: Context) {
         val stems = HashSet<String>(count)
         var bytes = files.sumOf { file ->
             val size = file.length()
-            if (size >= MUSIC_CACHE_MIN_BYTES) stems.add(file.nameWithoutExtension)
+            if (size >= MUSIC_CACHE_MIN_BYTES && file.name.startsWith("v2-")) stems.add(file.name.substringBefore('.'))
             size
         }
         val limit = musicCacheBudget
@@ -1211,7 +1276,7 @@ class MusicStore(private val ctx: Context) {
                 if (bytes <= limit) break
                 val length = file.length()
                 if (file.delete()) {
-                    stems.remove(file.nameWithoutExtension)
+                    stems.remove(file.name.substringBefore('.'))
                     count--
                     bytes -= length
                 }

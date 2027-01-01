@@ -40,12 +40,12 @@ class PluginSettingsStore(private val sp: SharedPreferences) {
     }
 
     /** Drops stored keys that [allowedKeys] no longer declares (e.g. after a plugin update). */
-    fun prune(id: String, allowedKeys: Set<String>) {
+    internal fun prune(id: String, allowedKeys: Set<String>, editor: SharedPreferences.Editor) {
         val current = get(id)
         if (current.isEmpty()) return
         val kept = current.filterKeys { it in allowedKeys }
         if (kept.size == current.size) return
-        if (kept.isEmpty()) remove(id) else setAll(id, kept)
+        if (kept.isEmpty()) editor.remove(key(id)) else editor.putString(key(id), JSONObject(kept).toString())
     }
 
     /** Deletes every stored value for [id] (uninstall / clear-data path). */

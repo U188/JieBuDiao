@@ -170,14 +170,20 @@ private suspend fun readLibraryFiles(resolver: ContentResolver, localIds: List<S
 internal enum class NasSync { Reading, Updated, Unavailable }
 
 internal suspend fun MusicStore.syncNasIndex(config: MusicNASConfig) {
-    if (nasSyncs[config.id] == NasSync.Reading || config !in nasConfigs) return
+    if (!config.enabled || nasSyncs[config.id] == NasSync.Reading || config !in nasConfigs) return
     nasSyncs[config.id] = NasSync.Reading
     try {
+        awaitNasIndex()
+        if (config !in nasConfigs) return
         val tracks = MusicProviderHub.fetchNASTracks(config)
         currentCoroutineContext().ensureActive()
         if (config !in nasConfigs) return
-        if (tracks.isNotEmpty()) updateNASTracks(tracks, config.id)
-        nasSyncs[config.id] = if (tracks.isEmpty()) NasSync.Unavailable else NasSync.Updated
+        if (tracks.isEmpty() && nasTrackCount(config.id) > 0) {
+            nasSyncs[config.id] = NasSync.Unavailable
+        } else updateNASTracks(tracks, config.id)
+    } catch (_: NasFailure) {
+        currentCoroutineContext().ensureActive()
+        if (config in nasConfigs) nasSyncs[config.id] = NasSync.Unavailable
     } finally {
         if (nasSyncs[config.id] == NasSync.Reading) nasSyncs.remove(config.id)
     }

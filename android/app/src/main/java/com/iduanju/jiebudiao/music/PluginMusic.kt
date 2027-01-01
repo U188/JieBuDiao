@@ -55,7 +55,7 @@ class PluginMusic(private val pluginId: String) {
         val cover = coverRef(o.opt("cover"), o.opt("coverHeaders"))
         val rawDur = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
         val dur = if (rawDur > 10_000.0) rawDur / 1000.0 else rawDur
-        val quality = PluginOut.s(o.opt("quality"), 40).ifEmpty { "标准" }
+        val quality = PluginOut.s(o.opt("quality"), 40).ifEmpty { "原始音质" }
         val entRaw = PluginOut.s(o.opt("entitlement"), 20).lowercase(Locale.ROOT)
         val entitlement = when (entRaw) {
             "preview" -> MusicEntitlement.PREVIEW
@@ -320,7 +320,7 @@ class PluginMusic(private val pluginId: String) {
                 plugins.log(pluginId, "✕ 丢弃非 HTTP/HTTPS 音乐流地址 $host")
                 continue
             }
-            val qLabel = if (c.q.isEmpty()) "${quality.label} · $pluginName" else "${c.q} · $pluginName"
+            val qLabel = "${c.q.ifBlank { "原始音质" }} · $pluginName"
             return MusicProviderHub.ResolvedAudio(
                 url = c.url,
                 headers = c.headers,
@@ -328,6 +328,7 @@ class PluginMusic(private val pluginId: String) {
                 qualityLabel = qLabel,
                 sourceLabel = pluginName,
                 recordingId = track.id,
+                recording = track,
                 entitlement = c.ent,
                 isCached = false,
             )

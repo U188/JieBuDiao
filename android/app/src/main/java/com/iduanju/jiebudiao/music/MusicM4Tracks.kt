@@ -55,10 +55,11 @@ internal fun rememberLibraryResults(
         remember(tracks, times, today) { libraryHistory(tracks, times, today) }
     } else emptyMap()
     val stems = if (tab == LibraryTabKind.Local) emptySet() else store.cachedStems
+    val lx = IdjApp.instance.lxMusicStore
     val local = files?.tracks
     val fileError = files?.error
     val songs by produceState<List<LibrarySong>?>(null, tracks, local, fileError, configs, nas, network, failed,
-        stems, sources, history) {
+        stems, sources, history, store.loginFingerprint, lx.sources, lx.preferLXSource) {
         val enabled = sources.mapTo(HashSet()) { it.id }
         value = withContext(Dispatchers.Default) {
             val digest = if (stems.isEmpty()) null else MessageDigest.getInstance("SHA-256")
@@ -81,7 +82,7 @@ internal fun rememberLibraryResults(
                     device != null -> devices[device]?.name ?: track.sourceDisplayLabel
                     else -> track.sourceDisplayLabel
                 }
-                val cached = !file && digest != null && musicCacheStem(track, digest) in stems
+                val cached = !file && digest != null && musicCacheStem(track, digest, preferredLxSource(track))?.let(stems::contains) == true
                 val blocked = when {
                     file -> when {
                         fileError != null -> fileError
@@ -96,7 +97,7 @@ internal fun rememberLibraryResults(
                         device in failed -> "待重试"
                         else -> null
                     }
-                    plugin != null && plugin !in enabled && track.streamURL.isNullOrBlank() -> "音源不可用"
+                    plugin != null && plugin !in enabled -> "音源不可用"
                     !network.online -> "需联网"
                     else -> null
                 }
@@ -140,6 +141,16 @@ internal fun MusicM4TrackList(
     val likes = remember(store.favorites) { store.favorites.mapTo(HashSet()) { it.id } }
     val messages = remember { SnackbarHostState() }
     var selected by remember(page.query, page.filter, page.day) { mutableStateOf<Set<String>?>(null) }
+    var deleting by remember(tab) { mutableStateOf<Set<String>?>(null) }
+    deleting?.let { ids ->
+        GlassConfirm(onDismissRequest = { deleting = null }, title = "删除 ${ids.size} 条播放记录？",
+            message = "同步后，其他设备上的对应记录也会删除。播放、喜欢和本地文件不受影响。", confirmText = "删除", destructive = true,
+            onConfirm = {
+                store.removeRecents(ids)
+                deleting = null
+                selected = null
+            })
+    }
     LaunchedEffect(songs) {
         selected?.let { ids -> selected = songs.mapNotNullTo(HashSet()) { it.track.id.takeIf(ids::contains) } }
     }
@@ -222,6 +233,7 @@ internal fun MusicM4TrackList(
                             LibraryAction(if (remove) "取消喜欢" else "加入喜欢", ids.isNotEmpty()) {
                                 changeLikes(songs.mapNotNull { it.track.takeIf { track -> track.id in ids } }, remove)
                             }
+                            if (tab == LibraryTabKind.Recent) LibraryAction("删除记录", ids.isNotEmpty()) { deleting = ids }
                             LibraryAction("取消") { selected = null }
                         }
                     }

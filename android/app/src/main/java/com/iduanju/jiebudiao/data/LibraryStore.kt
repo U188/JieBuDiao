@@ -63,6 +63,13 @@ data class WatchHistoryMeta(
     val deleted: Map<String, Long> = emptyMap(),
     val clearedAt: Long = 0L,
 ) {
+    internal fun normalizedDeletions(): Map<String, Long> = buildMap {
+        for ((id, time) in deleted) {
+            val sid = LibraryStore.normalizePortableSid(id)
+            if (time > (get(sid) ?: clearedAt)) put(sid, time)
+        }
+    }
+
     fun toJSON(): JSONObject = JSONObject().apply {
         put("deleted", JSONObject().apply { deleted.forEach { (k, v) -> put(k, v) } })
         put("clearedAt", clearedAt)
@@ -176,7 +183,7 @@ class LibraryStore(ctx: Context) {
             }
         }
         val hMeta = WatchHistoryMeta.fromJSON(sp.getString("historyMeta", null))
-        hMeta.deleted.forEach { (k, v) -> historyDeleted[normalizePortableSid(k)] = v }
+        historyDeleted.putAll(hMeta.normalizedDeletions())
         historyClearedAt = hMeta.clearedAt
         val fMeta = FavoritesMeta.fromJSON(sp.getString("favMeta", null))
         fMeta.added.forEach { (k, v) ->
@@ -291,11 +298,11 @@ class LibraryStore(ctx: Context) {
     val continueWatching: List<WatchProgress> get() = history.sortedByDescending { it.updatedAt }
     fun progress(sid: String): WatchProgress? = history.firstOrNull { it.seriesId == sid }
 
+    internal fun historyDeletion(seriesId: String) = maxOf(historyDeleted[normalizePortableSid(seriesId)] ?: 0L, historyClearedAt)
+
     fun record(p: WatchProgress) {
         val sid = normalizePortableSid(p.seriesId)
-        val floor = maxOf(historyDeleted[sid] ?: 0L, historyClearedAt)
-        val ts = maxOf(p.updatedAt, floor + 1L)
-        historyDeleted.remove(sid)
+        val ts = maxOf(p.updatedAt, historyDeletion(sid) + 1L, (progress(sid)?.updatedAt ?: 0L) + 1L)
         val normalized = p.copy(seriesId = sid, updatedAt = ts)
         history.removeAll { it.seriesId == sid }
         history.add(0, normalized)
@@ -306,14 +313,10 @@ class LibraryStore(ctx: Context) {
     fun clearHistory() {
         val now = System.currentTimeMillis()
         val maxExisting = history.maxOfOrNull { it.updatedAt } ?: 0L
-        val clearTs = maxOf(now, maxExisting + 1L, historyClearedAt + 1L)
-        for (p in history) {
-            val sid = normalizePortableSid(p.seriesId)
-            historyDeleted[sid] = maxOf(clearTs, (historyDeleted[sid] ?: 0L) + 1L)
-        }
-        historyClearedAt = clearTs
+        val maxDeleted = historyDeleted.values.maxOrNull() ?: 0L
+        historyClearedAt = maxOf(now, maxOf(maxExisting, maxDeleted, historyClearedAt) + 1L)
+        historyDeleted.clear()
         history.clear()
-        trimHistoryMeta()
         save()
     }
 
@@ -328,15 +331,13 @@ class LibraryStore(ctx: Context) {
             timestamps[sid] = maxOf(previous, record.updatedAt)
         }
         for ((sid, timestamp) in timestamps) {
-            historyDeleted[sid] = maxOf(now, timestamp + 1L, (historyDeleted[sid] ?: 0L) + 1L)
+            historyDeleted[sid] = maxOf(now, timestamp + 1L, historyDeletion(sid) + 1L)
         }
         history.removeAll { normalizePortableSid(it.seriesId) in timestamps }
-        trimHistoryMeta()
         save()
     }
 
-    /** Merges cloud watch history (e.g. from Hongguo account); manual sync (`restoreCleared = true`) restores cleared/deleted cloud entries. */
-    fun mergeCloudWatchHistory(incoming: List<WatchProgress>, restoreCleared: Boolean = false): Int {
+    fun mergeCloudWatchHistory(incoming: List<WatchProgress>): Int {
         if (incoming.isEmpty()) return 0
         val incomingSids = incoming.map { normalizePortableSid(it.seriesId) }.toHashSet()
         val (merged, mergedMeta) = mergeWatchHistoryState(
@@ -345,7 +346,6 @@ class LibraryStore(ctx: Context) {
             incomingItems = incoming,
             incomingMeta = WatchHistoryMeta(),
             preferIncomingSyntheticOrder = true,
-            restoreCleared = restoreCleared,
         )
         history.clear()
         history.addAll(merged)
@@ -451,14 +451,6 @@ class LibraryStore(ctx: Context) {
         favClearedAt = clearTs
         trimFavMeta()
         save()
-    }
-
-    private fun trimHistoryMeta() {
-        if (historyDeleted.size > MAX_HISTORY_TOMBSTONES) {
-            val keep = historyDeleted.entries.sortedByDescending { it.value }.take(MAX_HISTORY_TOMBSTONES)
-            historyDeleted.clear()
-            keep.forEach { (k, v) -> historyDeleted[k] = v }
-        }
     }
 
     private fun trimFavMeta() {
@@ -641,17 +633,13 @@ class LibraryStore(ctx: Context) {
             incomingItems: List<WatchProgress>,
             incomingMeta: WatchHistoryMeta,
             preferIncomingSyntheticOrder: Boolean = false,
-            restoreCleared: Boolean = false,
         ): Pair<List<WatchProgress>, WatchHistoryMeta> {
             val clearedAt = maxOf(localMeta.clearedAt, incomingMeta.clearedAt)
+            val localDeleted = localMeta.normalizedDeletions()
+            val incomingDeleted = incomingMeta.normalizedDeletions()
             val deleted = LinkedHashMap<String, Long>()
-            for ((k, v) in localMeta.deleted) {
-                val nk = normalizePortableSid(k)
-                if (v > (deleted[nk] ?: 0L)) deleted[nk] = v
-            }
-            for ((k, v) in incomingMeta.deleted) {
-                val nk = normalizePortableSid(k)
-                if (v > (deleted[nk] ?: 0L)) deleted[nk] = v
+            for (side in listOf(localDeleted, incomingDeleted)) {
+                for ((sid, time) in side) if (time > (deleted[sid] ?: clearedAt)) deleted[sid] = time
             }
 
             fun isPlaceholderTitle(title: String, sid: String): Boolean {
@@ -669,10 +657,9 @@ class LibraryStore(ctx: Context) {
             }
 
             val bySid = LinkedHashMap<String, WatchProgress>()
-            val aliveLocalSids = HashSet<String>()
             for (p in localItems) {
                 val nk = normalizePortableSid(p.seriesId)
-                aliveLocalSids += nk
+                if ((localDeleted[nk] ?: localMeta.clearedAt) < (deleted[nk] ?: clearedAt)) continue
                 val norm = if (nk == p.seriesId) p else p.copy(seriesId = nk)
                 val prev = bySid[nk]
                 bySid[nk] = when {
@@ -682,18 +669,11 @@ class LibraryStore(ctx: Context) {
                 }
             }
 
-            val suppressedRestores = ArrayList<Pair<Int, WatchProgress>>()
-            var restoreFloor = clearedAt
-            for ((idx, p) in incomingItems.withIndex()) {
+            for (p in incomingItems) {
                 val nk = normalizePortableSid(p.seriesId)
                 val norm = if (nk == p.seriesId) p else p.copy(seriesId = nk)
                 val prev = bySid[nk]
-                val delTs = maxOf(deleted[nk] ?: 0L, clearedAt)
-                if (restoreCleared && prev == null && delTs > 0L && norm.updatedAt <= delTs) {
-                    suppressedRestores += idx to norm
-                    if (delTs > restoreFloor) restoreFloor = delTs
-                    continue
-                }
+                if ((incomingDeleted[nk] ?: incomingMeta.clearedAt) < (deleted[nk] ?: clearedAt)) continue
                 val incomingWins = when {
                     prev == null -> true
                     preferIncomingSyntheticOrder &&
@@ -708,44 +688,9 @@ class LibraryStore(ctx: Context) {
                 }
             }
 
-            if (suppressedRestores.isNotEmpty()) {
-                val ordered = suppressedRestores.sortedWith(
-                    compareByDescending<Pair<Int, WatchProgress>> { it.second.updatedAt }.thenBy { it.first },
-                )
-                val count = ordered.size.toLong()
-                val maxLifted = restoreFloor + count
-                for (sid in aliveLocalSids) {
-                    val cur = bySid[sid] ?: continue
-                    if (cur.updatedAt > clearedAt && cur.updatedAt <= maxLifted) {
-                        bySid[sid] = cur.copy(updatedAt = cur.updatedAt + count)
-                    }
-                }
-                ordered.forEachIndexed { orderIdx, (_, item) ->
-                    val liftedTs = restoreFloor + (count - orderIdx)
-                    val prev = bySid[item.seriesId]
-                    val lifted = item.copy(updatedAt = liftedTs)
-                    bySid[item.seriesId] = if (prev == null) lifted else mergeMetadata(lifted, prev)
-                    deleted.remove(item.seriesId)
-                }
-            }
-
-            val alive = ArrayList<WatchProgress>()
-            for ((sid, item) in bySid) {
-                val delTs = maxOf(deleted[sid] ?: 0L, clearedAt)
-                if (delTs > 0L) {
-                    if (item.updatedAt > delTs) {
-                        alive += item
-                        if ((deleted[sid] ?: 0L) < item.updatedAt) deleted.remove(sid)
-                    }
-                } else {
-                    alive += item
-                }
-            }
+            val alive = bySid.values.filter { it.updatedAt > maxOf(deleted[it.seriesId] ?: 0L, clearedAt) }
             val sorted = alive.sortedByDescending { it.updatedAt }
-            val trimmedDeleted = if (deleted.size > MAX_HISTORY_TOMBSTONES) {
-                deleted.entries.sortedByDescending { it.value }.take(MAX_HISTORY_TOMBSTONES).associate { it.key to it.value }
-            } else deleted
-            return sorted to WatchHistoryMeta(deleted = trimmedDeleted, clearedAt = clearedAt)
+            return sorted to WatchHistoryMeta(deleted = deleted, clearedAt = clearedAt)
         }
 
         /** Tombstone-aware LWW merge for favorites. */

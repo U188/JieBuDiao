@@ -73,6 +73,7 @@ class AudiobookStore internal constructor(private val prefs: SharedPreferences, 
     }
 
     fun beginListening(): Long = nextTime()
+    internal fun historyDeletion(key: String) = library.historyDeletion(key)
 
     fun save(progress: AudiobookProgress, sessionStartedAt: Long) =
         update(library.save(progress.copy(updatedAtMs = nextTime()), sessionStartedAt), progressOnly = true)

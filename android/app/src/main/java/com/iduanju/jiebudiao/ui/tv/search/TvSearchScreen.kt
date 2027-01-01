@@ -88,7 +88,7 @@ private fun SearchSide(vm: TvSearchState, sources: List<TvSource>, onSubmit: () 
             SearchField(vm, placeholderFor(vm.activeSource(sources), sources.size), onSubmit)
             SearchKeyboard(onEdit = { vm.query = applySearchKey(vm.query, it) })
             Text("选中搜索框后按 OK 输入中文", color = IdjThemeColors.secondary, fontSize = TvDimens.textSmall, modifier = Modifier.padding(top = TvDimens.spaceSm))
-            SearchSuggestions(vm.currentSuggestions(sources)) { vm.query = it }
+            SearchSuggestions(vm.currentSuggestions(sources), vm::pick)
         }
     }
 }
@@ -107,7 +107,7 @@ private fun SearchMain(vm: TvSearchState, sources: List<TvSource>, open: (String
 private fun SearchContent(vm: TvSearchState, sources: List<TvSource>, open: (String) -> Unit, onMore: () -> Unit) {
     val host = LocalTvOverlayHost.current
     if (vm.query.isNotBlank()) { SearchResults(vm, sources, onOpen = open, onMore = onMore); return }
-    SearchLanding(vm, onPick = { vm.query = it }, onOpen = open, onClearHistory = { confirmClearHistory(host) })
+    SearchLanding(vm, onPick = vm::pick, onOpen = open, onClearHistory = { confirmClearHistory(host) })
 }
 
 /** 清空历史搜索需要确认（原型 confirmClearHistory）。 */

@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,6 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.math.BigInteger
 import java.net.Proxy
 import java.net.URLEncoder
@@ -140,20 +142,55 @@ internal fun MusicProviderHub.fetchLRCLib(title: String, artist: String): List<M
 
 // ── Personal NAS Direct Clients (Navidrome / Emby / fnOS) ───────────────────────────────────────
 
-suspend fun MusicProviderHub.fetchNASTracks(config: MusicNASConfig): List<MusicTrack> = withContext(Dispatchers.IO) {
+internal class NasFailure(val hint: String = "音乐服务响应异常，请核对服务器类型和地址。") : Exception(hint)
+
+private const val NAS_AUTH_ERROR = "认证失败，请核对登录信息和曲库访问权限。"
+
+private fun nasPageComplete(received: Int, added: Int, collected: Int, total: Int): Boolean {
+    if (received > 0 && collected == 0) throw NasFailure()
+    if ((received == 0 && collected < total) || (received > 0 && added == 0)) {
+        throw NasFailure("曲库分页不完整，请稍后重试。")
+    }
+    return if (total > 0) collected >= total else received < MusicProviderHub.NAS_PAGE_SIZE
+}
+
+private suspend fun MusicProviderHub.nasJson(
+    url: String, headers: Map<String, String> = emptyMap(), body: String? = null,
+): JSONObject? = suspendCancellableCoroutine { continuation ->
+    val request = Request.Builder().url(url)
+    headers.forEach { (name, value) -> request.header(name, value) }
+    if (body != null) request.post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+    val call = client.newCall(request.build())
+    continuation.invokeOnCancellation { call.cancel() }
+    continuation.resumeWith(runCatching {
+        call.execute().use { response ->
+            when (response.code) {
+                401, 403 -> throw NasFailure(NAS_AUTH_ERROR)
+                404, 405, 501 -> null
+                in 200..299 -> JSONObject(response.body?.string().orEmpty())
+                else -> throw NasFailure("音乐服务请求失败（HTTP ${response.code}），请稍后重试。")
+            }
+        }
+    })
+}
+
+internal suspend fun MusicProviderHub.fetchNASTracks(config: MusicNASConfig): List<MusicTrack> = withContext(Dispatchers.IO) {
     val base = config.serverURL.trim().trimEnd('/')
-    if (base.isEmpty()) return@withContext emptyList()
     try {
         when (config.kind) {
             MusicSourceKind.NAVIDROME -> fetchNavidrome(base, config)
             MusicSourceKind.EMBY -> fetchEmby(base, config)
             MusicSourceKind.FNOS -> fetchFnos(base, config)
-            else -> emptyList()
+            else -> throw NasFailure()
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (failure: NasFailure) {
+        throw failure
+    } catch (_: IOException) {
+        throw NasFailure("无法连接服务器，请检查网络和服务器地址。")
     } catch (_: Exception) {
-        emptyList()
+        throw NasFailure()
     }
 }
 
@@ -163,8 +200,21 @@ internal suspend fun MusicProviderHub.fetchNavidrome(base: String, cfg: MusicNAS
     val token = md5Hex(cfg.passwordOrToken + salt)
     val auth = "u=${enc(cfg.username)}&t=$token&s=$salt&v=1.16.1&c=iDuanJu&f=json"
 
-    fun parseSongs(songs: JSONArray?): List<MusicTrack> {
-        if (songs == null) return emptyList()
+    suspend fun songsAt(path: String, key: String): JSONArray? {
+        val json = nasJson("$base/rest/$path") ?: return null
+        val response = json.optJSONObject("subsonic-response") ?: throw NasFailure()
+        if (response.optString("status") == "failed" || !response.isNull("error")) {
+            when (response.optJSONObject("error")?.optInt("code")) {
+                in 40..44, 50 -> throw NasFailure(NAS_AUTH_ERROR)
+                20, 30 -> return null
+                else -> throw NasFailure()
+            }
+        }
+        val result = response.optJSONObject(key) ?: return null
+        return if (result.has("song")) result.getJSONArray("song") else JSONArray()
+    }
+
+    fun parseSongs(songs: JSONArray): List<MusicTrack> {
         return buildList {
             for (i in 0 until songs.length()) {
                 val s = songs.optJSONObject(i) ?: continue
@@ -191,6 +241,7 @@ internal suspend fun MusicProviderHub.fetchNavidrome(base: String, cfg: MusicNAS
                     ),
                 )
             }
+            if (songs.length() > 0 && isEmpty()) throw NasFailure()
         }
     }
 
@@ -200,16 +251,12 @@ internal suspend fun MusicProviderHub.fetchNavidrome(base: String, cfg: MusicNAS
     var offset = 0
     while (true) {
         currentCoroutineContext().ensureActive()
-        val json = getJson(
-            "$base/rest/search3?$auth&query=&songCount=$NAS_PAGE_SIZE&songOffset=$offset&albumCount=0&artistCount=0",
-            emptyMap(),
-        )
-        val result = json?.optJSONObject("subsonic-response")?.optJSONObject("searchResult3")
-        if (result == null) {
-            if (collected.isNotEmpty()) return emptyList()
-            break
+        val songs = songsAt("search3?$auth&query=&songCount=$NAS_PAGE_SIZE&songOffset=$offset&albumCount=0&artistCount=0", "searchResult3")
+        if (songs == null) {
+            if (offset != 0) throw NasFailure()
+            val fallback = songsAt("getRandomSongs?$auth&size=200", "randomSongs") ?: throw NasFailure()
+            return parseSongs(fallback)
         }
-        val songs = result.optJSONArray("song") ?: break
         if (songs.length() == 0) break
         var added = 0
         for (t in parseSongs(songs)) {
@@ -219,23 +266,19 @@ internal suspend fun MusicProviderHub.fetchNavidrome(base: String, cfg: MusicNAS
             }
         }
         offset += songs.length()
-        if (songs.length() < NAS_PAGE_SIZE || added == 0) break
+        if (nasPageComplete(songs.length(), added, collected.size, 0)) break
     }
-    if (collected.isNotEmpty()) return collected
-
-    val fallback = getJson("$base/rest/getRandomSongs?$auth&size=200", emptyMap()) ?: return emptyList()
-    val songs = fallback.optJSONObject("subsonic-response")?.optJSONObject("randomSongs")?.optJSONArray("song")
-    return parseSongs(songs)
+    return collected
 }
 
 internal suspend fun MusicProviderHub.fetchEmby(base: String, cfg: MusicNASConfig): List<MusicTrack> {
     val authHdr = "MediaBrowser Client=\"iDuanJu\", Device=\"Android\", DeviceId=\"idj-android\", Version=\"1.6\""
     val body = JSONObject().put("Username", cfg.username).put("Pw", cfg.passwordOrToken).toString()
     val login = if (cfg.username.isNotBlank()) {
-        postJson("$base/Users/AuthenticateByName", body, mapOf("X-Emby-Authorization" to authHdr))
+        nasJson("$base/Users/AuthenticateByName", mapOf("X-Emby-Authorization" to authHdr), body) ?: throw NasFailure()
     } else null
-    val accessToken = login?.optString("AccessToken").orEmpty().ifBlank { cfg.passwordOrToken.trim() }
-    if (accessToken.isBlank()) return emptyList()
+    val accessToken = if (login == null) cfg.passwordOrToken.trim() else login.opt("AccessToken") as? String
+    if (accessToken.isNullOrBlank()) throw NasFailure(NAS_AUTH_ERROR)
     val userId = login?.optJSONObject("User")?.optString("Id").orEmpty()
     val pathPrefix = if (userId.isNotBlank()) "$base/Users/$userId/Items" else "$base/Items"
     val encToken = enc(accessToken)
@@ -244,15 +287,13 @@ internal suspend fun MusicProviderHub.fetchEmby(base: String, cfg: MusicNASConfi
     val collected = ArrayList<MusicTrack>()
     val seen = HashSet<String>()
     var startIndex = 0
-    var totalExpected = Int.MAX_VALUE
-    while (startIndex < totalExpected) {
+    var totalExpected = 0
+    while (true) {
         currentCoroutineContext().ensureActive()
         val url = "$pathPrefix?IncludeItemTypes=Audio&Recursive=true&SortBy=Album,ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending&StartIndex=$startIndex&Limit=$NAS_PAGE_SIZE&Fields=MediaSources&api_key=$encToken"
-        val json = getJson(url, headers) ?: return emptyList()
-        val items = json.optJSONArray("Items") ?: return emptyList()
-        if (items.length() == 0) break
-        val total = json.optInt("TotalRecordCount", 0)
-        if (total > 0) totalExpected = total
+        val json = nasJson(url, headers) ?: throw NasFailure()
+        val items = json.getJSONArray("Items")
+        totalExpected = maxOf(totalExpected, json.optInt("TotalRecordCount"))
         var added = 0
         for (i in 0 until items.length()) {
             val it = items.optJSONObject(i) ?: continue
@@ -300,16 +341,26 @@ internal suspend fun MusicProviderHub.fetchEmby(base: String, cfg: MusicNASConfi
             )
             added++
         }
+        if (nasPageComplete(items.length(), added, collected.size, totalExpected)) break
         startIndex += items.length()
-        if (items.length() < NAS_PAGE_SIZE && totalExpected == Int.MAX_VALUE) break
-        if (added == 0) break
     }
     return collected
 }
 
 internal suspend fun MusicProviderHub.fetchFnos(base: String, cfg: MusicNASConfig): List<MusicTrack> {
+    suspend fun request(path: String, headers: Map<String, String>, body: String? = null): JSONObject {
+        val json = nasJson("$base/$path", headers, body) ?: throw NasFailure()
+        val code = json.optInt("code", 0)
+        if (code == 401 || code == 403) throw NasFailure(NAS_AUTH_ERROR)
+        if ((code != 0 && code != 200) || !json.optBoolean("success", true)) {
+            if (body != null) throw NasFailure(NAS_AUTH_ERROR)
+            throw NasFailure()
+        }
+        return json
+    }
+
     // 1) Official fnOS Music v1 password-login + paginated track/list (parity with iOS)
-    if (cfg.username.isNotBlank() && cfg.passwordOrToken.isNotBlank()) {
+    if (cfg.username.isNotBlank()) {
         val pwHash = MessageDigest.getInstance("SHA-256")
             .digest(cfg.passwordOrToken.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
@@ -318,58 +369,53 @@ internal suspend fun MusicProviderHub.fetchFnos(base: String, cfg: MusicNASConfi
             .put("password", pwHash)
             .put("deviceId", "iduanju0000000000000000000000001")
             .toString()
-        val login = postJson("$base/music/api/v1/user/password-login", loginBody, mapOf("X-Music-API" to "v1"))
-        val token = login?.optJSONObject("data")?.optString("userToken").orEmpty()
-        if (token.isNotBlank()) {
-            val hdrs = mapOf("Cookie" to "music-token=$token", "X-Music-API" to "v1")
-            val collected = ArrayList<MusicTrack>()
-            val seen = HashSet<String>()
-            var page = 1
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val data = getJson("$base/music/api/v1/track/list?page=$page&pageSize=$NAS_PAGE_SIZE", hdrs)?.optJSONObject("data")
-                val list = data?.optJSONArray("list") ?: data?.optJSONArray("tracks")
-                if (list == null || data == null) {
-                    if (collected.isNotEmpty()) return emptyList()
-                    break
-                }
-                if (list.length() == 0) break
-                var added = 0
-                for (i in 0 until list.length()) {
-                    val it = list.optJSONObject(i) ?: continue
-                    val guid = it.optString("guid").takeIf { s -> s.isNotBlank() } ?: continue
-                    val tid = "fnos:${cfg.id}:$guid"
-                    if (!seen.add(tid)) continue
-                    val artist = parseJoinedNames(it.optJSONArray("artists"), "name")
-                        .ifBlank { it.optString("artist").ifBlank { "未知歌手" } }
-                    val coverId = it.optString("coverId")
-                    val cover = if (coverId.isNotBlank()) "$base/music/api/v1/static/cover?coverId=${enc(coverId)}&size=500" else ""
-                    collected += MusicTrack(
-                        id = tid,
-                        title = it.optString("title").ifBlank { "未知曲目" },
-                        artist = artist,
-                        album = it.optString("albumTitle"),
-                        coverURL = cover,
-                        duration = it.optDouble("duration", 210.0),
-                        sourceId = MusicSourceKind.FNOS.id,
-                        sourceTrackId = guid,
-                        streamURL = "$base/music/api/v1/track/stream?guid=${enc(guid)}",
-                        qualityLabel = "飞牛无损",
-                        entitlementName = MusicEntitlement.FULL.name,
-                        extraMeta = mapOf(
-                            "sourceName" to cfg.name,
-                            "header:Cookie" to "music-token=$token",
-                            "header:X-Music-API" to "v1",
-                        ),
-                    )
-                    added++
-                }
-                val total = data.optInt("total", data.optInt("totalCount", 0))
-                if (added == 0 || (if (total > 0) collected.size >= total else list.length() < NAS_PAGE_SIZE)) break
-                page++
+        val login = request("music/api/v1/user/password-login", mapOf("X-Music-API" to "v1"), loginBody)
+        val token = login.optJSONObject("data")?.opt("userToken") as? String
+        if (token.isNullOrBlank()) throw NasFailure(NAS_AUTH_ERROR)
+        val hdrs = mapOf("Cookie" to "music-token=$token", "X-Music-API" to "v1")
+        val collected = ArrayList<MusicTrack>()
+        val seen = HashSet<String>()
+        var page = 1
+        var totalExpected = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val data = request("music/api/v1/track/list?page=$page&pageSize=$NAS_PAGE_SIZE", hdrs).getJSONObject("data")
+            val list = data.optJSONArray("list") ?: data.getJSONArray("tracks")
+            totalExpected = maxOf(totalExpected, data.optInt("total", data.optInt("totalCount")))
+            var added = 0
+            for (i in 0 until list.length()) {
+                val it = list.optJSONObject(i) ?: continue
+                val guid = it.optString("guid").takeIf { s -> s.isNotBlank() } ?: continue
+                val tid = "fnos:${cfg.id}:$guid"
+                if (!seen.add(tid)) continue
+                val artist = parseJoinedNames(it.optJSONArray("artists"), "name")
+                    .ifBlank { it.optString("artist").ifBlank { "未知歌手" } }
+                val coverId = it.optString("coverId")
+                val cover = if (coverId.isNotBlank()) "$base/music/api/v1/static/cover?coverId=${enc(coverId)}&size=500" else ""
+                collected += MusicTrack(
+                    id = tid,
+                    title = it.optString("title").ifBlank { "未知曲目" },
+                    artist = artist,
+                    album = it.optString("albumTitle"),
+                    coverURL = cover,
+                    duration = it.optDouble("duration", 210.0),
+                    sourceId = MusicSourceKind.FNOS.id,
+                    sourceTrackId = guid,
+                    streamURL = "$base/music/api/v1/track/stream?guid=${enc(guid)}",
+                    qualityLabel = "飞牛无损",
+                    entitlementName = MusicEntitlement.FULL.name,
+                    extraMeta = mapOf(
+                        "sourceName" to cfg.name,
+                        "header:Cookie" to "music-token=$token",
+                        "header:X-Music-API" to "v1",
+                    ),
+                )
+                added++
             }
-            if (collected.isNotEmpty()) return collected
+            if (nasPageComplete(list.length(), added, collected.size, totalExpected)) break
+            page++
         }
+        return collected
     }
 
     // 2) Fallback bearer-token endpoint
@@ -380,11 +426,12 @@ internal suspend fun MusicProviderHub.fetchFnos(base: String, cfg: MusicNASConfi
     val collected = ArrayList<MusicTrack>()
     val seen = HashSet<String>()
     var page = 1
+    var totalExpected = 0
     while (true) {
         currentCoroutineContext().ensureActive()
-        val json = getJson("$base/api/music/tracks?page=$page&limit=$NAS_PAGE_SIZE", hdrs) ?: return emptyList()
-        val arr = json.optJSONArray("data") ?: json.optJSONArray("items") ?: return emptyList()
-        if (arr.length() == 0) break
+        val json = request("api/music/tracks?page=$page&limit=$NAS_PAGE_SIZE", hdrs)
+        val arr = json.optJSONArray("data") ?: json.getJSONArray("items")
+        totalExpected = maxOf(totalExpected, json.optInt("total", json.optInt("totalCount")))
         var added = 0
         for (i in 0 until arr.length()) {
             val it = arr.optJSONObject(i) ?: continue
@@ -408,8 +455,7 @@ internal suspend fun MusicProviderHub.fetchFnos(base: String, cfg: MusicNASConfi
             )
             added++
         }
-        val total = json.optInt("total", json.optInt("totalCount", 0))
-        if (added == 0 || (if (total > 0) collected.size >= total else arr.length() < NAS_PAGE_SIZE)) break
+        if (nasPageComplete(arr.length(), added, collected.size, totalExpected)) break
         page++
     }
     return collected
@@ -423,6 +469,7 @@ fun MusicProviderHub.bestMatch(target: MusicTrack, candidates: List<MusicTrack>)
     var best: MusicTrack? = null
     var bestScore = 0
     for (c in candidates) {
+        if (c.source.isNAS && !c.onlineEnabled()) continue
         val ct = normalize(c.title)
         val ca = normalize(c.artist)
         var score = 0

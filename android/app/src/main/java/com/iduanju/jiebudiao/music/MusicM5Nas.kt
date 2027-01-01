@@ -27,7 +27,6 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
     val colors = IdjThemeColors
     val configs = store.nasConfigs
     val total = configs.sumOf { store.nasTrackCount(it.id) }
-    var adding by vm.adding
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     M5List(list, padding) {
@@ -36,7 +35,7 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 if (configs.isEmpty()) {
                     M5Heading("连接个人曲库")
                     M5Note("支持 Navidrome、Emby 和飞牛音乐。")
-                    M5PrimaryAction("添加 NAS") { adding = true }
+                    M5PrimaryAction("添加 NAS", action = vm::startAddingNas)
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -49,15 +48,19 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 }
             }
         }
-        if (configs.isNotEmpty()) item("servers") { M5Heading("音乐服务器") { M5PrimaryAction("添加 NAS") { adding = true } } }
+        if (configs.isNotEmpty()) item("servers") { M5Heading("音乐服务器") { M5PrimaryAction("添加 NAS", action = vm::startAddingNas) } }
         items(configs, key = { "server:${it.id}" }) { config ->
             val count = store.nasTrackCount(config.id)
             val state = store.nasSyncs[config.id]
             val status = when (state) {
                 NasSync.Reading -> if (count > 0) "正在同步，保留上次索引。" else "正在读取歌曲信息。"
-                NasSync.Updated -> "本次同步已完成。"
+                NasSync.Updated -> if (count == 0) "已连接，曲库暂无歌曲。" else "本次同步已完成。"
                 NasSync.Unavailable -> if (count > 0) "本次未获取到歌曲，仍显示上次索引。" else "未获取到歌曲，请核对服务器与登录信息。"
-                null -> if (count > 0) "已保留歌曲索引。" else "尚未同步。"
+                null -> when {
+                    count > 0 -> "已保留歌曲索引。"
+                    store.hasNasIndex(config.id) -> "上次同步时曲库为空。"
+                    else -> "尚未同步。"
+                }
             }
             M5Card {
                 M5Heading(config.name, item = true) { Text("$count 首", style = IdjType.meta, color = colors.secondary) }
@@ -103,9 +106,5 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
             }
         }
     }
-    if (adding) MusicAddNASDialog({ adding = false }) { config ->
-        adding = false
-        store.saveNAS(config)
-        vm.syncNas(config)
-    }
+    vm.nasDraft?.let { MusicAddNASDialog(vm, it) }
 }

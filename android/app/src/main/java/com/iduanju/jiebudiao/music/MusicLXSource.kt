@@ -499,6 +499,7 @@ object LXMusicRuntime {
             qualityLabel = qualityDisplayBadge(lxQuality, source.name),
             sourceLabel = "洛雪 · ${source.name}",
             recordingId = track.id,
+            recording = track,
             lxSourceId = source.id,
             entitlement = MusicEntitlement.FULL,
             isCached = false,

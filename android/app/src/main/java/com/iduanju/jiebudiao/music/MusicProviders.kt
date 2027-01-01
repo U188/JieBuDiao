@@ -56,6 +56,9 @@ object MusicProviderHub {
         val sourceLabel: String = "",
         val recordingId: String? = null,
         val lxSourceId: String? = null,
+        val recording: MusicTrack? = null,
+        val quality: MusicAudioQuality? = musicQuality(qualityLabel),
+        val cacheStem: String? = recording?.let { musicCacheStem(it, lxSourceId = lxSourceId) },
     )
 
     private class DetailCache<Item> {
@@ -254,72 +257,72 @@ object MusicProviderHub {
 
     suspend fun resolveStream(
         track: MusicTrack,
-        cachedFilePath: String?,
-        enabledSources: List<MusicSourceKind>,
         nasTracks: suspend () -> List<MusicTrack>,
-        cookies: Map<MusicSourceKind, String>,
         autoFallback: Boolean,
-        preferredQuality: MusicAudioQuality = MusicAudioQuality.HIRES,
+        preferredQuality: MusicAudioQuality,
+        exact: Boolean = false,
+        lxSourceId: String? = preferredLxSource(track),
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
         if (track.libraryLocal) return@withContext resolveLibraryFile(track)
-        val track = track.routedToInstalledPlugin()
-        var offline: ResolvedAudio? = null
-        if (!cachedFilePath.isNullOrBlank()) {
-            val cachedFile = java.io.File(cachedFilePath)
-            val ext = cachedFile.extension.lowercase(Locale.ROOT)
-            val isCachedLossless = ext == "flac" || ext == "wav"
-            val wantsLossless = preferredQuality == MusicAudioQuality.HIRES || preferredQuality == MusicAudioQuality.LOSSLESS
-            val isLoggedInOnline = track.pluginId?.let { com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.isLoggedIn(it) } == true
-            val shouldUpgradeLossyCache = isLoggedInOnline && wantsLossless && !isCachedLossless
-            val fileBytes = cachedFile.length()
-            if (fileBytes >= MUSIC_CACHE_MIN_BYTES) {
-                val estKbps = if (track.duration > 10.0 && fileBytes > 0L) ((fileBytes * 8.0) / (track.duration * 1000.0)).toInt() else 0
-                val qLabel = when {
-                    isCachedLossless && estKbps >= 1200 -> "Hi-Res 母带 · 离线缓存"
-                    isCachedLossless -> "FLAC 无损 · 离线缓存"
-                    ext == "mp3" && estKbps >= 260 -> "HQ 320k · 离线缓存"
-                    ext == "mp3" -> "MP3 · 离线缓存"
-                    ext == "m4a" || ext == "aac" -> "AAC · 离线缓存"
-                    else -> "${track.qualityLabel} · 离线缓存"
-                }
-                offline = ResolvedAudio(
-                    url = "file://$cachedFilePath",
-                    headers = emptyMap(),
-                    actualSource = track.source,
-                    qualityLabel = qLabel,
-                    entitlement = MusicEntitlement.FULL,
-                    isCached = true,
-                )
-                if (!shouldUpgradeLossyCache || !IdjApp.instance.musicNetwork(wifi = false)) return@withContext offline
+        val app = IdjApp.instance
+        val indexed = if (track.source.isNAS) nasTracks().firstOrNull { it.id == track.id } else null
+        val recording = indexed ?: track.routedToInstalledPlugin()
+        val offline = app.musicStore.cachedAudio(recording, lxSourceId, preferredQuality.takeIf { exact })
+        if (offline != null && (exact || recording.source.isNAS ||
+                (offline.quality?.ordinal ?: -1) >= preferredQuality.ordinal ||
+                !app.musicNetwork(wifi = app.musicStore.settings.wifiOnlyCache))) return@withContext offline
+        if (!recording.onlineEnabled() || (recording.source.isNAS && indexed == null)) return@withContext offline
+        val resolved = if (exact && lxSourceId != null) {
+            val source = app.lxMusicStore.sources.firstOrNull { it.id == lxSourceId && it.enabled }
+            source?.let { LXMusicRuntime.resolveFromSource(it, recording, preferredQuality, requireEnabled = true) }
+        } else {
+            resolveOnline(recording, nasTracks, autoFallback && offline == null && !exact, preferredQuality, exact)
+        }
+        if (exact) return@withContext resolved?.takeIf {
+            it.quality == preferredQuality && it.entitlement == MusicEntitlement.FULL
+        }
+        if (offline != null && (resolved == null || resolved.entitlement != MusicEntitlement.FULL ||
+                (resolved.quality?.ordinal ?: -1) <= (offline.quality?.ordinal ?: -1))) return@withContext offline
+        resolved
+    }
+
+    internal fun directAudio(track: MusicTrack): ResolvedAudio? {
+        val url = track.streamURL?.takeIf { it.isNotBlank() } ?: return null
+        val headers = buildMap {
+            track.extraMeta?.forEach { (key, value) ->
+                if (key.startsWith("header:")) put(key.removePrefix("header:"), value)
+            }
+            track.extraMeta?.get("headersJson")?.let { raw ->
+                val extra = runCatching { JSONObject(raw) }.getOrNull() ?: return@let
+                for (key in extra.keys()) put(key, extra.optString(key))
             }
         }
+        return ResolvedAudio(
+            url = url,
+            headers = headers,
+            actualSource = track.source,
+            recordingId = track.id,
+            recording = track,
+            sourceLabel = if (track.source.isNAS) track.sourceDisplayLabel else "",
+            qualityLabel = track.qualityLabel,
+            entitlement = if (track.source.isNAS) MusicEntitlement.FULL else track.entitlement,
+            isCached = false,
+        )
+    }
 
+    private suspend fun resolveOnline(
+        track: MusicTrack, nasTracks: suspend () -> List<MusicTrack>, autoFallback: Boolean,
+        preferredQuality: MusicAudioQuality, exact: Boolean,
+    ): ResolvedAudio? = withContext(Dispatchers.IO) {
         // Direct NAS / pre-populated stream
-        if (!track.streamURL.isNullOrBlank()) {
-            val hdrs = HashMap<String, String>()
-            track.extraMeta?.filterKeys { it.startsWith("header:") }
-                ?.forEach { (k, v) -> hdrs[k.removePrefix("header:")] = v }
-            track.extraMeta?.get("headersJson")?.let { raw ->
-                runCatching {
-                    val o = JSONObject(raw)
-                    for (k in o.keys()) hdrs[k] = o.optString(k)
-                }
-            }
-            return@withContext ResolvedAudio(
-                url = track.streamURL,
-                headers = hdrs,
-                actualSource = track.source,
-                recordingId = track.id,
-                qualityLabel = track.qualityLabel,
-                entitlement = if (track.source.isNAS) MusicEntitlement.FULL else track.entitlement,
-                isCached = false,
-            )
+        if (!exact || musicQuality(track.qualityLabel) == preferredQuality) {
+            directAudio(track)?.let { return@withContext it }
         }
 
         // LX Music custom JS sources (priority mode)
         val (lxSources, preferLX) = runCatching { com.iduanju.jiebudiao.IdjApp.instance.lxMusicStore.snapshotForResolver() }
             .getOrDefault(emptyList<LXMusicSourceConfig>() to false)
-        if (preferLX && lxSources.isNotEmpty()) {
+        if (!exact && preferLX && lxSources.isNotEmpty()) {
             LXMusicRuntime.resolveAudio(track, preferredQuality, lxSources)?.let { return@withContext it }
         }
 
@@ -337,8 +340,7 @@ object MusicProviderHub {
             return@withContext primary
         }
         ensureActive()
-        if (offline != null) return@withContext offline
-        if (!autoFallback && track.pluginId != null) return@withContext primary
+        if (exact || !autoFallback && track.pluginId != null) return@withContext primary
 
         // Upgrade preview-only or unavailable results via enabled LX Music custom sources
         if (!preferLX && lxSources.isNotEmpty()) {
@@ -347,21 +349,7 @@ object MusicProviderHub {
 
         if (!autoFallback) return@withContext primary
 
-        // 1. Personal NAS match (always full lossless if user owns it)
-        bestMatch(track, nasTracks())?.let { match ->
-            if (!match.streamURL.isNullOrBlank()) {
-                return@withContext ResolvedAudio(
-                    url = match.streamURL,
-                    headers = emptyMap(),
-                    actualSource = match.source,
-                    recordingId = match.id,
-                    sourceLabel = match.sourceDisplayLabel,
-                    qualityLabel = "NAS 原声 · ${match.qualityLabel}",
-                    entitlement = MusicEntitlement.FULL,
-                    isCached = false,
-                )
-            }
-        }
+        bestMatch(track, nasTracks())?.let(::directAudio)?.let { return@withContext it }
 
         // 2. Cross-plugin automatic fallback (logged-in idj1 music plugins first, then MusicFree plugins)
         val ia = com.iduanju.jiebudiao.IdjApp.instance
@@ -418,21 +406,8 @@ object MusicProviderHub {
             .getOrDefault(emptyList<LXMusicSourceConfig>() to false)
 
         // 1. Personal NAS match
-        bestMatch(track, ia.musicStore.nasTracks)?.let { m ->
-            val u = m.streamURL
-            if (!u.isNullOrBlank() && u != excludingUrl) {
-                return@withContext ResolvedAudio(
-                    url = u,
-                    headers = emptyMap(),
-                    actualSource = m.source,
-                    recordingId = m.id,
-                    sourceLabel = m.sourceDisplayLabel,
-                    qualityLabel = "NAS 原声 · ${m.qualityLabel}",
-                    entitlement = MusicEntitlement.FULL,
-                    isCached = false,
-                )
-            }
-        }
+        bestMatch(track, ia.musicStore.nasTracks)?.takeUnless { it.streamURL == excludingUrl }
+            ?.let(::directAudio)?.let { return@withContext it }
 
         // 2. Remaining enabled LX Music custom sources (skipping the failed/preview URL)
         if (lxSources.isNotEmpty()) {

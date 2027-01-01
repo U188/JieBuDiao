@@ -461,7 +461,7 @@ class HongguoWebAccount(ctx: Context) {
         }.getOrDefault(emptyList())
         if (parsed.isNotEmpty()) {
             withContext(Dispatchers.Main + NonCancellable) {
-                com.iduanju.jiebudiao.IdjApp.instance.library.mergeCloudWatchHistory(parsed, restoreCleared = force)
+                com.iduanju.jiebudiao.IdjApp.instance.library.mergeCloudWatchHistory(parsed)
             }
         }
     }

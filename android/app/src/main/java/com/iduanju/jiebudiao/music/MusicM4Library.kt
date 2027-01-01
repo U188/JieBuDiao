@@ -205,6 +205,7 @@ internal fun LibraryNasStatus(
         syncing -> "正在同步歌曲…"
         !network.connected -> if (count > 0) "NAS 未连接，保留 $count 首索引" else "NAS 未连接"
         failed -> if (count > 0) "同步未完成，保留 $count 首索引" else "同步未获取到歌曲"
+        count == 0 && configs.isNotEmpty() && configs.all { store.hasNasIndex(it.id) } -> "已同步，曲库暂无歌曲"
         count == 0 -> "尚未同步"
         else -> "已同步 $count 首"
     }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -23,6 +24,12 @@ import kotlinx.coroutines.withContext
  */
 class MusicSettingsViewModel : ViewModel() {
     val adding = mutableStateOf(false)
+    var nasDraft by mutableStateOf<MusicNASConfig?>(null)
+        private set
+    var nasError by mutableStateOf<String?>(null)
+        private set
+    private var nasConnection by mutableStateOf<Job?>(null)
+    val connectingNas get() = nasConnection != null
     var importing by mutableStateOf(false)
         private set
     var importError by mutableStateOf<String?>(null)
@@ -48,6 +55,42 @@ class MusicSettingsViewModel : ViewModel() {
             } finally {
                 signingOut.remove(id)
             }
+        }
+    }
+
+    fun startAddingNas() {
+        editNas(MusicNASConfig("nas-${System.currentTimeMillis()}", MusicSourceKind.NAVIDROME.id, "我的 NAS 音乐", "", "", ""))
+    }
+
+    fun editNas(config: MusicNASConfig) {
+        if (connectingNas) return
+        nasDraft = config
+        nasError = null
+    }
+
+    fun dismissNas() {
+        nasConnection?.cancel()
+        nasConnection = null
+        nasDraft = null
+        nasError = null
+    }
+
+    fun connectNas() {
+        val draft = nasDraft ?: return
+        if (connectingNas) return
+        nasError = null
+        nasConnection = launch {
+            try {
+                IdjApp.instance.musicStore.connectNAS(draft.copy(
+                    name = draft.name.trim().ifBlank { draft.kind.label },
+                    serverURL = draft.serverURL.trim(), username = draft.username.trim(),
+                ))
+                nasDraft = null
+            } catch (failure: NasFailure) {
+                ensureActive()
+                nasError = failure.hint
+            }
+            nasConnection = null
         }
     }
 

@@ -38,7 +38,7 @@ import kotlinx.coroutines.delay
 internal fun <Option : Any> MusicChoiceGrid(
     options: List<Option>, selected: Option?, label: (Option) -> String,
     detail: (Option) -> String = { "" }, colors: IdjColors = IdjThemeColors, modifier: Modifier = Modifier,
-    onDismiss: (() -> Unit)? = null, onSelect: (Option) -> Unit,
+    onDismiss: (() -> Unit)? = null, enabled: Boolean = true, onSelect: (Option) -> Unit,
 ) {
     val reduced = LocalReduceMotion.current
     var pending by remember(options) { mutableStateOf<Option?>(null) }
@@ -61,7 +61,7 @@ internal fun <Option : Any> MusicChoiceGrid(
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 group.forEach { option ->
                     val active = option == (pending ?: selected)
-                    ChoiceTile(Modifier.weight(1f), label(option), detail(option), active, colors) {
+                    ChoiceTile(Modifier.weight(1f), label(option), detail(option), active, colors, enabled) {
                         if (onDismiss == null || reduced || option == selected) {
                             onSelect(option)
                             onDismiss?.invoke()
@@ -82,7 +82,7 @@ internal fun <Option : Any> MusicChoiceGrid(
 }
 
 @Composable
-private fun ChoiceTile(modifier: Modifier, label: String, note: String, active: Boolean, colors: IdjColors, onClick: () -> Unit) {
+private fun ChoiceTile(modifier: Modifier, label: String, note: String, active: Boolean, colors: IdjColors, enabled: Boolean, onClick: () -> Unit) {
     val reduced = LocalReduceMotion.current
     val fill by animateColorAsState(if (active) colors.selectionFill else colors.bg,
         if (reduced) snap() else tween(140), label = "choiceFill")
@@ -91,7 +91,7 @@ private fun ChoiceTile(modifier: Modifier, label: String, note: String, active: 
     val shape = RoundedCornerShape(14.dp)
     Column(modifier.fillMaxHeight().heightIn(min = 50.dp).clip(shape).background(fill)
         .border(1.dp, if (active) colors.accent else colors.hairline, shape)
-        .selectable(active, role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp, vertical = 11.dp),
+        .selectable(active, enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp, vertical = 11.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(label, Modifier.weight(1f), color = if (active) colors.accent else colors.text,

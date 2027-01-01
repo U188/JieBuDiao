@@ -278,8 +278,9 @@ internal fun PluginSettingsDialog(
     // manifest 校验不拒绝重复 key：弹窗侧按 key 去重（保留首次声明），
     // 避免 LazyColumn items key 重复抛 IllegalArgumentException，
     // 也避免 values/save 以 key 为键时后声明覆盖先声明。
-    val settings = remember(pluginId) { store.manifest(pluginId)?.settings.orEmpty().distinctBy { it.key } }
-    val values = remember(pluginId) {
+    val manifest = store.plugins.firstOrNull { it.id == pluginId }?.let { store.rememberManifest(it) }
+    val settings = remember(manifest) { manifest?.settings.orEmpty().distinctBy { it.key } }
+    val values = remember(pluginId, settings) {
         val stored = store.pluginSettings(pluginId)
         mutableStateMapOf<String, String>().apply {
             settings.forEach { s -> put(s.key, stored[s.key] ?: s.default ?: "") }
@@ -287,7 +288,12 @@ internal fun PluginSettingsDialog(
     }
 
     fun save() {
-        store.setPluginSettings(pluginId, settings.associate { s -> s.key to (values[s.key] ?: "") })
+        try {
+            store.setPluginSettings(pluginId, settings.associate { s -> s.key to (values[s.key] ?: "") })
+        } catch (failure: IllegalStateException) {
+            onToast(null, failure.message)
+            return
+        }
         onToast("已保存，立即生效", null)
         onDismiss()
     }

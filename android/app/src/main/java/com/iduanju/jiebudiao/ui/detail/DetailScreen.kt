@@ -50,11 +50,12 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     val vm: DetailViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "detail:$seriesId") { DetailViewModel(seriesId) }
     val state by vm.state.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
     val activeSid = state.activeSid
-    val d = state.detail
+    val reenable = com.iduanju.jiebudiao.data.Catalog.reenableAction(activeSid)
+    val d = state.detail.takeIf { reenable == null }
     val err = state.error
     var switchSourceOpen by remember { mutableStateOf(false) }
 
-    val availableSwitchSources = if (d == null || d.isLive) emptyList() else {
+    val availableSwitchSources = if (d == null && reenable == null || d?.isLive == true || com.iduanju.jiebudiao.data.Catalog.isLive(activeSid)) emptyList() else {
         remember(activeSid, ia.plugins.plugins.toList(), ia.cms.sites.toList(), ia.cms.adultUnlocked, ia.tvbox.activeRepo) {
             collectSwitchableSources(ia, activeSid)
         }
@@ -158,6 +159,12 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                         reversed = reversed, onReverse = { reversed = !reversed }, textual = textual,
                         inset = metrics.pagePadding, onPlay = play, onOpenSeries = onOpenSeries,
                     )
+                    reenable != null -> item {
+                        EmptyState("该来源已停用", actionText = "重新启用") { reenable(); vm.retry() }
+                        if (availableSwitchSources.isNotEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            GlassTextButton("切换来源") { switchSourceOpen = true }
+                        }
+                    }
                     err != null -> item { ErrorState(err, Modifier.padding(top = 12.dp)) { vm.retry() } }
                     else -> item {
                         Column(Modifier.padding(horizontal = metrics.pagePadding).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -168,13 +175,13 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
             }
         }
         Box(Modifier.widthIn(max = contentWidth).fillMaxWidth().dsPinned(scroll.canScrollBackward, haze)) {
-            DetailNavigation(d, activeSid, pinned, availableSwitchSources.isNotEmpty(),
+            DetailNavigation(d, activeSid, pinned, reenable == null && availableSwitchSources.isNotEmpty(),
                 onSwitch = { switchSourceOpen = true }, onBack = onBack) { playButton(true) }
         }
     }
 
     if (switchSourceOpen) {
-        val currentTitle = (d?.title?.takeIf { it.isNotBlank() } ?: com.iduanju.jiebudiao.data.Catalog.peekTitle(activeSid)).trim()
+        val currentTitle = (d?.title?.takeIf { it.isNotBlank() } ?: resume?.title ?: com.iduanju.jiebudiao.data.Catalog.peekTitle(activeSid)).trim()
         val currentEpCount = d?.let { maxOf(it.totalEps, it.episodes.size) } ?: 0
         SwitchSourceSheet(
             currentSid = activeSid,

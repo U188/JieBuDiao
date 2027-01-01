@@ -168,6 +168,7 @@ internal data class VideoSearchRequest(
 class SearchState : ViewModel() {
     val query = mutableStateOf("")
     val submitted = mutableStateOf("")
+    var resultRecorded = false
     val source = mutableStateOf("")
     val items = mutableStateListOf<HGSeries>()
     val itemSources = mutableStateMapOf<String, String>()
@@ -275,7 +276,7 @@ class SearchState : ViewModel() {
         return when {
             target == "hongguo" -> app.hongguo.search(keyword, cursor = cursor)
             target == "huangguo" -> HGPage(app.huangguo.search(keyword), false)
-            target.startsWith("cms:") -> app.cms.site(target.removePrefix("cms:"))?.let {
+            target.startsWith("cms:") -> app.cms.site(target.removePrefix("cms:"))?.takeIf { it.enabled }?.let {
                 com.iduanju.jiebudiao.core.cms.MacCMS.search(it, keyword, page)
             } ?: HGPage(emptyList(), false)
             else -> try {

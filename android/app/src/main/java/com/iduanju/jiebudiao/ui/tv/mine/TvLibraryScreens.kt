@@ -119,8 +119,12 @@ fun TvHistoryScreen() {
                 LibraryEmptyFade(deletion) { LibraryEmpty("history:empty:home", "还没有观看记录", "看过的剧会按最近观看排在这里，可从上次的位置继续") }
                 return@TvPageShell
             }
-            HistoryList(records, deletion, onResume = {
-                if (TvSourceRepo.isShowVisible(it.seriesId)) navigate(Routes.resume(it))
+            HistoryList(records, deletion, onResume = { record ->
+                val enable = Catalog.reenableAction(record.seriesId)
+                if (enable != null) host.confirm("该来源已停用", "重新启用后继续观看？", "重新启用") {
+                    enable()
+                    if (TvSourceRepo.isShowVisible(record.seriesId)) navigate(Routes.resume(record))
+                } else if (TvSourceRepo.isShowVisible(record.seriesId)) navigate(Routes.resume(record))
                 else toast.show("片源当前不可用，请在片源管理中检查")
             }, onRemove = { p, neighbor ->
                 lib.removeProgress(p.seriesId); deletion++; toast.show("已删除观看记录"); focusTarget = neighbor
@@ -171,7 +175,8 @@ private fun HistoryItem(p: WatchProgress, onResume: () -> Unit, onRemove: () -> 
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(p.title, color = tint, fontSize = TvDimens.textBody, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val status = when {
-                    !TvSourceRepo.isShowVisible(p.seriesId) -> "片源不可用，可删除记录"
+                    Catalog.reenableAction(p.seriesId) != null -> "来源已停用 · 按确定重新启用"
+                    !TvSourceRepo.isShowVisible(p.seriesId) -> "片源不可用，请检查片源管理"
                     p.isLive -> p.resumeLabel
                     else -> "${p.resumeLabel} · ${formatSeconds(p.seconds)}"
                 }
@@ -227,12 +232,20 @@ fun TvFavoritesScreen() {
 
 internal fun visibleTvFavorites(lib: com.iduanju.jiebudiao.data.LibraryStore): List<HGSeries> = lib.favorites.entries
     .sortedByDescending { it.value.third }
-    .filter { TvSourceRepo.isShowVisible(it.key) }
+    .filter { TvSourceRepo.isShowVisible(it.key) || TvSourceRepo.isDisabledVideo(it.key) }
     .map { (sid, v) -> HGSeries(seriesId = sid, title = v.first.ifBlank { Catalog.peekTitle(sid).ifBlank { sid } }, cover = v.second.ifBlank { Catalog.peekCover(sid) }) }
 
 internal fun openTvFavoriteMenu(host: TvOverlayHost, navigate: (String) -> Unit, show: HGSeries, onRemove: () -> Unit) {
     val sid = show.seriesId
     val progress = IdjApp.instance.library.progress(sid)
+    val enable = Catalog.reenableAction(sid)
+    if (enable != null) {
+        host.menu(show.title, "该来源已停用", listOf(
+            TvMenuOption("enable", "重新启用") { enable(); navigate(Routes.detail(sid)) },
+            TvMenuOption("remove", "移出收藏", onSelect = onRemove),
+        ))
+        return
+    }
     host.menu(show.title, "收藏操作", listOf(
         TvMenuOption("play", "立即播放", detail = progress?.let { if (it.isLive) it.resumeLabel else "续播第 ${it.episodeNumber} 集" } ?: "从第 1 集开始") {
             navigate(progress?.let { Routes.resume(it) } ?: Routes.player(sid, 1))

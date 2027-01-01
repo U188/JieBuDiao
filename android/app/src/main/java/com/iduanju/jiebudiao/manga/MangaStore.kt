@@ -149,14 +149,6 @@ class MangaStore(ctx: Context) {
         persistProgress()
     }
 
-    private fun trimProgressDeleted() {
-        if (progressDeleted.size > 400) {
-            val keep = progressDeleted.entries.sortedByDescending { it.value }.take(400)
-            progressDeleted.clear()
-            for ((k, v) in keep) progressDeleted[k] = v
-        }
-    }
-
     internal fun flushProgress() = writer.flush()
     internal suspend fun flushForBackup() = writer.flushForBackup()
 
@@ -182,20 +174,21 @@ class MangaStore(ctx: Context) {
             val deleted = LinkedHashMap(localMeta.deleted)
             for ((k, v) in incomingMeta.deleted) if (v > (deleted[k] ?: 0L)) deleted[k] = v
             val byId = LinkedHashMap<String, Progress>()
-            for (p in localItems + incomingItems) {
+            fun collect(items: List<Progress>, meta: ProgressMeta) = items.forEach { p ->
+                if ((meta.deleted[p.item.id] ?: 0L) < (deleted[p.item.id] ?: 0L)) return@forEach
                 val cur = byId[p.item.id]
                 if (cur == null || p.at >= cur.at) byId[p.item.id] = p
             }
+            collect(localItems, localMeta)
+            collect(incomingItems, incomingMeta)
             val alive = ArrayList<Progress>()
             for ((id, p) in byId) {
                 val d = deleted[id] ?: 0L
                 if (d > 0L && p.at <= d) continue
-                if (d > 0L && p.at > d) deleted.remove(id)
                 alive += p
             }
             alive.sortByDescending { it.at }
-            val trimmedDeleted = if (deleted.size > 400) deleted.entries.sortedByDescending { it.value }.take(400).associate { it.key to it.value } else deleted
-            return alive to ProgressMeta(trimmedDeleted)
+            return alive to ProgressMeta(deleted)
         }
 
         fun mergeFavoritesState(
@@ -239,12 +232,14 @@ class MangaStore(ctx: Context) {
             return alive.values.sortedByDescending { added[it.id] ?: 0L } to FavMeta(trimmedAdded, trimmedDeleted)
         }
     }
-    fun record(m: MangaItem, c: MangaChapter, page: Int, of: Int) {
+    internal fun historyDeletion(id: String) = progressDeleted[id] ?: 0L
+
+    fun record(m: MangaItem, c: MangaChapter, page: Int, of: Int, deletion: Long = historyDeletion(m.id)) {
         val now = System.currentTimeMillis()
-        val prevDel = progressDeleted[m.id] ?: 0L
+        val prevDel = historyDeletion(m.id)
+        if (deletion != prevDel) return
         val ts = maxOf(now, prevDel + 1L, (progress[m.id]?.at ?: 0L) + 1L)
         progress[m.id] = Progress(m, c.chapterId, c.title, page, of, ts)
-        if (prevDel > 0L) progressDeleted.remove(m.id)
         persistProgress(deferred = true)
     }
 
@@ -253,7 +248,6 @@ class MangaStore(ctx: Context) {
         val prevAt = progress[id]?.at ?: 0L
         progress.remove(id)
         progressDeleted[id] = maxOf(now, prevAt + 1L, (progressDeleted[id] ?: 0L) + 1L)
-        trimProgressDeleted()
         persistProgress()
     }
 
@@ -266,7 +260,6 @@ class MangaStore(ctx: Context) {
             progress.remove(id)
             progressDeleted[id] = maxOf(now, prevAt + 1L, (progressDeleted[id] ?: 0L) + 1L)
         }
-        trimProgressDeleted()
         persistProgress()
     }
 

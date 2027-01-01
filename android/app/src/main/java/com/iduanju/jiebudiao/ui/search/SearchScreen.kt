@@ -309,7 +309,7 @@ fun SearchScreen(
         }
     }
 
-    fun submit(q0: String = query) {
+    fun submit(q0: String = query, record: Boolean = true) {
         var q = q0.trim()
         if (q.isEmpty()) return
         editing = false
@@ -333,7 +333,8 @@ fun SearchScreen(
         focusManager.clearFocus()
         keyboard?.hide()
         query = q
-        lib.addSearch(q)
+        if (record) lib.addSearch(q)
+        vm.resultRecorded = record
         submitted = q
         vm.grid.requestScrollToItem(0)
         loadMore(true)
@@ -386,6 +387,10 @@ fun SearchScreen(
     val cols = metrics.posterCols
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     val openFromList: (String) -> Unit = { sid ->
+        if (submitted.isNotBlank() && !vm.resultRecorded) {
+            lib.addSearch(submitted)
+            vm.resultRecorded = true
+        }
         focusManager.clearFocus()
         keyboard?.hide()
         onOpenDetail(sid)
@@ -535,7 +540,7 @@ fun SearchScreen(
                         showSourcePicker = true
                     } else if (!entry.selected) {
                         source = entry.token
-                        if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(query)
+                        if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(record = false)
                     }
                 },
                 onQueryChange = {
@@ -557,7 +562,7 @@ fun SearchScreen(
                     onToggleStarred = { ia.settings.togglePinnedSearch(it) },
                     onSelect = { id ->
                         source = id; showSourcePicker = false
-                        if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(query)
+                        if (submitted.isNotEmpty()) loadMore(true) else if (query.isNotBlank()) submit(record = false)
                     },
                     onDismiss = { showSourcePicker = false },
                 )

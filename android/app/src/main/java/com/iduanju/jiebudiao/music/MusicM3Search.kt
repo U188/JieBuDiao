@@ -196,7 +196,7 @@ internal fun MusicM3SearchTab(
                     EmptyState("未找到相关${group.label}",
                         actionText = if (otherCount > 0) "查看 $otherCount 条${other.label}结果" else null) { state.preferred = other }
                 } else key(source, term, group) {
-                    M3Results(listState, bottom, source, group, search, state, reference, onPlaylist)
+                    M3Results(listState, bottom, source, group, search, state, reference, history, onPlaylist)
                 }
             }
         }
@@ -256,7 +256,7 @@ private fun M3Tabs(
 private fun M3Results(
     listState: LazyListState, bottom: Dp, source: MusicCatalogSource, group: MusicSearchGroup,
     search: MusicSearchController, state: MusicM3SearchState, reference: MusicM3Recording?,
-    onPlaylist: (MusicPlaylist) -> Unit,
+    history: SearchHistoryStore, onPlaylist: (MusicPlaylist) -> Unit,
 ) {
     val mark = remember { state.position(source, group) }
     val tracks = search.results
@@ -274,6 +274,7 @@ private fun M3Results(
         }
     }
     fun select(record: MusicM3Recording) {
+        history.add(search.term)
         when {
             !state.comparing -> playM3Recording(record, tracks)
             reference == null -> state.compare(true, record)
@@ -294,6 +295,7 @@ private fun M3Results(
                 }
                 M3PlaylistRow(playlist, source.name, Modifier.focusRequester(requester)) {
                     mark.focus = id
+                    history.add(search.term)
                     onPlaylist(playlist)
                 }
             }
@@ -301,7 +303,7 @@ private fun M3Results(
             if (editions.size > 1) item("folio") { M3Folio(editions) { browsing = true } }
             items(records, key = { "song:${it.track.id}" }) { record ->
                 M3SongRow(record, state.comparing, reference?.matches(record) == true,
-                    onSelect = { select(record) }, onInfo = { info = record }, onMenu = { menu = record.track })
+                    onSelect = { select(record) }, onInfo = { history.add(search.term); info = record }, onMenu = { menu = record.track })
             }
         }
         if (!source.isNas) item("search-footer") {

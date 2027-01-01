@@ -74,6 +74,7 @@ internal class CencFile(
      */
     @Volatile private var endpointPluginId: String? = null,
     @Volatile private var lan: Boolean = true,
+    private val sourceVid: String? = null,
     private val onComplete: (File) -> Unit,
 ) {
     private class Http(val code: Int) : IOException("媒体 HTTP $code")
@@ -253,6 +254,7 @@ internal class CencFile(
     }
 
     private fun get(from: Long, length: Long = -1L): Response {
+        sourceVid?.let { com.iduanju.jiebudiao.data.Catalog.requireSource(it) }
         val range = if (length > 0) "bytes=$from-${from + length - 1}" else "bytes=$from-"
         val all = urls
         val target = all[urlIndex.coerceIn(0, all.lastIndex)]

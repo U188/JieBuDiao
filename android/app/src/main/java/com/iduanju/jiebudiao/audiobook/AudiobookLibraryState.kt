@@ -24,7 +24,10 @@ internal data class AudiobookLibraryState(
         val deleted = mergeClocks(historyDeleted, other.historyDeleted)
         val cleared = maxOf(historyClearedAt, other.historyClearedAt)
         val favDeleted = mergeClocks(favoriteDeleted, other.favoriteDeleted)
-        val progress = (history + other.history).groupBy { it.book.key }.values.map { versions ->
+        fun current(state: AudiobookLibraryState) = state.history.filter {
+            state.historyDeletion(it.book.key) >= maxOf(cleared, deleted[it.book.key] ?: 0L)
+        }
+        val progress = (current(this) + current(other)).groupBy { it.book.key }.values.map { versions ->
             versions.maxWith(compareBy<AudiobookProgress> { it.updatedAtMs }.thenBy { it.toJSON().toString() })
         }.filter { it.updatedAtMs > maxOf(cleared, deleted[it.book.key] ?: 0) }
             .sortedWith(compareByDescending<AudiobookProgress> { it.updatedAtMs }.thenBy { it.book.key })
@@ -44,7 +47,7 @@ internal data class AudiobookLibraryState(
         val deletedAt = historyDeletion(book.key)
         if (sessionStartedAt <= deletedAt || progress.updatedAtMs <= deletedAt) return this
         if (progress.updatedAtMs <= (history.firstOrNull()?.updatedAtMs ?: 0L)) {
-            return merge(AudiobookLibraryState(history = listOf(progress)))
+            return merge(copy(history = listOf(progress)))
         }
         return copy(history = buildList {
             add(progress)

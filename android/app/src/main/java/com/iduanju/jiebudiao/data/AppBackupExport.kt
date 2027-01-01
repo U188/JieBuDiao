@@ -161,6 +161,7 @@ internal suspend fun AppBackup.createBackupJsonImpl(
         }
     }
 
+    val pluginRevision = app.plugins.backupRevision()
     val portable = withContext(Dispatchers.Main.immediate) { buildPortable(ctx, app, forDocOnly) }
     return withContext(Dispatchers.IO) {
         val progressPrefs = progress?.encode(portable).orEmpty()
@@ -203,6 +204,7 @@ internal suspend fun AppBackup.createBackupJsonImpl(
                 if (filesMap.length() > 0) pluginFiles.put(dir.name, filesMap)
             }
         }
+        if (pluginRevision !== app.plugins.backupRevision()) throw BackupException("备份期间插件发生变化，请重试")
         root.put("pluginFiles", pluginFiles)
 
         // 3. TVBox configs & local attachments (exact same layout keys as iOS: tvbox_store_v2.json, repos/*, local/*)

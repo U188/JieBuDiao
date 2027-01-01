@@ -371,7 +371,7 @@ class PluginAccountManager(ctx: Context) {
                     }
                     if (list.isNotEmpty()) {
                         syncedHist = withContext(Dispatchers.Main) {
-                            ifCurrent(pluginId, expected) { ia.library.mergeCloudWatchHistory(list, restoreCleared = force) }
+                            ifCurrent(pluginId, expected) { ia.library.mergeCloudWatchHistory(list) }
                         } ?: return
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }

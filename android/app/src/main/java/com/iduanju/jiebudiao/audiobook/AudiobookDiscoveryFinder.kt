@@ -78,12 +78,13 @@ internal fun DiscoveryFinder(
             }
             val groups = session?.groups.orEmpty().takeIf { session?.choices?.isNotEmpty() == true }.orEmpty()
             if (groups.isEmpty() && names.isEmpty()) {
-                SearchHistorySection(history.entries, "audiobook", { text = it }, history::remove, history::clear)
+                SearchHistorySection(history.entries, "audiobook", { text = it; history.add(it) }, history::remove, history::clear)
             } else {
                 DiscoveryCatalog(groups, session?.selection, onSelect, names) { name ->
                     keyboard?.hide()
                     currentOnly = true
                     text = name
+                    history.add(name)
                 }
             }
         } else if (resolved == null) {

@@ -124,7 +124,7 @@ internal fun SwitchSourceSheet(
                                 withTimeoutOrNull(12_000L) {
                                     when {
                                         srcKey.startsWith("plugin:") -> ia.plugins.video(srcKey.removePrefix("plugin:")).search(q, 1, null).items
-                                        srcKey.startsWith("cms:") -> ia.cms.site(srcKey.removePrefix("cms:"))?.let {
+                                        srcKey.startsWith("cms:") -> ia.cms.site(srcKey.removePrefix("cms:"))?.takeIf { it.enabled }?.let {
                                             com.iduanju.jiebudiao.core.cms.MacCMS.search(it, q, 1).items
                                         }.orEmpty()
                                         srcKey.startsWith("tvb:") -> {

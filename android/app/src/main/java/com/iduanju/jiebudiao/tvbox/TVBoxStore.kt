@@ -287,7 +287,7 @@ class TVBoxStore(private val ctx: Context) {
     private fun pushEngine() {
         val s = state
         val doh = dohOptions().firstOrNull { it.name == s.doh }
-        engine.setRepos(repos.map { r -> RepoRuntime(r.id, r.name, r.config, r.trusted, s.allowLan || TVBoxNet.isPrivateAddress(r.record.base), doh, r.record.parse, TVBoxUrl.isLocal(r.record.base)) }, activeRepo?.id.orEmpty(), s.aliases)
+        engine.setRepos(repos.map { r -> RepoRuntime(r.id, r.name, r.config, r.trusted, s.allowLan || TVBoxNet.isPrivateAddress(r.record.base), doh, r.record.parse, TVBoxUrl.isLocal(r.record.base), r.record.disabled) }, activeRepo?.id.orEmpty(), s.aliases)
     }
 
     private fun replaceRecord(id: String, push: Boolean, change: (RepoRecord) -> RepoRecord) {
@@ -553,8 +553,19 @@ class TVBoxStore(private val ctx: Context) {
     // ------------------------------------------------------------------------------------------------------ choices
 
     fun setTrust(id: String, t: Trust) = replaceRecord(id, push = true) { it.copy(trust = t) }
-    fun setEnabled(repoId: String, uid: String, on: Boolean) = replaceRecord(repoId, push = false) { it.copy(disabled = if (on) it.disabled - uid else it.disabled + uid) }
-    fun setAllEnabled(repoId: String, uids: Collection<String>, on: Boolean) = replaceRecord(repoId, push = false) { it.copy(disabled = if (on) it.disabled - uids.toSet() else it.disabled + uids) }
+    fun setEnabled(repoId: String, uid: String, on: Boolean) = setAllEnabled(repoId, listOf(uid), on)
+    fun setAllEnabled(repoId: String, uids: Collection<String>, on: Boolean) {
+        val targets = uids.toSet()
+        replaceRecord(repoId, push = true) { it.copy(disabled = if (on) it.disabled - targets else it.disabled + targets) }
+        com.iduanju.jiebudiao.data.Catalog.invalidateTVBox(targets)
+    }
+
+    internal fun disabledSite(sid: String): Pair<String, String>? {
+        val uid = if (TVBoxId.isLive(sid)) TVBoxId.liveUid(sid) else TVBoxId.parseVod(sid)?.uid ?: return null
+        val current = state.aliases[uid] ?: uid
+        val repo = repos.firstOrNull { !it.enabled(current) } ?: return null
+        return repo.id to current
+    }
     fun setParse(repoId: String, name: String) = replaceRecord(repoId, push = true) { it.copy(parse = name) }
     fun setAllowLan(on: Boolean) = update(push = true) { it.copy(allowLan = on) }
     fun setDoh(name: String) = update(push = true) { it.copy(doh = name) }
@@ -612,6 +623,7 @@ class TVBoxStore(private val ctx: Context) {
     private fun awaitReady() { if (!ready.isCompleted) runBlocking { ready.await() } }
 
     private fun gate(sid: String) {
+        if (disabledSite(sid) != null) throw ProviderException.unsupported("该来源已停用，请重新启用或切换来源")
         val v = TVBoxId.parseVod(sid) ?: return
         val site = engine.site(v.uid)?.site ?: return
         if (site.adult && !com.iduanju.jiebudiao.IdjApp.instance.cms.adultUnlocked) throw ProviderException.unsupported("成人站点已隐藏")

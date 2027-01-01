@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.util.replaceAtomically
 import com.iduanju.jiebudiao.plugin.plainJsValue
 import com.whl.quickjs.wrapper.JSObject
@@ -491,7 +492,7 @@ object MusicFreeRuntime {
         track: MusicTrack,
         preferredQuality: MusicAudioQuality,
     ): MusicProviderHub.ResolvedAudio? = withContext(Dispatchers.IO) {
-        if (!cfg.supports("mediaSource")) return@withContext null
+        if (!cfg.supports("mediaSource") || IdjApp.instance.musicFreeStore.plugin(cfg.pluginID)?.enabled != true) return@withContext null
         val itemObj = rawMusicItemObject(track, cfg)
         val tiers = JSONArray(qualityCandidates(preferredQuality))
         val raw = runCatching {
@@ -518,6 +519,7 @@ object MusicFreeRuntime {
             qualityLabel = qualityLabel(q, cfg.name),
             sourceLabel = "MusicFree · ${cfg.name}",
             recordingId = track.id,
+            recording = track,
             entitlement = MusicEntitlement.FULL,
             isCached = false,
         )

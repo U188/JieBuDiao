@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import com.iduanju.jiebudiao.IdjApp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import java.io.File
@@ -18,8 +19,70 @@ import java.security.MessageDigest
 internal const val MUSIC_CACHE_MIN_BYTES = 16_001L
 internal val musicCacheFormats = listOf("flac", "wav", "m4a", "mp3", "aac")
 
-internal fun musicCacheStem(track: MusicTrack, digest: MessageDigest = MessageDigest.getInstance("SHA-256")): String =
-    digest.digest(track.id.toByteArray()).toHexString(0, 12)
+internal fun MusicTrack.onlineEnabled(lxSourceId: String? = null): Boolean {
+    val app = IdjApp.instance
+    if (lxSourceId != null && app.lxMusicStore.sources.none { it.id == lxSourceId && it.enabled }) return false
+    if (source.isNAS) return app.musicStore.nasConfigs.any { it.id == libraryDevice && it.kind == source && it.enabled }
+    val provider = routedToInstalledPlugin().pluginId ?: return source != MusicSourceKind.PLUGIN
+    if (provider.startsWith("mf:")) return app.musicFreeStore.plugin(provider)?.enabled == true
+    return app.plugins.plugins.any { it.id == provider && it.enabled && it.type == "music" }
+}
+
+internal fun musicCacheStem(
+    track: MusicTrack, digest: MessageDigest = MessageDigest.getInstance("SHA-256"), lxSourceId: String? = null,
+): String? {
+    if (track.libraryLocal || track.id.isBlank()) return null
+    val app = IdjApp.instance
+    val provider = track.routedToInstalledPlugin().pluginId
+    val owner = when {
+        track.source.isNAS -> {
+            val device = app.musicStore.nasConfigs.firstOrNull { it.id == track.libraryDevice && it.kind == track.source } ?: return null
+            device.cacheOwner()
+        }
+        provider == null -> return null
+        provider.startsWith("mf:") -> listOf(provider, "public")
+        else -> {
+            val accounts = app.pluginAccounts
+            val profile = accounts.profile(provider)
+            if (profile == null) listOf(provider, "guest")
+            else if (profile.id.isBlank() || !accounts.isLoggedIn(provider)) return null
+            else listOf(provider, "account", profile.id)
+        }
+    }
+    return musicRecordingKey(track, owner, lxSourceId, digest)
+}
+
+internal fun MusicNASConfig.cacheOwner(): List<String> {
+    val device = listOf("nas", id, serverURL.trimEnd('/'), username)
+    if (username.isNotBlank()) return device
+    return device + MessageDigest.getInstance("SHA-256").digest(passwordOrToken.trim().toByteArray()).toHexString(0, 16)
+}
+
+internal fun musicRecordingKey(track: MusicTrack, owner: List<String>, lxSourceId: String?, digest: MessageDigest): String {
+    val parts = owner + listOf(lxSourceId.orEmpty(), track.sourceId, track.id, track.sourceTrackId,
+        track.extraMeta?.get("hash").orEmpty(), track.albumId.orEmpty(), track.title, track.artist)
+    val key = parts.joinToString("") { "${it.length}:$it" }
+    return "v2-" + digest.digest(key.toByteArray()).toHexString(0, 16)
+}
+
+internal fun musicQuality(label: String): MusicAudioQuality? {
+    val value = label.substringBefore('·').trim().lowercase()
+    return when {
+        value.contains("hi-res") || value.contains("hires") || value.contains("24bit") || value.contains("24-bit") ||
+            value == "master" || value.contains("母带") -> MusicAudioQuality.HIRES
+        value.contains("flac") || value.contains("无损") || value == "lossless" || value == "sq" -> MusicAudioQuality.LOSSLESS
+        value.contains("320") || value == "exhigh" || value == "hq" || value == "high" -> MusicAudioQuality.EXHIGH
+        value.contains("128") || value.startsWith("标准") || value == "standard" -> MusicAudioQuality.STANDARD
+        else -> null
+    }
+}
+
+internal fun preferredLxSource(track: MusicTrack): String? {
+    val store = IdjApp.instance.lxMusicStore
+    if (!store.preferLXSource || track.source.isNAS || !track.streamURL.isNullOrBlank()) return null
+    val platform = LXMusicRuntime.lxSourceKey(track) ?: return null
+    return store.sources.firstOrNull { it.enabled && it.supports(platform, "musicUrl") }?.id
+}
 
 internal fun wholeMusicResponse(code: Int, length: Long, range: String?): Boolean {
     if (length != -1L && length < MUSIC_CACHE_MIN_BYTES) return false
@@ -42,7 +105,9 @@ internal fun Context.musicNetwork(wifi: Boolean): Boolean {
         else capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 }
 
-internal class MusicCacheCapture(val track: MusicTrack, val url: String) {
+internal class MusicCacheCapture(
+    val track: MusicTrack, val url: String, val stem: String, val quality: MusicAudioQuality?, val lxSourceId: String?,
+) {
     val ready = CompletableDeferred<Boolean>()
     @Volatile private var pending: Channel<ByteArray>? = null
     @Volatile var cancelled = false

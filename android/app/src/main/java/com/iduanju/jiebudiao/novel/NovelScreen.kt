@@ -31,8 +31,8 @@ internal fun withPluginNovelSources(parsed: List<NovelSource>): List<NovelSource
     val base = parsed.filter { !it.isPlugin }
     val injected = runCatching {
         com.iduanju.jiebudiao.IdjApp.instance.plugins
-            .novelPlugins(com.iduanju.jiebudiao.IdjApp.instance.cms.adultUnlocked)
-            .map { NovelSource(com.iduanju.jiebudiao.core.plugin.PluginNovelBridge.sourceJson(it.id, it.name)) }
+            .plugins.filter { it.type == "novel" && (!it.adult || com.iduanju.jiebudiao.IdjApp.instance.cms.adultUnlocked) }
+            .map { NovelSource(com.iduanju.jiebudiao.core.plugin.PluginNovelBridge.sourceJson(it.id, it.name).put("enabled", it.enabled)) }
     }.getOrDefault(emptyList())
     return base + injected
 }
@@ -91,7 +91,7 @@ fun NovelScreen(
         if (!sourcesReady) return@LaunchedEffect
         val nonPlugin = sources.filterNot { it.isPlugin }
         val updated = restoreSources(nonPlugin)
-        if (updated.map { "${it.id}:${it.name}" } != sources.map { "${it.id}:${it.name}" }) {
+        if (updated.map { Triple(it.id, it.name, it.enabled) } != sources.map { Triple(it.id, it.name, it.enabled) }) {
             sources.clear()
             sources.addAll(updated)
             if (sources.none { it.id == selected }) selected = pickSource()
@@ -296,11 +296,11 @@ fun NovelScreen(
             shelfLoading = false
         }
     }
-    fun submitSearch() {
+    fun submitSearch(record: Boolean = true) {
         val term = query.trim()
         if (term.isEmpty()) return
         query = term
-        searchHistory.add(term)
+        if (record) searchHistory.add(term)
         keyboard?.hide()
         focus.clearFocus()
         searchList.requestScrollToItem(0)
@@ -323,16 +323,22 @@ fun NovelScreen(
     }
     fun saveSources(): Job? {
         if (!sourcesReady) return null
-        val disabled = sources.filter { it.isPlugin && !it.enabled }.mapTo(HashSet()) { it.id }
-        prefs.edit().putStringSet("disabledNovelPlugins", disabled).apply()
         return SourceMemo.save(prefs, sources.filterNot { it.isPlugin })
     }
     fun toggleSources(ids: Set<String>, on: Boolean) {
+        if (!on) vm.stopSourceTasks(ids)
+        val plugins = sources.filter { it.isPlugin && it.id in ids }
+        if (plugins.isNotEmpty()) {
+            val disabled = prefs.getStringSet("disabledNovelPlugins", emptySet()).orEmpty()
+            val targets = plugins.mapTo(HashSet()) { it.id }
+            prefs.edit().putStringSet("disabledNovelPlugins", if (on) disabled - targets else disabled + targets).apply()
+            if (on) pluginStore.setEnabledBatch(plugins.mapNotNullTo(HashSet()) { it.pluginId }, true)
+        }
         val updated = sources.map { item ->
             if (item.id in ids && item.enabled != on) NovelSource(JSONObject(item.json.toString()).put("enabled", on)) else item
         }
         sources.clear(); sources.addAll(updated)
-        saveSources()
+        if (sources.any { !it.isPlugin && it.id in ids }) saveSources()
     }
     fun deleteSources(ids: Set<String>) {
         sources.removeAll { !it.isPlugin && it.id in ids }
@@ -398,13 +404,17 @@ fun NovelScreen(
         return withContext(Dispatchers.IO) {
             val active = currentCoroutineContext()
             cache.load(sc.id, book.url, chapter.url, checkActive = { active.ensureActive() }) {
+                SourceMemo.requireEnabled(sc)
                 NovelSources.content(sc, chapter, toc.getOrNull(index + 1)?.url, book.url, book.name)
             }
         }
     }
     suspend fun openChapter(sc: NovelSource, book: NovelHit, toc: List<NovelChapter>, index: Int, beforeOpen: suspend () -> Unit = {}) {
         val token = readGeneration
-        val resolve = { position: Int -> LegadoMedia.resolve(sc, toc[position].copy(index = position), book.url, toc.getOrNull(position + 1)?.url) }
+        val resolve = { position: Int ->
+            SourceMemo.requireEnabled(sc)
+            LegadoMedia.resolve(sc, toc[position].copy(index = position), book.url, toc.getOrNull(position + 1)?.url)
+        }
         val video = if (sc.isMedia && sc.bookSourceType == 4) runInterruptible(Dispatchers.IO) { resolve(index) } else null
         val body = if (sc.isMedia) "" else loadText(sc, book, toc, index)
         if (token != readGeneration) throw CancellationException("Reading session changed")
@@ -412,7 +422,7 @@ fun NovelScreen(
         if (token != readGeneration) throw CancellationException("Reading session changed")
         val key = "${sc.id}|${book.url}"
         if (sc.isMedia) {
-            val queue = NovelPlayback.Queue(key, book.name, sc.bookSourceType, toc.map { it.title }, book.cover, resolve)
+            val queue = NovelPlayback.Queue(key, book.name, sc.bookSourceType, toc.map { it.title }, book.cover, sc, resolve)
             NovelPlayback.start(context, queue, index, video)
         }
         prefetchJob?.cancel()
@@ -552,7 +562,7 @@ fun NovelScreen(
                     val sc = source
                     val bk = currentBook
                     val pid = sc?.pluginId
-                    if (pid != null && bk != null && chapterIndex in chapters.indices) {
+                    if (pid != null && sc.enabled && bk != null && chapterIndex in chapters.indices) {
                         com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.reportNovelProgressAsync(
                             pid, bk.url, chapterIndex, chapters.size, chapters[chapterIndex].url, force = true,
                         )
@@ -571,7 +581,7 @@ fun NovelScreen(
                 query = previous?.query.orEmpty()
                 searchSource = previous?.scope.orEmpty()
                 if (previous != null) {
-                    if (searching) submitSearch()
+                    if (searching) submitSearch(record = false)
                     openResult(previous.source, previous.book)
                 }
             }
@@ -621,7 +631,7 @@ fun NovelScreen(
                     }
                     else if(book!=null&&source!=null){
                         val last = JSONObject().put("source", source.id).put("name", book.name).put("author", book.author).put("url", book.url).put("chapter", i)
-                        source.pluginId?.let { pid ->
+                        source.pluginId?.takeIf { source.enabled }?.let { pid ->
                             chapters.getOrNull(i)?.url?.let { cid ->
                                 com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.notePluginChapter(pid, book.url, i, cid)
                             }
@@ -653,6 +663,8 @@ fun NovelScreen(
             try {
                 awaitSources()
                 val sc = sources.firstOrNull { it.id == id } ?: error("书源已删除")
+                if (!sc.enabled && chapters.isNotEmpty()) return@LaunchedEffect
+                SourceMemo.requireEnabled(sc)
                 val details = runInterruptible(Dispatchers.IO) { NovelSources.details(sc, book.url) }
                 if (bookSource != id || currentBook?.url != book.url) return@LaunchedEffect
                 bookDetails = details
@@ -822,7 +834,7 @@ fun NovelScreen(
                 if (searchSource.isEmpty() || searchSource == discovery.source?.id) discovery.hits else emptyList(),
                 onScope = { id ->
                     searchSource = id
-                    if (searchResults.total > 0) submitSearch()
+                    if (searchResults.total > 0) submitSearch(record = false)
                 },
                 onSubmit = { query = it; submitSearch() }, onBack = { back() },
                 onSources = { sourcePage = true }, onOpen = ::openResult)

@@ -62,6 +62,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
     private var lastProgress: AudiobookProgress? = null
     private var pendingAdvance = false
     private var listeningSessionStartedAt = 0L
+    private var listeningDeletion = 0L
     private val completionTracker = ChapterCompletionTracker()
     val currentIndex: Int by derivedStateOf {
         val id = chapterId ?: return@derivedStateOf -1
@@ -237,6 +238,8 @@ class AudiobookPlayerController(private val context: Context, private val store:
         history: AudiobookProgress?, expand: Boolean = history == null) {
         saveProgress()
         listeningSessionStartedAt = store.beginListening()
+        listeningDeletion = store.historyDeletion(book.key)
+        lastProgress = null
         val progress = history ?: store.progress(book)
         val target = chapter?.id ?: progress?.chapterId
         val resume = progress?.takeIf { it.chapterId == target }
@@ -307,6 +310,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
                     var request = chain.request()
                     var hops = 0
                     while (true) {
+                        if (IdjApp.instance.plugins.audiobookPlugins().none { it.id == requestedBook.pluginId }) throw IOException("听书源已停用或移除")
                         val url = request.url.toString()
                         val builder = request.newBuilder().removeHeader("Cookie")
                         val cookies = instance.host.cookiesForUrl(url)
@@ -354,7 +358,6 @@ class AudiobookPlayerController(private val context: Context, private val store:
 
     fun resume() {
         val b = book ?: return
-        listeningSessionStartedAt = store.beginListening()
         if (completed && hasNext) { next(); return }
         // Re-resolve after pauses as signed URLs may expire while the app is idle.
         launchLoad(b, chapterId, directory, if (completed) 0 else positionMs, pendingAdvance)
@@ -472,7 +475,7 @@ class AudiobookPlayerController(private val context: Context, private val store:
         durationMs = p.duration.coerceAtLeast(0)
         lastSave = SystemClock.elapsedRealtime()
         val progress = AudiobookProgress(b, ch.id, ch.title, positionMs, durationMs, updatedAtMs = 0L, completed = completed)
-        if (progress == lastProgress) return
+        if (progress == lastProgress || listeningDeletion != store.historyDeletion(b.key)) return
         store.save(progress, listeningSessionStartedAt)
         lastProgress = progress
     }

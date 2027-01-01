@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.iduanju.jiebudiao.core.plugin.*
-import com.iduanju.jiebudiao.core.util.replaceAtomically
 import com.iduanju.jiebudiao.data.AppBackup.BackupException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +101,8 @@ class PluginStore(private val ctx: Context,
     private val signingIn = mutableSetOf<String>()
     @Volatile private var reduced = false
     private val clearing = HashSet<String>()
+    private val indexWriter = Any()
+    @Volatile private var stableIndex: Any? = Any()
     private var pendingToggles: MutableMap<String, Boolean>? = null
     private val comics = mutableStateMapOf<String, PluginComic>()
     private data class Metadata(val manifest: PluginManifest, val entryHash: String, val capabilities: Set<String>) {
@@ -196,15 +197,31 @@ class PluginStore(private val ctx: Context,
         err?.let { throw it }
     }
 
-    private fun save() { sp.edit().putString(KEY, JSONArray(plugins.map { it.toJSON() }).toString()).apply() }
+    private fun indexEditor(records: List<Installed>) =
+        sp.edit().putString(KEY, JSONArray(records.map { it.toJSON() }).toString())
+
+    internal fun backupRevision(): Any = stableIndex ?: throw BackupException("插件正在更新，请稍后重试备份")
+
+    private fun save() {
+        indexEditor(plugins).apply()
+        stableIndex = Any()
+    }
 
     /** Cached manifest loaded from disk (never blocks QuickJS). */
     fun manifest(id: String): PluginManifest? = metadataFor(id)?.manifest
 
-    private fun readMetadata(id: String): Metadata? = runCatching {
-        val text = File(root, "$id/bundle.idjplugin").takeIf { it.isFile }?.readText() ?: return null
-        describe(PluginBundle.parse(text))
-    }.getOrNull()
+    private fun readBundle(id: String, slot: RuntimeSlot? = null): PluginBundle {
+        val input = synchronized(live) {
+            if (id in clearing || (slot != null && live[id] !== slot)) {
+                throw PluginException("E_INTERNAL", "插件正在更新，请稍后重试")
+            }
+            File(root, "$id/bundle.idjplugin").takeIf { it.isFile }?.inputStream()
+                ?: throw PluginException("E_INTERNAL", "插件文件不存在")
+        }
+        return PluginBundle.parse(input.bufferedReader().use { it.readText() })
+    }
+
+    private fun readMetadata(id: String): Metadata? = runCatching { describe(readBundle(id)) }.getOrNull()
 
     private fun metadataFor(id: String): Metadata? {
         val record = plugins.firstOrNull { it.id == id } ?: return null
@@ -263,7 +280,7 @@ class PluginStore(private val ctx: Context,
 
     private inline fun <Result> changeFiles(ids: Set<String>, action: () -> Result): Result {
         synchronized(live) {
-            check(pendingToggles == null && ids.none { it in clearing }) { "插件正在更新，请稍后重试" }
+            check(ids.none { it in clearing }) { "插件正在更新，请稍后重试" }
             clearing.addAll(ids)
         }
         return try {
@@ -273,23 +290,22 @@ class PluginStore(private val ctx: Context,
         }
     }
 
-    private fun <Result> changeIndex(ids: Set<String>, action: () -> Result): Result {
+    private fun <Result> changeIndex(ids: Set<String>, action: () -> Result): Result =
+        changeFiles(ids) { writeIndex(action) }
+
+    private fun <Result> writeIndex(action: () -> Result): Result = synchronized(indexWriter) {
         val toggles = mutableMapOf<String, Boolean>()
         onMainSync {
-            synchronized(live) {
-                check(pendingToggles == null && clearing.isEmpty()) { "插件正在更新，请稍后重试" }
-                pendingToggles = toggles
-                clearing.addAll(ids)
-            }
+            stableIndex = null
+            pendingToggles = toggles
         }
-        return try {
+        try {
+            PluginRestoreBatch.recover(ctx.filesDir, sp, discardStaging = false)
             action()
         } finally {
             onMainSync {
-                synchronized(live) {
-                    clearing.removeAll(ids)
-                    pendingToggles = null
-                }
+                pendingToggles = null
+                stableIndex = Any()
                 toggles.forEach { (id, enabled) -> setEnabled(id, enabled) }
                 backfillEntryHashes()
             }
@@ -361,9 +377,11 @@ class PluginStore(private val ctx: Context,
 
     /** Replaces the stored settings for [id] and drops the live instance so the next call reloads them. */
     fun setPluginSettings(id: String, values: Map<String, String>) {
-        if (settingsStore.get(id) == values) return
-        settingsStore.setAll(id, values)
-        detach(id)
+        changeFiles(setOf(id)) {
+            if (settingsStore.get(id) == values) return
+            settingsStore.setAll(id, values)
+            detach(id)
+        }
         onMainSync { invalidateContent(id) }
     }
 
@@ -395,52 +413,67 @@ class PluginStore(private val ctx: Context,
             probe.close()
         }
         val candidate = describe(b)
-        File(dir, "bundle.idjplugin").replaceAtomically { it.writeText(text) }
-        val m = b.manifest
-        // 升级后剪除新 manifest 已删除的设置键，避免旧 secret 残留。
-        settingsStore.prune(m.id, m.settings.map { it.key }.toSet())
-        detach(m.id)
-        var rec: Installed? = null
-        onMainSync {
-            val prev = plugins.firstOrNull { it.id == m.id }
-            val r = Installed(
-                id = m.id,
-                name = m.name,
-                type = m.typeRaw,
-                adult = m.adult,
-                version = m.version,
-                enabled = prev?.enabled ?: true,
-                origin = origin,
-                extraDomains = prev?.extraDomains.orEmpty(),
-                capabilities = m.capabilities,
-                entryHash = candidate.entryHash,
-                homeGroupKey = m.homeGroupKey,
-                homeGroupLabel = m.homeGroupLabel,
-            )
-            extraDomainsCache[m.id] = r.extraDomains
-            synchronized(live) {
-                val index = plugins.indexOfFirst { it.id == m.id }
-                if (index >= 0) plugins[index] = r else plugins.add(r)
-                metadata[m.id] = candidate
+        val batch = PluginRestoreBatch(ctx.filesDir)
+        return try {
+            val staged = File(batch.incoming, "${b.manifest.id}/bundle.idjplugin")
+            staged.parentFile!!.mkdirs()
+            staged.outputStream().use { output ->
+                output.write(text.toByteArray())
+                output.fd.sync()
             }
-            save()
-            invalidateContent(m.id)
-            if (prev != null && (prev.type == "video" || prev.type == "shortdrama") &&
-                (prev.type != r.type || prev.version != r.version || prev.entryHash != r.entryHash)) {
-                com.iduanju.jiebudiao.ui.player.EpisodeCache.invalidatePlugin(m.id)
+            writeIndex { publishInstall(batch, candidate, origin) }
+            plugins.first { it.id == b.manifest.id }
+        } finally {
+            batch.discardStaging()
+        }
+    }
+
+    private fun publishInstall(batch: PluginRestoreBatch, candidate: Metadata, origin: String) {
+        val manifest = candidate.manifest
+        val id = manifest.id
+        val records = plugins.toMutableList()
+        val index = records.indexOfFirst { it.id == id }
+        val previous = records.getOrNull(index)
+        val record = Installed(
+            id = id,
+            name = manifest.name,
+            type = manifest.typeRaw,
+            adult = manifest.adult,
+            version = manifest.version,
+            enabled = previous?.enabled ?: true,
+            origin = origin,
+            extraDomains = previous?.extraDomains.orEmpty(),
+            capabilities = manifest.capabilities,
+            entryHash = candidate.entryHash,
+            homeGroupKey = manifest.homeGroupKey,
+            homeGroupLabel = manifest.homeGroupLabel,
+        )
+        if (index >= 0) records[index] = record else records.add(record)
+        val editor = indexEditor(records)
+        settingsStore.prune(id, manifest.settings.map { it.key }.toSet(), editor)
+        batch.publish(sp, editor, PluginSettingsStore.key(id))
+        detach(id)
+        onMainSync {
+            synchronized(live) {
+                extraDomainsCache[id] = record.extraDomains
+                if (index >= 0) plugins[index] = record else plugins.add(record)
+                metadata[id] = candidate
+            }
+            invalidateContent(id)
+            if (previous != null && (previous.type == "video" || previous.type == "shortdrama") &&
+                (previous.type != record.type || previous.version != record.version || previous.entryHash != record.entryHash)) {
+                com.iduanju.jiebudiao.ui.player.EpisodeCache.invalidatePlugin(id)
             }
             com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
             com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
             // 顶栏自动组：首次安装加入声明的 homeGroup、更新改组时迁移（失败不影响安装本身）。
             runCatching {
                 com.iduanju.jiebudiao.IdjApp.instance.settings.applyAutoHomeGroup(
-                    prev?.homeGroupKey, r.homeGroupKey, r.homeGroupLabel, r.id,
+                    previous?.homeGroupKey, record.homeGroupKey, record.homeGroupLabel, id,
                 )
             }
-            rec = r
         }
-        log(m.id, "✓ 已安装 ${m.name} ${m.version}")
-        return rec!!
+        log(id, "✓ 已安装 ${record.name} ${record.version}")
     }
 
     fun remove(id: String) {
@@ -620,6 +653,10 @@ class PluginStore(private val ctx: Context,
                 val p = plugins[i]
                 if (p.id in ids && p.enabled != on) {
                     plugins[i] = p.copy(enabled = on)
+                    if (!on) {
+                        detach(p.id)
+                        com.iduanju.jiebudiao.ui.player.EpisodeCache.invalidatePlugin(p.id)
+                    }
                     invalidateContent(p.id)
                     changed++
                 }
@@ -740,7 +777,8 @@ class PluginStore(private val ctx: Context,
     private fun <Provider> withSlot(id: String, build: (RuntimeSlot) -> Provider): Provider {
         val slot = synchronized(live) {
             if (id in clearing) throw PluginException("E_INTERNAL", "插件正在清理，请稍后重试")
-            if (plugins.none { it.id == id }) throw PluginException("E_INTERNAL", "插件未安装")
+            val record = plugins.firstOrNull { it.id == id } ?: throw PluginException("E_INTERNAL", "插件未安装")
+            if (!record.enabled) throw PluginException("E_UNSUPPORTED", "该来源已停用，请重新启用或切换来源")
             live.getOrPut(id, ::RuntimeSlot)
         }
         return synchronized(slot) {
@@ -752,8 +790,7 @@ class PluginStore(private val ctx: Context,
     fun video(id: String): PluginVideo = withSlot(id) { slot ->
         slot.video?.takeIf { it.inst.broken == null }?.let { return@withSlot it }
         val record = plugins.firstOrNull { it.id == id }
-        val text = File(root, "$id/bundle.idjplugin").takeIf { it.exists() }?.readText() ?: throw PluginException("E_INTERNAL", "插件未安装")
-        val b = PluginBundle.parse(text)
+        val b = readBundle(id, slot)
         val initialExtra = extraDomains(id)
         val host = settingsStore.hostFor(b.manifest, File(root, id), initialExtra) { log(id, it) }.apply {
             onVerifyRequired = { url ->
@@ -814,9 +851,7 @@ class PluginStore(private val ctx: Context,
             throw PluginException("E_UNSUPPORTED", "成人赛事插件已锁定")
         }
         slot.sports?.takeIf { it.inst.broken == null }?.let { return@withSlot it }
-        val text = File(root, "$id/bundle.idjplugin").takeIf { it.isFile }?.readText()
-            ?: throw PluginException("E_INTERNAL", "赛事插件文件不存在")
-        val bundle = PluginBundle.parse(text)
+        val bundle = readBundle(id, slot)
         val host = settingsStore.hostFor(bundle.manifest, File(root, id), extraDomains(id)) { log(id, it) }
         val provider = PluginSports(startInstance(id, slot, bundle, host))
         synchronized(live) {

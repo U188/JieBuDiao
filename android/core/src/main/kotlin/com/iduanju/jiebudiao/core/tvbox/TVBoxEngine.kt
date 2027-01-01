@@ -37,9 +37,10 @@ import java.util.concurrent.ConcurrentHashMap
 class RepoRuntime(
     val id: String, val name: String, val config: TVBoxConfig, val trusted: Boolean, val allowPrivate: Boolean,
     val doh: TVBoxDoh? = null, val parse: String = "", /** The config is a file or text the user imported. */ val local: Boolean = false,
+    val disabled: Set<String> = emptySet(),
 ) {
     /** Anything that changes how spiders of this config run. */
-    internal fun sameAs(o: RepoRuntime) = config == o.config && trusted == o.trusted && allowPrivate == o.allowPrivate && doh == o.doh && local == o.local
+    internal fun sameAs(o: RepoRuntime) = config == o.config && trusted == o.trusted && allowPrivate == o.allowPrivate && doh == o.doh && local == o.local && disabled == o.disabled
 }
 
 /** Loads `csp_*` classes (Android only). */
@@ -115,8 +116,8 @@ class TVBoxEngine(private val net: TVBoxNet, private val platform: TVBoxPlatform
         activeRepo = active
         this.aliases = aliases
         repos = now
-        sites = list.flatMap { r -> r.config.sites.map { s -> SiteRef(r, s, TVBoxConfig.siteUid(r.id, s.key)) } }.associateBy { it.uid }
-        lives = list.flatMap { r -> r.config.lives.map { l -> LiveRef(r, l, TVBoxConfig.liveUid(r.id, l.identity)) } }.associateBy { it.uid }
+        sites = list.flatMap { r -> r.config.sites.map { s -> SiteRef(r, s, TVBoxConfig.siteUid(r.id, s.key)) } }.filterNot { it.uid in it.repo.disabled }.associateBy { it.uid }
+        lives = list.flatMap { r -> r.config.lives.map { l -> LiveRef(r, l, TVBoxConfig.liveUid(r.id, l.identity)) } }.filterNot { it.uid in it.repo.disabled }.associateBy { it.uid }
         if (gone.isEmpty()) return@synchronized
         gone.forEach { scopes.remove(it) }
         synchronized(liveMemory) { liveMemory.values.removeAll { it.data.ref.repo.id in gone } }

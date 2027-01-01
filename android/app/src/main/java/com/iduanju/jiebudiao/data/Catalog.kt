@@ -137,6 +137,24 @@ object Catalog {
     fun invalidateCms(key: String) = invalidateDetails { MacCMS.parseSid(it)?.first == key }
     fun invalidateTVBox(sites: Set<String>) = invalidateDetails { TVBoxId.parseVod(it)?.uid in sites }
 
+    internal fun reenableAction(id: String): (() -> Unit)? {
+        val app = IdjApp.instance
+        if (TVBoxId.isTVBox(id)) {
+            val (repo, uid) = app.tvbox.disabledSite(id) ?: return null
+            return { app.tvbox.setEnabled(repo, uid, true) }
+        }
+        MacCMS.parseSid(id)?.first?.let { key ->
+            if (app.cms.site(key)?.enabled == false) return { app.cms.setEnabled(key, true) }
+        }
+        val pluginId = accountPluginId(id) ?: return null
+        if (app.plugins.plugins.none { it.id == pluginId && !it.enabled }) return null
+        return { app.plugins.setEnabled(pluginId, true) }
+    }
+
+    internal fun requireSource(id: String) {
+        if (reenableAction(id) != null) throw java.io.IOException("该来源已停用，请重新启用或切换来源")
+    }
+
     private fun invalidateDetails(matches: (String) -> Boolean) {
         synchronized(details) {
             details.keys.removeAll(matches)
@@ -197,6 +215,7 @@ object Catalog {
     }
 
     fun detail(sid: String, web: Boolean = true): HGSeriesDetail {
+        requireSource(sid)
         if (isLegacyChannel(sid)) throw ProviderException.invalid("Android 已移除 Telegram 频道功能")
         val slot = detailSlot(sid)
         slot.fresh()?.let { cached ->
@@ -248,7 +267,12 @@ object Catalog {
         return out
     }
 
-    fun resolve(ep: HGEpisode, force: Boolean = false): HGResolvedVideo = when {
+    fun resolve(ep: HGEpisode, force: Boolean = false): HGResolvedVideo {
+        requireSource(ep.vid)
+        return resolveEnabled(ep, force)
+    }
+
+    private fun resolveEnabled(ep: HGEpisode, force: Boolean): HGResolvedVideo = when {
         isLegacyChannel(ep.vid) -> throw ProviderException.invalid("Android 已移除 Telegram 频道功能")
         isDirectVideo(ep.vid) -> {
             val st = directVideos[ep.vid]?.second ?: throw ProviderException.invalid("视频块已过期，请返回重试")

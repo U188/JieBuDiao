@@ -83,7 +83,15 @@ class CMSStore(ctx: Context) {
             save()
         }
     }
-    fun setEnabled(key: String, on: Boolean) { onMainSync { val i = sites.indexOfFirst { it.key == key }; if (i >= 0) { sites[i] = sites[i].copy(enabled = on); save() } } }
+    fun setEnabled(key: String, on: Boolean) = onMainSync {
+        val index = sites.indexOfFirst { it.key == key && it.enabled != on }
+        if (index >= 0) {
+            sites[index] = sites[index].copy(enabled = on)
+            Catalog.invalidateCms(key)
+            com.iduanju.jiebudiao.ui.home.FeedGridCache.invalidate("cms:$key")
+            save()
+        }
+    }
     fun cacheCategories(key: String, cats: List<CMSCategory>) {
         onMainSync {
             val i = sites.indexOfFirst { it.key == key }; if (i < 0 || sites[i].categories == cats) return@onMainSync

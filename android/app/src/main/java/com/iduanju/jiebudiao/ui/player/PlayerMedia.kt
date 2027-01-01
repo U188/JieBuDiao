@@ -55,6 +55,14 @@ import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
+private fun OkHttpClient.forSource(vid: String?): OkHttpClient {
+    if (vid == null) return this
+    return newBuilder().addInterceptor { chain ->
+        com.iduanju.jiebudiao.data.Catalog.requireSource(vid)
+        chain.proceed(chain.request())
+    }.build()
+}
+
 /**
  * Redirect follower for an ordinary attributed plugin stream: playback/download paths are
  * fully allowed — userinfo, localhost / `.local` / `.lan`, private IPs,
@@ -469,14 +477,14 @@ internal object MediaHeadCache {
      * factory playback reads with ([PlaybackCacheKeys.keyFactory]), so warm and play share
      * one key; segment warms pass null and keep default URI keys.
      */
-    suspend fun warm(context: Context, url: String, headers: Map<String, String>, bytes: Long, cacheKey: String? = null, lan: Boolean = true, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): Boolean {
+    suspend fun warm(context: Context, url: String, headers: Map<String, String>, bytes: Long, cacheKey: String? = null, lan: Boolean = true, endpointPluginId: String? = null, pythonProxyOrigin: String? = null, sourceVid: String? = null): Boolean {
         if (!url.startsWith("http", true)) return false
         // Manifests are never written through: a cached playlist replays expired
         // segment signatures (see PlaybackCacheKeys.isManifestRequest).
         if (PlaybackCacheKeys.isManifestUri(url)) return false
         val c = get() ?: return false
         val spec = DataSpec.Builder().setUri(url).apply { if (bytes > 0) setPosition(0).setLength(bytes) }.build()
-        val source = CacheDataSource.Factory().setCache(c).setCacheKeyFactory(PlaybackCacheKeys.keyFactory(url, cacheKey)).setUpstreamDataSourceFactory(PlayerSources.http(headers, lan, url, endpointPluginId, pythonProxyOrigin)).createDataSource()
+        val source = CacheDataSource.Factory().setCache(c).setCacheKeyFactory(PlaybackCacheKeys.keyFactory(url, cacheKey)).setUpstreamDataSourceFactory(PlayerSources.http(headers, lan, url, endpointPluginId, pythonProxyOrigin, sourceVid)).createDataSource()
         return try {
             runInterruptible(Dispatchers.IO) { CacheWriter(source, spec, null, null).cache() }
             true
@@ -486,16 +494,16 @@ internal object MediaHeadCache {
 }
 
 internal object PlayerSources {
-    fun http(headers: Map<String, String>, lan: Boolean = true, targetUrl: String? = null, endpointPluginId: String? = null, pythonProxyOrigin: String? = null): DataSource.Factory {
+    fun http(headers: Map<String, String>, lan: Boolean = true, targetUrl: String? = null, endpointPluginId: String? = null, pythonProxyOrigin: String? = null, sourceVid: String? = null): DataSource.Factory {
         val safe = PlayerHttp.safe(headers)
         // OkHttp (HTTP/2) like iOS URLSession: some CDNs behind Cloudflare 403 HttpURLConnection (HTTP/1.1 only).
-        return OkHttpDataSource.Factory(PlayerHttp.client(lan, targetUrl, endpointPluginId, pythonProxyOrigin))
+        return OkHttpDataSource.Factory(PlayerHttp.client(lan, targetUrl, endpointPluginId, pythonProxyOrigin).forSource(sourceVid))
             .setUserAgent(safe.entries.firstOrNull { it.key.equals("user-agent", true) }?.value ?: MacCMS.UA)
             .setDefaultRequestProperties(safe.filterKeys { !it.equals("user-agent", true) })
     }
 
-    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, endpointPluginId: String? = null, pythonProxyOrigin: String? = null, rangePlayback: RangePlayback? = null): DataSource.Factory {
-        val http = http(headers, lan, targetUrl, endpointPluginId, pythonProxyOrigin)
+    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, parallelConnections: Int = 0, parallelBlockBytes: Int = 0, cacheKey: String? = null, mainKind: MediaKind? = null, kindUnknown: Boolean = false, startupConnections: Int = 0, bitrateBps: Long = 0L, parallelCeiling: Int = 0, endpointPluginId: String? = null, pythonProxyOrigin: String? = null, rangePlayback: RangePlayback? = null, sourceVid: String? = null): DataSource.Factory {
+        val http = http(headers, lan, targetUrl, endpointPluginId, pythonProxyOrigin, sourceVid)
         val local = DefaultDataSource.Factory(context, http)
         return DataSource.Factory {
             RoutingDataSource(
@@ -514,7 +522,7 @@ internal object PlayerSources {
                         else AdaptiveConnections.ceilingFor(parallelConnections)
                     val upstream: DataSource.Factory = if (parallelConnections > 1 && !live && (rangePlayback == null || requestUrl == targetUrl)) {
                         ParallelRangeDataSource.Factory(
-                            PlayerHttp.rangeClient(lan, targetUrl, ceiling, endpointPluginId, pythonProxyOrigin),
+                            PlayerHttp.rangeClient(lan, targetUrl, ceiling, endpointPluginId, pythonProxyOrigin).forSource(sourceVid),
                             if (rangePlayback != null) PlayerHttp.rangeHeaders(headers) else PlayerHttp.safe(headers),
                             parallelConnections, parallelBlockBytes, http, cacheKey = cacheKey,
                             // D2/D3: the Playable's startup connection tier and stream
@@ -574,7 +582,7 @@ internal object PlayerSources {
         // Belt and braces with EpisodeCache: only a progressive main resource may carry
         // the episode key into the cache, and manifest requests bypass the cache
         // entirely (see isManifestRequest).
-        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling, p.endpointPluginId, p.pythonProxyOrigin, p.rangePlayback), extractors)
+        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, p.parallelConnections, p.parallelBlockBytes, if (p.kind == MediaKind.Progressive) p.cacheKey else null, p.kind, p.kindUnknown, p.startupConnections, p.bitrateBps, p.parallelCeiling, p.endpointPluginId, p.pythonProxyOrigin, p.rangePlayback, p.sourceVid), extractors)
             .setLoadErrorHandlingPolicy(errorPolicy).createMediaSource(mediaItem(p))
     }
 

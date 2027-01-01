@@ -5,7 +5,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import com.iduanju.jiebudiao.ui.components.*
@@ -47,33 +46,36 @@ internal fun MusicDailyRecScreen(model: MusicHomeViewModel, sourceId: String, on
 }
 
 @Composable
-internal fun MusicAddNASDialog(onDismiss: () -> Unit, onSave: (MusicNASConfig) -> Unit) {
+internal fun MusicAddNASDialog(vm: MusicSettingsViewModel, draft: MusicNASConfig) {
     val kinds = listOf(MusicSourceKind.NAVIDROME, MusicSourceKind.EMBY, MusicSourceKind.FNOS)
-    var kind by rememberSaveable { mutableStateOf(MusicSourceKind.NAVIDROME) }
-    var name by rememberSaveable { mutableStateOf("我的 NAS 音乐") }
-    var url by rememberSaveable { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
+    val connecting = vm.connectingNas
+    val acceptsToken = draft.kind != MusicSourceKind.NAVIDROME
     var error by remember { mutableStateOf<String?>(null) }
-    var pass by remember { mutableStateOf("") }
 
-    PlayerBottomSheet("添加 NAS", onDismiss) {
-        MusicChoiceGrid(kinds, kind, { it.label }) { kind = it }
-        GlassTextField(name, { name = it.take(60) }, label = "显示名称")
-        GlassTextField(url, { url = it; error = null }, label = "服务器地址", placeholder = "https://…", error = error,
+    PlayerBottomSheet("添加 NAS", vm::dismissNas) {
+        MusicChoiceGrid(kinds, draft.kind, { it.label }, enabled = !connecting) { vm.editNas(draft.copy(kindId = it.id)) }
+        GlassTextField(draft.name, { vm.editNas(draft.copy(name = it.take(60))) }, label = "显示名称", enabled = !connecting)
+        GlassTextField(draft.serverURL, { vm.editNas(draft.copy(serverURL = it)); error = null }, enabled = !connecting,
+            label = "服务器地址", placeholder = "https://…", error = error,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-        GlassTextField(user, { user = it }, label = "用户名")
-        GlassTextField(pass, { pass = it }, label = if (kind == MusicSourceKind.NAVIDROME) "密码" else "密码 / API Token", secure = true,
+        GlassTextField(draft.username, { vm.editNas(draft.copy(username = it)) }, label = "用户名", enabled = !connecting,
+            placeholder = if (acceptsToken) "使用 API Token 时留空" else "")
+        GlassTextField(draft.passwordOrToken, { vm.editNas(draft.copy(passwordOrToken = it)) }, enabled = !connecting,
+            label = if (acceptsToken) "密码 / API Token" else "密码", secure = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        GlassButton("保存并同步", Modifier.fillMaxWidth(), enabled = url.isNotBlank()) {
-            val address = url.trim()
+        vm.nasError?.let { M5Note(it, error = true) }
+        val label = when {
+            connecting -> "正在连接…"
+            vm.nasError != null -> "重试连接"
+            else -> "连接并保存"
+        }
+        GlassButton(label, Modifier.fillMaxWidth(), enabled = draft.serverURL.isNotBlank(), loading = connecting) {
+            val address = draft.serverURL.trim()
             if (!address.startsWith("http://", true) && !address.startsWith("https://", true) || address.toHttpUrlOrNull() == null) {
                 error = "请填写以 http:// 或 https:// 开头的有效服务器地址"
                 return@GlassButton
             }
-            onSave(MusicNASConfig(
-                id = "nas-${System.currentTimeMillis()}", kindId = kind.id, name = name.trim().ifBlank { kind.label },
-                serverURL = address, username = user.trim(), passwordOrToken = pass,
-            ))
+            vm.connectNas()
         }
     }
 }

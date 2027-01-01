@@ -475,6 +475,7 @@ private fun CoverGlow(url: String, headers: Map<String, String>) {
 @Composable
 fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: () -> Unit) {
     val store = IdjApp.instance.manga
+    val deletion = rememberSaveable(id) { store.historyDeletion(id) }
     SystemBarIcons(LocalContext.current.findActivity()?.window, IdjThemeColors.dark)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { store.flushProgress() }
     DisposableEffect(id) {
@@ -485,7 +486,11 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
         }
     }
     val item = store.itemFor(id)
-    val p = store.provider(item.source)
+    val disabled = IdjApp.instance.plugins.plugins.any {
+        it.id == item.source && !it.enabled && (!it.adult || IdjApp.instance.cms.adultUnlocked)
+    }
+    val p = if (disabled) store.readerDetail?.takeIf { it.second.item.id == id }?.first ?: store.provider(item.source)
+        else store.provider(item.source)
     var chapterId by rememberSaveable(id) { mutableStateOf(startChapter) }
     var current by rememberSaveable(chapterId) { mutableIntStateOf(if (chapterId == startChapter) startPage else 0) }
     var detail by remember(id, p) {
@@ -495,7 +500,7 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
     val d = detail
     val index = remember(d, chapterId) { d?.chapters?.indexOfFirst { it.chapterId == chapterId } ?: -1 }
     if (d == null || index < 0) {
-        if (d == null && failure == null) LaunchedEffect(id, p) {
+        if (!disabled && d == null && failure == null) LaunchedEffect(id, p) {
             val result = withContext(Dispatchers.IO) { runCatching { p.detail(item) } }
             if (store.provider(item.source) != p) return@LaunchedEffect
             result.onSuccess { detail = it; store.put(it.item); store.readerDetail = p to it }
@@ -503,7 +508,8 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
         }
         Box(Modifier.fillMaxSize().background(IdjThemeColors.bg), contentAlignment = Alignment.Center) {
             val message = if (d != null) "当前章节已不可用" else failure
-            if (message == null) GlassSpinner() else ErrorState(message) { detail = null; failure = null }
+            if (disabled) EmptyState("该来源已停用", actionText = "重新启用") { IdjApp.instance.plugins.setEnabled(item.source, true) }
+            else if (message == null) GlassSpinner() else ErrorState(message) { detail = null; failure = null }
             Box(Modifier.align(Alignment.TopCenter)) { MangaNav(item.title, true, onBack) }
         }
         return
@@ -522,13 +528,16 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
         onDispose { warmedPages.values.forEach { it.dispose() } }
     }
     val chapter = d.chapters[index]
-    LaunchedEffect(p, index, chapter.chapterId, attempt) {
+    LaunchedEffect(p, index, chapter.chapterId, attempt, disabled) {
         val nearby = (index - 1..index + 1).mapNotNull { d.chapters.getOrNull(it)?.chapterId }
         (chapterPagesCache.keys - nearby.toSet()).forEach { chapterPagesCache.remove(it) }
         val cached = chapterPagesCache[chapter.chapterId]
-        if (!cached.isNullOrEmpty() && attempt == 0) {
+        if (!cached.isNullOrEmpty() && (attempt == 0 || disabled)) {
             pages = cached
+        } else if (disabled) {
+            error = "该来源已停用，本章尚未缓存"
         } else {
+            error = null
             withContext(Dispatchers.IO) { runCatching { p.pages(d.item, chapter) } }
                 .onSuccess {
                     if (it.isEmpty()) error = "当前章节没有可用图片" else {
@@ -540,9 +549,9 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
         }
     }
     LaunchedEffect(current, pages.size, index) {
-        if (pages.isNotEmpty()) store.record(d.item, chapter, current.coerceIn(pages.indices), pages.size)
+        if (pages.isNotEmpty()) store.record(d.item, chapter, current.coerceIn(pages.indices), pages.size, deletion)
     }
-    val nextChapter = d.chapters.getOrNull(index + 1)?.takeIf { pages.isNotEmpty() && pages.size - current <= 6 }
+    val nextChapter = d.chapters.getOrNull(index + 1)?.takeIf { !disabled && pages.isNotEmpty() && pages.size - current <= 6 }
     LaunchedEffect(p, nextChapter?.chapterId) {
         val next = nextChapter ?: return@LaunchedEffect
         if (!chapterPagesCache[next.chapterId].isNullOrEmpty()) return@LaunchedEffect
@@ -550,7 +559,12 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
         if (!urls.isNullOrEmpty()) chapterPagesCache[next.chapterId] = urls
     }
     val nextPages = nextChapter?.let { chapterPagesCache[it.chapterId] }
-    LaunchedEffect(p, current, pages, nextPages) {
+    LaunchedEffect(p, current, pages, nextPages, disabled) {
+        if (disabled) {
+            warmedPages.values.forEach { it.dispose() }
+            warmedPages.clear()
+            return@LaunchedEffect
+        }
         val window = buildSet {
             for (page in current + 1 until minOf(pages.size, current + 7)) add(pages[page])
             addAll(nextPages.orEmpty().take(4))
@@ -577,7 +591,9 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
                     val failure = error
                     if (failure != null) {
                         Text(failure, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
-                        GlassButton("重试", tone = ButtonTone.Tinted, colors = mediaColors) { error = null; attempt++ }
+                        GlassButton(if (disabled) "重新启用" else "重试", tone = ButtonTone.Tinted, colors = mediaColors) {
+                            if (disabled) IdjApp.instance.plugins.setEnabled(item.source, true) else { error = null; attempt++ }
+                        }
                     } else GlassSpinner(color = Color.White)
                 }
             } else if (vertical) {
@@ -589,7 +605,7 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
                         Modifier.widthIn(max = mangaMax).fillMaxSize().clickable(interactionSource = null, indication = null) { chrome = !chrome },
                         state = list,
                     ) {
-                        itemsIndexed(pages, key = { i, u -> "$i$u" }, contentType = { _, _ -> "page" }) { _, u -> PageImage(u, p.imageHeaders, ratios) }
+                        itemsIndexed(pages, key = { i, u -> "$i$u" }, contentType = { _, _ -> "page" }) { _, u -> PageImage(u, p.imageHeaders, ratios, disabled) }
                         item(key = "end", contentType = "end") { ChapterEnd(d, index) { chapterId = d.chapters[it].chapterId } }
                     }
                 }
@@ -597,7 +613,7 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
                 val pager = rememberPagerState(current.coerceIn(pages.indices)) { pages.size + 1 }
                 LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { current = it.coerceAtMost(pages.size - 1) } }
                 HorizontalPager(pager, Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { chrome = !chrome }) { i ->
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (i < pages.size) PageImage(pages[i], p.imageHeaders, ratios) else ChapterEnd(d, index) { chapterId = d.chapters[it].chapterId } }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (i < pages.size) PageImage(pages[i], p.imageHeaders, ratios, disabled) else ChapterEnd(d, index) { chapterId = d.chapters[it].chapterId } }
                 }
             }
         }
@@ -646,13 +662,16 @@ private fun mangaPageTargetSize(ctx: android.content.Context): coil.size.Size {
 
 /** Full-width page. [ratios] keeps the aspect of pages already seen, so scrolling back never changes their height. */
 @Composable
-private fun PageImage(url: String, headers: Map<String, String>, ratios: MutableMap<String, Float>) {
+private fun PageImage(url: String, headers: Map<String, String>, ratios: MutableMap<String, Float>, offline: Boolean) {
     val ctx = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
     var phase by remember(url, retry) { mutableStateOf(PagePhase.Loading) }
     var ratio by remember(url) { mutableStateOf(ratios[url]) }
-    val req = remember(url, retry) {
-        ImageRequest.Builder(ctx).data(url).size(mangaPageTargetSize(ctx)).apply { headers.forEach { (k, v) -> addHeader(k, v) } }.build()
+    val req = remember(url, retry, offline) {
+        ImageRequest.Builder(ctx).data(url).size(mangaPageTargetSize(ctx)).apply {
+            if (offline) networkCachePolicy(coil.request.CachePolicy.DISABLED)
+            headers.forEach { (k, v) -> addHeader(k, v) }
+        }.build()
     }
     val known = ratio
     Box(Modifier.fillMaxWidth().then(if (known != null) Modifier.aspectRatio(known) else Modifier.heightIn(min = 420.dp)), contentAlignment = Alignment.Center) {
@@ -667,7 +686,8 @@ private fun PageImage(url: String, headers: Map<String, String>, ratios: Mutable
         )
         when (phase) {
             PagePhase.Loading -> GlassSpinner(color = Color.White)
-            PagePhase.Failed -> Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { retry++ }, contentAlignment = Alignment.Center) { Text("加载失败，点我重试", color = Color.White.copy(0.6f), fontSize = 14.sp) }
+            PagePhase.Failed -> if (offline) Text("来源已停用，本页尚未缓存", color = Color.White)
+                else Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { retry++ }, contentAlignment = Alignment.Center) { Text("加载失败，点我重试", color = Color.White.copy(0.6f), fontSize = 14.sp) }
             PagePhase.Shown -> {}
         }
     }

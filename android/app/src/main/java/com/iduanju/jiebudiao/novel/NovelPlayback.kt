@@ -73,7 +73,7 @@ object NovelPlayback {
         }
     }
     /** One book's chapters. [resolve] blocks on the network and only runs off the main thread. */
-    class Queue(val key: String, val book: String, val type: Int, val titles: List<String>, val cover: String = "", val resolve: (Int) -> NovelMedia)
+    class Queue(val key: String, val book: String, val type: Int, val titles: List<String>, val cover: String = "", val source: com.iduanju.jiebudiao.core.novel.NovelSource, val resolve: (Int) -> NovelMedia)
 
     class State(val queue: Queue, val index: Int, val media: NovelMedia?, val failure: String?) {
         val title: String get() = queue.titles.getOrElse(index) { queue.book }
@@ -332,7 +332,10 @@ object NovelPlayback {
 
     private fun source(queue: Queue, index: Int, media: NovelMedia): MediaSource {
         val client = guarded.newBuilder()
-            .addInterceptor { it.proceed(guardedMediaRequest(it.request(), media.url)) }
+            .addInterceptor {
+                SourceMemo.requireEnabled(queue.source)
+                it.proceed(guardedMediaRequest(it.request(), media.url))
+            }
             .addNetworkInterceptor { it.proceed(guardedMediaRequest(it.request(), media.url)) }.build()
         val item = MediaItem.Builder().setUri(media.url).setMediaId(index.toString())
             .apply { MediaKinds.guess(media.url)?.mime?.let { setMimeType(it) } }
