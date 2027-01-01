@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,14 +47,14 @@ fun EpisodeCell(text: String, current: Boolean, modifier: Modifier = Modifier, t
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier.heightIn(min = 44.dp).clip(shape)
-            .background(if (current) colors.accentSoft else colors.glass)
+            .background(if (current) colors.selectionFill else colors.glass)
             .then(if (current) Modifier.border(1.dp, colors.accentLine, shape) else Modifier)
             .pressClick(0.94f, label = label, onClick = onClick)
             .semantics { selected = current },
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text, color = if (current) colors.accent else if (colors.dark) Color.White.copy(0.94f) else colors.text,
+            text, color = if (current) colors.accent else colors.text,
             fontSize = if (textual) 13.sp else 15.sp, lineHeight = if (textual) 17.sp else 20.sp, fontWeight = FontWeight.SemiBold,
             maxLines = if (textual) 2 else 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             modifier = if (textual) Modifier.padding(horizontal = 8.dp, vertical = 6.dp) else Modifier,

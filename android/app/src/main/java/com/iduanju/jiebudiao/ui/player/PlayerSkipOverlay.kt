@@ -10,7 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -22,6 +21,7 @@ import com.iduanju.jiebudiao.ui.components.GlassMenuDivider
 import com.iduanju.jiebudiao.ui.components.GlassMenuItem
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 
 @Composable
 internal fun SkipOverlay(session: PlayerSession, chrome: Boolean, landscape: Boolean, modifier: Modifier) {
@@ -40,7 +40,7 @@ internal fun SkipOverlay(session: PlayerSession, chrome: Boolean, landscape: Boo
             .widthIn(max = if (landscape) 900.dp else 484.dp).fillMaxWidth(),
         contentAlignment = Alignment.CenterEnd,
     ) {
-        Box(Modifier.background(Color(0xD51A2630), CircleShape)) {
+        Box(Modifier.background(mediaColors.bg.copy(alpha = mediaColors.textVeil), CircleShape)) {
             when {
                 skip.editing == null && seconds != null -> SkipMessage("${seconds} 秒后播放下一集", "继续观看", skip::continueWatching)
                 notice != null && skip.editing == null -> SkipMessage(notice.text, notice.action) {
@@ -87,11 +87,12 @@ private fun AdjustSecond(text: String, label: String, enabled: Boolean, action: 
 
 @Composable
 private fun SkipMessage(message: String, action: String, onClick: () -> Unit) {
-    Row(Modifier.border(1.dp, Color(0x30FFFFFF), CircleShape).heightIn(min = 44.dp)
+    val colors = mediaColors
+    Row(Modifier.border(1.dp, colors.glassBorder, CircleShape).heightIn(min = 44.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }.pressClick(label = "$message，$action", onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(message, Modifier.weight(1f, fill = false), color = Color.White, fontSize = 13.sp)
-        Text(action, color = Color(0xFFB9DFF6), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(message, Modifier.weight(1f, fill = false), color = colors.text, fontSize = 13.sp)
+        Text(action, color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }

@@ -21,6 +21,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -32,30 +34,20 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.ProvideColors
-import com.iduanju.jiebudiao.ui.theme.SkinBranch
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 internal enum class M5Page(val title: String, val sourceRoute: String? = null) {
     Output("音质与输出"), Effects("音效与均衡器"), Sleep("睡眠定时"), Cache("缓存管理"), Resume("中断后续播"),
     Accounts("音源与账号", MusicRoutes.ACCOUNTS), MusicFree("MusicFree", "music/settings/musicfree"),
-    LX("洛雪音源", "music/settings/lx"), NAS("个人 NAS", MusicRoutes.NAS);
-
-    fun colors(skin: SkinBranch) = when (this) {
-        Accounts, MusicFree, LX, NAS, Cache -> skin.musicLibrary
-        Output, Resume -> skin.musicSettings
-        Effects -> skin.musicEffects
-        Sleep -> skin.musicSleep
-    }
+    LX("洛雪音源", "music/settings/lx"), NAS("个人 NAS", MusicRoutes.NAS)
 }
 
 @Composable
 internal fun MusicM5Detail(
     page: M5Page, listState: LazyListState, pad: Dp, bottom: Dp, open: (M5Page) -> Unit, back: () -> Unit,
-) = ProvideColors(page.colors(homeSkin)) {
+) {
     if (page == M5Page.Output) {
         MusicM5OutputPage(listState, pad, bottom, back)
-        return@ProvideColors
+        return
     }
     val app = IdjApp.instance
     val catalogs = if (page == M5Page.Accounts || page == M5Page.MusicFree) musicCatalogs(app) else emptyList()
@@ -103,13 +95,16 @@ internal fun M5List(state: LazyListState, padding: PaddingValues, content: LazyL
 }
 
 @Composable
-internal fun Modifier.m5Cover(sourceEntry: Boolean = false): Modifier {
+internal fun Modifier.m5Cover(): Modifier {
     val shape = RoundedCornerShape(22.dp)
-    val panel = spreadShadow(shape, 7.dp, 20.dp, .13f)
-    val skin = homeSkin
-    if (!sourceEntry && !skin.musicToned) return panel.background(IdjThemeColors.surface, shape)
-    val colors = if (sourceEntry) M5Page.Accounts.colors(skin) else IdjThemeColors
-    return panel.clip(shape).background(remember(skin, colors) { skin.settingsCover(colors) })
+    val colors = IdjThemeColors
+    val cover = remember(colors) {
+        Brush.linearGradient(
+            0f to lerp(colors.surface, colors.accent, if (colors.dark) .18f else .12f),
+            .66f to colors.surface, 1f to colors.selectionFill,
+        )
+    }
+    return spreadShadow(shape, 7.dp, 20.dp, .13f).clip(shape).background(cover)
 }
 
 @Composable
@@ -144,8 +139,7 @@ internal fun M5Note(text: String, error: Boolean = false) {
 
 @Composable
 internal fun M5PrimaryAction(label: String, enabled: Boolean = true, action: () -> Unit) {
-    if (homeSkin.musicToned) GlassButton(label, enabled = enabled, onClick = action)
-    else M5Action(label, enabled, action = action)
+    GlassButton(label, enabled = enabled, onClick = action)
 }
 
 @Composable
@@ -153,10 +147,10 @@ internal fun M5Action(label: String, enabled: Boolean = true, danger: Boolean = 
     val colors = IdjThemeColors
     Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clip(RoundedCornerShape(12.dp))
         .clickable(enabled, role = Role.Button, onClick = action)
-        .background(if (danger) colors.danger.copy(alpha = .08f) else colors.selectionFill)
+        .background(when { !enabled -> colors.placeholder; danger -> colors.dangerSoft; else -> colors.selectionFill })
         .padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Text(label, style = IdjType.action,
-            color = when { !enabled -> colors.secondary; danger -> colors.danger; else -> colors.accent })
+            color = when { !enabled -> colors.disabled; danger -> colors.danger; else -> colors.accent })
     }
 }
 

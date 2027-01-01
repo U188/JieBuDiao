@@ -42,6 +42,7 @@ import com.iduanju.jiebudiao.core.plugin.SportsPlayer
 import com.iduanju.jiebudiao.core.plugin.SportsPlayerDetail
 import com.iduanju.jiebudiao.core.plugin.SportsSide
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 private fun <T : Any> ProfilePage(
@@ -265,7 +266,7 @@ fun SportsPlayerScreen(pluginId: String, playerId: String, teamId: String?, leag
 
 @Composable
 private fun Jersey(number: String, tint: Color, modifier: Modifier) {
-    val detailColor = SportsDetail
+    val detailColor = homeSkin.sportsDetail
     val shape = remember { PathParser().parsePathString("M19 10 47 2Q67 34 87 2L115 10Q107 52 130 59L130 145Q67 153 4 145V59Q27 52 19 10Z").toPath() }
     val seams = remember { PathParser().parsePathString("M42 4Q67 45 92 4M25 8Q32 56 4 66M109 8Q102 56 130 66M4 136Q67 144 130 136").toPath() }
     BoxWithConstraints(modifier.aspectRatio(134f / 150f).rotate(9f).semantics { contentDescription = "$number 号球衣" }

@@ -3,7 +3,6 @@ package com.iduanju.jiebudiao.ui.profile
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,22 +15,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
-import com.iduanju.jiebudiao.R
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -109,26 +106,29 @@ private fun Lighthouse() {
         }
     }
     Box(Modifier.fillMaxWidth().aspectRatio(720f / 304f).pressClick(label = "切换灯塔昼夜") { dusk = !dusk }) {
-        Image(painterResource(R.drawable.profile_coast), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        Canvas(Modifier.matchParentSize()) {
-            if (shade == 0f) return@Canvas
-            drawRect(Brush.verticalGradient(listOf(Color(0xE21C2532), Color(0x552E3A43), Color(0xB221303B))), alpha = shade)
+        ProfileCoast(Modifier.matchParentSize())
+        Spacer(Modifier.matchParentSize().drawWithCache {
+            val sky = Brush.verticalGradient(listOf(Color(0xE21C2532), Color(0x552E3A43), Color(0xB221303B)))
             val lamp = Offset(size.width * 562f / 720f, size.height * 73f / 304f)
             val light = Color(0xFFFFE7AE)
             val radius = size.width * .09f
-            rotate(sweep.value, lamp) {
-                val beam = Path().apply {
-                    moveTo(lamp.x, lamp.y - 2.dp.toPx())
-                    lineTo(0f, lamp.y - radius)
-                    lineTo(0f, lamp.y + radius)
-                    lineTo(lamp.x, lamp.y + 2.dp.toPx())
-                    close()
-                }
-                drawPath(beam, Brush.horizontalGradient(listOf(Color.Transparent, light), endX = lamp.x), alpha = .75f * shade)
+            val beam = Path().apply {
+                moveTo(lamp.x, lamp.y - 2.dp.toPx())
+                lineTo(0f, lamp.y - radius)
+                lineTo(0f, lamp.y + radius)
+                lineTo(lamp.x, lamp.y + 2.dp.toPx())
+                close()
             }
-            drawCircle(Brush.radialGradient(listOf(light, Color.Transparent), lamp, radius), radius, lamp, alpha = shade)
-            drawCircle(Color(0xFFFFF8D6), 3.dp.toPx(), lamp, alpha = shade)
-        }
+            val ray = Brush.horizontalGradient(listOf(Color.Transparent, light), endX = lamp.x)
+            val glow = Brush.radialGradient(listOf(light, Color.Transparent), lamp, radius)
+            onDrawBehind {
+                if (shade == 0f) return@onDrawBehind
+                drawRect(sky, alpha = shade)
+                rotate(sweep.value, lamp) { drawPath(beam, ray, alpha = .75f * shade) }
+                drawCircle(glow, radius, lamp, alpha = shade)
+                drawCircle(Color(0xFFFFF8D6), 3.dp.toPx(), lamp, alpha = shade)
+            }
+        })
     }
 }
 

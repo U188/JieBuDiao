@@ -33,11 +33,9 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.LocalSkin
+import com.iduanju.jiebudiao.ui.theme.mediaSkin
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val filmInk = Color(0xFF243641)
 
 @Composable
 internal fun HistoryFilmstrip(
@@ -49,7 +47,11 @@ internal fun HistoryFilmstrip(
     onJump: (Int) -> Unit,
 ) {
     val film = rememberLazyListState()
-    val filmEdge = LocalSkin.current.branch(true).historyFrame
+    val media = mediaSkin
+    val filmEdge = media.historyFrame
+    val filmInk = media.base.surface
+    val frameShade = remember(media) { Brush.verticalGradient(listOf(Color.Transparent, media.base.bg.copy(.82f))) }
+    val previewShade = remember(media) { Brush.verticalGradient(listOf(Color.Transparent, media.base.bg.copy(.93f))) }
     val haptics = rememberHaptics()
     val reduced = LocalReduceMotion.current
     var preview by remember(days) { mutableIntStateOf(-1) }
@@ -92,7 +94,7 @@ internal fun HistoryFilmstrip(
                     .pressClick(.99f, label = "${day.title}，${day.entries.size} 条记录") { onJump(index) }
                     .drawWithContent {
                         drawContent()
-                        val color = if (current) filmEdge else Color(0xFFCBD4DB)
+                        val color = if (current) filmEdge else media.base.tertiary
                         val step = size.width / 6f
                         val hole = Size(step * .56f, 4.dp.toPx())
                         val gap = 3.dp.toPx()
@@ -118,9 +120,7 @@ internal fun HistoryFilmstrip(
                     }.padding(horizontal = 2.dp, vertical = 10.dp).clip(RoundedCornerShape(3.dp)),
                     contentAlignment = Alignment.BottomCenter) {
                     EditorialCover(day.cover.progress.cover, Modifier.matchParentSize(), placeholder = Icons.Outlined.Movie, radius = 0.dp)
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                        Color.Transparent, Color(0xD0091725),
-                    ))))
+                    Box(Modifier.matchParentSize().background(frameShade))
                     Text(day.frameLabel, Modifier.padding(bottom = 5.dp), color = Color.White, fontSize = 13.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -132,7 +132,7 @@ internal fun HistoryFilmstrip(
                 Box(Modifier.size(178.dp, 105.dp).shadow(12.dp, shape).background(IdjThemeColors.surface)
                     .padding(3.dp).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.BottomStart) {
                     EditorialCover(day.cover.progress.cover, Modifier.matchParentSize(), placeholder = Icons.Outlined.Movie, radius = 0.dp)
-                    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xED0E2133))))
+                    Column(Modifier.fillMaxWidth().background(previewShade)
                         .padding(start = 11.dp, end = 11.dp, bottom = 8.dp, top = 24.dp)) {
                         Text("${day.title} · ${day.entries.size} 条", color = Color.White, fontSize = 11.sp, maxLines = 1)
                         Text(day.cover.progress.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,

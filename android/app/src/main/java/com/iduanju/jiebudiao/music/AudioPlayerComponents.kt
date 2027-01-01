@@ -216,9 +216,12 @@ internal fun MiniTransport(
     onPrevious: (() -> Unit)?, onNext: (() -> Unit)?, hasPrevious: Boolean = true, hasNext: Boolean = true,
     previousLabel: String = "上一首", nextLabel: String = "下一首",
 ) {
-    if (onPrevious != null) IconButton(onClick = onPrevious, enabled = hasPrevious && !loading,
+    val colors = IdjThemeColors
+    val previousEnabled = hasPrevious && !loading
+    val nextEnabled = hasNext && !loading
+    if (onPrevious != null) IconButton(onClick = onPrevious, enabled = previousEnabled,
         modifier = Modifier.size(48.dp).testTag("${tag}Previous")) {
-        Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasPrevious && !loading) 1f else .35f))
+        Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(19.dp), tint = if (previousEnabled) colors.text else colors.disabled)
     }
     val label = when {
         loading -> "取消加载"
@@ -227,10 +230,10 @@ internal fun MiniTransport(
     }
     AudioPlayPauseButton(canPause, loading, label,
         Modifier.testTag("${tag}Toggle").continuitySharedElement("$mediaKey-play"),
-        background = IdjThemeColors.selectionFill, onClick = onToggle)
-    if (onNext != null) IconButton(onClick = onNext, enabled = hasNext && !loading,
+        background = colors.selectionFill, onClick = onToggle)
+    if (onNext != null) IconButton(onClick = onNext, enabled = nextEnabled,
         modifier = Modifier.size(48.dp).testTag("${tag}Next")) {
-        Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(19.dp), tint = YMColors.fg.copy(alpha = if (hasNext && !loading) 1f else .35f))
+        Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(19.dp), tint = if (nextEnabled) colors.text else colors.disabled)
     }
 }
 
@@ -253,7 +256,7 @@ internal fun AudioTransport(
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         leading()
         IconButton(onClick = onPrevious, enabled = hasPrevious) {
-            Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(32.dp), tint = if (hasPrevious) ink else ink.copy(alpha = .35f))
+            Icon(Icons.Default.SkipPrevious, previousLabel, Modifier.size(32.dp), tint = if (hasPrevious) ink else colors.disabled)
         }
         Box(Modifier.size(playSize).continuitySharedElement("$mediaKey-play")
             .pressClick(.9f, label = if (loading) "取消加载" else null, onClick = onToggle)
@@ -266,7 +269,7 @@ internal fun AudioTransport(
             }
         }
         IconButton(onClick = onNext, enabled = hasNext) {
-            Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(32.dp), tint = if (hasNext) ink else ink.copy(alpha = .35f))
+            Icon(Icons.Default.SkipNext, nextLabel, Modifier.size(32.dp), tint = if (hasNext) ink else colors.disabled)
         }
         trailing()
     }

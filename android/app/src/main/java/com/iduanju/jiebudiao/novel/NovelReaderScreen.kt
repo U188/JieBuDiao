@@ -89,7 +89,7 @@ internal fun NovelReaderScreen(
     chapters:List<NovelChapter>,chapterIndex:Int,body:String,busy:Boolean,error:String?,
     initialMatch: NovelMatch?, cached: suspend () -> Set<Int>,
     onUseVisibleChapter: (Int, String) -> Unit,
-    addedAt:Long=0,initialOffset:Int=0,source:NovelSource?=null,bookUrl:String="",onBack:()->Unit,onChapter:(Int)->Unit,onDownload:(Int)->Unit,onSwitch:(Int)->Unit,
+    addedAt:Long=0,initialOffset:Int=0,source:NovelSource?=null,bookUrl:String="",onBack:(Boolean)->Unit,onChapter:(Int)->Unit,onDownload:(Int)->Unit,onSwitch:(Int)->Unit,
     onLoadChapter:suspend(Int)->String,onSearch:suspend(String)->List<com.iduanju.jiebudiao.core.novel.NovelCache.SearchHit>,onPrefetch:(Int)->Unit,onPosition:(Int,Int)->Unit
 ) {
     val context=LocalContext.current;val view=LocalView.current;val scope=rememberCoroutineScope()
@@ -160,7 +160,18 @@ internal fun NovelReaderScreen(
         scrollPosition()?.let { (index, offset) -> reportPosition(index, offset) }
         NovelProgressStore.flush()
     }
-    fun exitReader() { savePosition(); onBack() }
+    fun exitReader() {
+        savePosition()
+        val last = chapters.lastIndex
+        val atEnd = last >= 0 && !busy && error == null && if (scrolling) {
+            scrollTarget == null && !scrollState.canScrollForward &&
+                scrollState.layoutInfo.visibleItemsInfo.lastOrNull()?.index == last &&
+                !texts[last].isNullOrBlank() && last !in textErrors
+        } else {
+            reported && chapterIndex == last && lastChapter == last && body.isNotBlank() && page == pages
+        }
+        onBack(atEnd)
+    }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { savePosition() }
     DisposableEffect(bookKey) { onDispose { NovelProgressStore.flush() } }
     val current=if(scrolling)scrollState.firstVisibleItemIndex.coerceIn(0,(chapters.size-1).coerceAtLeast(0)) else chapterIndex.coerceAtLeast(0)
@@ -207,16 +218,31 @@ internal fun NovelReaderScreen(
         closeMenu()
     }
     fun selectPanel(id:String){menu=true;tab=if(tab==id||(id=="font"&&tab in listOf("fonts","turn")))"" else id}
+    SystemBarIcons(activity?.window, dark = settings.theme == 3)
     DisposableEffect(activity,view){
         val w=activity?.window;val old=w?.attributes?.screenBrightness;val oldNav=w?.navigationBarColor
+        val oldStatus = w?.statusBarColor
         // layoutInDisplayCutoutMode 字段是 API 27 才有的，更低版本读写会 NoSuchFieldError，整段跳过
         val oldCutout=readCutoutMode(w)
         if(w!=null){WindowCompat.setDecorFitsSystemWindows(w,false);applyCutoutShortEdges(w)}
         onDispose{
-            w?.let{WindowCompat.getInsetsController(it,view).show(WindowInsetsCompat.Type.statusBars());if(old!=null){it.attributes=it.attributes.apply{screenBrightness=old}};if(oldNav!=null)it.navigationBarColor=oldNav;restoreCutoutMode(it,oldCutout)}
+            if (w != null) {
+                WindowCompat.getInsetsController(w, view).show(WindowInsetsCompat.Type.statusBars())
+                if (old != null) w.attributes = w.attributes.apply { screenBrightness = old }
+                if (oldStatus != null) w.statusBarColor = oldStatus
+                if (oldNav != null) w.navigationBarColor = oldNav
+                restoreCutoutMode(w, oldCutout)
+            }
         }
     }
-    SideEffect {activity?.window?.let{w->val c=WindowCompat.getInsetsController(w,w.decorView);c.isAppearanceLightStatusBars=settings.theme!=3;c.isAppearanceLightNavigationBars=settings.theme!=3;w.statusBarColor=pal.bg;w.navigationBarColor=pal.bg;if(menu)c.show(WindowInsetsCompat.Type.statusBars()) else c.hide(WindowInsetsCompat.Type.statusBars())}}
+    SideEffect {
+        activity?.window?.let { window ->
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            window.statusBarColor = pal.bg
+            window.navigationBarColor = pal.bg
+            if (menu) controller.show(WindowInsetsCompat.Type.statusBars()) else controller.hide(WindowInsetsCompat.Type.statusBars())
+        }
+    }
     var speechGeneration by remember { mutableLongStateOf(0) }
     var lastUtterance by remember { mutableStateOf("") }
     fun endSpeech(manual: Boolean = false) {

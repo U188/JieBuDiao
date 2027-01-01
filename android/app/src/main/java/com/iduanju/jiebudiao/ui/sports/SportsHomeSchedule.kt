@@ -32,7 +32,6 @@ import com.iduanju.jiebudiao.core.plugin.SportsMatch
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import java.time.LocalDate
 
 internal val HomeGutter @Composable get() = if (LocalLayoutMetrics.current.widthDp <= 380) 16.dp else 18.dp
@@ -48,16 +47,17 @@ internal fun LocalDate.sportsDayName(today: LocalDate) = when (toEpochDay() - to
 
 @Composable
 internal fun DayTab(date: LocalDate, today: LocalDate, selected: Boolean, width: Dp, agenda: Boolean, onClick: () -> Unit) {
+    val colors = IdjThemeColors
     val day = date.weekday(today)
     val number = if (agenda && date.dayOfMonth == 1) "${date.monthValue}/1" else date.dayOfMonth.toString()
     Column(Modifier.width(width).heightIn(min = if (agenda) 68.dp else 60.dp).clip(RoundedCornerShape(16.dp))
-        .background(if (selected) Gold else Color.Transparent).selectable(selected, role = Role.Tab, onClick = onClick)
+        .background(if (selected) colors.selectionFill else Color.Transparent).selectable(selected, role = Role.Tab, onClick = onClick)
         .semantics { contentDescription = "${date.monthValue}月${date.dayOfMonth}日 $day" }.padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (agenda) 4.dp else 2.dp, Alignment.CenterVertically)) {
-        Text(day, style = IdjType.meta, color = if (selected) IdjThemeColors.onAccent else Sand)
+        Text(day, style = IdjType.meta, color = if (selected) colors.accent else Sand)
         Text(number, style = DataStyle, fontWeight = FontWeight.Bold, fontSize = if (agenda) 18.sp else 17.sp,
-            lineHeight = 23.sp, color = if (selected) IdjThemeColors.onAccent else Ivory)
+            lineHeight = 23.sp, color = if (selected) colors.accent else Ivory)
     }
 }
 
@@ -119,10 +119,10 @@ internal fun TimelineFixture(match: SportsMatch, first: Boolean, last: Boolean, 
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     time?.let { Text(it, style = DataStyle, fontWeight = FontWeight.SemiBold, fontSize = if (big) 13.sp else 15.sp,
                         color = Sand, maxLines = if (teamSchedule) 3 else 1) }
-                    Text(period, style = TimeStyle, color = if (live) SportsDetail else colors.tertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(period, style = TimeStyle, color = if (live) colors.accent else colors.tertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (stacked) Text(listOfNotNull(time, period).joinToString(" · "), color = if (live) SportsDetail else Sand, style = TimeStyle)
+                    if (stacked) Text(listOfNotNull(time, period).joinToString(" · "), color = if (live) colors.accent else Sand, style = TimeStyle)
                     @Composable
                     fun Team(side: SportsSide?, name: String, points: String?) {
                         Row(Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically,
@@ -148,12 +148,11 @@ internal fun TimelineFixture(match: SportsMatch, first: Boolean, last: Boolean, 
                 Box(Modifier.width(width).heightIn(min = 48.dp).pressClick(label = "${action.label}，${match.nbaTitle(false)}", onClick = action.run),
                     contentAlignment = if (action.reminder) Alignment.Center else Alignment.CenterEnd) {
                     if (action.reminder) Icon(action.icon, null, Modifier.size(20.dp), tint = Gold)
-                    else Row(if (live) Modifier.background(homeSkin.sportsLiveSurface, CircleShape).heightIn(min = 32.dp)
+                    else Row(if (live) Modifier.background(colors.selectionFill, CircleShape).heightIn(min = 32.dp)
                         .padding(horizontal = if (narrow || big) 6.dp else 10.dp) else Modifier,
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val ink = if (live) SportsDetail else Gold
-                        Icon(action.icon, null, Modifier.size(14.dp), tint = ink)
-                        Text(action.label.removePrefix("看"), color = ink, style = IdjType.action, fontSize = if (big) 11.5.sp else 13.sp)
+                        Icon(action.icon, null, Modifier.size(14.dp), tint = colors.accent)
+                        Text(action.label.removePrefix("看"), color = colors.accent, style = IdjType.action, fontSize = if (big) 11.5.sp else 13.sp)
                     }
                 }
             }

@@ -826,13 +826,12 @@ private fun QrLoginCard(
             )
         }
 
-        // White QR Code Container
         Box(
             Modifier
                 .padding(vertical = 4.dp)
                 .size(224.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(Color.White)
+                .background(if (qrBitmap != null) Color.White else c.surface)
                 .border(1.dp, c.hairline, RoundedCornerShape(18.dp)),
             contentAlignment = Alignment.Center,
         ) {
@@ -896,16 +895,16 @@ private fun QrLoginCard(
                     }
                 }
             } else if (qrStatus == "invalid") {
-                Text("二维码无法显示", color = Color(0xFF596975), fontSize = 14.sp)
+                Text("二维码无法显示", color = c.secondary, fontSize = 14.sp)
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    GlassSpinner(size = 28.dp, color = Color(0xFF286DEF), stroke = 2.5.dp)
+                    GlassSpinner(size = 28.dp, stroke = 2.5.dp)
                     Text(
                         "正在获取二维码…",
-                        color = Color(0xFF5F6672),
+                        color = c.secondary,
                         fontSize = 12.sp,
                     )
                 }

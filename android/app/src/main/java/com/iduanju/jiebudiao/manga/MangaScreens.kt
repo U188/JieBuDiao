@@ -64,6 +64,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.manga.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.BackToTopDisc
+import com.iduanju.jiebudiao.ui.home.findActivity
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.mediaColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -474,6 +475,7 @@ private fun CoverGlow(url: String, headers: Map<String, String>) {
 @Composable
 fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: () -> Unit) {
     val store = IdjApp.instance.manga
+    SystemBarIcons(LocalContext.current.findActivity()?.window, IdjThemeColors.dark)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { store.flushProgress() }
     DisposableEffect(id) {
         IdjApp.instance.musicPlayer.enterImmersive("mangaReader")
@@ -604,7 +606,7 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
                 val glass = if (canGlass) backdrop else null
                 Row(Modifier.statusBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     GlassIconButton(Icons.Filled.KeyboardArrowDown, "关闭", backdrop = glass, size = 44.dp, iconSize = 24.dp, dark = true, onClick = onBack)
-                    Column(Modifier.weight(1f).glassSurface(RoundedCornerShape(22.dp), backdrop = glass, dark = true, shadowRadius = 8.dp).heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
+                    Column(Modifier.weight(1f).glassSurface(RoundedCornerShape(22.dp), backdrop = glass, dark = true, shadowRadius = 8.dp, veil = mediaColors.textVeil).heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
                         Text(d.item.title, color = Color.White, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(chapter.title, color = Color.White.copy(0.7f), fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -622,7 +624,7 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
                     com.iduanju.jiebudiao.music.ReaderMusicMiniBar(Modifier.fillMaxWidth())
                     Row(
                         Modifier.fillMaxWidth()
-                            .glassSurface(RoundedCornerShape(50), backdrop = glass, dark = true, shadowRadius = 12.dp).padding(horizontal = 12.dp, vertical = 2.dp),
+                            .glassSurface(RoundedCornerShape(50), backdrop = glass, dark = true, shadowRadius = 12.dp, veil = mediaColors.textVeil).padding(horizontal = 12.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PlainIconButton(Icons.Filled.SkipPrevious, "上一章", tint = Color.White, iconSize = 26.dp, enabled = index > 0) { chapterId = d.chapters[index - 1].chapterId }

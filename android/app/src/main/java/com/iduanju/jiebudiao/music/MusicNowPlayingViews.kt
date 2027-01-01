@@ -1,6 +1,5 @@
 package com.iduanju.jiebudiao.music
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,55 +12,38 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.view.WindowCompat
+import androidx.compose.ui.window.DialogWindowProvider
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
+import com.iduanju.jiebudiao.ui.components.SystemBarIcons
+import com.iduanju.jiebudiao.ui.home.findActivity
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.IdjColors
-import com.iduanju.jiebudiao.ui.theme.ProvideColors
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 internal enum class PlayerSheet { Signal, Effects, Sources, Queue, Sleep }
 
 @Composable
 internal fun AudioPlayerOverlay(
     visible: Boolean, mediaKey: String?, onDismiss: () -> Unit, onDismissDragProgress: (Float) -> Unit,
-    colors: IdjColors,
     content: @Composable () -> Unit,
 ) {
-    val ctx = LocalContext.current
-    val dark = colors.dark
-    DisposableEffect(visible, ctx, dark) {
-        val window = (ctx as? Activity)?.window
-        val ctrl = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val prevLightStatus = ctrl?.isAppearanceLightStatusBars
-        val prevLightNav = ctrl?.isAppearanceLightNavigationBars
-        val prevContrast = if (Build.VERSION.SDK_INT >= 29) window?.isNavigationBarContrastEnforced else null
-        if (visible && window != null && ctrl != null) {
-            ctrl.isAppearanceLightStatusBars = !dark
-            ctrl.isAppearanceLightNavigationBars = !dark
-            if (Build.VERSION.SDK_INT >= 29) {
+    if (visible) {
+        val window = LocalContext.current.findActivity()?.window
+        SystemBarIcons(window, IdjThemeColors.dark)
+        if (window != null && Build.VERSION.SDK_INT >= 29) {
+            DisposableEffect(window) {
+                val previous = window.isNavigationBarContrastEnforced
                 window.isNavigationBarContrastEnforced = false
-            }
-        }
-        onDispose {
-            if (visible && window != null && ctrl != null) {
-                if (prevLightStatus != null) ctrl.isAppearanceLightStatusBars = prevLightStatus
-                if (prevLightNav != null) ctrl.isAppearanceLightNavigationBars = prevLightNav
-                if (Build.VERSION.SDK_INT >= 29 && prevContrast != null) {
-                    window.isNavigationBarContrastEnforced = prevContrast
-                }
+                onDispose { window.isNavigationBarContrastEnforced = previous }
             }
         }
     }
 
-    ProvideColors(colors) {
-        AudioPlayerSurface(visible, mediaKey, onDismiss, onDismissDragProgress, content)
-    }
+    AudioPlayerSurface(visible, mediaKey, onDismiss, onDismissDragProgress, content)
 }
 
 @Composable
@@ -70,7 +52,7 @@ fun MusicNowPlayingOverlay(onDismissDragProgress: (Float) -> Unit = {}) {
     val store = IdjApp.instance.musicStore
     val track = player.currentTrack
     AudioPlayerOverlay(player.showFullPlayer && track != null, track?.let { "music-${it.id}" },
-        { player.showFullPlayer = false }, onDismissDragProgress, homeSkin.music) {
+        { player.showFullPlayer = false }, onDismissDragProgress) {
         if (track == null) return@AudioPlayerOverlay
         var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
         val close = { sheet = null }
@@ -106,6 +88,7 @@ private fun PlayerSettings(start: M5Page, dismiss: () -> Unit) {
         stack = stack.dropLast(1)
     }
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        SystemBarIcons((LocalView.current.parent as? DialogWindowProvider)?.window, IdjThemeColors.dark)
         CompositionLocalProvider(LocalNavigate provides { route ->
             dismiss()
             IdjApp.instance.musicPlayer.showFullPlayer = false

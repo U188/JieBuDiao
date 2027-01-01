@@ -54,7 +54,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit, contentFollo
     val boards = remember(tab) {
         (tab as? HomeTab.Hongguo)?.g?.let { genre -> genre.subs.map { BoardSpec.Hongguo(genre, it) } }
     }
-    HomeFeedFrame(header = {
+    HomeFeedFrame(headerBackground = homeSkin.headerBrush, header = {
         if (tabs.size > 1) FeedTabs(tabs.map { it.subLabel }, index) { HomeSubSel.map[source.label] = it }
     }) {
         EditorialTab("${source.name}:${tab.subLabel}", boards, tabs.size > 1 || contentFollowsCategory,
@@ -101,7 +101,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
 
     val selIdx = (PluginEditorialCache.selectedTab[p.id] ?: 0).coerceIn(0, tabs.lastIndex)
     val active = tabs[selIdx]
-    HomeFeedFrame(header = {
+    HomeFeedFrame(headerBackground = homeSkin.headerBrush, header = {
         if (tabs.size > 1) FeedTabs(tabs.map { it.label }, selIdx) { PluginEditorialCache.selectedTab[p.id] = it }
     }) {
         EditorialTab("pl:${p.id}:${active.id}", (active as? PluginSubTab.Group)?.boards,
@@ -116,7 +116,7 @@ internal fun FeedTabs(
     onSelect: (Int) -> Unit,
 ) {
     val skin = homeSkin
-    val colors = skin.video
+    val colors = skin.headerColors
     val metrics = LocalLayoutMetrics.current
     val reduced = LocalReduceMotion.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -140,7 +140,7 @@ internal fun FeedTabs(
                 .drawBehind {
                     if (active) {
                         val baseline = size.height - 5.dp.toPx()
-                        drawLine(skin.marker, Offset(center.x - 7.dp.toPx(), baseline),
+                        drawLine(skin.tabIndicator, Offset(center.x - 7.dp.toPx(), baseline),
                             Offset(center.x + 7.dp.toPx(), baseline), 3.dp.toPx(), StrokeCap.Round)
                     }
                 }.padding(bottom = 3.dp), contentAlignment = Alignment.Center) {
@@ -269,6 +269,7 @@ internal fun FeedCard(
     aspect: Float = .75f, rank: String? = null,
 ) {
     val colors = IdjThemeColors
+    val skin = homeSkin
     val cardKey = "${currentCompositeKeyHashCode}:${film.seriesId}"
     val shared by remember(cardKey) { derivedStateOf { HomeSharedCardGate.activeKey == cardKey } }
     val action = if (onOpen == null) Modifier else Modifier.pressClick(.97f) {
@@ -280,7 +281,7 @@ internal fun FeedCard(
             .clip(RoundedCornerShape(13.dp))) {
             EditorialCover(film.cover, Modifier.fillMaxWidth(), aspect, radius = 13.dp)
             if (rank != null) {
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(.54f to Color.Transparent, 1f to Color(0x9908172D))))
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(.54f to Color.Transparent, 1f to skin.rankWash)))
                 Text(rank, Modifier.align(Alignment.BottomStart).padding(horizontal = 9.dp, vertical = 7.dp),
                     color = Color.White, fontSize = 22.sp, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic,
                     fontWeight = FontWeight.Bold, letterSpacing = (-.6).sp)

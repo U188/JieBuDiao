@@ -24,7 +24,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalDensity
@@ -46,9 +48,11 @@ import com.iduanju.jiebudiao.music.M3ListenButton
 import com.iduanju.jiebudiao.novel.NovelPoster
 import com.iduanju.jiebudiao.ui.components.GlassProgressBar
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
+import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.pressClick
+import com.iduanju.jiebudiao.ui.components.ribbonPath
+import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.theme.IdjType
 
 private val jacketShape = RoundedCornerShape(4.dp, 7.dp, 7.dp, 4.dp)
@@ -90,6 +94,7 @@ internal fun Audiobook.narratorCredit() = when {
 @Composable
 internal fun AudiobookJacket(
     book: Audiobook, modifier: Modifier, featured: Boolean = false, thumb: Dp? = null,
+    soundscape: Boolean = false,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val pages = if (!featured) Modifier else Modifier.dropShadow(jacketShape, leadShadow).drawBehind {
@@ -106,8 +111,58 @@ internal fun AudiobookJacket(
             Icon(Icons.AutoMirrored.Rounded.MenuBook, null, Modifier.matchParentSize().background(colors.selectionFill)
                 .wrapContentSize().size(thumb * .4f), tint = colors.accent)
         } else NovelPoster(book.asNovelCard(), Modifier.matchParentSize(), corner = 4.dp, thumb = thumb)
+        if (soundscape) JacketSoundscape(book, Modifier.matchParentSize())
         overlay()
     }
+}
+
+@Composable
+private fun JacketSoundscape(book: Audiobook, modifier: Modifier) {
+    val player = IdjApp.instance.audiobookPlayer
+    val minutes = player.sleepPresetMinutes?.takeIf { player.book?.key == book.key }
+    val reduced = LocalReduceMotion.current
+    if (minutes != null) Spacer(modifier.drawWithCache {
+        val night = Brush.verticalGradient(listOf(Color(0x9E0C1C35), Color(0x22152540), Color(0x661E2642)))
+        val hills = Path().apply {
+            moveTo(0f, size.height * .89f)
+            lineTo(size.width * .32f, size.height * .8f)
+            lineTo(size.width * .55f, size.height * .85f)
+            lineTo(size.width * .83f, size.height * .73f)
+            lineTo(size.width, size.height * .8f)
+            lineTo(size.width, size.height); lineTo(0f, size.height); close()
+        }
+        onDrawBehind {
+            val elapsed = when {
+                reduced -> 0f
+                minutes > 0 -> 1f - (player.sleepRemainingSec ?: minutes * 60) / (minutes * 60f)
+                player.durationMs > 0 -> player.positionMs.toFloat() / player.durationMs
+                else -> 0f
+            }
+            drawRect(night)
+            drawCircle(Color(0xFFFFF4C7), size.width * .11f,
+                Offset(size.width * .74f, size.height * (.24f + .64f * elapsed.coerceIn(0f, 1f))))
+            drawPath(hills, Color(0xFF223853))
+        }
+    })
+    if (book.narrator.isNotBlank()) Spacer(modifier.drawWithCache {
+        val seed = book.narrator.hashCode() and 0xffff
+        val line = size.width * .0095f
+        val wave = Path().apply {
+            repeat(51) { bar ->
+                val level = kotlin.math.sin((bar + seed) * .27f) * kotlin.math.cos(bar * .7f + seed)
+                val height = size.height * (.007f + kotlin.math.abs(level) * .057f)
+                val left = size.width * (.06f + .88f * (bar + .5f) / 51f)
+                moveTo(left, size.height * .86f - height)
+                lineTo(left, size.height * .86f + height)
+            }
+        }
+        val shadow = Stroke(line * 1.9f, cap = StrokeCap.Round)
+        val ink = Stroke(line, cap = StrokeCap.Round)
+        onDrawBehind {
+            drawPath(wave, Color(0x70172739), style = shadow)
+            drawPath(wave, Color(0xE0FFF9E5), style = ink)
+        }
+    })
 }
 
 @Composable
@@ -141,20 +196,11 @@ internal fun AudiobookTile(
     }
 }
 
-internal fun ribbonPath(width: Float, height: Float) = Path().apply {
-    moveTo(0f, 0f)
-    lineTo(width, 0f)
-    lineTo(width, height)
-    lineTo(width / 2f, height * .82f)
-    lineTo(0f, height)
-    close()
-}
-
 @Composable
 internal fun AudiobookProgressLine(
     progress: AudiobookProgress, live: Boolean, modifier: Modifier, bookmark: Boolean = false,
+    colors: IdjColors = IdjThemeColors,
 ) {
-    val colors = homeSkin.audioProgress
     val player = IdjApp.instance.audiobookPlayer
     val duration = if (live && player.durationMs > 0) player.durationMs else progress.durationMs
     val elapsed = if (live) remember(player) { derivedStateOf { player.positionMs / 1000 } }.value * 1000 else progress.positionMs

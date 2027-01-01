@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.DesignTokens
 import com.iduanju.jiebudiao.ui.components.glassSurface
 import com.iduanju.jiebudiao.ui.theme.mediaColors
+import com.iduanju.jiebudiao.ui.theme.mediaSkin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -308,17 +309,19 @@ fun SeekPreviewOverlay(
 @Composable
 private fun ShuttlePreview(state: SeekPreviewState, frame: ImageBitmap?, cover: String, portrait: Boolean, target: Long, region: String?) {
     val shape = RoundedCornerShape(17.dp)
-    val accent = Color(0xFFB9DFF6)
-    Row(Modifier.background(Color(0xDC101B24), shape).border(1.dp, Color(0x24FFFFFF), shape).padding(6.dp),
+    val skin = mediaSkin
+    val colors = skin.base
+    val accent = skin.shuttleActive
+    Row(Modifier.background(colors.bg.copy(alpha = colors.textVeil), shape).border(1.dp, colors.glassBorder, shape).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(if (portrait) 64.dp else 100.dp, if (portrait) 84.dp else 64.dp)
-            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF52636F)), contentAlignment = Alignment.Center) {
+            .clip(RoundedCornerShape(12.dp)).background(colors.placeholder), contentAlignment = Alignment.Center) {
             if (frame != null) Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else if (cover.isNotBlank()) coil.compose.AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
         Column(Modifier.width(142.dp).padding(end = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(fmtPreview(target), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(fmtPreview(target), color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(fmtDelta(target - state.startMs), color = accent, fontSize = 12.sp, maxLines = 1)
             }
             Canvas(Modifier.fillMaxWidth().height(22.dp)) {
@@ -329,12 +332,12 @@ private fun ShuttlePreview(state: SeekPreviewState, frame: ImageBitmap?, cover: 
                     if (horizontal !in 0f..size.width) continue
                     val major = index % 5 == 0
                     val half = (if (major) 6.dp else 3.dp).toPx()
-                    drawLine(if (major) Color(0xFF90A7B8) else Color(0xFF52636F), Offset(horizontal, center.y - half), Offset(horizontal, center.y + half), 1.dp.toPx())
+                    drawLine(if (major) colors.tertiary else colors.hairline, Offset(horizontal, center.y - half), Offset(horizontal, center.y + half), 1.dp.toPx())
                 }
                 drawLine(accent, Offset(center.x, 2.dp.toPx()), Offset(center.x, size.height - 2.dp.toPx()), 2.dp.toPx())
             }
             Text(region ?: when { state.fine -> "精调中 · 1/5 灵敏度"; state.fromRail -> "上移手指，精细定位"; else -> "松开跳转" },
-                color = Color(0xFFD5DFE6), fontSize = 11.sp, maxLines = 1)
+                color = colors.secondary, fontSize = 11.sp, maxLines = 1)
         }
     }
 }
@@ -344,11 +347,11 @@ private fun SeekPreviewCard(frame: ImageBitmap?, coverUrl: String, imgW: android
     cardW: androidx.compose.ui.unit.Dp, targetMs: Long, durMs: Long, deltaMs: Long) {
     Column(
         Modifier.width(cardW)
-            .glassSurface(RoundedCornerShape(14.dp), dark = true, base = Color(0xFF15171C), shadowRadius = 14.dp, fallbackAlpha = 0.66f)
+            .glassSurface(RoundedCornerShape(14.dp), dark = true, base = PlayerGlass, shadowRadius = 14.dp, fallbackAlpha = 0.66f)
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(imgW, imgH).clip(RoundedCornerShape(10.dp)).background(Color(0xFF0E0F12))) {
+        Box(Modifier.size(imgW, imgH).clip(RoundedCornerShape(10.dp)).background(mediaColors.mediaBase)) {
             if (frame != null) {
                 Image(frame, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {

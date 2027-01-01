@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.ui.player
 
 import android.content.Context
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -12,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.BuildConfig
 import com.iduanju.jiebudiao.ui.UiEvidence
 import com.iduanju.jiebudiao.ui.components.LayoutMetrics
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 
 internal enum class PlayerPanel(val id: String) {
     Episodes("episodes"), Speed("speed"), Quality("quality"), Tracks("audio"), More("more"), Danmaku("danmaku"), Channels("channels"), Guide("guide"), Gestures("gestures");
@@ -70,7 +72,7 @@ internal fun canTogglePlayerOrientation(tablet: Boolean, landscape: Boolean, man
     !(tablet && landscape && manualLandscape != true)
 
 /** Base colour of every glass surface over video. */
-internal val PlayerGlass = Color(0xFF15171C)
+internal val PlayerGlass: Color @Composable get() = mediaColors.bg
 
 internal fun fmtClock(ms: Long): String {
     val s = (ms.coerceAtLeast(0L) / 1000).toInt(); val h = s / 3600; val m = s / 60 % 60; val r = s % 60

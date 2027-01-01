@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.SharedOverlay
 import kotlinx.coroutines.delay
@@ -67,6 +68,22 @@ import kotlinx.coroutines.launch
 val SheetShape = RoundedCornerShape(topStart = DesignTokens.Radii.lg, topEnd = DesignTokens.Radii.lg)
 val DialogShape = RoundedCornerShape(DesignTokens.Radii.lg)
 val MenuShape = RoundedCornerShape(DesignTokens.Radii.md)
+
+@Composable
+internal fun SystemBarIcons(window: Window?, dark: Boolean) {
+    if (window == null) return
+    DisposableEffect(window, dark) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val status = controller.isAppearanceLightStatusBars
+        val navigation = controller.isAppearanceLightNavigationBars
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+        onDispose {
+            controller.isAppearanceLightStatusBars = status
+            controller.isAppearanceLightNavigationBars = navigation
+        }
+    }
+}
 
 private fun Window.glassBehind(radiusPx: Int, dim: Float?) {
     runCatching {
@@ -103,7 +120,7 @@ private fun rememberWindowBlur(): Boolean {
 fun Modifier.overlaySurface(shape: Shape): Modifier {
     val c = IdjThemeColors
     val blur = rememberWindowBlur()
-    return clip(shape).background(if (blur) c.glass else c.sheet)
+    return clip(shape).background(if (blur) c.sheet.copy(alpha = c.textVeil) else c.sheet)
         .border(1.dp, if (blur) c.glassBorder else c.hairline, shape)
 }
 
@@ -388,7 +405,7 @@ fun GlassMenuItem(
         }
     }
     val src = remember { MutableInteractionSource() }
-    val ink = when { !enabled -> c.disabled; destructive -> c.danger; else -> c.text }
+    val ink = when { !enabled -> c.disabled; destructive -> c.danger; selected -> c.accent; else -> c.text }
     Row(
         modifier
             .fillMaxWidth()
@@ -410,7 +427,7 @@ fun GlassMenuItem(
     ) {
         if (icon != null) Icon(icon, null, Modifier.size(19.dp), tint = ink)
         Text(text, color = ink, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
-        if (detail != null) Text(detail, color = if (selected) c.text else c.secondary, fontSize = 12.sp, maxLines = 1)
+        if (detail != null) Text(detail, color = when { !enabled -> c.disabled; selected -> c.text; else -> c.secondary }, fontSize = 12.sp, maxLines = 1)
         if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp), tint = ink)
     }
 }
@@ -458,7 +475,7 @@ fun GlassToastHost(modifier: Modifier = Modifier, backdrop: GlassBackdropState? 
         val m = last[0] ?: return@AnimatedVisibility
         val c = IdjThemeColors
         Row(
-            Modifier.widthIn(max = 420.dp).glassSurface(CircleShapeCorner, backdrop = backdrop, shadowRadius = 16.dp, fallbackAlpha = 0.94f)
+            Modifier.widthIn(max = 420.dp).glassSurface(CircleShapeCorner, backdrop = backdrop, shadowRadius = 16.dp, veil = c.textVeil)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .padding(horizontal = 18.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),

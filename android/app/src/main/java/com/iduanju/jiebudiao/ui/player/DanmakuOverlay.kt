@@ -1072,7 +1072,7 @@ fun DanmakuSettingsSheet(
                         if (liquid) Modifier.glassPill(RoundedCornerShape(9.dp), selected = on, dark = pc.dark, accent = pc.accent)
                         else Modifier
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (on) pc.accentSoft else pc.text.copy(alpha = 0.08f))
+                            .background(if (on) pc.selectionFill else pc.text.copy(alpha = 0.08f))
                             .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else pc.text.copy(alpha = 0.10f), RoundedCornerShape(9.dp)),
                     )
                     .pressClick(0.95f, label = label) {
@@ -1166,7 +1166,7 @@ fun DanmakuSettingsSheet(
                     if (liquid) Modifier.glassPill(RoundedCornerShape(12.dp), selected = canAdd, dark = pc.dark, accent = pc.accent)
                     else Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (canAdd) pc.accentSoft else pc.text.copy(alpha = 0.06f))
+                        .background(if (canAdd) pc.selectionFill else pc.text.copy(alpha = 0.06f))
                         .border(0.8.dp, if (canAdd) pc.accent.copy(alpha = 0.55f) else pc.text.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
                 )
                 .pressClick(0.95f, enabled = canAdd, label = "添加屏蔽词") { submitWord() }
@@ -1281,7 +1281,7 @@ private fun DanmakuStepBar(
                                 if (liquid) Modifier.glassPill(RoundedCornerShape(10.dp), selected = on, dark = pc.dark, accent = pc.accent)
                                 else Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (on) pc.accentSoft else pc.text.copy(alpha = 0.08f))
+                                    .background(if (on) pc.selectionFill else pc.text.copy(alpha = 0.08f))
                                     .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else pc.text.copy(alpha = 0.10f), RoundedCornerShape(10.dp)),
                             )
                             .pressClick(0.95f, label = title) { if (!on) onSelect(idx) },
@@ -1374,7 +1374,7 @@ private fun DanmakuFilterChip(label: String, selected: Boolean, pc: IdjColors, o
                 if (liquid) Modifier.glassPill(RoundedCornerShape(50), selected = selected, dark = pc.dark, accent = pc.accent)
                 else Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (selected) pc.accentSoft else pc.text.copy(alpha = 0.08f))
+                    .background(if (selected) pc.selectionFill else pc.text.copy(alpha = 0.08f))
                     .border(0.8.dp, if (selected) pc.accent.copy(alpha = 0.55f) else pc.text.copy(alpha = 0.12f), RoundedCornerShape(50)),
             )
             .pressClick(0.95f, label = label, onClick = onClick)

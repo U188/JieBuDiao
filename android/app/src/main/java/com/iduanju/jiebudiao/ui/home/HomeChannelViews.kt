@@ -61,6 +61,7 @@ import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -96,6 +97,8 @@ internal fun ChannelMasthead(
     val scope = rememberCoroutineScope()
     val settings = app.settings
     val colors = IdjThemeColors
+    val header = homeSkin.headerColors
+    val controlInk = header.secondary
     val haptics = rememberHaptics()
     val visibleTokens = remember(entries) { entries.map { it.token } }
     var menuToken by menu.optionsToken
@@ -316,8 +319,8 @@ internal fun ChannelMasthead(
         }
         if (onFind != null) {
             Box(Modifier.size(44.dp, 48.dp).pressClick(label = "筛选找片", onClick = onFind), contentAlignment = Alignment.CenterEnd) {
-                Box(Modifier.size(32.dp).ymControlSurface(CircleShape, floating = false), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Camera, null, tint = colors.secondary, modifier = Modifier.size(18.dp))
+                Box(Modifier.size(32.dp).ymControlSurface(CircleShape, floating = false, panel = header.card), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Camera, null, tint = controlInk, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -326,8 +329,8 @@ internal fun ChannelMasthead(
                 .padding(end = 4.dp),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            Box(Modifier.size(32.dp).ymControlSurface(CircleShape, floating = false), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Search, null, tint = colors.secondary, modifier = Modifier.size(17.dp))
+            Box(Modifier.size(32.dp).ymControlSurface(CircleShape, floating = false, panel = header.card), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Search, null, tint = controlInk, modifier = Modifier.size(17.dp))
             }
         }
         Box(
@@ -336,12 +339,12 @@ internal fun ChannelMasthead(
             contentAlignment = Alignment.Center,
         ) {
             Row(
-                Modifier.heightIn(min = 28.dp).ymControlSurface(CircleShape, floating = false).padding(horizontal = 7.dp),
+                Modifier.heightIn(min = 28.dp).ymControlSurface(CircleShape, floating = false, panel = header.card).padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Icon(Icons.Filled.FilterList, null, tint = colors.secondary, modifier = Modifier.size(12.dp))
-                Text(channelButtonLabel, color = colors.secondary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
+                Icon(Icons.Filled.FilterList, null, tint = controlInk, modifier = Modifier.size(12.dp))
+                Text(channelButtonLabel, color = controlInk, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -362,7 +365,7 @@ internal fun FolderMemberStrip(
     /** False for built-in type big-categories: members cannot be moved out or managed as a folder. */
     manageable: Boolean = true,
 ) {
-    val c = IdjThemeColors
+    val c = homeSkin.headerColors
     val app = IdjApp.instance
     val settings = app.settings
     val haptic = LocalHapticFeedback.current
@@ -379,7 +382,7 @@ internal fun FolderMemberStrip(
             Box {
                 Box(
                     Modifier.clip(CircleShape)
-                        .background(if (on) c.accentSoft else c.card)
+                        .background(if (on) c.selectionFill else c.card)
                         .border(if (on) 1.dp else 0.8.dp, if (on) c.accent.copy(alpha = 0.55f) else c.cardBorder, CircleShape)
                         .combinedClickable(
                             onClick = { onSelectMember(m) },
@@ -409,13 +412,13 @@ internal fun FolderMemberStrip(
                     )
                     (m.target as? PluginStore.Installed)?.let { pl ->
                         DropdownMenuItem(
-                            text = { Text("停用该插件", color = c.danger) },
+                            text = { Text("停用该插件", color = IdjThemeColors.danger) },
                             onClick = { memberMenuKey = null; app.plugins.setEnabled(pl.id, false) },
                         )
                     }
                     (m.target as? CMSSite)?.let { site ->
                         DropdownMenuItem(
-                            text = { Text("停用采集站", color = c.danger) },
+                            text = { Text("停用采集站", color = IdjThemeColors.danger) },
                             onClick = { memberMenuKey = null; app.cms.setEnabled(site.key, false) },
                         )
                     }
@@ -436,7 +439,8 @@ internal fun FolderMemberStrip(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelTab(token: String, label: String, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val colors = IdjThemeColors
+    val skin = homeSkin
+    val colors = skin.headerColors
     val interaction = remember { MutableInteractionSource() }
     val reduceMotion = LocalReduceMotion.current
     val textMeasurer = rememberTextMeasurer()
@@ -449,7 +453,7 @@ private fun ChannelTab(token: String, label: String, onClick: () -> Unit, onLong
     )
     val measuredWidth = textMeasurer.measure(label, style = activeTextStyle, maxLines = 1).size.width
     val labelWidth = with(density) { measuredWidth.toDp() + 18.dp }
-    val markerColor = colors.accentWarm
+    val markerColor = skin.headerMarker
     val selection = remember { Animatable(1f) }
     var lastToken by remember { mutableStateOf(token) }
     LaunchedEffect(token, reduceMotion) {

@@ -32,7 +32,6 @@ import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.components.GlassMenuItem
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 private enum class OutputSheet { Quality, Chain, Device }
 
@@ -79,13 +78,8 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
                 HorizontalDivider(color = colors.hairline)
             }
             item("quality") {
-                val choose = { sheet = OutputSheet.Quality }
-                if (homeSkin.musicToned) {
-                    PlaybackLink("首选音质", Icons.Outlined.Tune, quality.label,
-                        Modifier.fillMaxWidth().padding(top = 14.dp).m5Cover(), onClick = choose)
-                } else {
-                    OutputRow(Icons.Outlined.Tune, "首选音质", null, quality.label, choose)
-                    HorizontalDivider(color = colors.hairline)
+                PlaybackLink("首选音质", Icons.Outlined.Tune, quality.label, Modifier.fillMaxWidth().padding(top = 14.dp).m5Cover()) {
+                    sheet = OutputSheet.Quality
                 }
             }
             if (notice != null) item("notice") {
@@ -197,7 +191,7 @@ private fun PlaybackChain(quality: MusicAudioQuality, report: MusicM5Playback, e
         OutputSummary("所选音质", quality.label, Modifier.weight(2f))
         Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.padding(horizontal = 6.dp).size(17.dp), tint = colors.accent)
         OutputSummary(if (report.playing) "本次输出" else "暂停前输出", report.output ?: "未回报", Modifier.weight(3f),
-            measured = report.output != null && homeSkin.musicToned)
+            measured = report.output != null)
     }
     val steps = buildList {
         report.input?.let { add(Triple("音源返回", "输入格式", it)) }

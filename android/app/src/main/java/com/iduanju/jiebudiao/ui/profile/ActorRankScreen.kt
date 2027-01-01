@@ -257,8 +257,8 @@ internal fun ActorAvatar(url: String, size: Dp, modifier: Modifier = Modifier) {
 @Composable
 private fun ChangeBadge(a: HGRankedActor) {
     val (label, color) = when {
-        a.change == 1 && a.changeNum > 0 -> "▲ ${a.changeNum}" to Color(0xFFFF5959)
-        a.change == 2 && a.changeNum > 0 -> "▼ ${a.changeNum}" to Color(0xFF59CC80)
+        a.change == 1 && a.changeNum > 0 -> "▲ ${a.changeNum}" to IdjThemeColors.liveDot
+        a.change == 2 && a.changeNum > 0 -> "▼ ${a.changeNum}" to IdjThemeColors.success
         else -> "—" to IdjThemeColors.secondary
     }
     Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -266,7 +266,7 @@ private fun ChangeBadge(a: HGRankedActor) {
 
 @Composable
 private fun PodiumCell(a: HGRankedActor, place: Int, modifier: Modifier, open: (HGRankedActor) -> Unit) {
-    val tint = when (place) { 1 -> Color(0xFFFFC740); 2 -> Color(0xFFC7D1E6); else -> Color(0xFFDB8C52) }
+    val tint = IdjThemeColors.rankColor(place)
     val shape = RoundedCornerShape(16.dp)
     val glass = IdjThemeColors.glass
     val fill = remember(tint, glass) { Brush.verticalGradient(listOf(tint.copy(alpha = .22f), glass)) }
@@ -280,7 +280,7 @@ private fun PodiumCell(a: HGRankedActor, place: Int, modifier: Modifier, open: (
             if (place == 1) Crown(tint) else Icon(Icons.Rounded.MilitaryTech, null, Modifier.size(22.dp), tint = tint)
         }
         Text(a.name, color = IdjThemeColors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(a.score, color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(a.score, color = IdjThemeColors.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         ChangeBadge(a)
     }
 }
@@ -306,8 +306,8 @@ private fun RankRow(a: HGRankedActor, rank: Int, open: (HGRankedActor) -> Unit) 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(a.name, Modifier.weight(1f, fill = false), color = c.text, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (a.gender != ActorGender.All) {
-                    val tint = if (a.gender == ActorGender.Female) Color(0xFFE75C94) else c.accent
-                    Text(if (a.gender == ActorGender.Female) "女" else "男", Modifier.background(tint.copy(.2f), CircleShape).padding(horizontal = 5.dp), color = tint, fontSize = 11.sp)
+                    val tint = if (a.gender == ActorGender.Female) c.favorite else c.accent
+                    Text(if (a.gender == ActorGender.Female) "女" else "男", Modifier.background(c.selectionFill, CircleShape).padding(horizontal = 5.dp), color = tint, fontSize = 11.sp)
                 }
                 ChangeBadge(a)
             }

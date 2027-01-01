@@ -86,7 +86,8 @@ internal fun PlayerDeviceInfo() {
     Row(Modifier.semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
         Text(time, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (percent >= 0) {
-            val tint = when { charging -> Color(0xFF9FF0C5); percent <= 20 -> Color(0xFFFF9276); else -> Color.White }
+            val colors = mediaSkin.base
+            val tint = when { charging -> colors.success; percent <= 20 -> colors.danger; else -> colors.mediaInk }
             Canvas(Modifier.padding(start = 10.dp, end = 5.dp).size(24.dp, 12.dp)) {
                 drawRoundRect(Color.White, Offset(.75.dp.toPx(), .75.dp.toPx()), Size(20.dp.toPx(), 10.5.dp.toPx()),
                     CornerRadius(2.6.dp.toPx()), style = Stroke(1.3.dp.toPx()))
@@ -318,7 +319,8 @@ internal fun ShuttleSpeed(session: PlayerSession, steps: List<Float>) {
 
 @Composable
 private fun ShuttleRail(session: PlayerSession, preview: SeekPreviewState, landscape: Boolean, enabled: Boolean, scrubbing: Boolean) {
-    val progressInk = mediaSkin.shuttleProgress
+    val skin = mediaSkin
+    val progressInk = skin.shuttleProgress
     val clock = session.clock
     val emphasis = animateFloatAsState(if (scrubbing) 1f else 0f, tween(150), label = "shuttlePress")
     val second = remember(clock) { derivedStateOf { clock.pos / 1000 } }
@@ -391,10 +393,10 @@ private fun ShuttleRail(session: PlayerSession, preview: SeekPreviewState, lands
         val marks = session.skip.marks
         if (session.skip.available && marks.validFor(duration)) {
             fun segment(from: Float, to: Float, boundary: Float) {
-                drawPath(arc(from, to), Color(0xA68DB7CF), style = stroke)
+                drawPath(arc(from, to), skin.shuttleActive.copy(alpha = .65f), style = stroke)
                 val center = point(boundary)
                 val half = Offset(0f, 3.5.dp.toPx())
-                drawLine(Color(0xFFE5F4FF), center - half, center + half, 1.5.dp.toPx(), StrokeCap.Round)
+                drawLine(skin.base.text, center - half, center + half, 1.5.dp.toPx(), StrokeCap.Round)
             }
             if (marks.intro > 0L) segment(0f, fraction(marks.intro), fraction(marks.intro))
             if (marks.outro > 0L) segment(fraction(duration - marks.outro), 1f, fraction(duration - marks.outro))
@@ -411,7 +413,7 @@ private fun ShuttleRail(session: PlayerSession, preview: SeekPreviewState, lands
         }
         val pin = point(progress)
         val scale = 1f + .23f * press
-        drawCircle(Color(0x33B9DFF6), 8.dp.toPx() * scale, pin)
-        drawCircle(Color(0xFFF5FBFF), 4.5.dp.toPx() * scale, pin)
+        drawCircle(skin.shuttleActive.copy(alpha = .2f), 8.dp.toPx() * scale, pin)
+        drawCircle(skin.base.text, 4.5.dp.toPx() * scale, pin)
     }
 }

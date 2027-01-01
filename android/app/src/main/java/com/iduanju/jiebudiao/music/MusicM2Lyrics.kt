@@ -148,7 +148,7 @@ internal fun MusicM2Lyrics(
                         Spacer(Modifier.width(5.dp))
                         Text("回到当前", color = colors.accent, fontSize = 14.sp)
                     }
-                    if (canJump) Box(Modifier.heightIn(min = 48.dp).background(colors.accentSoft, CircleShape)
+                    if (canJump) Box(Modifier.heightIn(min = 48.dp).background(colors.selectionFill, CircleShape)
                         .clickable { jump(picked) }.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                         Text("跳到 ${fmtSec(lines[picked].time)}", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }

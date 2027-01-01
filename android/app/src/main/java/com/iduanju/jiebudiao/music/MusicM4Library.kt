@@ -35,7 +35,6 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -140,7 +139,7 @@ private fun LibraryHeader(
             val active = item == tab
             Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .selectable(active, role = Role.Tab) { onTab(item) }, contentAlignment = Alignment.Center) {
-                Text(item.label, color = if (!active) colors.secondary else if (homeSkin.musicToned) colors.accent else colors.text,
+                Text(item.label, color = if (active) colors.accent else colors.secondary,
                     style = IdjType.category.copy(fontSize = if (compact) 14.sp else 16.sp),
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                 if (active) Spacer(Modifier.align(Alignment.BottomCenter).size(22.dp, 3.dp).background(colors.accent, CircleShape))
@@ -170,7 +169,7 @@ internal fun LibraryAction(text: String, enabled: Boolean = true, onClick: () ->
     val colors = IdjThemeColors
     Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center) {
-        Text(text, style = IdjType.action, color = if (enabled) colors.accent else colors.tertiary, fontWeight = FontWeight.SemiBold)
+        Text(text, style = IdjType.action, color = if (enabled) colors.accent else colors.disabled, fontWeight = FontWeight.SemiBold)
     }
 }
 

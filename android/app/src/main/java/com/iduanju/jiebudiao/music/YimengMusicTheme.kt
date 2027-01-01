@@ -168,7 +168,7 @@ fun YMVinylTurntable(coverURL: String, isPlaying: Boolean, size: Dp = 280.dp, co
 
 @Composable
 fun YMQualityPill(label: String, isLossless: Boolean = false) {
-    val bg = if (isLossless) IdjThemeColors.accentSoft else YMColors.fill
+    val bg = if (isLossless) IdjThemeColors.selectionFill else YMColors.fill
     val fg = if (isLossless) YMColors.accent else YMColors.secondary
     Text(
         text = label,

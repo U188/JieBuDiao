@@ -26,7 +26,6 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
@@ -148,7 +147,7 @@ private fun LxPage(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 }
                 val names = queue.map { it.name }
                 val sequence = if (prefer) names + "原音源" else listOf("原音源") + names
-                Badges(sequence.mapIndexed { index, name -> "${index + 1}  $name" }, highlightFirst = homeSkin.musicToned)
+                Badges(sequence.mapIndexed { index, name -> "${index + 1}  $name" }, highlightFirst = queue.isNotEmpty())
                 M5Note(when {
                     queue.isEmpty() -> "没有匹配的已启用解析源"
                     prefer -> "先尝试匹配的洛雪源，再尝试原音源。"
@@ -165,7 +164,7 @@ private fun LxPage(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 if (sources.isEmpty()) M5Note("支持洛雪 .js 解析源，不会替换发现或搜索的曲库。")
                 vm.importResult?.let { M5Note(it) }
             }
-            if (sources.isEmpty() && homeSkin.musicToned) M5Card(featured = true) { header() } else header()
+            if (sources.isEmpty()) M5Card(featured = true) { header() } else header()
         }
         itemsIndexed(sources, key = { _, source -> source.id }) { index, source ->
             val order = queue.indexOfFirst { it.id == source.id }

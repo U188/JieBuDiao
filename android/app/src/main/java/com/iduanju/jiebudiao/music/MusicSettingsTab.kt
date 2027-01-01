@@ -31,10 +31,8 @@ import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.components.GlassSwitch
-import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 private data class SettingsEntry(val page: M5Page, val index: Int, val offset: Int) : java.io.Serializable
 
@@ -46,7 +44,6 @@ internal fun MusicSettingsTab(
     val store = app.musicStore
     val player = app.musicPlayer
     val colors = IdjThemeColors
-    val toned = homeSkin.musicToned
     var about by rememberSaveable { mutableStateOf(false) }
     var stack by rememberSaveable { mutableStateOf(emptyList<SettingsEntry>()) }
     val pages = rememberSaveableStateHolder()
@@ -70,13 +67,13 @@ internal fun MusicSettingsTab(
         contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom)) {
         item("masthead") { masthead() }
         item("accounts") {
-            val current = if (toned) sources.selectedCatalog(store.catalogId) else null
+            val current = sources.selectedCatalog(store.catalogId)
             val summary = if (current != null) "浏览音源 · ${current.name}" else {
                 val plugins = app.plugins.plugins.count { it.type == "music" } + app.musicFreeStore.plugins.size
                 val devices = store.nasConfigs.size
                 if (plugins == 0 && devices == 0) "添加音乐插件或连接个人 NAS" else "$plugins 个音乐插件 · $devices 台 NAS"
             }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp).m5Cover(sourceEntry = true)
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).m5Cover()
                 .clickable(role = Role.Button) { open(M5Page.Accounts) }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (current != null) {
@@ -87,7 +84,7 @@ internal fun MusicSettingsTab(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(M5Page.Accounts.title, style = MusicType.section, color = colors.text)
                     Text(summary, style = MusicType.credit, color = colors.secondary,
-                        maxLines = if (toned) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = colors.secondary)
             }
@@ -143,15 +140,15 @@ internal fun SettingsJacket(index: Int, size: Dp) {
 private fun PlaybackLinks(quality: String, effects: MusicFXSettings, open: (M5Page) -> Unit) {
     val preset = if (effects.on) effects.preset else "已关闭"
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (homeSkin.musicToned && maxWidth >= 292.dp * LocalDensity.current.fontScale) {
+        if (maxWidth >= 292.dp * LocalDensity.current.fontScale) {
             Column {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     val half = Modifier.weight(1f).fillMaxHeight()
-                    PlaybackLink(M5Page.Output.title, Icons.Outlined.Headphones, quality, half, M5Page.Output.colors(homeSkin)) {
+                    PlaybackLink(M5Page.Output.title, Icons.Outlined.Headphones, quality, half) {
                         open(M5Page.Output)
                     }
                     VerticalDivider(Modifier.padding(vertical = 16.dp), color = IdjThemeColors.hairline)
-                    PlaybackLink(M5Page.Effects.title, Icons.Outlined.Tune, preset, half, M5Page.Effects.colors(homeSkin)) {
+                    PlaybackLink(M5Page.Effects.title, Icons.Outlined.Tune, preset, half) {
                         open(M5Page.Effects)
                     }
                 }
@@ -169,12 +166,13 @@ private fun PlaybackLinks(quality: String, effects: MusicFXSettings, open: (M5Pa
 
 @Composable
 internal fun PlaybackLink(
-    title: String, icon: ImageVector, value: String, modifier: Modifier, colors: IdjColors = IdjThemeColors, onClick: () -> Unit,
+    title: String, icon: ImageVector, value: String, modifier: Modifier, onClick: () -> Unit,
 ) {
+    val colors = IdjThemeColors
     Column(modifier.clickable(role = Role.Button, onClick = onClick).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(icon, null, Modifier.size(18.dp), tint = colors.accent)
+            Icon(icon, null, Modifier.size(18.dp), tint = colors.secondary)
             Text(title, style = MusicType.credit, color = colors.secondary)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -228,7 +226,7 @@ internal fun SettingsToggle(icon: ImageVector, title: String, checked: Boolean, 
 private fun SettingsRow(icon: ImageVector, title: String, hint: String?, modifier: Modifier, trailing: @Composable () -> Unit) {
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, Modifier.size(22.dp), tint = if (homeSkin.musicToned) IdjThemeColors.secondary else IdjThemeColors.accent)
+        Icon(icon, null, Modifier.size(22.dp), tint = IdjThemeColors.secondary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, style = MusicType.row, color = IdjThemeColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!hint.isNullOrBlank()) Text(hint, style = MusicType.credit, color = IdjThemeColors.secondary,

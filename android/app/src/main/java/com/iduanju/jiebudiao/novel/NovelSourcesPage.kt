@@ -201,8 +201,7 @@ internal val NovelSource.kindLabel get() = when {
 
 @Composable
 internal fun NovelSwitch(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    val colors = IdjThemeColors
-    GlassSwitch(checked, onChange, colors = remember(colors) { colors.copy(accent = colors.secondary) }, label = label)
+    GlassSwitch(checked, onChange, label = label)
 }
 
 @Composable

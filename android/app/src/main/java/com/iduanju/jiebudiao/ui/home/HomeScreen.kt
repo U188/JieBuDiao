@@ -122,7 +122,6 @@ import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
 import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedContent
@@ -344,12 +343,13 @@ internal fun homeCategoryTopGap(): Dp =
 internal fun HomeFeedFrame(
     modifier: Modifier = Modifier,
     visibility: State<Float> = LocalHeaderVisibility.current,
+    headerBackground: Brush? = null,
     header: @Composable ColumnScope.() -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val fullyShown = remember(visibility) { derivedStateOf { visibility.value == 1f } }
     Layout(modifier = modifier.fillMaxSize().clipToBounds(), content = {
-        Column(content = header)
+        Column(headerBackground?.let { Modifier.fillMaxWidth().background(it) } ?: Modifier, content = header)
         Box(Modifier.fillMaxSize(), content = content)
     }) { children, constraints ->
         val bar = children[0].measure(constraints.copy(minHeight = 0))
@@ -586,7 +586,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 }
             }
         }
-        HomeFeedFrame(if (immersive) Modifier else Modifier.statusBarsPadding(), headerVisibility, header = {
+        HomeFeedFrame(if (immersive) Modifier else Modifier.statusBarsPadding(), headerVisibility, homeSkin.headerBrush, header = {
             if (!immersive) {
                 val filterSource = (current.target as? PluginStore.Installed)?.takeIf { plugin ->
                     (plugin.type == "video" || plugin.type == "shortdrama") && IdjApp.instance.plugins.knownCapability(plugin, "filterPanel")
@@ -698,7 +698,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                             color = c.accent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clip(CircleShape).background(c.accentSoft).padding(horizontal = 14.dp, vertical = 5.dp),
+                            modifier = Modifier.clip(CircleShape).background(c.selectionFill).padding(horizontal = 14.dp, vertical = 5.dp),
                         )
                     }
                 }
@@ -730,20 +730,16 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 }
                 CompositionLocalProvider(LocalFeedScroll provides report, LocalHeaderVisibility provides headerVisibility, LocalHomeSourceRowVisible provides hasSourceRow) {
                     when (val target = page.target) {
-                        HomeSource.manga -> ProvideColors(homeSkin.novel) { com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga) }
+                        HomeSource.manga -> com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga)
                         HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })
-                        else -> ProvideColors(homeSkin.video) {
-                            when (target) {
-                                "empty-plugins" -> HomePluginsEmptyPage()
-                                is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
-                                is PluginStore.Installed -> if (target.type == "live") {
-                                    PluginFeedPage(target, onOpenDetail, onPlayLive = onPlay)
-                                } else PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
-                                HomeSource.huangguo -> com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpenDetail)
-                                HomeSource.ai -> AiPage(onOpenDetail)
-                                else -> FeedPage(target as HomeSource, onOpenDetail)
-                            }
-                        }
+                        "empty-plugins" -> HomePluginsEmptyPage()
+                        is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
+                        is PluginStore.Installed -> if (target.type == "live") {
+                            PluginFeedPage(target, onOpenDetail, onPlayLive = onPlay)
+                        } else PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
+                        HomeSource.huangguo -> com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpenDetail)
+                        HomeSource.ai -> AiPage(onOpenDetail)
+                        else -> FeedPage(target as HomeSource, onOpenDetail)
                     }
                 }
             }
@@ -777,7 +773,7 @@ private fun HomePluginsEmptyPage() {
             Row(
                 Modifier
                     .clip(CircleShape)
-                    .background(c.accentSoft)
+                    .background(c.selectionFill)
                     .pressClick(label = "从备份还原") { go("webdav") }
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,

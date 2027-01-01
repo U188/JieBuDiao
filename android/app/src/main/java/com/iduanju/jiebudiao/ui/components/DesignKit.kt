@@ -460,13 +460,14 @@ fun Modifier.ymControlSurface(
     shape: Shape = CircleShape,
     onMedia: Boolean = false,
     floating: Boolean = true,
+    panel: Color = IdjThemeColors.card,
 ): Modifier {
     val c = IdjThemeColors
     val isDark = onMedia || c.dark
     val fill = when {
         onMedia -> Color(0x990B0B0F)
         floating -> c.surface.copy(alpha = if (isDark) .90f else .94f)
-        else -> c.card
+        else -> panel
     }
     val rim = when {
         onMedia -> Color.White.copy(alpha = 0.22f)
@@ -716,14 +717,13 @@ fun <T> SegmentedTabs(items: List<T>, selected: T, label: (T) -> String, onSelec
             Modifier
                 .then(if (!c.dark) Modifier.shadow(2.dp, thumbShape, ambientColor = c.shadowThumb, spotColor = c.shadowThumb) else Modifier)
                 .clip(thumbShape)
-                .background(c.text)
+                .background(c.selectionFill)
         }
         Box(Modifier.offset(x = x).width(w).fillMaxHeight().then(thumbMod))
         Row(Modifier.fillMaxSize()) {
             items.forEachIndexed { i, it ->
                 val on = i == idx
-                val activeInk = if (liquid) c.text else c.bg
-                val col by animateColorAsState(if (on) activeInk else c.secondary, label = "segc")
+                val col by animateColorAsState(if (on) c.accent else c.secondary, label = "segc")
                 Box(Modifier.weight(1f).fillMaxHeight().selectable(on, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(it) }
                     .testTag("seg.${label(it)}"), contentAlignment = Alignment.Center) {
                     Text(label(it), color = col, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
@@ -733,20 +733,17 @@ fun <T> SegmentedTabs(items: List<T>, selected: T, label: (T) -> String, onSelec
     }
 }
 
-// MARK: level 3 — tone chips (`.chip`): Yimeng crisp monochrome solid active capsule + subtle accent rim
-
 @Composable
 fun ToneChip(title: String, on: Boolean, neutral: Boolean = false, small: Boolean = false, count: Int? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val c = IdjThemeColors
-    val fill by animateColorAsState(if (on) c.text else c.glass, label = "chip")
-    val ink by animateColorAsState(if (on) c.bg else c.secondary, label = "chipInk")
+    val fill by animateColorAsState(if (on) c.selectionFill else c.glass, label = "chip")
+    val ink by animateColorAsState(when { !enabled -> c.disabled; on -> c.accent; else -> c.secondary }, label = "chipInk")
     val borderCol = when {
-        on && !neutral -> c.accent.copy(alpha = 0.55f)
+        on && enabled && !neutral -> c.accent.copy(alpha = 0.55f)
         on -> Color.Transparent
         else -> c.hairline
     }
     Row(Modifier
-        .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
         .pressClick(0.97f, enabled, onClick = onClick)
         .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight()
         .clip(CircleShape).background(fill)
@@ -756,7 +753,7 @@ fun ToneChip(title: String, on: Boolean, neutral: Boolean = false, small: Boolea
         .heightIn(min = if (small) 28.dp else 32.dp).padding(horizontal = if (small) 12.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(title, color = ink, fontSize = if (small) 12.5.sp else 13.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-        if (count != null) Text("$count", color = ink.copy(alpha = ink.alpha * 0.72f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        if (count != null) Text("$count", color = ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -828,8 +825,8 @@ enum class PillTone { Accent, Ink, White, Play }
 fun PillButton(title: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tone: PillTone = PillTone.Accent, small: Boolean = false,
                height: Dp? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val c = IdjThemeColors
-    val bg = when (tone) { PillTone.Accent -> c.accent; PillTone.Ink -> c.text; PillTone.White -> Color.White; PillTone.Play -> c.accent }
-    val fg = when (tone) { PillTone.Accent -> c.onAccent; PillTone.Ink -> c.bg; PillTone.White -> Color(0xFF0A0A0C); PillTone.Play -> c.onAccent }
+    val bg = if (!enabled) c.placeholder else when (tone) { PillTone.Accent, PillTone.Play -> c.accent; PillTone.Ink -> c.text; PillTone.White -> Color.White }
+    val fg = if (!enabled) c.disabled else when (tone) { PillTone.Accent, PillTone.Play -> c.onAccent; PillTone.Ink -> c.bg; PillTone.White -> c.mediaBase }
     val fill = Modifier.clip(CircleShape).background(bg)
     Row(modifier.pressClick(0.98f, enabled, title, onClick)
         .sizeIn(minWidth = DesignTokens.Icons.target, minHeight = DesignTokens.Icons.target).wrapContentHeight()
@@ -846,7 +843,7 @@ fun PillButton(title: String, modifier: Modifier = Modifier, icon: ImageVector? 
 fun MiniButton(title: String, onClick: () -> Unit) {
     val c = IdjThemeColors
     Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(label = title, onClick = onClick), contentAlignment = Alignment.Center) {
-        Box(Modifier.heightIn(min = 30.dp).clip(CircleShape).background(c.accentSoft).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = 30.dp).clip(CircleShape).background(c.selectionFill).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
             Text(title, color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
     }
@@ -891,7 +888,7 @@ fun DSTag(text: String) {
     }
 }
 
-enum class StatusTone { Ok, Warn, Muted, Accent, SolidRed }
+enum class StatusTone { Ok, Warn, Muted, Accent }
 
 /** `.st`: status label. */
 @Composable
@@ -899,8 +896,7 @@ fun DSStatus(text: String, tone: StatusTone) {
     val c = IdjThemeColors
     val (fg, bg) = when (tone) {
         StatusTone.Ok -> c.ok to c.okSoft; StatusTone.Warn -> c.accentWarm to c.warmSoft
-        StatusTone.Muted -> c.tertiary to c.glass; StatusTone.Accent -> c.accent to c.accentSoft
-        StatusTone.SolidRed -> Color.White to Color(0xFFCC3040)
+        StatusTone.Muted -> c.tertiary to c.glass; StatusTone.Accent -> c.accent to c.selectionFill
     }
     Box(Modifier.heightIn(min = 20.dp).clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
         Text(text, color = fg, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -910,13 +906,8 @@ fun DSStatus(text: String, tone: StatusTone) {
 /** `.bar`: 3 dp progress track. */
 @Composable
 fun DSProgressBar(value: Float, modifier: Modifier = Modifier) {
-    val c = IdjThemeColors
     val v = animateFloatAsState(value.coerceIn(0f, 1f), label = "bar")
-    Box(modifier.fillMaxWidth().height(3.dp).clip(CircleShape).drawBehind {
-        drawRect(c.glassBorder)
-        if (v.value > 0f) drawRoundRect(c.accent, size = androidx.compose.ui.geometry.Size(size.width * v.value, size.height),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f))
-    })
+    GlassProgressBar({ v.value }, modifier, height = 3.dp)
 }
 
 /** `.dot` / `.lico`: tinted icon well. */
@@ -941,7 +932,8 @@ fun IconWell(icon: ImageVector, size: Dp = 34.dp, corner: Dp? = null) {
 @Composable
 fun RankNumeral(rank: Int, size: Int = 20, modifier: Modifier = Modifier) {
     val c = IdjThemeColors
-    Text("$rank", modifier, color = c.rankColor(rank), fontSize = size.sp, fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic, maxLines = 1)
+    val ink = when (rank) { 1 -> c.warning; 2 -> c.secondary; 3 -> c.accent; else -> c.tertiary }
+    Text("$rank", modifier, color = ink, fontSize = size.sp, fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic, maxLines = 1)
 }
 
 /** Poster with bottom scrim and optional top-left rank numeral (`.poster`). */

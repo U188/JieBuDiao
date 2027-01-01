@@ -272,7 +272,7 @@ internal fun WatchHistoryScreen(
         }
         if (editing && visible.isNotEmpty()) {
             Row(Modifier.align(Alignment.BottomCenter).padding(bottom = bottom).widthIn(max = 520.dp).fillMaxWidth()
-                .padding(horizontal = 12.dp).glassSurface(CircleShape, shadowRadius = 16.dp)
+                .padding(horizontal = 12.dp).glassSurface(CircleShape, shadowRadius = 16.dp, veil = colors.textVeil)
                 .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 GlassTextButton(if (selected.size == visible.size) "取消全选" else "全选", color = colors.text) { toggle(visible) }
                 if (source == null && query.isBlank()) GlassTextButton("清空", color = colors.danger) { confirmClear = true }

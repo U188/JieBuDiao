@@ -111,7 +111,7 @@ internal fun BoxScope.PanelHost(
         val maxW = when { shuttle && side -> (metrics.widthDp * .48f).coerceIn(304f, 380f).dp; shuttle -> 480.dp; centered -> 540.dp; side -> if (dims.tablet) 380.dp else 340.dp; else -> 520.dp }
         val maxH = when { shuttle && side -> metrics.heightDp * .95f; shuttle -> minOf(630f, metrics.heightDp * .76f); centered -> metrics.heightDp * 0.80f; side -> metrics.heightDp * 0.86f; danmaku -> metrics.heightDp * 0.48f; else -> metrics.heightDp * 0.74f }
         val surface = if (shuttle) Modifier.clip(RoundedCornerShape(26.dp)).background(colors.bg) else
-            Modifier.glassSurface(RoundedCornerShape(if (centered || danmaku) 28.dp else 24.dp), backdrop = backdrop, dark = true, base = Color(0xFF1C1E24), shadowRadius = 20.dp,
+            Modifier.glassSurface(RoundedCornerShape(if (centered || danmaku) 28.dp else 24.dp), backdrop = backdrop, dark = true, base = PlayerGlass, shadowRadius = 20.dp,
                 fallbackAlpha = if (danmaku) (if (liquid) 0.44f else 0.72f) else (if (liquid) 0.52f else 0.92f),
                 activeOverlay = if (liquid) Color.Black.copy(alpha = if (danmaku) 0.28f else 0.40f) else Color.Black.copy(alpha = 0.10f))
         // Grids and channel lists scroll themselves; everything else scrolls as one column.
@@ -192,12 +192,13 @@ private fun PanelLabel(text: String) =
 @Composable
 internal fun PanelRow(title: String, detail: String, on: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val pc = IdjThemeColors
-    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp)).background(if (on) pc.accentSoft else Color.Transparent)
+    val ink = when { !enabled -> pc.disabled; on -> pc.accent; else -> pc.text }
+    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp)).background(if (on) pc.selectionFill else Color.Transparent)
         .pressClick(0.98f, enabled = enabled, onClick = onClick).semantics { selected = on }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = if (on) pc.accent else IdjThemeColors.text, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+        Text(title, color = ink, fontSize = 15.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (detail.isNotEmpty()) Text(detail, color = if (on) pc.accent.copy(0.8f) else IdjThemeColors.text.copy(0.55f), fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
-        if (on) { Spacer(Modifier.width(10.dp)); Icon(Icons.Filled.Check, null, tint = pc.accent, modifier = Modifier.size(18.dp)) }
+        if (detail.isNotEmpty()) Text(detail, color = if (enabled) pc.secondary else pc.disabled, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+        if (on) { Spacer(Modifier.width(10.dp)); Icon(Icons.Filled.Check, null, tint = ink, modifier = Modifier.size(18.dp)) }
     }
 }
 
@@ -309,7 +310,7 @@ private fun SpeedPanel(session: PlayerSession, close: () -> Unit) {
         Spacer(Modifier.weight(1f))
         if (!isNormal) {
             Box(
-                Modifier.height(28.dp).clip(CircleShape).background(pc.accentSoft)
+                Modifier.height(28.dp).clip(CircleShape).background(pc.selectionFill)
                     .pressClick(0.95f, label = "恢复原速") { haptics.tick(); session.applySpeed(1.0f) }
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
@@ -585,7 +586,7 @@ private fun SettingSwitch(title: String, checked: Boolean, onChange: (Boolean) -
 private fun QuickPill(title: String, icon: ImageVector, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val pc = mediaColors
     val shape = RoundedCornerShape(10.dp)
-    Row(modifier.clip(shape).background(if (active) pc.accent.copy(0.18f) else Color.White.copy(0.08f))
+    Row(modifier.clip(shape).background(if (active) pc.selectionFill else Color.White.copy(0.08f))
         .border(0.8.dp, if (active) pc.accent.copy(0.55f) else Color.White.copy(0.12f), shape)
         .pressClick(0.97f, label = title, onClick = onClick).heightIn(min = 40.dp).padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {

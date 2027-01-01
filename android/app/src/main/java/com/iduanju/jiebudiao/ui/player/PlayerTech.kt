@@ -122,7 +122,7 @@ internal fun StatusBadges(t: TechTags, enhanceOn: Boolean, hdrOn: Boolean, nativ
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         items.forEach { (label, accent) ->
             Box(Modifier.heightIn(min = 19.dp).clip(RoundedCornerShape(6.dp))
-                .background(if (accent) pc.accent.copy(0.22f) else Color.White.copy(0.14f))
+                .background(if (accent) pc.selectionFill else Color.White.copy(0.14f))
                 .border(0.6.dp, if (accent) pc.accent.copy(0.62f) else Color.White.copy(0.14f), RoundedCornerShape(6.dp))
                 .pressClick(0.96f, enabled = enabled, label = "画质增强", onClick = onClick)
                 .padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {

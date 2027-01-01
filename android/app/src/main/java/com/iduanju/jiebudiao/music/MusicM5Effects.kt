@@ -40,7 +40,6 @@ import com.iduanju.jiebudiao.ui.components.GlassSlider
 import com.iduanju.jiebudiao.ui.components.GlassSwitch
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -228,7 +227,6 @@ private fun EqualizerCurve(store: MusicFXStore, selected: Int, reference: List<D
     val colors = IdjThemeColors
     val settings = store.settings
     val ink = if (settings.on) colors.accent else colors.tertiary
-    val toned = homeSkin.musicToned
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.height(162.dp), verticalArrangement = Arrangement.SpaceBetween) {
             listOf("+12", "0", "−12", "Hz").forEach { Text(it, style = IdjType.dockLabel, color = colors.secondary) }
@@ -252,18 +250,16 @@ private fun EqualizerCurve(store: MusicFXStore, selected: Int, reference: List<D
             }) {
                 val step = size.width / settings.bands.size
                 val line = curve(settings.bands, size.width, size.height)
-                if (toned) {
-                    val band = step * (selected + .5f)
-                    drawLine(colors.accent.copy(alpha = .1f), Offset(band, 0f), Offset(band, size.height), step * .8f)
-                    if (settings.on) {
-                        val area = Path().apply {
-                            addPath(line)
-                            lineTo(size.width - step / 2, size.height)
-                            lineTo(step / 2, size.height)
-                            close()
-                        }
-                        drawPath(area, Brush.verticalGradient(listOf(ink.copy(alpha = .24f), ink.copy(alpha = 0f))))
+                val band = step * (selected + .5f)
+                drawLine(ink.copy(alpha = .1f), Offset(band, 0f), Offset(band, size.height), step * .8f)
+                if (settings.on) {
+                    val area = Path().apply {
+                        addPath(line)
+                        lineTo(size.width - step / 2, size.height)
+                        lineTo(step / 2, size.height)
+                        close()
                     }
+                    drawPath(area, Brush.verticalGradient(listOf(ink.copy(alpha = .24f), ink.copy(alpha = 0f))))
                 }
                 for (row in 0..4) {
                     val height = size.height * row / 4

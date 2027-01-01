@@ -104,12 +104,12 @@ internal fun MusicM2QueueRow(
         if (action != 0) {
             Box(Modifier.matchParentSize().background(if (action < 0) colors.danger else colors.accent)
                 .padding(horizontal = 14.dp), contentAlignment = if (action < 0) Alignment.CenterEnd else Alignment.CenterStart) {
-                Text(if (action < 0) "移除" else "下一首", color = colors.surface, fontSize = 14.sp)
+                Text(if (action < 0) "移除" else "下一首", color = if (action < 0) colors.bg else colors.onAccent, fontSize = 14.sp)
             }
         }
         val fill = when {
-            picked -> Modifier.background(colors.accentSoft)
-            current -> Modifier.background(Brush.horizontalGradient(listOf(colors.accentSoft, Color.Transparent)))
+            picked -> Modifier.background(colors.selectionFill)
+            current -> Modifier.background(Brush.horizontalGradient(listOf(colors.selectionFill, Color.Transparent)))
             else -> Modifier
         }
         Row(Modifier.fillMaxSize().graphicsLayer { translationX = offset }.background(colors.surface).then(fill)
@@ -127,7 +127,7 @@ internal fun MusicM2QueueRow(
                     Text(track.title, color = ink, fontSize = if (window) 20.sp else 16.sp, lineHeight = if (window) 28.sp else 22.sp,
                         fontWeight = if (current || picked) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(if (failed) "播放失败" else if (loading) "加载中" else track.artist, fontSize = 13.sp, lineHeight = 18.sp,
-                        color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = if (failed) colors.danger else colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (window) {
                     Box(Modifier.size(44.dp).background(colors.accent, CircleShape), contentAlignment = Alignment.Center) {

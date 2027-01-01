@@ -107,7 +107,7 @@ internal fun GroupedSearchPosterCard(
                 Row(
                     Modifier.align(Alignment.TopStart).padding(6.dp)
                         .clip(CircleShape)
-                        .background(if (isMulti) homeSkin.signal else Color.Black.copy(0.60f))
+                        .background(if (isMulti) c.accent else Color.Black.copy(0.60f))
                         .padding(horizontal = 6.dp, vertical = 2.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -285,8 +285,8 @@ internal fun SearchLandingContent(
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(title, Modifier.weight(1f), color = c.text, style = IdjType.workTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (row == 0 && index < 2) {
-                                    val tint = if (index == 0) homeSkin.markerInk else c.accent
-                                    val fill = if (index == 0) homeSkin.hotLabelFill else tint.copy(alpha = .12f)
+                                    val tint = if (index == 0) c.accent else c.secondary
+                                    val fill = if (index == 0) c.selectionFill else c.bg
                                     Text(if (index == 0) "热" else "荐", Modifier.background(fill, RoundedCornerShape(5.dp))
                                         .padding(horizontal = 4.dp, vertical = 1.dp), color = tint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -421,7 +421,7 @@ internal fun SearchSourcePickerDialog(
                 val sel = selectedSource == id
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(if (sel) c.accentSoft else c.card)
+                        .background(if (sel) c.selectionFill else c.card)
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -430,9 +430,9 @@ internal fun SearchSourcePickerDialog(
                     }, contentAlignment = Alignment.CenterStart) {
                         Text(name, color = if (sel) c.accent else c.text, fontSize = 14.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
                     }
-                    if (sel) Icon(Icons.Rounded.Check, null, tint = c.ok, modifier = Modifier.size(15.dp))
+                    if (sel) Icon(Icons.Rounded.Check, null, tint = c.accent, modifier = Modifier.size(15.dp))
                     Box(Modifier.size(44.dp).pressClick(label = if (starred) "取消星标" else "星标片源") { onToggleStarred(id) }, contentAlignment = Alignment.Center) {
-                        Text(if (starred) "★" else "☆", color = if (starred) c.accent else c.tertiary, fontSize = 18.sp)
+                        Text(if (starred) "★" else "☆", color = if (starred) c.favorite else c.secondary, fontSize = 18.sp)
                     }
                 }
             }
@@ -677,7 +677,7 @@ private fun SearchScopeRow(entry: SearchScopeEntry, onClick: () -> Unit) {
             .fillMaxWidth()
             .pressClick(0.97f, label = entry.label, onClick = onClick)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (entry.selected) c.accentSoft else Color.Transparent)
+            .background(if (entry.selected) c.selectionFill else Color.Transparent)
             .heightIn(min = 42.dp)
             .padding(start = 10.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -693,8 +693,8 @@ private fun SearchScopeRow(entry: SearchScopeEntry, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text("${entry.count} 源", color = c.tertiary, fontSize = 11.5.sp)
-        if (entry.selected) Icon(Icons.Rounded.Check, null, tint = c.ok, modifier = Modifier.size(15.dp))
+        Text("${entry.count} 源", color = if (entry.selected) c.secondary else c.tertiary, fontSize = 11.5.sp)
+        if (entry.selected) Icon(Icons.Rounded.Check, null, tint = c.accent, modifier = Modifier.size(15.dp))
     }
 }
 
@@ -731,7 +731,7 @@ internal fun SearchTopBarRow(
         BoxWithConstraints(Modifier.weight(1f)) {
             val limit = maxWidth * .43f
             Row(Modifier.fillMaxWidth().continuitySharedBounds(key = "search-bar-capsule", durationMs = Motion.MENU_DRAWER)
-                .glassSurface(RoundedCornerShape(50), backdrop = backdrop, shadowRadius = 8.dp)
+                .glassSurface(RoundedCornerShape(50), backdrop = backdrop, shadowRadius = 8.dp, veil = c.textVeil)
                 .heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (scopeSections.isNotEmpty()) {
                     Box(Modifier.widthIn(max = limit).onSizeChanged { scopeAnchorH = it.height }) {
@@ -757,7 +757,7 @@ internal fun SearchTopBarRow(
                     decorationBox = { field ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                if (query.isEmpty()) Text("搜片名、演员", color = c.secondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (query.isEmpty()) Text("搜片名、演员", color = c.tertiary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 field()
                             }
                             if (query.isEmpty()) Icon(Icons.Filled.Search, null, Modifier.padding(horizontal = 13.dp).size(18.dp), tint = c.secondary)

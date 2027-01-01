@@ -15,7 +15,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.dropShadow
@@ -32,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -66,8 +64,8 @@ internal fun <Item> NovelStrip(items: List<Item>, current: Item?, label: (Item) 
             Box(Modifier.selectable(selected, role = Role.Tab) { onSelect(item) }.sizeIn(minHeight = 48.dp, minWidth = 48.dp),
                 contentAlignment = Alignment.Center) {
                 Text(label(item), Modifier.widthIn(max = 190.dp)
-                    .background(if (selected) colors.surface else Color.Transparent, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
-                    color = if (selected) colors.text else colors.secondary, style = IdjType.action,
+                    .background(if (selected) colors.selectionFill else Color.Transparent, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
+                    color = if (selected) colors.accent else colors.secondary, style = IdjType.action,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -78,12 +76,7 @@ internal fun <Item> NovelStrip(items: List<Item>, current: Item?, label: (Item) 
 internal fun NovelWindow(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest=onBack, properties=DialogProperties(usePlatformDefaultWidth=false, decorFitsSystemWindows=false)) {
         val view = LocalView.current
-        val dark = IdjThemeColors.dark
-        SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.let { w ->
-                WindowCompat.getInsetsController(w, view).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
-            }
-        }
+        SystemBarIcons((view.parent as? DialogWindowProvider)?.window, IdjThemeColors.dark)
         Box(Modifier.fillMaxSize().background(IdjThemeColors.bg), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxSize().navigationBarsPadding().imePadding(), content = content)
         }

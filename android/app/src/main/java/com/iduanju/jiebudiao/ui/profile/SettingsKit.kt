@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,13 +90,13 @@ internal fun RowDivider() = Hairline(Modifier.padding(start = 44.dp))
 internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null, sub: String? = null,
     tint: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val c = IdjThemeColors
-    Row(Modifier.fillMaxWidth().rowClick(enabled, onClick).alpha(if (enabled) 1f else .55f)
+    Row(Modifier.fillMaxWidth().rowClick(enabled, onClick)
         .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val stack = trailing != null && (LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.15f)
-        SettingsLabel(title, icon, sub, tint, if (stack) trailing else null)
-        if (!stack && trailing != null) Text(trailing, color = c.tertiary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        SettingsLabel(title, icon, sub, enabled, tint, if (stack) trailing else null)
+        if (!stack && trailing != null) Text(trailing, color = if (enabled) c.tertiary else c.disabled, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 8.dp).widthIn(max = 112.dp))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.secondary, modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = if (enabled) c.secondary else c.disabled, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -112,27 +111,27 @@ internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Bool
     val src = remember { MutableInteractionSource() }
     Row(
         Modifier.fillMaxWidth().pressWash(src).toggleable(on, src, null, enabled = enabled, role = Role.Switch) { haptics.toggle(it); onChange(it) }
-            .alpha(if (enabled) 1f else .55f)
             .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SettingsLabel(title, icon, sub, null)
+        SettingsLabel(title, icon, sub, enabled)
         Spacer(Modifier.width(10.dp))
-        GlassSwitch(on, null)
+        GlassSwitch(on, null, enabled = enabled)
     }
 }
 
 @Composable
-private fun RowScope.SettingsLabel(title: String, icon: ImageVector?, sub: String?, tint: Color?, detail: String? = null) {
+private fun RowScope.SettingsLabel(title: String, icon: ImageVector?, sub: String?, enabled: Boolean, tint: Color? = null, detail: String? = null) {
     val colors = IdjThemeColors
+    val foreground = if (enabled) tint else colors.disabled
     if (icon != null) {
-        Icon(icon, null, tint = tint ?: colors.secondary, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = foreground ?: colors.secondary, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(8.dp))
     }
     Column(Modifier.weight(1f)) {
-        Text(title, color = tint ?: colors.text, style = profileRowTitle)
-        if (sub != null) Text(sub, Modifier.padding(top = 4.dp), color = colors.secondary, style = profileSubtitle)
-        if (detail != null) Text(detail, Modifier.padding(top = 4.dp), color = colors.tertiary, style = IdjType.meta)
+        Text(title, color = foreground ?: colors.text, style = profileRowTitle)
+        if (sub != null) Text(sub, Modifier.padding(top = 4.dp), color = if (enabled) colors.secondary else colors.disabled, style = profileSubtitle)
+        if (detail != null) Text(detail, Modifier.padding(top = 4.dp), color = if (enabled) colors.tertiary else colors.disabled, style = IdjType.meta)
     }
 }
 

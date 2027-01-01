@@ -641,8 +641,9 @@ fun Modifier.liquidGlass(
     val baseColor = when {
         fallbackBase != Color.Unspecified -> fallbackBase
         isDark == c.dark -> c.surface
-        else -> Color(0xFF15171C)
+        else -> skin.branch(isDark).base.surface
     }
+    val minimumAlpha = veil.coerceIn(0f, 1f)
 
     val useAgsl = isLiquid && backdrop != null && GlassRenderSafety.canUseAgsl
 
@@ -668,12 +669,13 @@ fun Modifier.liquidGlass(
         val clipRect = remember { RectF() }
 
         // Blend optional tint + strength veil so labels over imagery remain legible.
-        val veilTintAlpha = ((if (isDark) 0.44f else 0.40f) * (1f - effectiveStrength)).coerceAtLeast(veil * 0.72f)
-        val veilTint = (if (isDark) Color.Black else Color.White).copy(alpha = veilTintAlpha.coerceIn(0f, 0.82f))
+        val veilTintAlpha = (if (isDark) 0.44f else 0.40f) * (1f - effectiveStrength)
+        val veilBase = when { minimumAlpha > 0f -> baseColor; isDark -> Color.Black; else -> Color.White }
+        val veilTint = veilBase.copy(alpha = veilTintAlpha.coerceAtLeast(minimumAlpha))
         val combinedTint = compositeOverlay(veilTint, compositeOverlay(tint, activeOverlay))
 
         // Clean fallback colors if backdrop has not recorded its first frame yet.
-        val fallbackFill = baseColor.copy(alpha = (if (isDark) 0.62f else 0.74f).coerceAtLeast(veil))
+        val fallbackFill = baseColor.copy(alpha = (if (isDark) 0.62f else 0.74f).coerceAtLeast(minimumAlpha))
         val rimBrush = Brush.verticalGradient(
             listOf(
                 Color.White.copy(alpha = if (isDark) 0.14f else 0.46f),
@@ -768,13 +770,13 @@ fun Modifier.liquidGlass(
         }
         val position = remember { GlassPosition() }
         val shadowColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.10f)
-        val frostBlurTint = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.68f)
-        val frostOpaqueFallback = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
+        val frostBlurTint = baseColor.copy(alpha = (if (isDark) .62f else .68f).coerceAtLeast(minimumAlpha))
+        val frostOpaqueFallback = baseColor.copy(alpha = (if (isDark) .90f else .94f).coerceAtLeast(minimumAlpha))
         val frostBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
         val rimTop = Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
         val rimBottom = Color.White.copy(alpha = if (isDark) 0.03f else 0.12f)
         val sheer = if (isDark) (0.76f + (0.42f - 0.76f) * effectiveStrength) else (0.84f + (0.56f - 0.84f) * effectiveStrength)
-        val liquidAlpha = (sheer * fallbackAlpha / 0.90f).coerceIn(maxOf(0.28f, veil.coerceAtMost(0.90f)), 0.90f)
+        val liquidAlpha = (sheer * fallbackAlpha / 0.90f).coerceIn(0.28f, 0.90f).coerceAtLeast(minimumAlpha)
 
         this
             .then(if (useHardwareFrost) position.tracker else Modifier)
@@ -822,7 +824,7 @@ fun Modifier.liquidGlass(
                         }
                         val fill = when {
                             drewBlur && !isLiquid -> frostBlurTint
-                            drewBlur -> baseColor.copy(alpha = (liquidAlpha * 0.72f).coerceIn(0.32f, 0.72f))
+                            drewBlur -> baseColor.copy(alpha = (liquidAlpha * 0.72f).coerceIn(0.32f, 0.72f).coerceAtLeast(minimumAlpha))
                             !isLiquid -> frostOpaqueFallback
                             else -> baseColor.copy(alpha = liquidAlpha)
                         }

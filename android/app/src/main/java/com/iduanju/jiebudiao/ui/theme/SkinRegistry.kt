@@ -4,7 +4,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import com.iduanju.jiebudiao.IdjApp
 import org.json.JSONObject
 
@@ -27,23 +29,11 @@ internal class SkinRegistry(json: String) {
         val entries = root.getJSONArray("definitions")
         catalog = buildMap {
             repeat(entries.length()) { index ->
-                val entry = entries.getJSONObject(index)
-                val id = entry.label("id", "definitions[$index]")
-                require(id.matches(Regex("[a-z][a-z0-9_-]*")) && id !in this) { "无效或重复的皮肤 ID: $id" }
-                val version = entry.opt("version")
-                require(version is Int && version > 0) { "$id.version: 需要正整数" }
-                val saturation = entry.optJSONObject("assets")?.opt("profileArtSaturation") ?: 1
-                require(saturation is Number && saturation.toFloat().isFinite() && saturation.toFloat() >= 0f) {
-                    "$id.assets.profileArtSaturation: 无效饱和度"
-                }
-                val glass = entry.getJSONObject("glass")
-                val strength = glass.getDouble("strength").toFloat()
-                require(strength in 0f..1f) { "$id.glass.strength: 通透度应在 0 到 1 之间" }
-                val light = BranchInput(entry, id, "light")
-                val dark = BranchInput(entry, id, "dark")
-                put(id, SkinDefinition(id, version, entry.label("name", id), entry.label("description", id),
-                    entry.optString("badge"), saturation.toFloat(), glass.getBoolean("liquid"), strength,
-                    light.resolve(dark), dark.resolve(light)))
+                val path = "definitions[$index]"
+                val entry = requireNotNull(entries.optJSONObject(index)) { "$path: 需要皮肤定义" }
+                val skin = parseSkinDefinition(entry, path)
+                require(skin.id !in this) { "$path.id: 重复的皮肤 ID: ${skin.id}" }
+                put(skin.id, skin)
             }
         }
         for (id in listOf("original", "palette", defaultId)) require(id in catalog) { "未注册皮肤: $id" }
@@ -51,6 +41,27 @@ internal class SkinRegistry(json: String) {
     }
 
     fun resolve(id: String?): SkinDefinition = catalog[id ?: defaultId] ?: original
+}
+
+internal fun parseSkinDefinition(entry: JSONObject, path: String = "skin"): SkinDefinition {
+    val id = entry.label("id", path)
+    require(id.matches(Regex("[a-z][a-z0-9_-]*"))) { "$path.id: 无效的皮肤 ID: $id" }
+    val version = entry.opt("version")
+    require(version is Int && version > 0) { "$id.version: 需要正整数" }
+    val assets = if (entry.has("assets")) entry.group("assets", id) else null
+    val saturation = assets?.opt("profileArtSaturation") ?: 1
+    require(saturation is Number && saturation.toFloat().isFinite() && saturation.toFloat() >= 0f) {
+        "$id.assets.profileArtSaturation: 无效饱和度"
+    }
+    val glass = entry.group("glass", id)
+    val liquid = glass.opt("liquid")
+    require(liquid is Boolean) { "$id.glass.liquid: 需要布尔值" }
+    val strength = glass.opt("strength")
+    require(strength is Number && strength.toDouble() in 0.0..1.0) { "$id.glass.strength: 通透度应在 0 到 1 之间" }
+    val light = BranchInput(entry, id, "light")
+    val dark = BranchInput(entry, id, "dark")
+    return SkinDefinition(id, version, entry.label("name", id), entry.label("description", id),
+        entry.optString("badge"), saturation.toFloat(), liquid, strength.toFloat(), light.resolve(dark), dark.resolve(light))
 }
 
 @Immutable
@@ -67,117 +78,101 @@ internal class SkinBranch(
     val base: IdjColors, val legacy: IdjColors, accents: Map<String, Map<String, Color>>,
     scopes: Map<String, Map<String, Color>>,
 ) {
+    val dock = scopes["dock"]?.let {
+        val selected = it.getValue("selected")
+        base.copy(dockSelection = selected, accent = it.getValue("onSelected"), onAccent = selected,
+            secondary = it["inactive"] ?: base.secondary, overlayColors = base)
+    } ?: base
     private val film = accents["video"].orEmpty()
     private val detail = scopes["videoDetail"].orEmpty()
-    val video = base.local(film)
-    val legacyVideo = if (legacy === base) video else legacy.local(film)
-    val marker = film["marker"] ?: base.accent
+    private val filmInk = film["primary"] ?: base.accent
+    private val marker = film["marker"] ?: base.accent
     val signal = film["detail"] ?: base.accent
-    val tagFill = film["detail"]?.let { lerp(base.surface, it, .1f) }
-    private val warmFill = tagFill?.copy(alpha = .7f)
-    val ticketStub = warmFill ?: base.selectionFill.copy(alpha = .6f)
+    private val tint = film["detail"]?.let { lerp(base.surface, it, .1f) }
+    val tagFill = film["tag"] ?: tint
+    val tagInk = film["onTag"] ?: signal
+    val rankWash = base.mediaBase.copy(alpha = .72f)
+    val ticketStub = tint?.copy(alpha = .7f) ?: base.selectionFill.copy(alpha = .6f)
+    private val hasHeroGradient = "hero" in film || "hero2" in film
     val hero = film["hero"] ?: base.selectionFill
     val heroEnd = film["hero2"] ?: base.surface
     val heroInk = film["heroInk"] ?: base.text
     val heroMuted = film["heroMuted"] ?: base.secondary
-    val ticket = if (film.isEmpty()) SolidColor(base.glass) else Brush.linearGradient(.25f to base.surface, 1f to hero)
+    private val header = scopes["videoHeader"]
+    val headerBrush = header?.let { Brush.horizontalGradient(0f to heroEnd, .58f to hero, 1f to lerp(hero, marker, .4f)) }
+    val headerColors = header?.let {
+        base.copy(text = heroInk, secondary = heroMuted, card = it.getValue("control"),
+            cardBorder = heroInk.copy(alpha = .2f), accent = heroEnd, accentSoft = it.getValue("indicator"))
+    } ?: base
+    val headerMarker = header?.get("indicator") ?: base.accentWarm
+    val sampleBrush = headerBrush ?: Brush.linearGradient(listOf(hero, heroEnd))
+    val tabIndicator = header?.get("indicator") ?: base.accent
+    val posterShadow = header?.get("shadow") ?: if (base.dark) Color.Black else Color(0xFF203C55)
+    val posterPlaceholder = if (header == null) hero else base.placeholder
+    val detailHero = if (header == null) hero else lerp(base.surface, filmInk, if (base.dark) .16f else .10f)
+    val detailHeroEnd = if (header == null) heroEnd else base.surface
+    val detailWash = detailHero.takeIf { header != null || hasHeroGradient }
+    val ticket = when {
+        film["tag"] != null -> Brush.horizontalGradient(.25f to base.surface, 1f to base.selectionFill.copy(.32f).compositeOver(base.surface))
+        header != null -> Brush.horizontalGradient(.3f to base.surface, 1f to base.selectionFill)
+        hasHeroGradient -> Brush.linearGradient(.25f to base.surface, 1f to hero)
+        else -> SolidColor(base.glass)
+    }
     val detailPencil = detail["pencil"] ?: film["marker"] ?: signal
-    val markerInk = detail["pencil"] ?: signal
-    val hotLabelFill = warmFill ?: markerInk.copy(alpha = .12f)
     val detailStamp = detail["stamp"] ?: signal
-    val detailFavorite = markerInk
     private val shuttle = scopes["shuttle"].orEmpty()
     val speedTick = shuttle["tick"] ?: detailPencil
-    val shuttleActive = shuttle["active"] ?: video.accent
-    val shuttleProgress = shuttle["progress"] ?: lerp(video.accent, base.mediaInk, .45f)
-    val detailToned = film.isNotEmpty()
-    val filmEdge = if (detailToned) lerp(base.surface, video.accent, .18f) else base.hairline
+    val shuttleActive = shuttle["active"] ?: filmInk
+    val shuttleProgress = shuttle["progress"] ?: lerp(filmInk, base.mediaInk, .45f)
+    val filmEdge = film["primary"]?.let { lerp(base.surface, it, .18f) } ?: base.hairline
 
     private val record = accents["music"].orEmpty()
-    val musicToned = record.isNotEmpty()
-    val music = base.local(record)
-    val musicLibrary = base.local(record, "library", tintSelection = true)
-    val musicSearch = base.local(record, "search", tintSelection = true)
-    val musicSettings = base.local(record, "settings", tintSelection = true)
-    val musicEffects = base.local(record, "effects", tintSelection = true)
-    val musicSleep = base.local(record, "sleep", tintSelection = true)
-    val playerFavorite = scopes["musicPlayer"]?.get("favorite") ?: music.favorite
+    private val recordInk = record["primary"] ?: base.accent
     private val daily = scopes["musicDaily"].orEmpty()
-    val dailyLabel = daily["label"] ?: music.accent
+    val dailyLabel = daily["label"] ?: recordInk
     val dailyCover = Brush.linearGradient(listOf(
-        daily["start"] ?: lerp(music.accent, base.mediaBase, if (base.dark) .46f else .08f),
-        daily["end"] ?: lerp(music.accent, base.mediaBase, .72f),
+        daily["start"] ?: lerp(recordInk, base.mediaBase, if (base.dark) .46f else .08f),
+        daily["end"] ?: lerp(recordInk, base.mediaBase, .72f),
     ))
-    private val wash = record["wash"] ?: base.selectionFill
-    val musicSearchField = if (!musicToned) musicSearch else musicSearch.copy(
-        hairline = lerp(base.surface, musicSearch.accent, .32f), secondary = musicSearch.accent,
-    )
-    val tapeInk = if (musicToned) lerp(musicLibrary.accent, base.mediaBase, if (base.dark) .76f else .56f) else null
+    val tapeInk = (record["library"] ?: record["primary"])?.let { lerp(it, base.mediaBase, if (base.dark) .76f else .56f) }
     val tapeMarker = record["tapeMarker"] ?: base.mediaInk
-    val sleeve = if (record.isEmpty()) Brush.linearGradient(listOf(base.surface, wash.copy(.45f)))
-        else Brush.linearGradient(listOf(lerp(base.surface, wash, .4f), wash))
-    val blush = record["blush"] ?: Color.Transparent
-    val petal = record["detail"] ?: base.secondary
-    val channelStart = record["detail"] ?: base.accent
+    val sleeve = SleeveStyle(base, record, scopes["musicSleeve"])
     val channel = record["channel"] ?: base.accent
-    fun settingsCover(colors: IdjColors) = if (musicToned) Brush.linearGradient(
-        0f to lerp(base.surface, colors.accent, if (base.dark) .18f else .12f),
-        .66f to base.surface, 1f to colors.selectionFill,
-    ) else Brush.horizontalGradient(listOf(base.selectionFill, base.surface))
+    val channelStart = record["channel"] ?: record["detail"] ?: base.accent
 
     private val sport = accents["sports"].orEmpty()
-    val sports = if ("primary" in sport) base.local(sport, tintSelection = true) else base
-    val sportsDetail = sport["detail"] ?: sports.accent
+    val sportsDetail = sport["detail"] ?: base.accent
     val sportsIndicator = sport["indicator"] ?: base.liveDot
-    val sportsLiveSurface = sport["liveSurface"] ?: sports.selectionFill
     val sportsPhase = sport["phase"] ?: base.mediaInk
-    val sportsPanel = sport["tint"]?.let { lerp(base.surface, it, if (base.dark) .18f else .10f) } ?: base.surface
-    val sportsShadow = sport["shadow"] ?: if (sport["tint"] == null) Color(0xFF1B3C60) else lerp(sportsPanel, sportsDetail, .28f)
-    val sportsFieldShadow = sport["fieldShadow"] ?: if (sport["tint"] == null) Color(0xFF0A182D)
-        else lerp(sport["fieldMid"] ?: Color(0xFF0A182D), base.mediaBase, .18f)
-    val sportsField = Brush.verticalGradient(
-        0f to (sport["field"] ?: Color(0xFF102439)),
-        .29f to (sport["fieldMid"] ?: Color(0xFF172E47)),
-        .76f to sportsFieldShadow,
-        1f to (sport["fieldEnd"] ?: Color(0xFF152A42)),
-    )
+    private val arenaTint = sport["tint"]?.let { lerp(base.surface, it, if (base.dark) .18f else .10f) }
+    val sportsField = Color.Black.copy(alpha = .22f).compositeOver(sport["field"] ?: Color(0xFF102439))
     val sportsAction = sport["action"] ?: base.mediaInk
     val sportsActionInk = sport["actionInk"] ?: Color(0xFF223648)
+    private val arena = scopes["sportsArena"]
+    val arenaShadow = arena?.get("shadow") ?: sport["shadow"] ?: arenaTint?.let { lerp(it, sportsDetail, .28f) } ?: Color(0xFF1B3C60)
+    val arenaImageAlpha = if (arena == null) .72f else .43f
+    val arenaLight = arena?.let {
+        val edge = it.getValue("edge")
+        Brush.linearGradient(0f to edge, .32f to Color.Transparent, .52f to it.getValue("shade"), .82f to Color.Transparent, 1f to edge)
+    }
+    val arenaButton = base.copy(accent = sportsAction, onAccent = sportsActionInk, overlayColors = base)
 
     private val books = accents["novel"].orEmpty()
-    val novel = base.local(books)
-    val legacyNovel = if (legacy === base) novel else legacy.local(books)
-    val sage = books["sage"] ?: base.surface
+    val bookCover = BookCoverStyle(base, books, scopes["novelCover"])
     val bookmark = books["tab"] ?: base.selectionFill
-    val bookmarkInk = books["detail"] ?: base.accent
-    val readingTrack = if (books.isEmpty()) base.hairline else lerp(base.surface, novel.accent, .18f)
+    val bookmarkInk = books["onTab"] ?: books["detail"] ?: base.accent
 
     private val spoken = accents["audio"].orEmpty()
-    val audio = base.local(spoken)
-    val audioLibrary = base.local(spoken, tintSelection = true, tintSurface = true,
-        surfaceTone = "apricot", raisedTone = "teal")
-    val audioSearch = base.local(spoken, "detail", tintSelection = true, tintSurface = true,
-        surfaceTone = "teal", raisedTone = "apricot").let { colors ->
-        spoken["teal"]?.let { teal -> colors.copy(selectionFill = lerp(colors.surface, teal, if (base.dark) .14f else .08f)) }
-            ?: colors
-    }
-    val audioDetailPage = audioSearch
-    val apricot = spoken["apricot"]
-    val teal = spoken["teal"] ?: base.selectionFill
     val audioDetail = spoken["detail"] ?: base.accent
+    val audioShelf = AudioShelfStyle(base, spoken, scopes["audioHeader"])
     val directoryInk = spoken["detail"] ?: base.secondary
-    val audioProgress = audio.copy(accent = audioDetail)
 
     private val mine = accents["mine"].orEmpty()
-    val profileToned = mine.isNotEmpty()
-    val profile = base.local(mine, tintSelection = true, tintSurface = true)
-    val navigation = base.local(mine, "iris", tintSelection = true, tintSurface = true, surfaceTone = "iris", raisedTone = "iris")
-    val sync = base.local(mine, "slate", tintSelection = true, tintSurface = true, surfaceTone = "slate", raisedTone = "slate")
-    val legacyProfile = if (legacy === base) profile else legacy.local(mine, tintSelection = true)
-    val collection = base.local(mine, "detail", tintSelection = true, tintSurface = true, surfaceTone = "shell", raisedTone = "peach")
+    val profileHero = ProfileHeroStyle(mine, scopes["profileHero"])
+    val profileIllustration = Brush.linearGradient(listOf(base.surface, mine["sea"] ?: base.hairline))
+    val profileSceneShade = mine["primary"]?.let { Brush.verticalGradient(listOf(Color.Transparent, it.copy(alpha = .36f))) }
     val historyMarker = mine["detail"] ?: detailPencil
-    val historyFrame = scopes["history"]?.get("frame") ?: collection.accent
-    val collectionMarker = mine["detail"] ?: base.liveDot
+    val historyFrame = scopes["history"]?.get("frame") ?: mine["detail"] ?: base.accent
     val jade = mine["primary"] ?: base.secondary
     val clay = mine["detail"] ?: base.secondary
     val iris = mine["iris"] ?: base.secondary
@@ -188,53 +183,66 @@ internal class SkinBranch(
     val spotDetail = mine["spotDetail"] ?: base.secondary
     val favoriteInk = mine["favoriteInk"] ?: base.text
     val favoriteDetail = mine["favoriteDetail"] ?: base.secondary
-
-    private fun IdjColors.local(
-        overrides: Map<String, Color>, role: String = "primary", tintSelection: Boolean = false,
-        tintSurface: Boolean = false, surfaceTone: String = "sea", raisedTone: String = "foam",
-    ): IdjColors {
-        if (overrides.isEmpty()) return this
-        val primary = overrides[role] ?: accent
-        val panel = if (tintSurface) lerp(surface, overrides[surfaceTone] ?: surface, if (dark) .18f else .10f) else surface
-        val raised = if (tintSurface) lerp(elevated, overrides[raisedTone] ?: elevated, if (dark) .15f else .08f) else elevated
-        val line = if (tintSurface) lerp(hairline, primary, if (dark) .20f else .12f) else hairline
-        val placeholderTone = if (tintSurface) lerp(placeholder, overrides[surfaceTone] ?: placeholder, if (dark) .14f else .07f) else placeholder
-        val selected = overrides["selected"] ?: if (tintSelection) lerp(panel, primary, if (dark) .14f else .08f)
-            else overrides["wash"] ?: selectionFill
-        val panelGlass = panel.copy(alpha = if (dark) .86f else .82f)
-        return copy(surface = panel, elevated = raised, hairline = line, placeholder = placeholderTone,
-            glass = panelGlass, card = panel, cardBorder = line, thumb = raised, sheet = panel,
-            accent = primary, selectionFill = selected, overlayColors = this,
-            favorite = overrides["detail"] ?: primary, accentSoft = primary.copy(alpha = accentSoft.alpha),
-            accentLine = primary.copy(alpha = accentLine.alpha))
-    }
 }
+
+private val requiredColors = setOf("bg", "surface", "surfaceSelected", "text", "secondary", "tertiary", "accent", "onAccent", "hairline", "tabbar")
+private val branchColors = requiredColors + setOf("elevated", "placeholder", "ornamentGold", "success", "warning", "danger", "liveDot", "favorite")
+private val surfaceFields = mapOf(
+    "dock" to listOf("selected", "onSelected"),
+    "videoHeader" to listOf("control", "indicator", "shadow"),
+    "musicSleeve" to listOf("middle", "text", "secondary", "button", "onButton", "vinyl", "groove"),
+    "novelCover" to listOf("start", "end", "text", "secondary", "button", "onButton", "frame"),
+    "audioHeader" to listOf("middle", "end", "text", "secondary", "wave"),
+    "sportsArena" to listOf("edge", "shade", "shadow"),
+    "profileHero" to listOf("start", "middle", "bottom", "button", "onButton", "artTint"),
+)
 
 private class BranchInput(entry: JSONObject, id: String, mode: String) {
     private val dark = mode == "dark"
-    private val original = id == "original"
     private val path = "$id.$mode"
-    private val branch = requireNotNull(entry.optJSONObject(mode)) { "$path: 缺少分支" }
+    private val branch = entry.group(mode, id)
     private val base = branch.colors(path, setOf("scopes", "contentAccents"))
     private val scopes = groups("scopes")
     private val legacy = scopes["legacy"]
     private val accents = groups("contentAccents")
 
     init {
-        for (key in listOf("bg", "surface", "surfaceSelected", "text", "secondary", "tertiary", "accent", "onAccent", "hairline", "tabbar")) {
-            require(key in base) { "$path.$key: 缺少颜色" }
+        for (key in requiredColors) require(key in base) { "$path.$key: 缺少颜色" }
+        for (key in base.keys) require(key in branchColors) { "$path.$key: 未知基础色" }
+        for ((name, keys) in surfaceFields) {
+            val surface = scopes[name] ?: continue
+            for (key in keys) require(key in surface) { "$path.scopes.$name.$key: 缺少颜色" }
+        }
+        checkContrast("text", "bg", "surface", "surfaceSelected")
+        checkContrast("secondary", "bg", "surface")
+        checkContrast("tertiary", "bg", "surface")
+        checkContrast("accent", "bg", "surface", "surfaceSelected")
+        checkContrast("onAccent", "accent")
+    }
+
+    private fun checkContrast(foreground: String, vararg backgrounds: String) {
+        for (background in backgrounds) {
+            val fill = base.getValue(background).compositeOver(base.getValue("bg"))
+            val ink = base.getValue(foreground).compositeOver(fill)
+            val fillLevel = fill.luminance() + .05f
+            val inkLevel = ink.luminance() + .05f
+            require(maxOf(fillLevel, inkLevel) / minOf(fillLevel, inkLevel) >= 4.5f) {
+                "$path.$foreground / $path.$background: 文字对比度低于 4.5:1"
+            }
         }
     }
 
     private fun groups(key: String): Map<String, Map<String, Color>> {
         if (!branch.has(key)) return emptyMap()
-        val group = branch.getJSONObject(key)
-        return group.keys().asSequence().associateWith { group.getJSONObject(it).colors("$path.$key.$it") }
+        val group = branch.group(key, path)
+        return group.keys().asSequence().associateWith { group.group(it, "$path.$key").colors("$path.$key.$it") }
     }
 
     fun resolve(other: BranchInput): SkinBranch {
         val common = colors(base, other.base.getValue("accent"), false)
-        val old = legacy?.let { colors(base + it, other.legacy?.get("accent") ?: other.base.getValue("accent"), true) }
+        val old = legacy?.let {
+            colors(base.filterKeys { key -> key in requiredColors } + it, other.legacy?.get("accent") ?: other.base.getValue("accent"), true)
+        }
         return SkinBranch(common, old ?: common, accents, scopes)
     }
 
@@ -249,8 +257,8 @@ private class BranchInput(entry: JSONObject, id: String, mode: String) {
             text = values.getValue("text"), secondary = values.getValue("secondary"), tertiary = values.getValue("tertiary"),
             accent = accent, onAccent = values.getValue("onAccent"), inversePrimary = inverse,
             selectionFill = selection, hairline = values.getValue("hairline"), placeholder = values["placeholder"] ?: selection,
-            tabbar = tabbar, miniSurface = if (original) tabbar.copy(alpha = .84f) else tabbar,
-            dockSelection = if (original) Color.Transparent else selection,
+            tabbar = tabbar, miniSurface = if (legacy) tabbar.copy(alpha = .84f) else tabbar,
+            dockSelection = if (legacy) Color.Transparent else selection,
             ornamentGold = values["ornamentGold"] ?: if (legacy) tone(0xFFC5A06A, 0xFFCDA871) else tone(0xFF8AA9BE, 0xFF7096AE),
             success = values["success"] ?: if (legacy) tone(0xFF366849, 0xFF91C9A0) else tone(0xFF306A59, 0xFF8FCEB5),
             warning = values["warning"] ?: tone(0xFF875F1C, 0xFFE9B975),
@@ -260,6 +268,9 @@ private class BranchInput(entry: JSONObject, id: String, mode: String) {
         )
     }
 }
+
+private fun JSONObject.group(field: String, path: String): JSONObject =
+    requireNotNull(optJSONObject(field)) { "$path.$field: 需要对象" }
 
 private fun JSONObject.label(field: String, path: String): String {
     val value = opt(field)

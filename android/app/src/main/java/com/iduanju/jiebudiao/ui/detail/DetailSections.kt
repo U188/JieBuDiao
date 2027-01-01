@@ -356,13 +356,12 @@ private fun DetailEpisodeRow(
     inset: Dp,
     onPick: (Int) -> Unit,
 ) {
-    val skin = homeSkin
-    val colors = skin.video
+    val colors = IdjThemeColors
     val top = if (row == 0) 12.dp else 0.dp
     val bottom = if (last) 12.dp else 0.dp
     val shape = RoundedCornerShape(top, top, bottom, bottom)
     val strip = Modifier.fillMaxWidth().padding(horizontal = inset)
-    val surface = if (last && skin.detailToned) {
+    val surface = if (last) {
         val shade = if (colors.dark) colors.bg.copy(alpha = .45f) else colors.text.copy(alpha = .14f)
         strip.dropShadow(shape, Shadow(radius = 18.dp, spread = (-7).dp, offset = DpOffset(0.dp, 5.dp), color = shade))
     } else strip
@@ -381,12 +380,10 @@ private fun DetailEpisodeRow(
                         .pressClick(label = EpisodeNames.full(episode)) { onPick(episode.ep) }
                         .semantics { selected = current }, contentAlignment = Alignment.Center) {
                         if (current) {
-                            val marker = skin.detailPencil
+                            val marker = homeSkin.detailPencil
                             Canvas(Modifier.size(48.dp, 38.dp)) {
-                                if (skin.detailToned) {
-                                    drawOval(marker.copy(alpha = .11f), Offset(size.width * .07f, size.height * .12f),
-                                        DrawSize(size.width * .86f, size.height * .76f))
-                                }
+                                drawOval(colors.selectionFill, Offset(size.width * .07f, size.height * .12f),
+                                    DrawSize(size.width * .86f, size.height * .76f))
                                 drawScribbleEllipse(marker, 1.8.dp.toPx(), seed = 29, inset = 3.dp.toPx())
                                 drawScribbleEllipse(marker.copy(alpha = .42f), 1.1.dp.toPx(), seed = 11, inset = 2.dp.toPx())
                             }

@@ -77,7 +77,8 @@ fun GlassTextField(
 ) {
     val c = colors
     val src = remember { MutableInteractionSource() }
-    val focused by src.collectIsFocusedAsState()
+    val hasFocus by src.collectIsFocusedAsState()
+    val focused = enabled && hasFocus
     var reveal by remember { mutableStateOf(false) }
     val line by animateColorAsState(
         when { error != null -> c.danger; focused -> c.accent; else -> c.hairline }, tween(Motion.SHORT), label = "fieldLine")
@@ -107,7 +108,7 @@ fun GlassTextField(
             keyboardActions = keyboardActions,
             interactionSource = src,
             decorationBox = { inner ->
-                GlassFieldFrame(value.isEmpty(), placeholder, icon, style, focused, line, shape, edge, minHeight, singleLine, c, inner) {
+                GlassFieldFrame(value.isEmpty(), placeholder, icon, style, enabled, focused, line, shape, edge, minHeight, singleLine, c, inner) {
                     if (secure && enabled) FieldIcon(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (reveal) "隐藏" else "显示", c) { reveal = !reveal }
                     if (showClear) FieldIcon(Icons.Outlined.Cancel, "清除", c) { onValueChange("") }
                     trailing?.invoke(this)
@@ -122,7 +123,7 @@ fun GlassTextField(
 @Composable
 private fun GlassFieldFrame(
     empty: Boolean, placeholder: String, icon: ImageVector?, style: TextStyle,
-    focused: Boolean, line: Color, shape: Shape, edge: Dp, minHeight: Dp,
+    enabled: Boolean, focused: Boolean, line: Color, shape: Shape, edge: Dp, minHeight: Dp,
     singleLine: Boolean, c: IdjColors, inner: @Composable () -> Unit, trailing: @Composable RowScope.() -> Unit,
 ) {
     Row(
@@ -131,10 +132,10 @@ private fun GlassFieldFrame(
             .padding(start = 16.dp, end = edge, top = if (singleLine) 0.dp else 11.dp, bottom = if (singleLine) 0.dp else 11.dp),
         verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
     ) {
-        if (icon != null) { Icon(icon, null, Modifier.size(20.dp), tint = c.secondary); Spacer(Modifier.width(10.dp)) }
+        if (icon != null) { Icon(icon, null, Modifier.size(20.dp), tint = if (enabled) c.secondary else c.disabled); Spacer(Modifier.width(10.dp)) }
         Box(Modifier.weight(1f), contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
             if (empty && placeholder.isNotEmpty()) {
-                Text(placeholder, color = c.tertiary, style = style, maxLines = if (singleLine) 1 else 4)
+                Text(placeholder, color = if (enabled) c.tertiary else c.disabled, style = style, maxLines = if (singleLine) 1 else 4)
             }
             inner()
         }
@@ -155,7 +156,7 @@ fun GlassSearchField(
         cursorBrush = SolidColor(colors.accent), interactionSource = interactions,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onSearch() }),
         decorationBox = { inner ->
-            GlassFieldFrame(value.text.isEmpty(), placeholder, Icons.Outlined.Search, style, focused,
+            GlassFieldFrame(value.text.isEmpty(), placeholder, Icons.Outlined.Search, style, true, focused,
                 if (focused) colors.accent else colors.hairline, RoundedCornerShape(DesignTokens.Radii.control),
                 4.dp, 48.dp, true, colors, inner) {
                 if (value.text.isNotEmpty()) FieldIcon(Icons.Outlined.Cancel, "清除", colors) { onValueChange(TextFieldValue()) }

@@ -14,8 +14,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -54,7 +52,7 @@ internal fun SkinPicker(dock: DockNavigation, select: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("发现", Modifier.weight(1f), style = IdjType.sectionTitle, color = colors.text)
-            Text(if (colors.dark) "夜岩" else "雾白", Modifier.background(colors.selectionFill, CircleShape)
+            Text(if (colors.dark) "深色" else "浅色", Modifier.background(colors.selectionFill, CircleShape)
                 .padding(horizontal = 10.dp, vertical = 5.dp), style = IdjType.meta, color = colors.accent)
         }
         SkinSample(homeSkin, mini = false, modifier = Modifier.fillMaxWidth())
@@ -67,8 +65,7 @@ internal fun SkinPicker(dock: DockNavigation, select: (String) -> Unit) {
 private fun SkinOption(skin: SkinDefinition, active: Boolean, stacked: Boolean, modifier: Modifier, choose: () -> Unit) {
     val colors = IdjThemeColors
     val sample = skin.branch(colors.dark)
-    val swatches = listOf(sample.base.accent, sample.music.accent, sample.novel.accent, sample.audio.accent)
-    val tones = if (swatches.distinct().size == 1) with(sample.base) { listOf(accent, secondary, tertiary, selectionFill) } else swatches
+    val tones = with(sample.base) { listOf(accent, text, secondary, selectionFill) }
     val state = when {
         active -> "使用中"
         skin.id == bundledSkins.defaultId -> "默认"
@@ -109,27 +106,34 @@ private fun SkinSample(skin: SkinBranch, mini: Boolean, modifier: Modifier) {
     val shape = RoundedCornerShape(13.dp)
     val frame = if (mini) modifier.clearAndSetSemantics { }.background(colors.bg, shape).padding(9.dp) else modifier
     Column(frame, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(skin.hero, skin.heroEnd)), shape)
+        Column(Modifier.fillMaxWidth().background(skin.sampleBrush, shape)
             .padding(if (mini) 9.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("继续观看", style = IdjType.meta, color = skin.heroMuted, fontSize = if (mini) 10.sp else 12.sp)
             Text("视频首页", color = skin.heroInk, style = if (mini) profileRowTitle else profileHeroTitle)
-            Spacer(Modifier.fillMaxWidth(.45f).height(5.dp).background(colors.accent, CircleShape))
+            Spacer(Modifier.fillMaxWidth(.45f).height(5.dp).background(skin.tabIndicator, CircleShape))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("音乐" to skin.music.accent, "小说" to skin.novel.accent, "听书" to skin.audio.accent).forEach { (label, tone) ->
-                Column(Modifier.weight(1f).background(lerp(colors.placeholder, tone, .18f), RoundedCornerShape(9.dp))
+            listOf(
+                Triple("播放", colors.accent, colors.onAccent),
+                Triple("已选", colors.selectionFill, colors.accent),
+                Triple("列表", colors.surface, colors.text),
+            ).forEach { (label, fill, ink) ->
+                Column(Modifier.weight(1f).background(fill, RoundedCornerShape(9.dp))
                     .padding(if (mini) 0.dp else 10.dp)) {
                     if (mini) Spacer(Modifier.height(25.dp)) else {
-                        Text(label, style = profileSubtitle, color = colors.text)
-                        Spacer(Modifier.padding(top = 10.dp).fillMaxWidth(.55f).height(4.dp).background(tone, CircleShape))
+                        Text(label, style = profileSubtitle, color = ink)
+                        Spacer(Modifier.padding(top = 10.dp).fillMaxWidth(.55f).height(4.dp).background(ink, CircleShape))
                     }
                 }
             }
         }
-        if (mini) Row(Modifier.fillMaxWidth().background(colors.tabbar, CircleShape).padding(5.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (mini) Row(Modifier.fillMaxWidth().background(colors.tabbar, CircleShape).padding(horizontal = 5.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            val dock = skin.dock
             repeat(4) { index ->
-                Spacer(Modifier.weight(1f).height(3.dp).background(if (index == 0) colors.accent else colors.secondary, CircleShape))
+                val slot = Modifier.weight(1f)
+                val marker = if (index == 0) slot.background(dock.dockSelection, CircleShape).padding(3.dp) else slot
+                Spacer(marker.height(3.dp).background(if (index == 0) dock.accent else dock.secondary, CircleShape))
             }
         }
     }

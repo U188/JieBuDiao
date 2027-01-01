@@ -294,7 +294,7 @@ internal fun SportsDuel(match: SportsMatch, ticket: Boolean, info: String, actio
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (match.isLive) Spacer(Modifier.size(7.dp).background(SportsIndicator, RoundedCornerShape(4.dp)))
                         Text(match.phaseText, style = TimeStyle, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                            color = if (match.isLive) SportsDetail else Sand)
+                            color = if (match.isLive) Gold else Sand)
                     }
                 }
                 if (ticket) Phase()

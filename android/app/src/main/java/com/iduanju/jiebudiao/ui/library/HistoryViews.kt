@@ -114,7 +114,7 @@ internal fun HistorySpotlight(
         Column(Modifier.fillMaxWidth().heightIn(min = (width * .55f).coerceIn(180.dp, 284.dp))
             .padding(horizontal = inset, vertical = 12.dp), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.FastRewind, null, Modifier.size(17.dp), tint = homeSkin.historyMarker)
+                Icon(Icons.Rounded.FastRewind, null, Modifier.size(17.dp), tint = colors.accent)
                 Text("$day ${entry.time}", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(8.dp))

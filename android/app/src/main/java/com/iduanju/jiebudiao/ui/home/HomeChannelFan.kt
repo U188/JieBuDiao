@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
@@ -325,11 +326,12 @@ internal fun HomeChannelFan(
 @Composable
 private fun ChannelPill(title: String, mark: ChannelMark, compact: Boolean, modifier: Modifier) {
     val colors = IdjThemeColors
-    val shadow = Color(0xFF38556C)
+    val shadow = if (colors.dark) colors.bg else colors.secondary
+    val end = if (colors.dark) colors.elevated else lerp(colors.card, colors.bg, .4f)
     Row(
         modifier.shadow(7.dp, CircleShape, ambientColor = shadow, spotColor = shadow)
-            .background(Brush.verticalGradient(listOf(colors.card, if (colors.dark) colors.elevated else Color(0xFFF8FBFE))), CircleShape)
-            .border(.8.dp, if (colors.dark) colors.cardBorder else Color.White, CircleShape)
+            .background(Brush.verticalGradient(listOf(colors.card, end)), CircleShape)
+            .border(.8.dp, if (colors.dark) colors.cardBorder else colors.elevated, CircleShape)
             .padding(horizontal = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,

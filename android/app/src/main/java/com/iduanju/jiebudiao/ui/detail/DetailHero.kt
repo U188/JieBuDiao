@@ -60,11 +60,10 @@ internal fun PrimaryPlayButton(
     onLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val skin = homeSkin
-    val colors = skin.video
+    val colors = IdjThemeColors
     val ringSize = if (compact) 17.dp else 19.dp
-    val surface = if (skin.detailToned && !compact) {
-        Modifier.dropShadow(CircleShape, Shadow(radius = 14.dp, color = skin.base.accent.copy(alpha = .18f), offset = DpOffset(0.dp, 5.dp)))
+    val surface = if (!compact) {
+        Modifier.dropShadow(CircleShape, Shadow(radius = 14.dp, color = colors.accent.copy(alpha = .18f), offset = DpOffset(0.dp, 5.dp)))
     } else Modifier
     Box(
         Modifier.heightIn(min = 46.dp).pressLongClick(
@@ -166,12 +165,12 @@ internal fun DetailHero(
 @Composable
 private fun Modifier.detailWash(): Modifier {
     val skin = homeSkin
-    if (!skin.detailToned) return this
+    val start = skin.detailWash ?: return this
     return drawWithCache {
         val origin = Offset(0f, size.height * .56f)
         val radius = size.height * .44f
         val wash = Brush.radialGradient(
-            0f to skin.hero, .55f to skin.heroEnd.copy(alpha = .78f), 1f to skin.heroEnd.copy(alpha = 0f),
+            0f to start, .55f to skin.detailHeroEnd.copy(alpha = .78f), 1f to skin.detailHeroEnd.copy(alpha = 0f),
             center = origin, radius = radius,
         )
         onDrawBehind {
@@ -201,7 +200,8 @@ private fun DetailInfo(
                 fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (finished) {
                 val ink = homeSkin.detailStamp
-                Text("完\n结", Modifier.border(1.dp, ink, RoundedCornerShape(4.dp)).padding(2.dp),
+                val shape = RoundedCornerShape(4.dp)
+                Text("完\n结", Modifier.background(colors.surface, shape).border(1.dp, ink, shape).padding(2.dp),
                     color = ink, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, lineHeight = 12.sp)
             }
         }
@@ -286,7 +286,7 @@ internal fun DetailNavigation(
                 library.toggleFavorite(sid, detail.title, detail.cover)
             }, contentAlignment = Alignment.Center) {
                 Icon(if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null,
-                    Modifier.size(21.dp), tint = if (favorite) homeSkin.detailFavorite else colors.text)
+                    Modifier.size(21.dp), tint = if (favorite) colors.favorite else colors.text)
             }
             if (detail.title.isNotBlank()) {
                 Box(Modifier.size(44.dp).pressClick(label = "分享") {

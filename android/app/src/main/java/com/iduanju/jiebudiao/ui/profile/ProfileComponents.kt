@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,10 +30,15 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.RenderVectorGroup
+import androidx.compose.ui.graphics.vector.VectorConfig
+import androidx.compose.ui.graphics.vector.VectorProperty
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -58,25 +64,26 @@ internal val profileSubtitle = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 
 internal val profileArtFilter: ColorFilter
     @Composable get() {
         val saturation = LocalSkin.current.artSaturation
-        return androidx.compose.runtime.remember(saturation) {
-            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(saturation) })
+        val tint = homeSkin.profileHero.artTint
+        return remember(saturation, tint) {
+            ColorFilter.colorMatrix(ColorMatrix().apply {
+                setToSaturation(saturation)
+                if (tint != null) {
+                    val channels = floatArrayOf(tint.red, tint.green, tint.blue)
+                    for (row in channels.indices) {
+                        for (column in 0..2) this[row, column] *= .80f
+                        this[row, 4] = channels[row] * 51f
+                    }
+                }
+            })
         }
     }
 
 @Composable
-internal fun Modifier.profileCover(): Modifier {
-    val colors = IdjThemeColors
-    if (!homeSkin.profileToned) return background(colors.surface)
-    val wash = lerp(colors.surface, colors.accent, if (colors.dark) .24f else .16f)
-    return background(Brush.linearGradient(0f to colors.surface, .55f to colors.selectionFill, 1f to wash))
-}
+internal fun Modifier.profileCover(): Modifier = background(IdjThemeColors.card)
 
 @Composable
-internal fun Modifier.profileIllustratedSurface(): Modifier {
-    val colors = IdjThemeColors
-    if (homeSkin.profileToned) return profileCover()
-    return background(Brush.linearGradient(listOf(colors.surface, colors.hairline)))
-}
+internal fun Modifier.profileIllustratedSurface(): Modifier = background(homeSkin.profileIllustration)
 
 @Composable
 internal fun Modifier.profileLayer(hero: Boolean = false): Modifier {
@@ -91,10 +98,8 @@ internal fun Modifier.profileLayer(hero: Boolean = false): Modifier {
 internal fun ProfileHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     val colors = IdjThemeColors
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-        val toned = homeSkin.profileToned
         PlainIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "返回",
-            Modifier.background(if (toned) colors.selectionFill else colors.surface, CircleShape),
-            tint = if (toned) colors.accent else colors.text, onClick = onBack)
+            Modifier.background(colors.surface, CircleShape), tint = colors.text, onClick = onBack)
         Text(title, Modifier.weight(1f).padding(start = 10.dp).semantics { heading() }, color = colors.text,
             style = IdjType.navigationTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
         actions()
@@ -134,14 +139,12 @@ internal fun ProfileSettingsPage(
 internal fun ProfileTabs(labels: List<String>, selected: Int, solid: Boolean = false, onSelect: (Int) -> Unit) {
     val colors = IdjThemeColors
     val scale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth().background(if (solid) colors.surface else colors.hairline, RoundedCornerShape(15.dp)).padding(horizontal = 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(15.dp)).padding(horizontal = 4.dp)) {
         val compact = labels.size > 3
         val minWidth = maxOf(DesignTokens.Icons.target, (if (solid) 49.dp else 37.dp) * scale)
         val capacity = if (compact) (maxWidth / minWidth).toInt() else labels.size
         ProfileChoiceRows(labels, capacity) { index, label ->
-            ProfileChoice(label, selected == index, Modifier.weight(1f),
-                fill = if (solid) colors.selectionFill else colors.surface,
-                ink = if (solid) colors.accent else colors.text, compact = compact) { onSelect(index) }
+            ProfileChoice(label, selected == index, Modifier.weight(1f), compact = compact) { onSelect(index) }
         }
     }
 }
@@ -163,16 +166,16 @@ internal fun <T> ProfileChoiceRows(items: List<T>, capacity: Int, choice: @Compo
 
 @Composable
 internal fun ProfileChoice(
-    label: String, active: Boolean, modifier: Modifier = Modifier, fill: Color = IdjThemeColors.selectionFill,
-    ink: Color = IdjThemeColors.accent, compact: Boolean = true, onSelect: () -> Unit,
+    label: String, active: Boolean, modifier: Modifier = Modifier, compact: Boolean = true, onSelect: () -> Unit,
 ) {
+    val colors = IdjThemeColors
     val amount by animateFloatAsState(if (active) 1f else 0f,
         if (LocalReduceMotion.current) snap() else tween(DesignTokens.Motion.STATE_MS), label = "profileChoice")
     Box(modifier.clip(RoundedCornerShape(12.dp)).selectable(active, role = Role.Tab, onClick = onSelect)
         .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(vertical = 4.dp)
-        .background(fill.copy(alpha = amount), RoundedCornerShape(12.dp)).padding(horizontal = 2.dp),
+        .background(colors.selectionFill.copy(alpha = colors.selectionFill.alpha * amount), RoundedCornerShape(12.dp)).padding(horizontal = 2.dp),
         contentAlignment = Alignment.Center) {
-        Text(label, color = lerp(IdjThemeColors.secondary, ink, amount), textAlign = TextAlign.Center,
+        Text(label, color = lerp(colors.secondary, colors.accent, amount), textAlign = TextAlign.Center,
             style = if (compact) profileSubtitle else IdjType.action,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
     }
@@ -195,8 +198,7 @@ internal fun ProfileCard(modifier: Modifier = Modifier, content: @Composable Col
 internal fun ProfileSection(title: String, compact: Boolean = false, end: @Composable RowScope.() -> Unit = {}) {
     FlowRow(Modifier.fillMaxWidth().padding(start = 2.dp, top = if (compact) 16.dp else 24.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
-        val colors = IdjThemeColors
-        Text(title, Modifier.semantics { heading() }, color = if (homeSkin.profileToned && colors.overlayColors != null) colors.accent else colors.text,
+        Text(title, Modifier.semantics { heading() }, color = IdjThemeColors.text,
             style = IdjType.sectionTitle, fontWeight = FontWeight.Bold)
         end(this)
     }
@@ -207,14 +209,35 @@ internal fun ProfileNote(text: String) {
     Text(text, Modifier.padding(horizontal = 4.dp, vertical = 8.dp), color = IdjThemeColors.tertiary, style = IdjType.meta)
 }
 
+private class CoastFill(private val brush: Brush) : VectorConfig {
+    @Suppress("UNCHECKED_CAST")
+    override fun <Value> getOrDefault(property: VectorProperty<Value>, defaultValue: Value): Value =
+        if (property == VectorProperty.Fill) brush as Value else defaultValue
+}
+
+@Composable
+internal fun ProfileCoast(modifier: Modifier, contentScale: ContentScale = ContentScale.Crop) {
+    val hero = homeSkin.profileHero
+    val fills = remember(hero) {
+        buildMap {
+            hero.skyFill?.let { put("sky", CoastFill(it)) }
+            hero.bayFill?.let { put("bay", CoastFill(it)) }
+        }
+    }
+    val painter = with(ImageVector.vectorResource(R.drawable.profile_coast)) {
+        rememberVectorPainter(defaultWidth, defaultHeight, viewportWidth, viewportHeight, autoMirror = false) { _, _ ->
+            RenderVectorGroup(root, fills)
+        }
+    }
+    Image(painter, null, modifier, contentScale = contentScale, colorFilter = hero.artTint?.let { profileArtFilter })
+}
+
 @Composable
 internal fun ProfileScene(content: @Composable BoxScope.() -> Unit) {
     val height = (LocalConfiguration.current.screenHeightDp.dp * .18f).coerceIn(108.dp, 175.dp)
     Box(Modifier.fillMaxWidth().padding(bottom = 16.dp).height(height).profileLayer(hero = true)) {
-        Image(painterResource(R.drawable.profile_coast), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        if (homeSkin.profileToned) {
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, IdjThemeColors.accent.copy(alpha = .36f)))))
-        }
+        ProfileCoast(Modifier.matchParentSize())
+        homeSkin.profileSceneShade?.let { Box(Modifier.matchParentSize().background(it)) }
         content()
     }
 }

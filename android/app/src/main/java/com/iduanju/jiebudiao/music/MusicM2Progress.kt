@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.CompactDockHeight
 import com.iduanju.jiebudiao.ui.DockHeight
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.mediaColors
 import kotlin.math.abs
 
 internal data class AudioScrub(val seconds: Double, val cancelled: Boolean) {
@@ -42,12 +43,13 @@ internal fun AudioScrubReadout(scrub: State<AudioScrub?>, format: (Double) -> St
     val live = elapsed().toInt().toDouble()
     val target = preview.target ?: live
     val difference = target - live
-    Column(Modifier.background(Color(0xEC112432), RoundedCornerShape(18.dp)).padding(horizontal = 17.dp, vertical = 12.dp),
+    val colors = mediaColors
+    Column(Modifier.background(colors.elevated.copy(alpha = .96f), RoundedCornerShape(18.dp)).padding(horizontal = 17.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(format(target), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
+            Text(format(target), color = colors.text, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
             val delta = if (preview.cancelled) "取消" else (if (difference < 0) "−" else "+") + format(abs(difference))
-            Text(delta, color = Color(0xFFC3E2F4), fontSize = 15.sp)
+            Text(delta, color = colors.secondary, fontSize = 15.sp)
         }
     }
 }

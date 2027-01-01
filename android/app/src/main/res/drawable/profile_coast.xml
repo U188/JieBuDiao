@@ -1,7 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="720dp" android:height="336dp" android:viewportWidth="720" android:viewportHeight="336">
-    <path android:pathData="M0,0H720V205H0Z">
+    <path android:name="sky" android:pathData="M0,0H720V205H0Z">
         <aapt:attr name="android:fillColor">
             <gradient android:startX="0" android:startY="0" android:endX="30" android:endY="205"
                 android:startColor="#6994AB" android:centerColor="#B5C6C6" android:endColor="#FFB177" />
@@ -17,7 +17,7 @@
     <path android:fillColor="#FFF9DB" android:pathData="M400,140a29,29 0,1 0,58 0a29,29 0,1 0,-58 0" />
     <path android:fillColor="#A3A59890" android:pathData="M0,105L65,90 200,143 235,154 273,140 306,149 328,161 387,175 431,184 477,159 495,164 550,139 588,146 656,88 720,87V204H0Z" />
     <path android:fillColor="#738998" android:pathData="M0,110L132,94 222,150 252,161 269,158 291,170 318,168 354,183 393,190H0ZM435,191L492,176 540,160 594,155 675,110 720,90V195Z" />
-    <path android:pathData="M0,191H720V336H0Z">
+    <path android:name="bay" android:pathData="M0,191H720V336H0Z">
         <aapt:attr name="android:fillColor">
             <gradient android:startX="0" android:startY="191" android:endX="7" android:endY="336"
                 android:startColor="#F3C99C" android:centerColor="#88A2A6" android:endColor="#326380" />

@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -130,6 +132,13 @@ private fun tabVisibility(mode: Float, music: Boolean, index: Int): Float {
 
 @Composable
 internal fun SwipeableGlassTabBar(selected: Int, navigation: DockNavigation, onSelect: ((Int) -> Unit)?) {
+    ProvideColors(homeSkin.dock) {
+        DockTabs(selected, navigation, onSelect)
+    }
+}
+
+@Composable
+private fun DockTabs(selected: Int, navigation: DockNavigation, onSelect: ((Int) -> Unit)?) {
     val reduced = LocalReduceMotion.current
     val haptic = LocalHapticFeedback.current
     val interactive = onSelect != null

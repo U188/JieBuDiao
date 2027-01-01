@@ -24,8 +24,6 @@ import com.iduanju.jiebudiao.ui.DockNavigation
 import com.iduanju.jiebudiao.ui.DockTabs
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.ProvideColors
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.tv.TvModePrefs
 
 @Composable
@@ -35,7 +33,7 @@ internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     ProfileSettingsPage("界面与导航", onBack, tab, top = {
         if (tab == 0) ProfileScene {
-            ProvideColors(homeSkin.base) { NavigationPreview(dock, Modifier.align(Alignment.BottomCenter).padding(10.dp)) }
+            NavigationPreview(dock, Modifier.align(Alignment.BottomCenter).padding(10.dp))
         }
         ProfileTabs(listOf("导航入口", "界面外观"), tab) { tab = it }
     }) {
@@ -64,7 +62,7 @@ internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) 
                 SwitchRow("首页双次返回退出", null, "2 秒内连续返回两次退出应用", settings.doubleBackToExit, settings::updateDoubleBackToExit)
             }
         } else {
-            ProvideColors(homeSkin.base) { SkinPicker(dock, settings::selectSkin) }
+            SkinPicker(dock, settings::selectSkin)
             TvModeSwitch()
         }
     }

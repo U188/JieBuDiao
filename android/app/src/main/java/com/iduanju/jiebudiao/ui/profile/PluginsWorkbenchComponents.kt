@@ -250,7 +250,7 @@ private fun EntryRow(title: String, tags: List<String>, action: String?, sub: St
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f, fill = false), color = c.text, style = profileRowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (recommended) DSStatus("推荐", StatusTone.SolidRed)
+                if (recommended) DSStatus("推荐", StatusTone.Accent)
             }
             val detail = (tags + listOfNotNull(sub?.takeIf { it.isNotBlank() })).joinToString(" · ")
             if (detail.isNotEmpty()) Text(detail, color = c.secondary, style = profileSubtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -302,7 +302,7 @@ internal fun PluginSettingsDialog(
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
                 .heightIn(min = 260.dp, max = 580.dp)
-                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, fallbackAlpha = 2.4f)
+                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, veil = c.textVeil)
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -394,7 +394,7 @@ internal fun PluginLogDialog(
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
                 .heightIn(min = 240.dp, max = 560.dp)
-                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, fallbackAlpha = 2.4f)
+                .glassSurface(RoundedCornerShape(24.dp), shadowRadius = 24.dp, veil = c.textVeil)
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

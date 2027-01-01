@@ -20,7 +20,6 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSettingsViewModel) {
@@ -42,7 +41,7 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             M5Note("${configs.size} 台服务器")
-                            Text("$total 首已索引", color = if (homeSkin.musicToned) colors.accent else colors.text, style = IdjType.masthead)
+                            Text("$total 首已索引", color = colors.text, style = IdjType.masthead)
                         }
                         Icon(Icons.Outlined.Storage, null, Modifier.size(36.dp), tint = colors.accent)
                     }
@@ -66,7 +65,7 @@ internal fun M5Nas(list: LazyListState, padding: PaddingValues, vm: MusicSetting
                 Box(Modifier.fillMaxWidth().height(6.dp).background(colors.selectionFill, CircleShape)) {
                     if (total > 0) Spacer(Modifier.fillMaxWidth(count.toFloat() / total).fillMaxHeight().background(colors.accent, CircleShape))
                 }
-                if (homeSkin.musicToned && state == NasSync.Updated) {
+                if (state == NasSync.Updated) {
                     Text(status, style = MusicType.credit, color = colors.success)
                 } else M5Note(status, error = state == NasSync.Unavailable)
                 M5Actions {

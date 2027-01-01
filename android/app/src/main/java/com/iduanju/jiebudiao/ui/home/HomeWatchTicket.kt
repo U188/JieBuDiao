@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Delete
@@ -37,12 +39,13 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.library.LibrarySources
+import com.iduanju.jiebudiao.ui.theme.IdjType
 import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val skin = homeSkin
-    val colors = skin.video
+    val colors = skin.base
     val go = LocalNavigate.current
     val state = rememberLazyListState()
     val metrics = LocalLayoutMetrics.current
@@ -79,7 +82,7 @@ internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, mo
 private fun WatchTicket(record: WatchProgress, onOpen: (String) -> Unit, modifier: Modifier) {
     val app = IdjApp.instance
     val skin = homeSkin
-    val colors = skin.video
+    val colors = skin.base
     val go = LocalNavigate.current
     val metrics = LocalLayoutMetrics.current
     val compact = metrics.widthDp < 356
@@ -89,30 +92,32 @@ private fun WatchTicket(record: WatchProgress, onOpen: (String) -> Unit, modifie
     val subtitle = listOf(source.name, episode).filter { it.isNotBlank() }.joinToString(" · ")
     val tag = when { source.unavailable -> "不可用"; live -> "直播"; else -> "续看" }
     var menu by remember { mutableStateOf(false) }
+    var ticketOpen by remember { mutableStateOf(false) }
+    fun openDetails() {
+        if (source.unavailable) go("library/history") else {
+            Catalog.rememberPreview(record.seriesId, record.title, record.cover)
+            onOpen(record.seriesId)
+        }
+    }
     Row(modifier.padding(horizontal = if (compact) 9.dp else 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)) {
-        Row(Modifier.weight(1f).pressLongClick(.98f, label = "${record.title}，$subtitle", longLabel = "删除观看记录",
-            onLongClick = { menu = true }) {
-            if (source.unavailable) go("library/history") else {
-                Catalog.rememberPreview(record.seriesId, record.title, record.cover)
-                onOpen(record.seriesId)
+        val width = (metrics.widthDp * .14f).dp.coerceIn(43.dp, 64.dp)
+        EditorialCover(record.cover, Modifier.width(width).pressLongClick(label = "查看${record.title}", longLabel = "查看观影票根",
+            onLongClick = { ticketOpen = true }, onClick = ::openDetails), aspect = width / 44.dp, radius = 9.dp)
+        Column(Modifier.weight(1f).pressLongClick(.98f, label = "${record.title}，$subtitle", longLabel = "删除观看记录",
+            onLongClick = { menu = true }, onClick = ::openDetails), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tag, Modifier.videoTag(), fontSize = 11.sp, color = skin.tagInk,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(record.title, color = colors.text, fontSize = 14.sp, lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val width = (metrics.widthDp * .14f).dp.coerceIn(43.dp, 64.dp)
-            EditorialCover(record.cover, Modifier.width(width), aspect = width / 44.dp, radius = 9.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(tag, Modifier.videoTag(), fontSize = 11.sp, color = skin.signal, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(record.title, color = colors.text, fontSize = 14.sp, lineHeight = 20.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(subtitle, color = colors.secondary, fontSize = 11.5.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            GlassMenu(menu, { menu = false }) {
-                GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true) {
-                    menu = false
-                    app.library.removeProgress(record.seriesId)
-                }
+            Text(subtitle, color = colors.secondary, fontSize = 11.5.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        GlassMenu(menu, { menu = false }) {
+            GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true) {
+                menu = false
+                app.library.removeProgress(record.seriesId)
             }
         }
         if (!source.unavailable) {
@@ -126,6 +131,56 @@ private fun WatchTicket(record: WatchProgress, onOpen: (String) -> Unit, modifie
                         if (record.fraction > 0f) drawArc(colors.accent, -90f, 360f * record.fraction, false, style = stroke)
                     }
                     Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp), tint = colors.accent)
+                }
+            }
+        }
+    }
+    if (ticketOpen) TicketDialog(record, subtitle, live) { ticketOpen = false }
+}
+
+@Composable
+private fun TicketDialog(record: WatchProgress, subtitle: String, live: Boolean, dismiss: () -> Unit) {
+    val colors = homeSkin.base
+    val checked = !live && record.fraction >= .95f
+    val status = when { live -> "现场放映"; checked -> "已检票"; else -> "未检票" }
+    val shape = RoundedCornerShape(14.dp)
+    GlassDialog(onDismissRequest = dismiss, title = "观影票根", maxWidth = 380.dp) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("观影票根", Modifier.weight(1f), style = IdjType.navigationTitle, color = colors.text)
+            GlassTextButton("关闭", onClick = dismiss)
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).clip(shape).background(colors.surface)
+            .border(1.dp, colors.cardBorder, shape)) {
+            Box(Modifier.fillMaxWidth()) {
+                if (record.cover.isNotBlank()) EditorialCover(record.cover, Modifier.fillMaxWidth(), radius = 0.dp)
+                if (checked) Spacer(Modifier.align(Alignment.TopEnd).padding(12.dp).size(16.dp)
+                    .background(colors.bg, androidx.compose.foundation.shape.CircleShape)
+                    .border(1.dp, colors.cardBorder, androidx.compose.foundation.shape.CircleShape))
+            }
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("戒不掉 · 私人放映", color = colors.accent, fontSize = 11.sp, letterSpacing = 2.sp)
+                Text(record.title, color = colors.text, style = IdjType.heroTitle)
+                Text(subtitle, color = colors.secondary, style = IdjType.meta)
+            }
+            Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+                val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
+                drawLine(colors.hairline, Offset(0f, center.y), Offset(size.width, center.y), 1.dp.toPx(), pathEffect = dash)
+                drawCircle(colors.bg, center.y, Offset(0f, center.y))
+                drawCircle(colors.bg, center.y, Offset(size.width, center.y))
+            }
+            Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text(status, color = colors.accent, style = IdjType.action)
+                Canvas(Modifier.weight(1f).height(24.dp)) {
+                    val unit = 1.dp.toPx()
+                    var left = 0f
+                    var stripe = 0
+                    while (left + 3 * unit <= size.width) {
+                        val width = (1 + stripe % 3) * unit
+                        drawLine(colors.text, Offset(left + width / 2, 0f), Offset(left + width / 2, size.height), width)
+                        left += width + (2 + stripe % 2) * unit
+                        stripe++
+                    }
                 }
             }
         }

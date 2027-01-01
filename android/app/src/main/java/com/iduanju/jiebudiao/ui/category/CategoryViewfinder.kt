@@ -94,9 +94,9 @@ internal fun CategoryViewfinder(
                 when {
                     series != null -> {
                         if (count > 1) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text((index + 1).toString().padStart(2, '0'), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = homeSkin.signal)
+                            Text((index + 1).toString().padStart(2, '0'), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
                             Box(Modifier.size(34.dp, 1.5.dp).background(colors.hairline)) {
-                                Box(Modifier.fillMaxHeight().fillMaxWidth((index + 1f) / count).background(homeSkin.signal))
+                                Box(Modifier.fillMaxHeight().fillMaxWidth((index + 1f) / count).background(colors.accent))
                             }
                             Text(count.toString().padStart(2, '0'), fontSize = 12.sp, color = colors.secondary, maxLines = 1)
                         }
@@ -232,7 +232,7 @@ private fun FilmLens(
                 close()
             }, skin.signal)
         }
-        Box(Modifier.fillMaxSize(.81f).clip(CircleShape).background(skin.hero), contentAlignment = Alignment.Center) frame@{
+        Box(Modifier.fillMaxSize(.81f).clip(CircleShape).background(skin.detailHero), contentAlignment = Alignment.Center) frame@{
             if (series == null) {
                 Icon(Icons.Outlined.Camera, null, Modifier.fillMaxSize(.38f), tint = colors.tertiary)
                 return@frame

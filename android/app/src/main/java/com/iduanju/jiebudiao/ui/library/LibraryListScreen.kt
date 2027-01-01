@@ -51,7 +51,6 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.LocalBottomInset
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.launch
 
 private enum class ShelfFilter(val title: String) { All("全部"), Live("直播"), Unwatched("未看"), Watching("在看") }
@@ -166,7 +165,7 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
                                     }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                         Text(choice.title, Modifier.padding(horizontal = 7.dp), color = if (active) colors.text else colors.secondary, fontSize = 15.sp,
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-                                        Spacer(Modifier.padding(top = 4.dp).size(27.dp, 2.dp).background(if (active) homeSkin.collectionMarker else Color.Transparent, CircleShape))
+                                        Spacer(Modifier.padding(top = 4.dp).size(27.dp, 2.dp).background(if (active) colors.accent else Color.Transparent, CircleShape))
                                     }
                                 }
                             }
@@ -248,7 +247,7 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
         }
         if (editing) {
             Row(Modifier.align(Alignment.BottomCenter).padding(bottom = bottom).widthIn(max = 540.dp).fillMaxWidth()
-                .padding(horizontal = 12.dp).glassSurface(CircleShape, shadowRadius = 16.dp)
+                .padding(horizontal = 12.dp).glassSurface(CircleShape, shadowRadius = 16.dp, veil = colors.textVeil)
                 .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val all = selectedIds.size == visible.size
                 GlassTextButton(if (all) "取消全选" else "全选", color = colors.text) {
@@ -256,7 +255,7 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
                     selectedIds = if (all) emptySet() else visible.map { it.id }.toSet()
                 }
                 Spacer(Modifier.weight(1f))
-                if (filter == ShelfFilter.All) GlassTextButton("清空", color = colors.secondary) { clearAll = true }
+                if (filter == ShelfFilter.All) GlassTextButton("清空", color = colors.danger) { clearAll = true }
                 GlassButton(if (selectedIds.isEmpty()) "移出所选" else "移出 (${selectedIds.size})", tone = ButtonTone.Danger,
                     size = ButtonSize.Small, enabled = selectedIds.isNotEmpty()) { pending = selectedIds }
             }

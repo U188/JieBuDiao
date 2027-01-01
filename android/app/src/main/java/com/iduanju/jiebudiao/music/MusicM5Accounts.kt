@@ -1,10 +1,8 @@
 package com.iduanju.jiebudiao.music
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Text
@@ -12,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -24,7 +21,6 @@ import com.iduanju.jiebudiao.ui.components.GlassToast
 import com.iduanju.jiebudiao.ui.profile.PluginLoginDialog
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
 internal fun M5Accounts(
@@ -35,7 +31,6 @@ internal fun M5Accounts(
     val store = app.musicStore
     val vm: MusicSettingsViewModel = viewModel(key = "m5-accounts")
     val colors = IdjThemeColors
-    val toned = homeSkin.musicToned
     val go = LocalNavigate.current
     val plugins = app.plugins.plugins.filter { it.type == "music" }
     val duplicates = plugins.groupingBy { it.name }.eachCount()
@@ -49,17 +44,12 @@ internal fun M5Accounts(
                     M5Heading("暂无可用音源")
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        if (toned) {
-                            SettingsJacket(catalogs.indexOf(current), 52.dp)
-                        } else Box(Modifier.rotate(-8f).size(44.dp, 54.dp).background(colors.accent, RoundedCornerShape(9.dp)),
-                            contentAlignment = Alignment.Center) {
-                            Text(current.name.take(1), style = IdjType.heroTitle, color = colors.onAccent)
-                        }
+                        SettingsJacket(catalogs.indexOf(current), 52.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            if (toned) M5Note("当前浏览音源")
-                            Text(current.name, style = if (toned) IdjType.heroTitle else IdjType.masthead, color = colors.text,
-                                maxLines = if (toned) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
-                            if (catalogs.size > 1) M5PrimaryAction(if (toned) "切换音源" else "切换浏览音源", action = chooseSource)
+                            M5Note("当前浏览音源")
+                            Text(current.name, style = IdjType.heroTitle, color = colors.text,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (catalogs.size > 1) M5PrimaryAction("切换音源", action = chooseSource)
                         }
                     }
                 }
@@ -78,14 +68,13 @@ internal fun M5Accounts(
             val resolvers = app.lxMusicStore.sources.count { it.enabled }
             M5Heading("扩展与个人曲库")
             Spacer(Modifier.height(14.dp))
-            val links: @Composable ColumnScope.() -> Unit = {
+            SettingsPanel {
                 SettingsLink(Icons.Outlined.Layers, "MusicFree", "$browsable 个可浏览") { open(M5Page.MusicFree) }
                 SettingsDivider()
                 SettingsLink(Icons.Outlined.GraphicEq, "洛雪音源", "$resolvers 个解析源") { open(M5Page.LX) }
                 SettingsDivider()
                 SettingsLink(Icons.Outlined.Storage, "个人 NAS", "${store.nasConfigs.size} 台", "已同步 ${store.nasTracks.size} 首") { open(M5Page.NAS) }
             }
-            if (toned) SettingsPanel(links) else M5Card(content = links)
         }
     }
     loginId?.let { id ->

@@ -17,10 +17,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -37,7 +41,10 @@ import com.iduanju.jiebudiao.core.plugin.SportsSide
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal fun SportsMatch.bannerCandidate(): String? = cover?.takeIf { image ->
@@ -77,18 +84,28 @@ internal fun FeaturedGames(games: List<SportsCluster>, index: Int, onFocus: (Int
     val multiple = games.size > 1
     val shape = RoundedCornerShape(24.dp)
     val reduce = LocalReduceMotion.current
-    val scope = rememberCoroutineScope()
-    val flash = remember(game.focusKey) { Animatable(0f) }
-    var light by remember { mutableStateOf(Color.Transparent) }
-    fun illuminate(color: Color) {
-        light = color
-        scope.launch {
-            flash.animateTo(1f, tween(320))
-            flash.animateTo(0f, tween(480))
+    val scope = key(game.focusKey, reduce) { rememberCoroutineScope() }
+    val flash = remember(scope) { Animatable(0f) }
+    var homeLit by remember(scope) { mutableStateOf(true) }
+    var illumination by remember(scope) { mutableStateOf<Job?>(null) }
+    fun illuminate(homeTeam: Boolean) {
+        illumination?.cancel()
+        homeLit = homeTeam
+        illumination = scope.launch {
+            if (reduce) {
+                flash.snapTo(1f)
+                delay(800)
+                flash.snapTo(0f)
+            } else {
+                flash.animateTo(1f, tween(320))
+                flash.animateTo(0f, tween(480))
+            }
         }
     }
+    val skin = homeSkin
+    val arenaShadow = skin.arenaShadow
     BoxWithConstraints(Modifier.padding(horizontal = HomeGutter).fillMaxWidth().shadow(12.dp, shape,
-        ambientColor = homeSkin.sportsShadow, spotColor = homeSkin.sportsShadow).cycleOnSwipe(index, games.size, 40.dp, onFocus)) {
+        ambientColor = arenaShadow, spotColor = arenaShadow).cycleOnSwipe(index, games.size, 40.dp, onFocus)) {
         val width = maxWidth
         val pane = width + HomeGutter * 2
         val short = LocalLayoutMetrics.current.heightDp <= 440
@@ -96,23 +113,52 @@ internal fun FeaturedGames(games: List<SportsCluster>, index: Int, onFocus: (Int
         val gap = if (short) 10.dp else (pane * .057f).coerceIn(17.dp, 26.dp)
         val home = teamTint(match.home)
         val away = teamTint(match.away)
-        val base = homeSkin.sportsField
-        val fieldShadow = homeSkin.sportsFieldShadow
-        Image(painterResource(R.drawable.sports_arena), null, contentScale = ContentScale.FillBounds,
+        val court = skin.sportsField
+        val hasTeams = match.home.isNotBlank() && match.away.isNotBlank()
+        Image(painterResource(R.drawable.sports_arena), null, contentScale = ContentScale.FillBounds, alpha = skin.arenaImageAlpha,
             modifier = Modifier.matchParentSize().drawWithCache {
-                fun glow(color: Color, position: Float) = Brush.radialGradient(listOf(color, Color.Transparent),
-                    Offset(this.size.width * position, this.size.height * .37f), this.size.width * .69f)
-                val left = glow(home.copy(.86f), -.09f)
-                val right = glow(away.copy(.83f), 1.09f)
-                val shade = Brush.horizontalGradient(listOf(Color.Transparent, fieldShadow.copy(alpha = .31f), Color.Transparent))
-                val lamp = Brush.radialGradient(listOf(Color.Transparent, light), radius = this.size.width * .56f)
+                val center = this.size.center
+                val tilt = .25f
+                val axis = Offset(1f, tilt) * ((this.size.width + tilt * this.size.height) / (2f * (1f + tilt * tilt)))
+                val kits = Brush.linearGradient(.4985f to home, .5015f to away, start = center - axis, end = center + axis)
+                val clear = court.copy(alpha = 0f)
+                val shade = Brush.linearGradient(.16f to clear, .50f to court.copy(.78f), .84f to clear,
+                    start = center - axis, end = center + axis)
+                val scrim = Brush.verticalGradient(0f to court.copy(.42f), .30f to clear, .43f to clear,
+                    .68f to court.copy(.66f), 1f to court.copy(.82f))
+                val scoreCenter = Offset(center.x, this.size.height * .36f)
+                val scoreRadius = this.size.width * .30f
+                val scoreShade = Brush.radialGradient(listOf(court.copy(.42f), clear), scoreCenter, scoreRadius)
+                val origin = Offset(0f, this.size.height * .56f)
+                val radius = this.size.width * .58f
+                val tint = if (homeLit) home else away
+                val lamp = Brush.radialGradient(0f to Color(0xFFFFF6CB), .32f to tint.copy(.68f), 1f to Color.Transparent,
+                    center = origin, radius = radius)
+                val light = Brush.radialGradient(listOf(Color(0xB3FFF6D8), Color.Transparent), origin, radius)
+                val rays by lazy(LazyThreadSafetyMode.NONE) {
+                    Path().apply {
+                        repeat(11) { slot ->
+                            val angle = (slot - 5) * .192f
+                            moveTo(origin.x, origin.y)
+                            lineTo(radius * kotlin.math.cos(angle), origin.y + radius * kotlin.math.sin(angle))
+                            lineTo(radius * kotlin.math.cos(angle + .05f), origin.y + radius * kotlin.math.sin(angle + .05f))
+                            close()
+                        }
+                    }
+                }
                 onDrawWithContent {
-                    drawRect(base)
-                    drawRect(left)
-                    drawRect(right)
+                    if (hasTeams) {
+                        drawRect(kits)
+                        drawRect(shade)
+                    } else drawRect(court)
                     drawContent()
-                    drawRect(shade)
-                    if (flash.value > 0f) drawRect(lamp, alpha = flash.value * .84f)
+                    scale(1f, this.size.height * .65f / scoreRadius, scoreCenter) { drawRect(scoreShade) }
+                    drawRect(scrim)
+                    skin.arenaLight?.let { drawRect(it) }
+                    if (flash.value > 0f) scale(if (homeLit) 1f else -1f, 1f, center) {
+                        drawRect(lamp, alpha = flash.value * .8f)
+                        drawPath(rays, light, alpha = flash.value * .8f)
+                    }
                 }
             })
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -120,18 +166,18 @@ internal fun FeaturedGames(games: List<SportsCluster>, index: Int, onFocus: (Int
                 .padding(horizontal = 8.dp).padding(top = if (short) 12.dp else (pane * .056f).coerceIn(20.dp, 28.dp), bottom = if (short) 3.dp else 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (match.isLive) Spacer(Modifier.size(7.dp).background(SportsIndicator, CircleShape))
+                    if (match.isLive) Spacer(Modifier.size(7.dp).background(skin.sportsIndicator, CircleShape))
                     Text(match.phaseText, style = IdjType.action, fontSize = 13.sp, lineHeight = 18.sp,
-                        color = homeSkin.sportsPhase, textAlign = TextAlign.Center)
+                        color = skin.sportsPhase, textAlign = TextAlign.Center)
                 }
-                if (match.home.isNotBlank() && match.away.isNotBlank()) {
+                if (hasTeams) {
                     val rise = remember(game.focusKey) { Animatable(if (reduce) 1f else 0f) }
                     LaunchedEffect(rise, reduce) { if (reduce) rise.snapTo(1f) else rise.animateTo(1f, tween(320)) }
                     Row(Modifier.fillMaxWidth()) {
                         @Composable
-                        fun RowScope.Team(side: SportsSide?, name: String, tint: Color) {
+                        fun RowScope.Team(side: SportsSide?, name: String, homeTeam: Boolean) {
                             val label = side?.shortName?.takeIf(String::isNotBlank) ?: name
-                            val hold = if (reduce) Modifier else Modifier.pressLongClick(onLongClick = { illuminate(tint) }, onClick = open)
+                            val hold = Modifier.pressLongClick(longLabel = "为${label}应援", onLongClick = { illuminate(homeTeam) }, onClick = open)
                             Column(Modifier.weight(1f).graphicsLayer {
                                 alpha = .48f + .52f * rise.value
                                 translationY = 5.dp.toPx() * (1f - rise.value)
@@ -141,9 +187,9 @@ internal fun FeaturedGames(games: List<SportsCluster>, index: Int, onFocus: (Int
                                     textAlign = TextAlign.Center, maxLines = if (short) 1 else 3, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Team(match.homeSide, match.home, home)
+                        Team(match.homeSide, match.home, homeTeam = true)
                         Score(match, width, size)
-                        Team(match.awaySide, match.away, away)
+                        Team(match.awaySide, match.away, homeTeam = false)
                     }
                 } else {
                     Text(match.title, style = IdjType.heroTitle, color = Color.White, textAlign = TextAlign.Center)
@@ -156,9 +202,10 @@ internal fun FeaturedGames(games: List<SportsCluster>, index: Int, onFocus: (Int
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "上一场", tint = Color(0xCCECF4FF))
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    if (action != null) PillButton(action.label, icon = action.icon, tone = PillTone.White,
-                        small = pane < 360.dp || LocalDensity.current.fontScale > 1.2f, height = 39.dp, onClick = action.run)
-                    else Row(Modifier.heightIn(min = 48.dp).pressClick(onClick = open), verticalAlignment = Alignment.CenterVertically) {
+                    if (action != null) ProvideColors(skin.arenaButton) {
+                        PillButton(action.label, icon = action.icon,
+                            small = pane < 360.dp || LocalDensity.current.fontScale > 1.2f, height = 39.dp, onClick = action.run)
+                    } else Row(Modifier.heightIn(min = 48.dp).pressClick(onClick = open), verticalAlignment = Alignment.CenterVertically) {
                         Text("比赛详情", style = IdjType.action, color = Color.White)
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Color.White)
                     }
@@ -187,18 +234,24 @@ internal fun FocusMarks(count: Int, index: Int) {
 private fun Score(match: SportsMatch, width: Dp, crest: Dp) {
     val size = if (crest == 54.dp) 40.dp else (width * if (match.nbaScore == null) .13f else .15f).coerceIn(33.dp, 76.dp)
     Box(Modifier.height(crest), contentAlignment = Alignment.Center) {
-        SportsScore(match, width - crest * 2 - 24.dp, size, Color.White)
+        SportsScore(match, width - crest * 2 - 24.dp, size, Color.White, homeSkin.sportsIndicator)
     }
 }
 
 @Composable
-internal fun SportsScore(match: SportsMatch, width: Dp, size: Dp, color: Color) {
-    val value = match.nbaScore ?: match.nbaTime?.takeIf { match.phase == SportsPhase.UPCOMING } ?: "VS"
+internal fun SportsScore(match: SportsMatch, width: Dp, size: Dp, color: Color, separator: Color = color) {
+    val score = match.nbaScore
+    val value = score ?: match.nbaTime?.takeIf { match.phase == SportsPhase.UPCOMING } ?: "VS"
     val density = LocalDensity.current
     val style = IdjType.matchScore.copy(fontFamily = scoreFace, fontSize = with(density) { size.toSp() },
         lineHeight = with(density) { (size * 1.15f).toSp() }, fontWeight = FontWeight.Bold)
     val measure = rememberTextMeasurer().measure(value, style, softWrap = false)
     val scale = with(density) { (width.toPx() / measure.size.width).coerceIn(.1f, 1f) }
-    Text(value, style = style, fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale,
+    val label = buildAnnotatedString {
+        append(value)
+        val colon = score?.indexOf(':') ?: -1
+        if (colon >= 0 && separator != color) addStyle(SpanStyle(color = separator), colon, colon + 1)
+    }
+    Text(label, style = style, fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale,
         color = color, maxLines = 1, softWrap = false)
 }

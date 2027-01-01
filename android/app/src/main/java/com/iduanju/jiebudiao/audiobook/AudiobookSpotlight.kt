@@ -38,7 +38,7 @@ import com.iduanju.jiebudiao.ui.components.GlassToast
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.LocalIdjColors
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
 
 @Composable
 internal fun AudiobookSpotlight(
@@ -64,15 +64,15 @@ internal fun AudiobookSpotlight(
                     .clickable(role = Role.Button, onClickLabel = "查看《${book.title}》详情") { onOpen(book) }) {
                     AudiobookJacket(book, Modifier.offset(x = if (layout.textOnlyReaders) 9.dp else 15.dp, y = (-10).dp)
                         .width(cover).wrapContentHeight(Alignment.Top, unbounded = true).bookArrival(book.key)
-                        .semantics { contentDescription = book.title }, featured = true)
+                        .semantics { contentDescription = book.title }, featured = true, soundscape = true)
                 }
                 Column(Modifier.weight(1f).padding(top = 10.dp, bottom = 5.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SpotlightTitle(book, layout) { onOpen(book) }
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(if (layout.compact) 3.dp else 9.dp)) {
-                        val colors = IdjThemeColors.copy(accent = Color(0xFFF7FBFA), onAccent = tone.deep)
-                        CompositionLocalProvider(LocalIdjColors provides colors) {
+                        val colors = IdjThemeColors
+                        ProvideColors(colors.copy(accent = Color(0xFFF7FBFA), onAccent = tone.deep, overlayColors = colors)) {
                             AudiobookListen(book, null, Modifier.weight(1f, fill = false).widthIn(min = 96.dp),
                                 compact = layout.textOnlyReaders)
                         }

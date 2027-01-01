@@ -35,7 +35,6 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 internal class MusicM3SearchPosition {
     var index = 0
@@ -207,7 +206,7 @@ internal fun MusicM3SearchTab(
 @Composable
 private fun M3Field(query: String, hint: String, change: (String) -> Unit, submit: () -> Unit) {
     val colors = IdjThemeColors
-    GlassSearchField(query, change, Modifier.padding(top = 8.dp, bottom = 4.dp), placeholder = hint, colors = homeSkin.musicSearchField, trailing = {
+    GlassSearchField(query, change, Modifier.padding(top = 8.dp, bottom = 4.dp), placeholder = hint, trailing = {
         Box(Modifier.width(1.dp).height(20.dp).background(colors.hairline))
         TextButton(submit, enabled = query.isNotBlank()) {
             Text("搜索", style = IdjType.action, color = if (query.isBlank()) colors.tertiary else colors.accent)

@@ -28,7 +28,6 @@ import com.iduanju.jiebudiao.core.plugin.AudiobookProgress
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -246,7 +245,6 @@ private fun AudiobookChapterRow(
     modifier: Modifier, onPlay: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    val activeInk = homeSkin.audioDetail
     val top = if (first) 16.dp else 0.dp
     val bottom = if (end) 16.dp else 0.dp
     val status = buildList {
@@ -263,12 +261,12 @@ private fun AudiobookChapterRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(chapter.title, style = audiobookListTitle,
-                    color = when { active -> activeInk; heard -> colors.secondary; else -> colors.text })
+                    color = when { active -> colors.accent; heard -> colors.secondary; else -> colors.text })
                 if (status.isNotEmpty()) Text(status.joinToString(" · "), style = audiobookByline,
                     color = if (chapter.isVip) colors.warning else colors.secondary)
             }
             Icon(if (active) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow, null, Modifier.size(21.dp),
-                tint = if (active) activeInk else colors.accent)
+                tint = if (active) colors.accent else colors.secondary)
         }
     }
 }

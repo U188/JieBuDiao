@@ -147,14 +147,14 @@ internal fun TopBar(
                         val fav = channel != null && session.isLiveFavorite(channel)
                         val target = if (TVBoxId.isLive(session.seriesId)) "频道" else "直播间"
                         CircleBtn(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "取消收藏$target" else "收藏$target", enabled && channel != null, dims.button, dims.buttonIcon,
-                            tint = if (fav) pc.accent else Color.White) {
+                            tint = if (fav) pc.favorite else Color.White) {
                             channel?.let { session.toggleLiveFavorite(it) }
                             session.hint = if (fav) "已取消收藏" else "已收藏$target"
                         }
                     } else {
                         val fav = lib.isFavorite(session.seriesId)
                         CircleBtn(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) "取消收藏" else "收藏", enabled, buttonSize, dims.buttonIcon,
-                            tint = if (fav) Color(0xFFFFAE8D) else Color.White, plain = true) { d?.let { lib.toggleFavorite(session.seriesId, it.title, it.cover) } }
+                            tint = if (fav) pc.favorite else Color.White, plain = true) { d?.let { lib.toggleFavorite(session.seriesId, it.title, it.cover) } }
                     }
                 }
                 if (padSplit) CircleBtn(Icons.Filled.GridView, if (ui.padDrawerOpen) "收起选集" else "展开选集", enabled, dims.button, dims.buttonIcon,
@@ -350,7 +350,7 @@ internal fun PortraitDockRow(
             Row(
                 Modifier.weight(1f, fill = false).height(36.dp)
                     .clip(CircleShape)
-                    .background(if (episodesActive) pc.accentSoft else Color.Black.copy(0.32f))
+                    .background(if (episodesActive) pc.selectionFill else Color.Black.copy(0.32f))
                     .border(0.7.dp, if (episodesActive) pc.accentLine else Color.White.copy(0.14f), CircleShape)
                     .pressClick(0.95f, enabled = enabled, label = epPillText, onClick = onEpisodes)
                     .padding(horizontal = 12.dp),
@@ -371,7 +371,7 @@ internal fun PortraitDockRow(
         Row(
             Modifier.height(36.dp)
                 .clip(CircleShape)
-                .background(if (speedActive) pc.accentSoft else Color.Black.copy(0.32f))
+                .background(if (speedActive) pc.selectionFill else Color.Black.copy(0.32f))
                 .border(0.7.dp, if (speedActive) pc.accentLine else Color.White.copy(0.14f), CircleShape)
                 .pressClick(0.95f, enabled = enabled, label = "倍速 $speedLabel", onClick = onSpeed)
                 .padding(horizontal = 12.dp),
@@ -454,7 +454,7 @@ private fun MetaRow(session: PlayerSession, ui: PlayerUi, label: String, enabled
 @Composable
 private fun LinePill(session: PlayerSession, enabled: Boolean, onClick: () -> Unit) {
     val name = session.line?.name?.ifBlank { null } ?: "线路 ${session.currentLineIndex + 1}"
-    Row(Modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.accent.copy(0.20f)).pressClick(0.96f, enabled = enabled, label = "线路 $name", onClick = onClick)
+    Row(Modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.selectionFill).pressClick(0.96f, enabled = enabled, label = "线路 $name", onClick = onClick)
         .padding(start = 7.dp, end = 3.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, color = mediaColors.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 108.dp))
         Icon(Icons.Filled.ExpandMore, null, Modifier.size(14.dp), tint = mediaColors.accent)
@@ -480,7 +480,7 @@ internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdr
         if (text.isNotEmpty()) shown[0] = text
         Column(
             Modifier.clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF181A20).copy(alpha = 0.88f))
+                .background(PlayerGlass.copy(alpha = .88f))
                 .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                 .semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -503,7 +503,7 @@ internal fun BoxScope.PlayerStatus(session: PlayerSession, backdrop: GlassBackdr
         Row(
             Modifier.height(34.dp)
                 .clip(CircleShape)
-                .background(if (session.shuttle) pc.surface else Color(0xFF14161B).copy(alpha = 0.84f))
+                .background(if (session.shuttle) pc.surface else pc.bg.copy(alpha = pc.textVeil))
                 .border(0.7.dp, if (locked) pc.accent.copy(0.45f) else Color.White.copy(0.14f), CircleShape)
                 .then(if (locked) Modifier.pressClick(0.95f, label = "恢复正常倍速") { session.endHold(force = true) } else Modifier)
                 .padding(horizontal = 14.dp),
@@ -537,7 +537,7 @@ private fun Hint(session: PlayerSession, modifier: Modifier) {
         h, color = Color.White, fontSize = if (h.length > 10) 14.sp else 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
         modifier = modifier.offset(y = (-96).dp).padding(horizontal = 32.dp).semantics { liveRegion = LiveRegionMode.Polite }
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF181A20).copy(alpha = 0.86f))
+            .background(PlayerGlass.copy(alpha = .86f))
             .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 8.dp),
     )
@@ -549,7 +549,7 @@ private fun ErrorCard(session: PlayerSession, message: String, backdrop: GlassBa
     Column(
         modifier.padding(28.dp).widthIn(max = 320.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(if (session.shuttle) pc.bg else Color(0xFF1A1C22).copy(alpha = 0.92f))
+            .background(if (session.shuttle) pc.bg else pc.bg.copy(alpha = .92f))
             .border(0.5.dp, pc.text.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(horizontal = 22.dp, vertical = 20.dp),
@@ -558,7 +558,7 @@ private fun ErrorCard(session: PlayerSession, message: String, backdrop: GlassBa
         Icon(Icons.Filled.ErrorOutline, null, Modifier.size(28.dp), tint = pc.accentWarm)
         Text(message, color = pc.text.copy(0.92f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Assertive })
-        session.line?.name?.takeIf { session.multiLine && it.isNotBlank() }?.let { Text("当前线路：$it", color = pc.text.copy(0.55f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+        session.line?.name?.takeIf { session.multiLine && it.isNotBlank() }?.let { Text("当前线路：$it", color = pc.tertiary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (session.canSwitchSource) {
@@ -606,7 +606,7 @@ internal fun LandChip(
         Modifier.pressLongClick(label = label, longLabel = "清除$title", onLongClick = onLongClick, onClick = onClick)
     } else Modifier.pressClick(enabled = enabled, label = label, onClick = onClick)
     Row(Modifier.heightIn(min = 34.dp).graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-        .clip(CircleShape).background(if (on) pc.accentSoft else Color.White.copy(0.10f))
+        .clip(CircleShape).background(if (on) pc.selectionFill else Color.White.copy(0.10f))
         .border(0.8.dp, if (on) pc.accentLine else Color.White.copy(0.12f), CircleShape)
         .then(action).padding(horizontal = 13.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

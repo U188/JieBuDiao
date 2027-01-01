@@ -161,7 +161,7 @@ fun PlainIconButton(
         modifier.size(DesignTokens.Icons.target).pressScale(src, .98f).clip(CircleShape)
             .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, Modifier.size(iconSize), tint = if (enabled) tint else tint.copy(alpha = tint.alpha * 0.38f)) }
+    ) { Icon(icon, label, Modifier.size(iconSize), tint = if (enabled) tint else IdjThemeColors.disabled) }
 }
 
 // MARK: switch / checkbox / radio
@@ -180,9 +180,16 @@ fun GlassSwitch(
     val src = remember { MutableInteractionSource() }
     val on = animateFloatAsState(if (checked) 1f else 0f, DS.select(), label = "switch")
     val track = animateColorAsState(
-        if (checked) colors.accent else if (colors.dark) Color.White.copy(0.16f) else Color.Black.copy(0.12f), tween(Motion.SHORT), label = "switchTrack")
+        when { !checked -> colors.hairline; enabled -> colors.accent; else -> colors.disabled },
+        tween(Motion.SHORT), label = "switchTrack")
+    val thumb = animateColorAsState(when {
+        checked && enabled -> colors.onAccent
+        checked -> colors.surface
+        enabled -> colors.secondary
+        else -> colors.disabled
+    }, tween(Motion.SHORT), label = "switchThumb")
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val rim = if (colors.dark) Color.White.copy(0.14f) else Color.Black.copy(0.06f)
+    val rim = colors.secondary.copy(alpha = .16f)
     Box(
         modifier
             .then(
@@ -190,8 +197,7 @@ fun GlassSwitch(
                     .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
                 else Modifier,
             )
-            .sizeIn(minWidth = 50.dp, minHeight = if (onCheckedChange != null) DesignTokens.Icons.target else 30.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.4f },
+            .sizeIn(minWidth = 50.dp, minHeight = if (onCheckedChange != null) DesignTokens.Icons.target else 30.dp),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(50.dp, 30.dp)) {
@@ -205,9 +211,15 @@ fun GlassSwitch(
             val k = if (rtl) 1f - on.value else on.value
             val cx = r + travel * k
             drawCircle(Color.Black.copy(0.18f), tr + 0.6.dp.toPx(), Offset(cx, r + 1.dp.toPx()))
-            drawCircle(Color.White, tr, Offset(cx, r))
+            drawCircle(thumb.value, tr, Offset(cx, r))
         }
     }
+}
+
+private fun IdjColors.choiceOutline(selected: Boolean, enabled: Boolean) = when {
+    !enabled -> disabled
+    selected -> accent
+    else -> secondary.copy(alpha = .8f)
 }
 
 /** 22 dp rounded check box. */
@@ -218,17 +230,18 @@ fun GlassCheckbox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modif
     val src = remember { MutableInteractionSource() }
     val k = animateFloatAsState(if (checked) 1f else 0f, DS.select(), label = "check")
     val shape = RoundedCornerShape(7.dp)
+    val outline = c.choiceOutline(checked, enabled)
     Box(
         modifier.then(
             if (onCheckedChange != null) Modifier.toggleable(checked, src, null, enabled, Role.Checkbox) { haptics.toggle(it); onCheckedChange(it) }
                 .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier).size(DesignTokens.Icons.target)
             else Modifier,
-        ).graphicsLayer { alpha = if (enabled) 1f else 0.4f },
+        ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(22.dp).clip(shape).background(c.glass).border(1.2.dp, if (checked) c.accent else c.secondary.copy(0.55f), shape), contentAlignment = Alignment.Center) {
-            Box(Modifier.matchParentSize().graphicsLayer { alpha = k.value.coerceIn(0f, 1f) }.background(c.accent))
-            Icon(Icons.Rounded.Check, null, Modifier.size(16.dp).graphicsLayer { scaleX = k.value; scaleY = k.value; alpha = k.value.coerceIn(0f, 1f) }, tint = c.onAccent)
+        Box(Modifier.size(22.dp).clip(shape).background(c.glass).border(1.2.dp, outline, shape), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().graphicsLayer { alpha = k.value.coerceIn(0f, 1f) }.background(if (enabled) c.accent else c.disabled))
+            Icon(Icons.Rounded.Check, null, Modifier.size(16.dp).graphicsLayer { scaleX = k.value; scaleY = k.value; alpha = k.value.coerceIn(0f, 1f) }, tint = if (enabled) c.onAccent else c.surface)
         }
     }
 }
@@ -238,11 +251,12 @@ fun GlassCheckbox(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modif
 fun GlassRadio(selected: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = IdjThemeColors
     val k = animateFloatAsState(if (selected) 1f else 0f, DS.select(), label = "radio")
-    Canvas(modifier.size(22.dp).graphicsLayer { alpha = if (enabled) 1f else 0.4f }) {
+    val outline = c.choiceOutline(selected, enabled)
+    Canvas(modifier.size(22.dp)) {
         val r = size.minDimension / 2f
         drawCircle(c.glass, r)
-        drawCircle(if (selected) c.accent else c.secondary.copy(0.55f), r - 0.6.dp.toPx(), style = Stroke(1.2.dp.toPx()))
-        if (k.value > 0.01f) drawCircle(c.accent, (r - 5.dp.toPx()) * k.value)
+        drawCircle(outline, r - 0.6.dp.toPx(), style = Stroke(1.2.dp.toPx()))
+        if (k.value > 0.01f) drawCircle(if (enabled) c.accent else c.disabled, (r - 5.dp.toPx()) * k.value)
     }
 }
 
@@ -269,8 +283,8 @@ fun SelectRow(title: String, selected: Boolean, modifier: Modifier = Modifier, n
     val c = IdjThemeColors
     val haptics = rememberHaptics()
     val bg by animateColorAsState(if (selected && !radio) c.selectionFill else Color.Transparent, tween(Motion.SHORT), label = "selectRow")
-    val ink = if (enabled) c.text else c.disabled
-    val detailInk = when { !enabled -> c.disabled; selected -> ink; else -> c.secondary }
+    val ink = when { !enabled -> c.disabled; selected -> c.accent; else -> c.text }
+    val detailInk = if (enabled) c.secondary else c.disabled
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bg)
             .selectable(selected, remember { MutableInteractionSource() }, null, enabled, Role.RadioButton) { if (!selected) haptics.select(); onClick() }
@@ -291,12 +305,12 @@ fun SelectRow(title: String, selected: Boolean, modifier: Modifier = Modifier, n
 private fun OptionRowFrame(title: String, note: String?, modifier: Modifier, enabled: Boolean, trailing: @Composable () -> Unit) {
     val c = IdjThemeColors
     Row(
-        modifier.fillMaxWidth().heightIn(min = if (note == null) 52.dp else 64.dp).padding(horizontal = 4.dp, vertical = 8.dp).graphicsLayer { alpha = if (enabled) 1f else 0.38f },
+        modifier.fillMaxWidth().heightIn(min = if (note == null) 52.dp else 64.dp).padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = c.text, style = IdjType.body)
-            if (note != null) Text(note, color = c.secondary, style = IdjType.meta, modifier = Modifier.padding(top = 2.dp))
+            Text(title, color = if (enabled) c.text else c.disabled, style = IdjType.body)
+            if (note != null) Text(note, color = if (enabled) c.secondary else c.disabled, style = IdjType.meta, modifier = Modifier.padding(top = 2.dp))
         }
         trailing()
     }
@@ -332,8 +346,10 @@ fun GlassSlider(
     val fraction = rememberUpdatedState(((value - valueRange.start) / span).coerceIn(0f, 1f))
     var dragging by remember { mutableStateOf(false) }
     val grow = animateFloatAsState(if (dragging) 1f else 0f, DS.press(), label = "sliderGrow")
-    val rail = if (colors.dark) Color.White.copy(0.18f) else Color.Black.copy(0.12f)
-    val tickInk = if (colors.dark) Color.White.copy(0.35f) else Color.Black.copy(0.22f)
+    val rail = colors.hairline
+    val active = if (enabled) colors.accent else colors.disabled
+    val thumb = if (enabled) colors.onAccent else colors.surface
+    val tickInk = colors.secondary.copy(alpha = .65f)
     Canvas(
         modifier
             .fillMaxWidth()
@@ -349,7 +365,6 @@ fun GlassSlider(
                 }
             }
             .progressSemantics(value.coerceIn(valueRange.start, valueRange.endInclusive), valueRange, steps)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .then(
                 if (!enabled) Modifier else Modifier.pointerInput(valueRange, steps) {
                     val inset = 11.dp.toPx()
@@ -386,14 +401,15 @@ fun GlassSlider(
         val x = inset + w * fraction.value
         val r = CornerRadius(th / 2f, th / 2f)
         drawRoundRect(rail, Offset(inset, cy - th / 2f), Size(w, th), r)
-        drawRoundRect(colors.accent, Offset(inset, cy - th / 2f), Size((x - inset).coerceAtLeast(0f), th), r)
+        drawRoundRect(active, Offset(inset, cy - th / 2f), Size((x - inset).coerceAtLeast(0f), th), r)
         if (steps in 1..24) for (i in 0..steps + 1) {
             val tx = inset + w * i / (steps + 1f)
-            drawCircle(if (tx <= x) Color.White.copy(0.75f) else tickInk, 1.4.dp.toPx(), Offset(tx, cy))
+            drawCircle(if (tx <= x) thumb else tickInk, 1.4.dp.toPx(), Offset(tx, cy))
         }
         val kr = 10.dp.toPx() + 1.5.dp.toPx() * grow.value
         drawCircle(Color.Black.copy(0.16f), kr + 1.dp.toPx(), Offset(x, cy + 1.dp.toPx()))
-        drawCircle(Color.White, kr, Offset(x, cy))
+        drawCircle(active, kr, Offset(x, cy))
+        drawCircle(thumb, kr - 2.dp.toPx(), Offset(x, cy))
     }
 }
 
@@ -427,7 +443,7 @@ fun GlassProgressBar(progress: () -> Float, modifier: Modifier = Modifier, heigh
         modifier.fillMaxWidth().height(height).clip(CircleShape)
             .semantics { stateDescription = "${(progress().coerceIn(0f, 1f) * 100).roundToInt()}%" }
             .drawBehind {
-                drawRect(if (colors.dark) Color.White.copy(0.16f) else Color.Black.copy(0.10f))
+                drawRect(colors.hairline)
                 val k = progress().coerceIn(0f, 1f)
                 if (k > 0f) drawRoundRect(colors.accent, size = Size(size.width * k, size.height), cornerRadius = CornerRadius(size.height / 2f, size.height / 2f))
             },
@@ -437,11 +453,13 @@ fun GlassProgressBar(progress: () -> Float, modifier: Modifier = Modifier, heigh
 /** Thin indeterminate bar for list footers / page refreshes. */
 @Composable
 fun GlassLoadingBar(modifier: Modifier = Modifier, height: Dp = 3.dp, colors: IdjColors = IdjThemeColors) {
-    val t = rememberInfiniteTransition(label = "bar")
-    val k = t.animateFloat(-0.4f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "k")
+    val position = if (LocalReduceMotion.current) null else {
+        rememberInfiniteTransition(label = "bar").animateFloat(-0.4f, 1f,
+            infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "k")
+    }
     Box(modifier.fillMaxWidth().height(height).clip(CircleShape).progressSemantics().drawBehind {
-        drawRect(if (colors.dark) Color.White.copy(0.10f) else Color.Black.copy(0.06f))
-        drawRoundRect(colors.accent, Offset(size.width * k.value, 0f), Size(size.width * 0.4f, size.height), CornerRadius(size.height / 2f, size.height / 2f))
+        drawRect(colors.hairline)
+        drawRoundRect(colors.accent, Offset(size.width * (position?.value ?: .3f), 0f), Size(size.width * 0.4f, size.height), CornerRadius(size.height / 2f, size.height / 2f))
     })
 }
 
@@ -454,14 +472,14 @@ fun OptionChip(text: String, selected: Boolean, modifier: Modifier = Modifier, o
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     Row(
-        modifier.pressScale(src).graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+        modifier.pressScale(src)
             .selectable(selected, src, null, enabled, Role.RadioButton) { if (!selected) haptics.select(); onClick() }
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight()
-            .glassPill(CircleShape, selected = selected, dark = c.dark, accent = c.accent)
+            .glassPill(CircleShape, selected = selected, dark = c.dark, accent = c.accent, neutralSelected = !enabled)
             .heightIn(min = minHeight).padding(horizontal = 13.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
-        val ink = if (selected) c.accent else if (onMedia) Color.White.copy(0.86f) else c.text
+        val ink = when { !enabled -> c.disabled; selected -> c.accent; onMedia -> c.mediaInk.copy(.86f); else -> c.text }
         if (icon != null) Icon(icon, null, Modifier.size(15.dp), tint = ink)
         Text(text, color = ink, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false)
     }
@@ -486,9 +504,9 @@ fun <T> GlassSegments(
     val track = RoundedCornerShape(12.dp)
     val thumb = RoundedCornerShape(9.5.dp)
     BoxWithConstraints(
-        modifier.fillMaxWidth().graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .clip(track).background(if (c.dark) Color.Black.copy(0.28f) else Color.Black.copy(0.05f))
-            .border(0.8.dp, if (c.dark) Color.White.copy(0.10f) else Color.Black.copy(0.06f), track).padding(2.5.dp),
+        modifier.fillMaxWidth()
+            .clip(track).background(if (onMedia) c.mediaBase.copy(.72f) else c.surface)
+            .border(0.8.dp, c.hairline, track).padding(2.5.dp),
     ) {
         val w = maxWidth / options.size.coerceAtLeast(1)
         if (idx >= 0) {
@@ -497,8 +515,8 @@ fun <T> GlassSegments(
                 Box(
                     Modifier.offset { IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight()
                         .then(if (c.dark) Modifier else Modifier.shadow(2.dp, thumb, ambientColor = c.shadowThumb, spotColor = c.shadowThumb))
-                        .clip(thumb).background(if (c.dark) Color.White.copy(0.17f) else Color.White)
-                        .border(0.8.dp, if (c.dark) Color.White.copy(0.16f) else Color.Black.copy(0.04f), thumb),
+                        .clip(thumb).background(c.selectionFill)
+                        .border(0.8.dp, if (enabled) c.accentLine else c.hairline, thumb),
                 )
             }
         }
@@ -511,7 +529,7 @@ fun <T> GlassSegments(
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, color = if (on) (if (onMedia) Color.White else c.text) else c.secondary, fontSize = 12.5.sp,
+                    Text(label, color = when { !enabled -> c.disabled; on -> c.accent; else -> c.secondary }, fontSize = 12.5.sp,
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }

@@ -54,7 +54,7 @@ internal fun AudiobookHistoryRow(
     val detail = if (editing) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "查看${entry.name}详情") { go(route) }
     Column(Modifier.fillMaxWidth().then(if (firstDay) Modifier.dropShadow(shape, audiobookPanelShadow) else Modifier)
         .clip(shape).background(colors.surface)
-        .background(if (checked == true) colors.accent.copy(alpha = .08f) else Color.Transparent)
+        .background(if (checked == true) colors.selectionFill else Color.Transparent)
         .then(select).padding(horizontal = side)) {
         if (!first) Hairline()
         Row(Modifier.fillMaxWidth().padding(top = 15.dp), horizontalArrangement = Arrangement.spacedBy(if (width <= 350.dp) 8.dp else 11.dp)) {

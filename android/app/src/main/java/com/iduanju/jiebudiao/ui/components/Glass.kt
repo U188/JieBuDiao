@@ -106,7 +106,7 @@ fun Modifier.glassSurface(
     shape: CornerBasedShape,
     backdrop: GlassBackdropState? = null,
     dark: Boolean = IdjThemeColors.dark,
-    base: Color = if (dark == IdjThemeColors.dark) IdjThemeColors.surface else Color(0xFF15171C),
+    base: Color = if (dark == IdjThemeColors.dark) IdjThemeColors.surface else LocalSkin.current.branch(dark).base.surface,
     shadowRadius: Dp = 18.dp,
     activeOverlay: Color = Color.Transparent,
     fallbackAlpha: Float = 0.90f,
@@ -126,16 +126,16 @@ fun Modifier.glassSurface(
 
 @Composable
 internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): Modifier {
-    val base = colors.tabbar
+    val skin = LocalSkin.current
+    val base = if (mini) colors.miniSurface else colors.tabbar
+    val fill = if (skin.liquidGlass) base.copy(alpha = glassLerp(1f, base.alpha, skin.glassStrength)) else base
     if (!mini) {
-        val skin = LocalSkin.current
-        val opacity = if (skin.liquidGlass) glassLerp(.99f, .83f, skin.glassStrength) else base.alpha
         val shade = Color(0xFF19364B).copy(alpha = if (colors.dark) .22f else .16f)
         val highlight = Color.White.copy(alpha = if (colors.dark) .72f else 1f)
         val warm = colors.ornamentGold
         return dropShadow(CircleShape, Shadow(radius = 24.dp, color = shade, offset = DpOffset(0.dp, 10.dp)))
             .dropShadow(CircleShape, Shadow(radius = 5.dp, color = shade.copy(alpha = .10f), offset = DpOffset(0.dp, 2.dp)))
-            .background(base.copy(alpha = opacity), CircleShape)
+            .background(fill, CircleShape)
             .background(Brush.verticalGradient(
                 0f to highlight.copy(alpha = if (colors.dark) .22f else .68f),
                 .22f to warm.copy(alpha = .08f), .5f to warm.copy(alpha = 0f),
@@ -150,7 +150,7 @@ internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): M
     val shadow = Shadow(radius = 24.dp, color = Color(0xFF19364B).copy(alpha = if (colors.dark) .22f else .16f), offset = DpOffset(0.dp, 10.dp))
     val shape = RoundedCornerShape(24.dp)
     return dropShadow(shape, shadow)
-        .background(colors.miniSurface, shape)
+        .background(fill, shape)
         .background(Brush.verticalGradient(
             0f to rim.copy(alpha = rim.alpha * .48f), .28f to Color.Transparent,
             .80f to Color.Transparent, 1f to colors.ornamentGold.copy(alpha = .15f),
@@ -185,10 +185,6 @@ fun liquidSheenBrush(dark: Boolean, strong: Boolean = false): Brush = Brush.vert
 /**
  * Inner capsule material (chips, option pills, segment thumbs, tab indicators) driven by [LocalSkin], so the
  * capsules inside a glass surface always match it.
- *
- * - LIQUID: sheer glass fill + specular sheen + 0.8 dp top->bottom specular rim; [selected] adds an accent tint and a
- *   glowing accent rim, or with [neutralSelected] a bright white glass thumb (segmented control / tab pill).
- * - FROSTED: high-readability frosted fill + 0.7 dp matte hairline (accent-tinted when [selected]).
  */
 @Composable
 fun Modifier.glassPill(
@@ -199,29 +195,18 @@ fun Modifier.glassPill(
     neutralSelected: Boolean = false,
 ): Modifier {
     val skin = LocalSkin.current
+    val colors = if (dark == IdjThemeColors.dark) IdjThemeColors else skin.branch(dark).base
     return if (skin.liquidGlass) {
         val k = liquidFillScale(skin.glassStrength)
-        val fill = when {
-            selected && neutralSelected -> Color.White.copy(alpha = ((if (dark) 0.17f else 0.70f) * k).coerceAtMost(0.95f))
-            selected -> accent.copy(alpha = ((if (dark) 0.24f else 0.16f) * k).coerceAtMost(0.60f))
-            else -> Color.White.copy(alpha = ((if (dark) 0.06f else 0.40f) * k).coerceAtMost(0.85f))
-        }
+        val fill = if (selected) colors.selectionFill else Color.White.copy(alpha = ((if (dark) 0.06f else 0.40f) * k).coerceAtMost(0.85f))
         this
             .clip(shape)
             .background(fill)
             .background(liquidSheenBrush(dark, strong = selected))
             .border(0.8.dp, liquidRimBrush(dark, if (selected && !neutralSelected) accent else null), shape)
     } else {
-        val fill = when {
-            selected && neutralSelected -> if (dark) Color(0xFF3A3D45).copy(alpha = 0.94f) else Color.White
-            selected -> accent.copy(alpha = if (dark) 0.22f else 0.14f)
-            else -> if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
-        }
-        val line = when {
-            selected && !neutralSelected -> accent.copy(alpha = 0.55f)
-            dark -> Color.White.copy(alpha = 0.10f)
-            else -> Color.Black.copy(alpha = 0.07f)
-        }
+        val fill = if (selected) colors.selectionFill else colors.glass
+        val line = if (selected && !neutralSelected) colors.accentLine else colors.hairline
         this.clip(shape).background(fill).border(0.7.dp, line, shape)
     }
 }
@@ -252,6 +237,7 @@ fun GlassIconButton(
             shadow = true,
             shadowRadius = 10.dp,
             fallbackAlpha = fallbackAlpha,
+            veil = IdjThemeColors.glass.alpha,
         )
     } else {
         Modifier.ymControlSurface(shape = CircleShape, onMedia = onMedia, floating = true)
@@ -263,7 +249,7 @@ fun GlassIconButton(
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(size).then(surfaceMod), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
+            Icon(icon, null, tint = if (enabled) tint else IdjThemeColors.disabled, modifier = Modifier.size(iconSize))
         }
     }
 }
@@ -363,7 +349,7 @@ fun GlassTabBar(
                                                 // glossy refractive liquid pill: live clear selection lens or specular rim gradient
                                                 on && liquid && backdrop != null -> Modifier.glassSelectionLens(backdrop = backdrop, shape = PillShape)
                                                 on && liquid -> Modifier.glassPill(PillShape, selected = true, neutralSelected = true)
-                                                on -> Modifier.clip(PillShape).background(if (c.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f))
+                                                on -> Modifier.clip(PillShape).background(c.selectionFill)
                                                 else -> Modifier.clip(PillShape)
                                             },
                                         )
@@ -375,7 +361,7 @@ fun GlassTabBar(
                                         Spacer(Modifier.height(2.dp))
                                         Text(
                                             label,
-                                            color = if (on) c.text else c.secondary,
+                                            color = if (on) c.accent else c.secondary,
                                             fontSize = 11.sp,
                                             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                                             maxLines = 1,
@@ -555,13 +541,13 @@ fun GlassChip(title: String, selected: Boolean, onClick: () -> Unit) {
             .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentHeight()
             .clip(PillShape)
-            .background(if (selected) c.text else c.glass)
+            .background(if (selected) c.selectionFill else c.glass)
             .then(if (selected) Modifier.border(0.9.dp, c.accent.copy(alpha = 0.55f), PillShape) else Modifier.dashedCapsuleBorder(c.hairline, width = 0.9.dp, dash = 4.5.dp, gap = 3.5.dp))
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(
             title,
-            color = if (selected) c.bg else c.text.copy(alpha = 0.82f),
+            color = if (selected) c.accent else c.secondary,
             fontSize = 13.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )

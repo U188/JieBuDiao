@@ -4,113 +4,214 @@
   "definitions": [
     {
       "id": "original",
-      "version": 7,
+      "version": 9,
       "name": "原版",
-      "description": "保留现有页面的配色，沿用雾蓝选中态。",
+      "description": "石墨黑白，用明暗衬托封面。",
       "glass": { "liquid": true, "strength": 0.72 },
-      "assets": { "profileArtSaturation": 0.45 },
+      "assets": { "profileArtSaturation": 0.72 },
       "light": {
-        "bg": "#f2f5f7", "surface": "#fcfdfe", "surfaceSelected": "#e2ebf1",
-        "text": "#1e2b34", "secondary": "#596975", "tertiary": "#61727e",
-        "accent": "#356785", "onAccent": "#ffffff", "hairline": "#dfe6eb",
-        "tabbar": "rgba(252,253,254,.96)",
-        "elevated": "#ffffff", "placeholder": "#e4ebef",
-        "contentAccents": {
-          "sports": { "detail": "#b53d38", "indicator": "#ed655c", "field": "#102439", "fieldMid": "#172e47", "fieldEnd": "#152a42" }
-        },
+        "bg": "#EBECEE",
+        "surface": "#FFFFFF",
+        "surfaceSelected": "#CBCED2",
+        "text": "#131416",
+        "secondary": "#393C41",
+        "tertiary": "#53575D",
+        "accent": "#1A1B1E",
+        "onAccent": "#FFFFFF",
+        "hairline": "#B8BCC1",
+        "elevated": "#FFFFFF",
+        "placeholder": "#DDE0E3",
+        "ornamentGold": "#84878C",
+        "tabbar": "rgba(255,255,255,.96)",
+        "success": "#245444",
+        "warning": "#714411",
+        "danger": "#90262F",
+        "favorite": "#75364B",
+        "liveDot": "#89351D",
         "scopes": {
-          "videoDetail": { "pencil": "#c66b46", "stamp": "#aa4e33" },
-          "musicPlayer": { "favorite": "#bc4355" },
-          "musicDaily": { "start": "#548095", "end": "#223f56", "label": "#356785" },
-          "shuttle": { "tick": "#c66b46", "active": "#a4dcff", "progress": "#d6eeff" },
-          "legacy": {
-            "bg": "#f8f3ea", "surface": "#fffaf3", "surfaceSelected": "#ebd3ac",
-            "text": "#211d17", "secondary": "#70665a", "tertiary": "#776a57",
-            "accent": "#89642e", "onAccent": "#fffaf3", "hairline": "#e8ddcd",
-            "tabbar": "rgba(255,250,243,.96)", "elevated": "#fffdf8", "placeholder": "#ece4d8"
-          }
+          "dock": { "selected": "#1A1B1E", "onSelected": "#FFFFFF" },
+          "legacy": { "bg": "#f8f3ea", "surface": "#fffaf3", "surfaceSelected": "#ebd3ac", "text": "#211d17", "secondary": "#70665a", "tertiary": "#776a57", "accent": "#89642e", "onAccent": "#fffaf3", "hairline": "#e8ddcd", "tabbar": "rgba(255,250,243,.96)", "elevated": "#fffdf8", "placeholder": "#ece4d8" }
+        },
+        "contentAccents": {
+          "video": { "tag": "#292B30", "onTag": "#FFFFFF" },
+          "music": { "wash": "#242529", "blush": "#51545B", "text": "#FFFFFF", "detail": "#E1E3E7", "channel": "#40444A" },
+          "novel": { "sage": "#C6C9CE", "text": "#17181B", "detail": "#373B42", "tab": "#34363B", "onTab": "#FFFFFF" },
+          "audio": { "apricot": "#FDFDFE", "teal": "#D2D5DA", "detail": "#292C32", "ribbon": "#36393E", "onRibbon": "#FFFFFF" },
+          "sports": { "field": "#191A1D", "indicator": "#FFFFFF", "action": "#FFFCF8", "actionInk": "#191A1D", "phase": "#FFFCF8" },
+          "mine": { "sky": "#3D424A", "mist": "#A7ABB1", "sunset": "#E4E5E6", "bay": "#191B20", "foam": "#D1D4D8", "peach": "#DFE0E3", "button": "#FFFCF8" }
         }
       },
       "dark": {
-        "bg": "#161d24", "surface": "#202a33", "surfaceSelected": "#2a3c4b",
-        "text": "#e3eaf0", "secondary": "#aabac7", "tertiary": "#9bafbe",
-        "accent": "#99c6e0", "onAccent": "#112634", "hairline": "#303e4b",
-        "tabbar": "rgba(22,29,36,.96)",
-        "elevated": "#293642", "placeholder": "#2a3641",
-        "contentAccents": {
-          "sports": { "detail": "#ff9790", "indicator": "#ed655c", "field": "#102439", "fieldMid": "#172e47", "fieldEnd": "#152a42" }
-        },
+        "bg": "#0F1012",
+        "surface": "#292B2F",
+        "surfaceSelected": "#404349",
+        "text": "#F9FAFB",
+        "secondary": "#D7D9DC",
+        "tertiary": "#B1B5BC",
+        "accent": "#F1F2F4",
+        "onAccent": "#16171A",
+        "hairline": "#484B50",
+        "elevated": "#34363A",
+        "placeholder": "#33353A",
+        "ornamentGold": "#909398",
+        "tabbar": "rgba(41,43,47,.96)",
+        "success": "#A5DDC2",
+        "warning": "#F3CF97",
+        "danger": "#FFACAE",
+        "favorite": "#F2B8CB",
+        "liveDot": "#FFBB9F",
         "scopes": {
-          "videoDetail": { "pencil": "#ec946e", "stamp": "#f19a77" },
-          "musicPlayer": { "favorite": "#ffa1ad" },
-          "musicDaily": { "start": "#548095", "end": "#223f56", "label": "#356785" },
-          "shuttle": { "tick": "#c66b46", "active": "#a4dcff", "progress": "#d6eeff" },
-          "history": { "frame": "#f69c71" },
-          "legacy": {
-            "bg": "#14120f", "surface": "#211e19", "surfaceSelected": "#58442d",
-            "text": "#f3ebdd", "secondary": "#b6a995", "tertiary": "#a69785",
-            "accent": "#d9b98c", "onAccent": "#211d17", "hairline": "#39332a",
-            "tabbar": "rgba(20,18,15,.96)", "elevated": "#2b261f", "placeholder": "#302a22"
-          }
+          "dock": { "selected": "#F1F2F4", "onSelected": "#16171A" },
+          "legacy": { "bg": "#14120f", "surface": "#211e19", "surfaceSelected": "#58442d", "text": "#f3ebdd", "secondary": "#b6a995", "tertiary": "#a69785", "accent": "#d9b98c", "onAccent": "#211d17", "hairline": "#39332a", "tabbar": "rgba(20,18,15,.96)", "elevated": "#2b261f", "placeholder": "#302a22" }
+        },
+        "contentAccents": {
+          "video": { "tag": "#DFE1E5", "onTag": "#191A1E" },
+          "music": { "wash": "#404248", "blush": "#53565D", "text": "#FFFFFF", "detail": "#E7E9EF", "channel": "#DADDE1" },
+          "novel": { "sage": "#393C41", "text": "#FFFFFF", "detail": "#D5D8DE", "tab": "#E5E7EA", "onTab": "#202226" },
+          "audio": { "apricot": "#34363C", "teal": "#414449", "detail": "#ECEEF1", "ribbon": "#D5D8DE", "onRibbon": "#191A1E" },
+          "sports": { "field": "#323439", "indicator": "#F6F7F8", "action": "#FFFCF8", "actionInk": "#323439", "phase": "#FFFCF8" },
+          "mine": { "sky": "#2D3038", "mist": "#747981", "sunset": "#C2C4C9", "bay": "#141519", "foam": "#45484D", "peach": "#36383D", "button": "#FFFCF8" }
         }
       }
     },
     {
       "id": "palette",
-      "version": 6,
+      "version": 11,
       "name": "拾色版",
-      "description": "唱片用柔紫，曲库用松绿，续听用暖杏。",
+      "description": "雾蓝选中，柔紫唱片与暖杏书台。",
       "glass": { "liquid": true, "strength": 0.72 },
       "badge": "推荐预览",
-      "assets": { "profileArtSaturation": 0.8 },
+      "assets": { "profileArtSaturation": 0.72 },
       "light": {
-        "bg": "#f2f5f7", "surface": "#fcfdfe", "surfaceSelected": "#e2ebf1",
-        "text": "#1e2b34", "secondary": "#596975", "tertiary": "#61727e",
-        "accent": "#356785", "onAccent": "#ffffff", "hairline": "#dfe6eb",
-        "tabbar": "rgba(252,253,254,.94)",
+        "bg": "#E7EFF4",
+        "surface": "#FFFFFF",
+        "surfaceSelected": "#E0EBF2",
+        "text": "#11283D",
+        "secondary": "#304D63",
+        "tertiary": "#455B6D",
+        "accent": "#49677D",
+        "onAccent": "#FFFFFF",
+        "hairline": "#ADC4D6",
+        "elevated": "#FFFFFF",
+        "placeholder": "#D4E4EF",
+        "ornamentGold": "#8AA9BE",
+        "tabbar": "rgba(255,255,255,.94)",
+        "success": "#0E5349",
+        "warning": "#704008",
+        "danger": "#932339",
+        "favorite": "#852850",
+        "liveDot": "#902D1A",
+        "scopes": {
+          "dock": { "selected": "#E3EDF3", "onSelected": "#43657B", "inactive": "#5A6B79" }
+        },
         "contentAccents": {
-          "video": { "primary": "#376782", "detail": "#af503c", "hero": "#dbeaf1", "hero2": "#edf3f5", "marker": "#d07959" },
-          "music": {
-            "primary": "#785695", "detail": "#b65c72", "wash": "#ece5f4", "blush": "#f7e0e4", "channel": "#51998b",
-            "library": "#28695d", "tapeMarker": "#ffd29a", "search": "#94465c", "settings": "#446478",
-            "effects": "#934e2c", "sleep": "#515888"
-          },
-          "novel": { "primary": "#436e58", "detail": "#824328", "selected": "#ddebe0", "sage": "#d5e5d8", "tab": "#f3d5b8" },
-          "audio": { "primary": "#a5532f", "detail": "#266d63", "selected": "#f5e6d9", "apricot": "#f5d0a5", "teal": "#c9e6dc" },
-          "sports": {
-            "primary": "#216f64", "detail": "#ab4b2c", "tint": "#dbede9", "liveSurface": "#fbe6da", "indicator": "#ff8665",
-            "field": "#19423e", "fieldMid": "#133035", "fieldEnd": "#215b57", "action": "#ffc69b", "actionInk": "#4b291c", "phase": "#ffe1c9"
-          },
-          "mine": {
-            "primary": "#32776c", "detail": "#a9543f", "iris": "#7464a5", "slate": "#466f94",
-            "sea": "#e6f6f0", "foam": "#a9d5c9", "shell": "#fff3e9", "peach": "#f4c9b4",
-            "spotInk": "#193f39", "spotDetail": "#335c54", "favoriteInk": "#5c332b", "favoriteDetail": "#794c40"
-          }
+          "video": { "tag": "#FFDCB1", "onTag": "#793808" },
+          "music": { "wash": "#D6C5F6", "blush": "#F4C2D8", "text": "#382155", "detail": "#5E355E", "channel": "#8A3265", "library": "#28695d", "tapeMarker": "#ffd29a" },
+          "novel": { "sage": "#B4D6C4", "text": "#143E34", "detail": "#305441", "tab": "#874622", "onTab": "#FFF5E3" },
+          "audio": { "apricot": "#F9C78E", "teal": "#F8D8AB", "detail": "#104E4B", "ribbon": "#155E5A", "onRibbon": "#F4FFFA" },
+          "sports": { "field": "#0B2954", "indicator": "#FFAE53", "action": "#FFFCF8", "actionInk": "#0B2954", "phase": "#FFFCF8" },
+          "mine": { "sky": "#165886", "mist": "#83CAE2", "sunset": "#FF9C80", "bay": "#0B304C", "foam": "#AAD9E8", "peach": "#FFBFAE", "button": "#FFFCF8" }
         }
       },
       "dark": {
-        "bg": "#161d24", "surface": "#202a33", "surfaceSelected": "#2a3c4b",
-        "text": "#e3eaf0", "secondary": "#aabac7", "tertiary": "#9bafbe",
-        "accent": "#99c6e0", "onAccent": "#19303d", "hairline": "#303e4b",
-        "tabbar": "rgba(32,42,51,.94)",
+        "bg": "#101C2A",
+        "surface": "#24394C",
+        "surfaceSelected": "#2E4152",
+        "text": "#F0F8FF",
+        "secondary": "#C8DDEB",
+        "tertiary": "#AFC8DB",
+        "accent": "#9CB8C9",
+        "onAccent": "#092C49",
+        "hairline": "#435F75",
+        "elevated": "#294257",
+        "placeholder": "#2A455B",
+        "ornamentGold": "#7096AE",
+        "tabbar": "rgba(36,57,76,.94)",
+        "success": "#9CF0D5",
+        "warning": "#FFD89F",
+        "danger": "#FFBCBD",
+        "favorite": "#FFBEDD",
+        "liveDot": "#FFC1A6",
+        "scopes": {
+          "dock": { "selected": "#344B5D", "onSelected": "#B5D0DE", "inactive": "#A7BDCC" }
+        },
         "contentAccents": {
-          "video": { "primary": "#99c6e0", "detail": "#ffb092", "hero2": "#21323d" },
-          "music": {
-            "primary": "#d3b1eb", "detail": "#f5aabd", "wash": "#39314a", "blush": "#4a2d3f", "channel": "#8fcabc",
-            "library": "#91d2bf", "tapeMarker": "#f5c58d", "search": "#f0acbb", "settings": "#a6c6d7",
-            "effects": "#f4b48c", "sleep": "#b6c2f4"
-          },
-          "novel": { "primary": "#a3cfad", "detail": "#f2bea0", "selected": "#304739", "sage": "#304839", "tab": "#5a4238" },
-          "audio": { "primary": "#f1b57e", "detail": "#9bd5c4", "selected": "#49372e", "apricot": "#65402d", "teal": "#2e554d" },
-          "sports": {
-            "primary": "#89d5c6", "detail": "#ffbc92", "tint": "#274941", "liveSurface": "#533728", "indicator": "#ff986f",
-            "field": "#143733", "fieldMid": "#102b30", "fieldEnd": "#194c49", "action": "#ffc69b", "actionInk": "#4b291c", "phase": "#ffe1c9"
-          },
-          "mine": {
-            "primary": "#8fd5c2", "detail": "#f5ad93", "iris": "#c7b7ef", "slate": "#a0c6ea",
-            "sea": "#243d3c", "foam": "#32695f", "shell": "#3e302f", "peach": "#774d40",
-            "spotInk": "#e1f9f3", "spotDetail": "#c0e4d9", "favoriteInk": "#ffede5", "favoriteDetail": "#f4c5b1"
-          }
+          "video": { "tag": "#633C24", "onTag": "#FFD4A3" },
+          "music": { "wash": "#483762", "blush": "#67354F", "text": "#FFF4FF", "detail": "#EDD2F3", "channel": "#FAA8D1", "library": "#91d2bf", "tapeMarker": "#f5c58d" },
+          "novel": { "sage": "#285345", "text": "#E1FFF0", "detail": "#C7EBD9", "tab": "#F5BC86", "onTab": "#542B10" },
+          "audio": { "apricot": "#543A2D", "teal": "#624331", "detail": "#B4F1E4", "ribbon": "#89DCCB", "onRibbon": "#0D3933" },
+          "sports": { "field": "#123961", "indicator": "#FFAC52", "action": "#FFFCF8", "actionInk": "#123961", "phase": "#FFFCF8" },
+          "mine": { "sky": "#114466", "mist": "#4A98B4", "sunset": "#DB8074", "bay": "#0A243F", "foam": "#27586A", "peach": "#69424B", "button": "#FFFCF8" }
+        }
+      }
+    },
+    {
+      "id": "cinnabar",
+      "version": 7,
+      "name": "朱砂红",
+      "description": "暖瓷底，漆红唱片与朱砂书封。",
+      "glass": { "liquid": true, "strength": 0.72 },
+      "assets": { "profileArtSaturation": 0.72 },
+      "light": {
+        "bg": "#F6ECE4",
+        "surface": "#FFFDFA",
+        "surfaceSelected": "#F6E7E2",
+        "text": "#2E1916",
+        "secondary": "#553934",
+        "tertiary": "#6F5249",
+        "accent": "#92534D",
+        "onAccent": "#FFFCF5",
+        "hairline": "#D5B9A9",
+        "elevated": "#FFFEFC",
+        "placeholder": "#F5DED1",
+        "ornamentGold": "#BC8F58",
+        "tabbar": "rgba(255,253,250,.95)",
+        "success": "#25543C",
+        "warning": "#753F0D",
+        "danger": "#862032",
+        "favorite": "#902143",
+        "liveDot": "#932F0F",
+        "scopes": {
+          "dock": { "selected": "#F6E9E4", "onSelected": "#8D544E", "inactive": "#77635F" }
+        },
+        "contentAccents": {
+          "video": { "tag": "#A02119", "onTag": "#FFF6DF" },
+          "music": { "wash": "#78131C", "blush": "#B73220", "text": "#FFFAEF", "detail": "#FFE3C0", "channel": "#8F291E" },
+          "novel": { "sage": "#92201D", "text": "#FFF9EB", "detail": "#FFE1B7", "tab": "#F4D08B", "onTab": "#621911" },
+          "audio": { "apricot": "#F6C49F", "teal": "#EFB09F", "detail": "#781F15", "ribbon": "#9E241C", "onRibbon": "#FFE9B8" },
+          "sports": { "field": "#64141D", "indicator": "#FFCE75", "action": "#FFFCF8", "actionInk": "#64141D", "phase": "#FFFCF8" },
+          "mine": { "sky": "#7D171B", "mist": "#D35334", "sunset": "#FFD099", "bay": "#500F13", "foam": "#ECC691", "peach": "#EFA998", "button": "#FFFCF8" }
+        }
+      },
+      "dark": {
+        "bg": "#1F1515",
+        "surface": "#392A29",
+        "surfaceSelected": "#473334",
+        "text": "#FFF3E9",
+        "secondary": "#EAD1C1",
+        "tertiary": "#C9AA9F",
+        "accent": "#D2A197",
+        "onAccent": "#45100E",
+        "hairline": "#654845",
+        "elevated": "#483434",
+        "placeholder": "#493231",
+        "ornamentGold": "#D5A269",
+        "tabbar": "rgba(57,42,41,.96)",
+        "success": "#A7DDB5",
+        "warning": "#F3C180",
+        "danger": "#FFADB4",
+        "favorite": "#F8ABBD",
+        "liveDot": "#FFAA83",
+        "scopes": {
+          "dock": { "selected": "#503A39", "onSelected": "#DFB5AA", "inactive": "#BFAFA8" }
+        },
+        "contentAccents": {
+          "video": { "tag": "#F6C886", "onTag": "#571913" },
+          "music": { "wash": "#60151B", "blush": "#A12B21", "text": "#FFF4E0", "detail": "#FFDCAB", "channel": "#F7BE8B" },
+          "novel": { "sage": "#752025", "text": "#FFF5E4", "detail": "#F9DABA", "tab": "#E5AE65", "onTab": "#531314" },
+          "audio": { "apricot": "#502C28", "teal": "#61352E", "detail": "#FFCEAF", "ribbon": "#F2BF74", "onRibbon": "#481510" },
+          "sports": { "field": "#4F171D", "indicator": "#FFD486", "action": "#FFFCF8", "actionInk": "#4F171D", "phase": "#FFFCF8" },
+          "mine": { "sky": "#681C1E", "mist": "#AC3C2B", "sunset": "#E19B61", "bay": "#3A1115", "foam": "#66432F", "peach": "#6E322E", "button": "#FFFCF8" }
         }
       }
     }

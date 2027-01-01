@@ -101,6 +101,15 @@ fun EditorialCover(
     }
 }
 
+internal fun ribbonPath(width: Float, height: Float) = Path().apply {
+    moveTo(0f, 0f)
+    lineTo(width, 0f)
+    lineTo(width, height)
+    lineTo(width / 2f, height * .82f)
+    lineTo(0f, height)
+    close()
+}
+
 @Composable
 internal fun editorialMinTextWidth(): Dp {
     val density = LocalDensity.current

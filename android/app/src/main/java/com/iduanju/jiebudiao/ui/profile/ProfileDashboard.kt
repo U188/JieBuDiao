@@ -1,5 +1,9 @@
 package com.iduanju.jiebudiao.ui.profile
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -15,8 +19,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -35,6 +44,8 @@ import com.iduanju.jiebudiao.ui.LocalBottomInset
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.components.GlassTextButton
+import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
+import com.iduanju.jiebudiao.ui.components.onLongPressHold
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.components.rowClick
 import com.iduanju.jiebudiao.ui.detail.clockText
@@ -156,6 +167,8 @@ private fun RecentWatchCard(progress: WatchProgress, height: Dp) {
     val go = LocalNavigate.current
     val source = LibrarySources(IdjApp.instance)[progress.seriesId]
     val live = source.live || progress.isLive
+    val hero = homeSkin.profileHero
+    var stars by remember(progress.seriesId) { mutableStateOf(false) }
     val subtitle = when {
         source.unavailable -> "片源已失效 · 查看历史"
         live -> listOf(source.name, progress.episodeTitle).filter { it.isNotBlank() }.distinct().joinToString(" · ")
@@ -165,14 +178,16 @@ private fun RecentWatchCard(progress: WatchProgress, height: Dp) {
         }
     }
     Box(Modifier.fillMaxWidth().heightIn(min = height).profileLayer(hero = true)) {
-        Image(painterResource(R.drawable.profile_coast), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        if (progress.cover.isNotBlank()) AsyncImage(progress.cover, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color(0xEB191F24), Color(0x99232A30), Color.Transparent)))
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x8F161D24)))))
+        ProfileCoast(Modifier.matchParentSize(), if (stars) ContentScale.FillBounds else ContentScale.Crop)
+        if (progress.cover.isNotBlank()) AsyncImage(progress.cover, null, Modifier.matchParentSize(),
+            contentScale = ContentScale.Crop, alpha = if (stars) 0f else 1f)
+        if (stars) NightBeacon(Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(hero.horizontal).background(hero.vertical))
         Row(Modifier.fillMaxWidth().padding(start = 17.dp, end = 17.dp, top = 14.dp, bottom = 24.dp), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f).heightIn(min = height - 38.dp).rowClick {
                 go(if (source.unavailable) "library/history" else Routes.detail(progress.seriesId))
-            }.padding(end = 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            }.onLongPressHold(progress.seriesId) { stars = it }
+                .padding(end = 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(ProfileIcons.history, null, Modifier.size(15.dp), tint = Color.White)
                     Text("最近观看", color = Color.White, style = profileSubtitle)
@@ -185,13 +200,50 @@ private fun RecentWatchCard(progress: WatchProgress, height: Dp) {
             }
             if (!source.unavailable) Box(Modifier.size(48.dp).pressClick(label = if (live) "进入直播" else "继续播放") {
                 go(Routes.resume(progress))
-            }.background(Color.White.copy(alpha = .94f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(if (live) Icons.Outlined.LiveTv else Icons.Filled.PlayArrow, null, Modifier.size(25.dp), tint = Color(0xFF1E2B34))
+            }.background(hero.button, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(if (live) Icons.Outlined.LiveTv else Icons.Filled.PlayArrow, null, Modifier.size(25.dp),
+                    tint = hero.buttonInk)
             }
         }
         if (!live && progress.duration > 0) Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 17.dp, vertical = 13.dp)
             .fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = .32f))) {
             Spacer(Modifier.fillMaxWidth(progress.fraction).fillMaxHeight().background(Color.White))
+        }
+    }
+}
+
+@Composable
+private fun NightBeacon(modifier: Modifier) {
+    val reduced = LocalReduceMotion.current
+    val elapsed = remember { Animatable(0f) }
+    LaunchedEffect(reduced) {
+        if (reduced) elapsed.snapTo(1f) else elapsed.animateTo(1f, tween(4000, easing = LinearEasing))
+    }
+    val beacon = Offset(566f, 89f)
+    val beam = remember { Path().apply {
+        moveTo(566f, 84f); lineTo(200f, 45f); lineTo(200f, 155f); lineTo(566f, 94f); close()
+    } }
+    val light = remember { Brush.horizontalGradient(listOf(Color.Transparent, Color(0xD6FFE49D)), 200f, 566f) }
+    val haze = remember { Brush.radialGradient(listOf(Color(0xB3FFF0BA), Color.Transparent), beacon, 85f) }
+    val tail = Offset(130f, -48f)
+    val trail = remember { Brush.linearGradient(listOf(Color.Transparent, Color(0xFFFFF1C7)), tail, Offset.Zero) }
+    Canvas(modifier) {
+        drawRect(Color(0xC703102D))
+        scale(size.width / 720f, size.height / 336f, Offset.Zero) {
+            repeat(34) { index ->
+                val star = Offset(265f + index * 73 % 448, 21f + index * index * 13 % 112)
+                drawCircle(Color(0xFFFFF9DE), 1f + index % 3 * .55f, star)
+            }
+            val time = elapsed.value
+            rotate(16f * kotlin.math.sin(time * kotlin.math.PI).toFloat(), beacon) { drawPath(beam, light) }
+            drawCircle(haze, 85f, beacon)
+            drawCircle(Color(0xFFFFFDE3), 9f, beacon)
+            val travel = (time * 4000f - 300f) / 1350f
+            if (travel in 0f..1f) {
+                translate(640f - 350f * travel, 14f + 138f * travel) {
+                    drawLine(trail, tail, Offset.Zero, 3.5f, alpha = 1f - kotlin.math.abs(travel * 2 - 1))
+                }
+            }
         }
     }
 }

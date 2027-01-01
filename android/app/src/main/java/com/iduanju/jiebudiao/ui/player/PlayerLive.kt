@@ -105,9 +105,9 @@ private fun clockOf(ms: Long): String = SimpleDateFormat("HH:mm", Locale.getDefa
 
 @Composable
 internal fun LiveBadge(modifier: Modifier = Modifier) {
-    Row(modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.danger.copy(0.22f)).padding(horizontal = 7.dp, vertical = 2.dp),
+    Row(modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.liveDot.copy(0.22f)).padding(horizontal = 7.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(mediaColors.danger))
+        Box(Modifier.size(6.dp).clip(CircleShape).background(mediaColors.liveDot))
         Text("LIVE", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
     }
 }
@@ -115,7 +115,7 @@ internal fun LiveBadge(modifier: Modifier = Modifier) {
 @Composable
 private fun ReplayBadge() {
     Text("回看", color = mediaColors.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.accent.copy(0.20f)).padding(horizontal = 7.dp, vertical = 2.dp))
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(mediaColors.selectionFill).padding(horizontal = 7.dp, vertical = 2.dp))
 }
 
 /** Channel name + LIVE · 线路 · 分组, in the top bar. */
@@ -245,7 +245,7 @@ internal fun GuidePanel(session: PlayerSession, modifier: Modifier, close: () ->
                     val onAir = p.start <= now && now < p.end
                     val past = p.end <= now
                     val current = session.replay?.let { it.start == p.start && it.title == p.title } ?: onAir
-                    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp)).background(if (current) pc.accentSoft else Color.Transparent)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp)).background(if (current) pc.selectionFill else Color.Transparent)
                         .then(if (past && replayable) Modifier.pressClick(0.98f, label = "回看 ${p.title}") { session.playReplay(p); close() }
                             else if (onAir && session.replay != null) Modifier.pressClick(0.98f, label = "返回直播") { session.backToLive(); close() } else Modifier)
                         .semantics { selected = current }.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -253,7 +253,7 @@ internal fun GuidePanel(session: PlayerSession, modifier: Modifier, close: () ->
                         Text(p.title, color = if (current) pc.accent else Color.White.copy(if (past && !replayable) 0.45f else 0.92f), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
                         when {
-                            onAir -> Text("直播中", color = pc.danger, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
+                            onAir -> Text("直播中", color = pc.liveDot, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
                             past && replayable -> Text("回看", color = pc.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
                         }
                     }
@@ -346,7 +346,7 @@ private fun ChannelRow(ep: HGEpisode, number: Int, current: Boolean, starred: Bo
     val pc = mediaColors
     val meta = remember(ep.media) { ChannelMeta.of(ep) }
     val ctx = LocalContext.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (current) pc.accentSoft else Color.Transparent)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (current) pc.selectionFill else Color.Transparent)
         .pressClick(0.98f, label = ep.title.ifBlank { "频道 $number" }, onClick = onClick).semantics { selected = current }.padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text("%02d".format(number), color = if (current) pc.accent else Color.White.copy(0.45f), fontSize = 11.sp, modifier = Modifier.widthIn(min = 26.dp))
@@ -359,6 +359,6 @@ private fun ChannelRow(ep: HGEpisode, number: Int, current: Boolean, starred: Bo
         Text(ep.title.ifBlank { "频道 $number" }, color = if (current) pc.accent else Color.White.copy(0.9f), fontSize = 14.sp, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (meta.sources > 1) Text("${meta.sources} 条线路", color = Color.White.copy(0.45f), fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
-        PlainIconButton(if (starred) Icons.Filled.Star else Icons.Filled.StarBorder, if (starred) "取消收藏" else "收藏", tint = if (starred) pc.accentWarm else Color.White.copy(0.4f), iconSize = 18.dp, onClick = onStar)
+        PlainIconButton(if (starred) Icons.Filled.Star else Icons.Filled.StarBorder, if (starred) "取消收藏" else "收藏", tint = if (starred) pc.favorite else Color.White.copy(0.4f), iconSize = 18.dp, onClick = onStar)
     }
 }

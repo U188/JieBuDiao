@@ -12,7 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.iduanju.jiebudiao.observeHostLifecycle
-import com.iduanju.jiebudiao.ui.theme.IdjTheme
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.bundledSkins
 
@@ -40,7 +40,7 @@ class TvActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         TvDebugBridge.install()
         setContent {
-            IdjTheme(dark = true, skinId = bundledSkins.original.id) {
+            ProvideColors(bundledSkins.original.branch(true).legacy) {
                 Surface(Modifier.fillMaxSize(), color = IdjThemeColors.bg) { TvRoot() }
             }
         }

@@ -34,7 +34,6 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -67,7 +66,7 @@ internal fun M5Sleep(list: LazyListState, padding: PaddingValues) {
                     left == null -> "设置时长"
                     left <= 30 -> "正在淡出"
                     else -> "剩余时间"
-                }, markProgress = homeSkin.musicToned && active != null)
+                }, markProgress = active != null)
             }
         }
         item("duration") {
@@ -186,7 +185,7 @@ internal fun M5Resume(list: LazyListState, padding: PaddingValues) {
                         MusicResumePolicy.ALWAYS -> Icons.Outlined.Replay
                         MusicResumePolicy.MANUAL -> Icons.Outlined.Pause
                     }
-                    M5Choice(option.label, option.detail, option == policy, if (homeSkin.musicToned) icon else null) {
+                    M5Choice(option.label, option.detail, option == policy, icon) {
                         AppAudioArbiter.updatePolicy(option)
                     }
                 }

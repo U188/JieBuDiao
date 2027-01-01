@@ -49,8 +49,9 @@ data class IdjColors(
 ) {
     val mediaInk = Color.White
     val mediaBase = Color(0xFF0D0C0B)
-    val disabled = text.copy(alpha = .38f)
-    val heroShadow = if (dark) Color.Black.copy(alpha = .22f) else Color(0xFF402A12).copy(alpha = .12f)
+    val disabled = text.copy(alpha = if (dark) .46f else .55f)
+    internal val textVeil = if (dark) .90f else .97f
+    val heroShadow = if (dark) Color.Black.copy(alpha = .22f) else Color(0xFF203C55).copy(alpha = .12f)
     val accentWarm = warning
     val warmSoft = warning.copy(alpha = accentSoft.alpha)
     val ok = success
@@ -77,8 +78,8 @@ data class IdjColors(
     )
 }
 
-internal val IdjLightColors get() = bundledSkins.original.branch(false).legacy
-val IdjDarkColors get() = bundledSkins.original.branch(true).legacy
+internal val IdjLightColors get() = bundledSkins.original.branch(false).base
+val IdjDarkColors get() = bundledSkins.original.branch(true).base
 
 internal fun IdjColors.materialScheme() = (if (dark) darkColorScheme() else lightColorScheme()).copy(
     primary = accent, onPrimary = onAccent, primaryContainer = selectionFill, onPrimaryContainer = text,
@@ -99,7 +100,7 @@ val IdjThemeColors: IdjColors @Composable get() = LocalIdjColors.current
 internal val LocalSkin = compositionLocalOf { bundledSkins.original }
 internal val homeSkin: SkinBranch @Composable get() = LocalSkin.current.branch(IdjThemeColors.dark)
 internal val mediaSkin: SkinBranch @Composable get() = LocalSkin.current.branch(true)
-internal val mediaColors: IdjColors @Composable get() = mediaSkin.legacy
+internal val mediaColors: IdjColors @Composable get() = mediaSkin.base
 
 @Composable
 internal fun SharedOverlay(content: @Composable () -> Unit) {
@@ -118,6 +119,6 @@ internal fun ProvideColors(colors: IdjColors, content: @Composable () -> Unit) {
 fun IdjTheme(dark: Boolean = isSystemInDarkTheme(), skinId: String? = null, content: @Composable () -> Unit) {
     val skin = bundledSkins.resolve(skinId)
     CompositionLocalProvider(LocalSkin provides skin) {
-        ProvideColors(skin.branch(dark).legacy, content)
+        ProvideColors(skin.branch(dark).base, content)
     }
 }

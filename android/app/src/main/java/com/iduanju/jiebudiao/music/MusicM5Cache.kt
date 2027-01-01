@@ -16,7 +16,6 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlin.math.roundToInt
 
 private fun limitName(megabytes: Int) = if (megabytes % 1024 == 0) "${megabytes / 1024} GB" else "$megabytes MB"
@@ -27,9 +26,9 @@ internal fun M5Cache(list: LazyListState, padding: PaddingValues) {
     val store = IdjApp.instance.musicStore
     val vm: MusicSettingsViewModel = viewModel(key = "m5-cache")
     val colors = IdjThemeColors
-    val toned = homeSkin.musicToned
     val limit = store.settings.maxCacheMB.coerceAtLeast(128)
     val fraction = store.cacheBytes.toFloat() / (limit * 1024L * 1024L)
+    val overLimit = fraction > 1f
     var limits by rememberSaveable { mutableStateOf(false) }
     var confirm by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(store) { store.refreshCacheStats() }
@@ -37,26 +36,21 @@ internal fun M5Cache(list: LazyListState, padding: PaddingValues) {
         item("meter") {
             M5Card(featured = true) {
                 M5Heading("音频缓存") { M5Note("${store.cachedCount} 个文件") }
-                val usage = when {
-                    !toned -> colors.text
-                    fraction > 1f -> colors.danger
-                    else -> colors.accent
-                }
+                val usage = if (overLimit) colors.danger else colors.accent
                 Text(store.formattedCacheSize, style = IdjType.heroTitle.copy(fontSize = 34.sp, lineHeight = 42.sp), color = usage)
                 Canvas(Modifier.fillMaxWidth().height(38.dp)) {
                     val step = size.width / 40
                     val block = Size(step * .68f, size.height)
-                    val track = if (toned) colors.accent.copy(alpha = .16f) else colors.selectionFill
                     repeat(40) { index ->
                         val start = Offset(index * step, 0f)
-                        drawRect(track, start, block)
+                        drawRect(colors.hairline, start, block)
                         val fill = (fraction * 40 - index).coerceIn(0f, 1f)
-                        drawRect(if (toned) usage else colors.accent, start, Size(block.width * fill, size.height))
+                        drawRect(usage, start, Size(block.width * fill, size.height))
                     }
                 }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    M5Note(if (fraction > 1f) "已超出设定上限" else "已用 ${(fraction * 100).roundToInt()}%", error = fraction > 1f)
+                    M5Note(if (overLimit) "已超出设定上限" else "已用 ${(fraction * 100).roundToInt()}%", error = overLimit)
                     M5Note("上限 ${limitName(limit)}")
                 }
             }

@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -64,13 +63,13 @@ private fun ControlPill(text:String,selected:Boolean,enabled:Boolean,toggle:Bool
     val haptics=rememberHaptics()
     val src=remember{MutableInteractionSource()}
     Box(
-        Modifier.fillMaxWidth().pressScale(src).graphicsLayer{alpha=if(enabled)1f else 0.4f}
-            .glassPill(CircleShape,selected=selected)
+        Modifier.fillMaxWidth().pressScale(src)
+            .glassPill(CircleShape,selected=selected,neutralSelected=!enabled)
             .then(if(toggle)Modifier.toggleable(selected,src,null,enabled,Role.Checkbox){haptics.toggle(it);onClick()} else Modifier.clickable(src,null,enabled=enabled,role=Role.Button,onClick=onClick))
             .heightIn(min=48.dp).padding(horizontal=13.dp,vertical=6.dp),
         contentAlignment=Alignment.Center,
     ) {
-        Text(text,color=if(selected)c.accent else c.text,fontSize=13.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
+        Text(text,color=when { !enabled -> c.disabled; selected -> c.accent; else -> c.text },fontSize=13.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
     }
 }
 

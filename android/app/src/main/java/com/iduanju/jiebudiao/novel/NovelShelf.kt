@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
@@ -47,6 +48,7 @@ internal enum class ShelfFilter(val label: String) { All("全部"), Reading("在
 
 internal class NovelShelfState {
     val list = LazyListState()
+    val finished = mutableStateMapOf<String, Int>()
     var filter by mutableStateOf(ShelfFilter.All)
     var leadKey by mutableStateOf<String?>(null)
     var managing by mutableStateOf(false)
@@ -167,7 +169,8 @@ internal fun NovelShelf(
                     }
                     if (loadFailed) item { EmptyState("书架加载失败", actionText = "重试", onAction = onRetry) }
                     if (lead != null) item(key = "lead") {
-                        ShelfDesk(lead, cover * if (listMode) 1.5f else 1.4f, compact, listMode, sourceName,
+                        ShelfDesk(lead, state.finished[lead.key] == lead.totalChapters,
+                            cover * if (listMode) 1.5f else 1.4f, compact, listMode, sourceName,
                             leadIndex, started.size, { state.leadKey = started[it].key }, onBook, onContinue)
                     }
                     if (entries.isNotEmpty()) item(key = "filters") {
@@ -253,24 +256,28 @@ internal fun NovelShelf(
 
 @Composable
 private fun ShelfDesk(
-    lead: ShelfEntry, width: Dp, compact: Boolean, listMode: Boolean, sourceName: (String) -> String?,
+    lead: ShelfEntry, finished: Boolean, width: Dp, compact: Boolean, listMode: Boolean, sourceName: (String) -> String?,
     index: Int, count: Int, onSwap: (Int) -> Unit, onBook: (ShelfEntry) -> Unit, onContinue: (ShelfEntry) -> Unit,
 ) {
-    val colors = IdjThemeColors
     val skin = homeSkin
+    val cover = skin.bookCover
+    val colors = cover.colors
     val reduced = LocalReduceMotion.current
-    val shadow = Shadow(18.dp, if (colors.dark) Color(0x4D091623) else Color(0x1F143753), offset = DpOffset(0.dp, 7.dp))
+    val shadow = Shadow(18.dp, cover.shadow, offset = DpOffset(0.dp, 7.dp))
     Box(Modifier.fillMaxWidth().padding(top = 17.dp, bottom = 30.dp).cycleOnSwipe(index, count, 44.dp, onSwap)) {
         val page = Modifier.matchParentSize().padding(start = width * .22f)
         Box(page.padding(end = 5.dp).offset(y = 6.dp).graphicsLayer { rotationZ = .75f }
             .background(colors.placeholder, pageShape))
-        Box(page.dropShadow(pageShape, shadow).background(Brush.linearGradient(
-            0f to skin.sage, .76f to lerp(skin.sage, colors.surface, .5f), 1f to colors.surface,
-        ), pageShape))
+        Box(page.dropShadow(pageShape, shadow).background(cover.background, pageShape)) {
+            cover.frame?.let { ink ->
+                Spacer(Modifier.matchParentSize().border(1.dp, ink, pageShape).padding(4.dp)
+                    .border(1.dp, ink, RoundedCornerShape(18.dp)))
+            }
+        }
         Crossfade(lead, animationSpec = tween(if (reduced) 0 else 300), label = "shelfLead") { entry ->
             Row(Modifier.fillMaxWidth().heightIn(min = 214.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 13.dp else 18.dp)) {
-                ShelfCover(entry, width, featured = true, onClick = { onBook(entry) })
+                ShelfCover(entry, width, featured = true, finished = finished && entry.key == lead.key, onClick = { onBook(entry) })
                 Column(Modifier.weight(1f).padding(end = if (compact) 11.dp else 15.dp, top = 18.dp, bottom = 17.dp)) {
                     val titleSize = when { listMode -> 19; compact -> 22; else -> 24 }
                     Text(entry.book.name, Modifier.padding(end = if (count > 1) 34.dp else 0.dp),
@@ -278,7 +285,8 @@ private fun ShelfDesk(
                         color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val origin = if (entry.isLocal) "本地" else sourceName(entry.sourceId)
                     val meta = listOfNotNull(entry.book.author, origin).filter { it.isNotBlank() }.joinToString(" · ")
-                    if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 5.dp), style = byline, color = colors.secondary,
+                    if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 5.dp), style = byline,
+                        color = colors.secondary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val chapter = when {
                         entry.currentChapter >= 0 -> entry.currentChapterTitle.ifBlank { "第 ${entry.currentChapter + 1} 章" }
@@ -290,14 +298,18 @@ private fun ShelfDesk(
                     entry.fraction?.let { fraction ->
                         Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(skin.readingTrack)) {
-                                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(colors.accent, CircleShape))
+                            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape)
+                                .background(cover.track)) {
+                                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight()
+                                    .background(colors.accent, CircleShape))
                             }
-                            Text("${(fraction * 100).toInt()}%", style = IdjType.meta, color = colors.accent)
+                            Text("${(fraction * 100).toInt()}%", style = IdjType.meta,
+                                color = colors.accent)
                         }
                     }
                     GlassButton(if (entry.currentChapter >= 0) "继续阅读" else "开始阅读",
                         Modifier.padding(top = 13.dp).fillMaxWidth(),
+                        colors = colors,
                         icon = if (compact) null else Icons.AutoMirrored.Rounded.MenuBook) { onContinue(entry) }
                 }
             }
@@ -324,8 +336,9 @@ private fun ShelfDesk(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShelfCover(entry: ShelfEntry, width: Dp, featured: Boolean = false, onClick: (() -> Unit)? = null) {
+private fun ShelfCover(entry: ShelfEntry, width: Dp, featured: Boolean = false, finished: Boolean = false, onClick: (() -> Unit)? = null) {
     val dark = IdjThemeColors.dark
+    val skin = homeSkin
     val shadow = if (featured) Shadow(26.dp, if (dark) Color(0x73071725) else Color(0x30112D47), offset = DpOffset(0.dp, 12.dp))
         else Shadow(8.dp, if (dark) Color(0x47081522) else Color(0x1C173950), offset = DpOffset(0.dp, 3.dp))
     val frame = Modifier.width(width).aspectRatio(.71f)
@@ -334,28 +347,45 @@ private fun ShelfCover(entry: ShelfEntry, width: Dp, featured: Boolean = false, 
         return
     }
     val scope = rememberCoroutineScope()
-    val light = remember { Animatable(1f) }
+    val light = remember(entry.key) { Animatable(1f) }
     val reduced = LocalReduceMotion.current
     Box(frame.graphicsLayer { rotationZ = -4f; rotationY = 8f; cameraDistance = 620.dp.toPx() }
         .dropShadow(bookShape, shadow).semantics { contentDescription = entry.book.name }
         .combinedClickable(onClick = onClick, onLongClick = if (reduced) null else ({
             scope.launch { light.snapTo(0f); light.animateTo(1f, tween(1550)) }
-            Unit
         }))) {
-        Box(Modifier.matchParentSize().offset(4.dp, 5.dp).background(Color(0xFF718599), bookShape))
-        Box(Modifier.matchParentSize().offset(3.dp, 3.dp).background(Color(0xFFE6E9EE), bookShape))
+        Box(Modifier.matchParentSize().offset(4.dp, 5.dp).background(skin.bookCover.binding, bookShape))
+        Box(Modifier.matchParentSize().offset(3.dp, 3.dp).background(skin.bookCover.pages, bookShape))
         NovelPoster(entry.book, Modifier.matchParentSize(), thumb = width)
-        Canvas(Modifier.matchParentSize().clip(bookShape)) {
-            val progress = light.value
-            if (progress < 1f) {
+        Spacer(Modifier.matchParentSize().clip(bookShape).drawWithCache {
+            val beam = Path()
+            val glow = Brush.horizontalGradient(listOf(Color.Transparent, Color(0xE6FFFACF)))
+            onDrawBehind {
+                val progress = light.value
+                if (progress >= 1f || reduced) return@onDrawBehind
                 val height = size.height * (.2f + .65f * progress)
-                drawPath(Path().apply {
-                    moveTo(size.width * .76f, size.height * .57f)
-                    lineTo(0f, height - size.height * .12f)
-                    lineTo(0f, height + size.height * .12f)
-                    close()
-                }, Brush.horizontalGradient(listOf(Color.Transparent, Color(0xE6FFFACF))), alpha = 1f - kotlin.math.abs(2f * progress - 1f))
+                beam.reset()
+                beam.moveTo(size.width * .76f, size.height * .57f)
+                beam.lineTo(0f, height - size.height * .12f)
+                beam.lineTo(0f, height + size.height * .12f)
+                beam.close()
+                drawPath(beam, glow, alpha = 1f - kotlin.math.abs(2f * progress - 1f))
             }
+        })
+        entry.fraction?.let { progress ->
+            Spacer(Modifier.align(Alignment.BottomStart).offset(x = width * (.12f + .69f * progress), y = 12.dp)
+                .size(13.dp, 33.dp).drawWithCache {
+                    val ribbon = ribbonPath(size.width, size.height)
+                    val fabric = Brush.horizontalGradient(listOf(skin.bookmarkInk, skin.bookmark, skin.bookmarkInk))
+                    onDrawBehind { drawPath(ribbon, fabric) }
+                })
+        }
+        if (finished) {
+            val seal = RoundedCornerShape(4.dp)
+            Text("藏書\n之印", Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 14.dp)
+                .graphicsLayer { rotationZ = 8f }.background(skin.bookmark, seal)
+                .border(1.5.dp, skin.bookmarkInk, seal).padding(3.dp).border(.5.dp, skin.bookmarkInk, seal).padding(3.dp),
+                color = skin.bookmarkInk, fontSize = 12.sp, lineHeight = 13.sp, fontWeight = FontWeight.ExtraBold)
         }
     }
 }

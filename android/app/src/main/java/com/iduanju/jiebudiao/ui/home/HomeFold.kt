@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.ui.home
 
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.Orientation
@@ -19,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -43,9 +47,11 @@ import com.iduanju.jiebudiao.ui.components.CoverWindow
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.SkeletonBlock
+import com.iduanju.jiebudiao.ui.components.onLongPressHold
 import com.iduanju.jiebudiao.ui.components.pressClick
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -92,10 +98,27 @@ internal fun PosterHero(
     val number = if (rankTitle != null) "$rankTitle ${film.rankLabel(index + 1)}"
         else "${(index + 1).toString().padStart(2, '0')} / ${picks.size.toString().padStart(2, '0')}"
     val meta = listOf(source, HomeFmt.meta(film)).filter { it.isNotBlank() }.joinToString(" · ")
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    val skin = homeSkin
+    val gutter = LocalLayoutMetrics.current.pagePadding
+    val height = foldHeight()
+    val backdrop = skin.headerBrush?.let { brush ->
+        Modifier.drawWithCache {
+            val inset = gutter.toPx()
+            val top = -HomeHeaderSpacing.titleToContent.toPx()
+            val depth = if (picks.size == 1 || size.width >= 640.dp.toPx()) 8.dp.toPx() else height.toPx() * .55f
+            val arc = Path().apply {
+                moveTo(-inset, top)
+                lineTo(size.width + inset, top)
+                lineTo(size.width + inset, depth * .55f)
+                quadraticTo(size.width * .40f, depth * 1.23f, -inset, depth * .88f)
+                close()
+            }
+            onDrawBehind { drawPath(arc, brush) }
+        }
+    } ?: Modifier
+    BoxWithConstraints(modifier.fillMaxWidth().then(backdrop)) {
         val solo = picks.size == 1
         val wide = maxWidth >= 640.dp
-        val height = foldHeight()
         val framesWidth = when {
             solo -> minOf(maxWidth * .44f, 240.dp)
             picks.size == 2 -> minOf(maxWidth, height * 1.55f)
@@ -144,14 +167,24 @@ private fun FoldFrames(
     val folded = if (picks.size == 1) width else (available - expanded) / (picks.size - 1)
     val scope = rememberCoroutineScope()
     val reduced = LocalReduceMotion.current
+    var held by remember(picks[index].seriesId) { mutableStateOf(false) }
+    val filmRoll = remember(motion) { Animatable(0f) }
+    var lastSwitch by remember(motion) { mutableLongStateOf(0L) }
     fun select(target: Int) {
         motion.settle(target, reduced, scope)
+        if (target == index) return
+        val now = SystemClock.uptimeMillis()
+        if (!reduced && lastSwitch != 0L && now - lastSwitch < 650L) scope.launch {
+            filmRoll.snapTo(1f)
+            filmRoll.animateTo(0f, tween(850))
+        }
+        lastSwitch = now
         focus.value = picks[target].seriesId
     }
     val step = with(LocalDensity.current) { maxOf(66.dp, width * .28f).toPx() }
     val drag = rememberDraggableState { delta -> motion.dragBy(delta / step) }
     val dark = IdjThemeColors.dark
-    val shadow = if (dark) Color.Black else Color(0xFF203C55)
+    val shadow = homeSkin.posterShadow
     Box(Modifier.size(width, height + 12.dp).testTag("home.hero.pager")
         .drawWithCache {
             val shade = Brush.radialGradient(listOf(shadow.copy(if (dark) .46f else .21f), Color.Transparent),
@@ -180,6 +213,7 @@ private fun FoldFrames(
         picks.forEachIndexed { slot, film ->
             val active = index == slot
             val action = when { !active -> "展开"; open != null -> "查看详情"; else -> "已展开" }
+            val hold = if (active) Modifier.onLongPressHold(film.seriesId) { held = it } else Modifier
             Box(Modifier.size(maxOf(expanded, folded), height).graphicsLayer {
                 val weights = motion.weights
                 val exposure = weights[slot]
@@ -195,23 +229,39 @@ private fun FoldFrames(
                 shadowElevation = (5.dp + 14.dp * exposure).toPx()
                 ambientShadowColor = shadow.copy(alpha = .42f)
                 spotShadowColor = shadow.copy(alpha = if (dark) .8f else .55f)
-            }.testTag("home.hero.page.$slot")
+            }.then(hold).testTag("home.hero.page.$slot")
                 .semantics { contentDescription = "$action：${film.title}，第 ${slot + 1} 部" }
                 .selectable(active, remember { MutableInteractionSource() }, null, enabled = !active || open != null, role = Role.Button) {
                     if (active) open?.invoke() else select(slot)
                 }, contentAlignment = Alignment.Center) {
-                FoldCover(film, slot, motion, height)
+                FoldCover(film, slot, motion, height, held, active)
             }
         }
+        if (!reduced && picks.size > 1) Spacer(Modifier.matchParentSize().drawWithContent {
+            val alpha = filmRoll.value
+            if (alpha <= 0f) return@drawWithContent
+            val edge = 14.dp.toPx()
+            val step = 15.dp.toPx()
+            val hole = Size(6.dp.toPx(), 6.dp.toPx())
+            repeat(2) { side ->
+                val top = side * (size.height - edge)
+                drawRect(Color(0xF512171B), Offset(0f, top), Size(size.width, edge), alpha)
+                var left = 3.dp.toPx() - step * alpha
+                while (left + hole.width <= size.width) {
+                    if (left >= 0f) drawRect(Color(0xFFEAE5D7), Offset(left, top + (edge - hole.height) / 2f), hole, alpha)
+                    left += step
+                }
+            }
+        })
     }
 }
 
 @Composable
-private fun FoldCover(film: HGSeries, slot: Int, motion: CoverMotion, height: Dp) {
+private fun FoldCover(film: HGSeries, slot: Int, motion: CoverMotion, height: Dp, held: Boolean, active: Boolean) {
     val skin = homeSkin
-    val colors = skin.video
+    val colors = skin.base
     var loaded by remember(film.cover) { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(skin.hero), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(skin.posterPlaceholder), contentAlignment = Alignment.Center) {
         Icon(Icons.Outlined.Movie, null, Modifier.size(22.dp).drawWithContent { if (!loaded) drawContent() }, tint = colors.secondary)
         if (film.cover.isNotBlank()) AsyncImage(film.cover, null, Modifier.matchParentSize().graphicsLayer {
             colorFilter = FoldFilters.getOrNull((motion.weights[slot] * FoldFilters.size).roundToInt())
@@ -236,6 +286,12 @@ private fun FoldCover(film: HGSeries, slot: Int, motion: CoverMotion, height: Dp
                 fontSize = (line - 2f).sp, lineHeight = line.sp, textAlign = TextAlign.Center, softWrap = false,
                 style = androidx.compose.ui.text.TextStyle(shadow = Shadow(Color.Black.copy(.6f), blurRadius = 5f)))
         }
+        if (held && !active) Spacer(Modifier.matchParentSize().background(Color.Black.copy(alpha = .5f)))
+        if (held && active) Spacer(Modifier.matchParentSize().drawWithCache {
+            val spotlight = Brush.radialGradient(0f to Color(0x2BFFF8D6), .46f to Color.Transparent, 1f to Color(0x4F0A1118),
+                center = Offset(size.width * .51f, size.height * .38f), radius = size.maxDimension * .65f)
+            onDrawBehind { drawRect(spotlight) }
+        })
     }
 }
 @Composable
@@ -249,7 +305,7 @@ private fun FoldCaption(
     film: HGSeries, index: Int, number: String, meta: String, open: (() -> Unit)?, motion: CoverMotion, stacked: Boolean, wide: Boolean,
 ) {
     val skin = homeSkin
-    val colors = skin.video
+    val colors = skin.base
     val metrics = LocalLayoutMetrics.current
     val size = when {
         wide -> (metrics.widthDp * .036f).coerceIn(28f, 36f)
@@ -268,7 +324,7 @@ private fun FoldCaption(
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(if (wide) 12.dp else 6.dp))
             val label: @Composable (Modifier) -> Unit = { limit ->
-                Text(number, limit.videoTag(), color = skin.signal, fontSize = if (wide) 12.5.sp else 11.5.sp,
+                Text(number, limit.videoTag(), color = skin.tagInk, fontSize = if (wide) 12.5.sp else 11.5.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (stacked || meta.isEmpty()) {

@@ -25,9 +25,6 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.ProvideColors
-import com.iduanju.jiebudiao.ui.theme.homeSkin
-import com.iduanju.jiebudiao.ui.theme.SharedOverlay
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -94,7 +91,7 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(tab.label, Modifier.weight(1f).semantics { heading() }, color = IdjThemeColors.text,
                         style = MusicType.page)
-                    if (discovery) SharedOverlay {
+                    if (discovery) {
                         DiscoverSourcePicker(sources, session, store::selectCatalog,
                             onManage = { go(MusicRoutes.ACCOUNTS) },
                             onRefresh = { session.refreshIfNeeded(force = true) })
@@ -121,32 +118,24 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
                         }
                     }
                 }
-                val colors = when (tab) {
-                    MusicDestination.Discover -> homeSkin.music
-                    MusicDestination.Library -> homeSkin.musicLibrary
-                    MusicDestination.Search -> homeSkin.musicSearch
-                    MusicDestination.Settings -> homeSkin.musicSettings
-                }
-                ProvideColors(colors) {
-                    Box(Modifier.widthIn(max = 1120.dp + pad * 2).fillMaxSize().musicM2Scroll(listState, activePage),
-                        contentAlignment = Alignment.TopCenter) {
-                        when (tab) {
-                            MusicDestination.Search -> MusicM3SearchTab(listState, pad, bottom, session, sources,
-                                vm.searchHistory, vm.searchPage, store::selectCatalog, ::openPlaylist, onSearchBack)
-                            MusicDestination.Discover -> DiscoverTab(listState, bottom, masthead, session,
-                                isCurrent = { vm.destination == MusicDestination.Discover },
-                                onOpenCharts = { go("music/charts?src=${Uri.encode(source?.id)}") },
-                                onOpenDaily = { go("music/daily?src=${Uri.encode(source?.id)}") },
-                                onOpenPlaylists = { go("music/recommendations?src=${Uri.encode(source?.id)}") },
-                                onOpenPlaylist = ::openPlaylist,
-                                onOpenChart = { chart ->
-                                    MusicProviderHub.rememberChart(chart)
-                                    go(MusicRoutes.chart(chart.id))
-                                })
-                            MusicDestination.Library -> MusicM4LibraryTab(listState, pad, bottom, vm.libraryPage, sources,
-                                store::saveLibraryFavorites, { vm.select(MusicDestination.Discover) }, ::openPlaylist)
-                            MusicDestination.Settings -> key(vm.settingsRoot) { MusicSettingsTab(listState, pad, bottom, sources, masthead) }
-                        }
+                Box(Modifier.widthIn(max = 1120.dp + pad * 2).fillMaxSize().musicM2Scroll(listState, activePage),
+                    contentAlignment = Alignment.TopCenter) {
+                    when (tab) {
+                        MusicDestination.Search -> MusicM3SearchTab(listState, pad, bottom, session, sources,
+                            vm.searchHistory, vm.searchPage, store::selectCatalog, ::openPlaylist, onSearchBack)
+                        MusicDestination.Discover -> DiscoverTab(listState, bottom, masthead, session,
+                            isCurrent = { vm.destination == MusicDestination.Discover },
+                            onOpenCharts = { go("music/charts?src=${Uri.encode(source?.id)}") },
+                            onOpenDaily = { go("music/daily?src=${Uri.encode(source?.id)}") },
+                            onOpenPlaylists = { go("music/recommendations?src=${Uri.encode(source?.id)}") },
+                            onOpenPlaylist = ::openPlaylist,
+                            onOpenChart = { chart ->
+                                MusicProviderHub.rememberChart(chart)
+                                go(MusicRoutes.chart(chart.id))
+                            })
+                        MusicDestination.Library -> MusicM4LibraryTab(listState, pad, bottom, vm.libraryPage, sources,
+                            store::saveLibraryFavorites, { vm.select(MusicDestination.Discover) }, ::openPlaylist)
+                        MusicDestination.Settings -> key(vm.settingsRoot) { MusicSettingsTab(listState, pad, bottom, sources, masthead) }
                     }
                 }
             }

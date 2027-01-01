@@ -42,15 +42,14 @@ private val Digits=TextStyle(fontFeatureSettings="tnum")
         val paper = ReaderPalette.of(theme)
         val secondary = Color(paper.secondary)
         val track = Color(paper.track)
-        val controls = skin.branch(theme == 3).novel
+        val controls = skin.branch(theme == 3).base
         controls.copy(
             bg = Color(paper.bg), surface = Color(paper.panel), elevated = track, overlayColors = null,
-            text = Color(paper.ink), secondary = secondary, tertiary = secondary.copy(alpha = .65f),
+            text = Color(paper.ink), secondary = secondary, tertiary = secondary,
             accentSoft = controls.accent.copy(alpha = .12f), accentLine = controls.accent.copy(alpha = .6f),
             glass = track.copy(alpha = .75f), glassBorder = secondary.copy(alpha = .2f), hairline = secondary.copy(alpha = .15f),
             card = Color(paper.bg).copy(alpha = .7f), cardBorder = secondary.copy(alpha = .12f),
             thumb = Color(paper.thumb), sheet = Color(paper.panel),
-            danger = if (controls.dark) Color(0xFFFF6B6B) else Color(0xFFB34747),
         )
     }
 }

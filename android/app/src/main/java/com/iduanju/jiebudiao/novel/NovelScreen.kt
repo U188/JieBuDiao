@@ -602,7 +602,10 @@ fun NovelScreen(
                 },
                 source=if(localBook) null else source,
                 bookUrl=book?.url.orEmpty(),
-                onBack={back()},onChapter={i->launchRead{read(i)}},
+                onBack = { atEnd ->
+                    if (atEnd) shelfState.finished[id] = chapters.size else shelfState.finished.remove(id)
+                    back()
+                },onChapter={i->launchRead{read(i)}},
                 onUseVisibleChapter = { index, content ->
                     chapterIndex = index
                     text = content
