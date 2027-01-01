@@ -1,0 +1,27 @@
+{
+  "glass": { "liquid": true, "strength": 0.72 },
+  "light": {
+    "bg": "#EDF4F0",
+    "surface": "#FCFEFD",
+    "surfaceSelected": "#D9EBE2",
+    "text": "#192D26",
+    "secondary": "#38574B",
+    "tertiary": "#506B60",
+    "accent": "#28614D",
+    "onAccent": "#FFFFFF",
+    "hairline": "#C4D8CE",
+    "tabbar": "rgba(252,254,253,.94)"
+  },
+  "dark": {
+    "bg": "#121F1B",
+    "surface": "#1E302A",
+    "surfaceSelected": "#304B40",
+    "text": "#E6F4ED",
+    "secondary": "#BED8CC",
+    "tertiary": "#9DBBAE",
+    "accent": "#9ED9BD",
+    "onAccent": "#0F3627",
+    "hairline": "#3C554B",
+    "tabbar": "rgba(30,48,42,.94)"
+  }
+}

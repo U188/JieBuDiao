@@ -10,6 +10,7 @@
   <a href="https://github.com/U188/JieBuDiao/releases/download/2.0/JieBuDiao-2.0-android.apk"><strong>下载 Android 2.0 正式版 APK</strong></a> ·
   <a href="https://github.com/U188/JieBuDiao/releases/tag/2.0">发布说明</a> ·
   <a href="docs/plugins/README.md">插件编写指南</a> ·
+  <a href="docs/skins/README.md">皮肤包编写与导入指南</a> ·
   <a href="android/README.md">从源码构建</a>
 </p>
 
