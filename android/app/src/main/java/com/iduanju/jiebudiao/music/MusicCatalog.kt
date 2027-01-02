@@ -2,8 +2,11 @@ package com.iduanju.jiebudiao.music
 
 import com.iduanju.jiebudiao.IdjApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+
+internal data class MusicChartBatch(val items: List<MusicChart>, val remaining: String? = null)
 
 internal data class MusicCatalogSource(
     val id: String,
@@ -49,12 +52,15 @@ internal data class MusicCatalogSource(
         result.copy(items = openable(result.items))
     }
 
-    suspend fun charts(): List<MusicChart> = withContext(Dispatchers.IO) {
-        native?.charts() ?: musicFree?.let { MusicFreeRuntime.fetchCharts(it) }.orEmpty()
-    }
+    suspend fun chartBatch(remaining: String? = null): MusicChartBatch = if (isMusicFree) {
+        MusicFreeRuntime.fetchChartBatch(checkNotNull(musicFree), remaining)
+    } else runInterruptible(Dispatchers.IO) { MusicChartBatch(native?.charts().orEmpty()) }
 
-    suspend fun playlists(page: Int): MusicPage<MusicPlaylist> = withContext(Dispatchers.IO) {
-        val result = native?.playlists(page) ?: MusicFreeRuntime.fetchRecommendedPlaylists(checkNotNull(musicFree), page)
+    suspend fun playlists(page: Int): MusicPage<MusicPlaylist> = if (isMusicFree) {
+        val result = MusicFreeRuntime.fetchRecommendedPlaylists(checkNotNull(musicFree), page)
+        result.copy(items = openable(result.items))
+    } else runInterruptible(Dispatchers.IO) {
+        val result = native?.playlists(page) ?: return@runInterruptible MusicPage()
         result.copy(items = openable(result.items))
     }
 
@@ -62,9 +68,9 @@ internal data class MusicCatalogSource(
         native?.playlistDetail(remoteId, page) ?: MusicFreeRuntime.fetchPlaylistTracks(checkNotNull(musicFree), remoteId, page)
     }
 
-    suspend fun daily(page: Int = 1): MusicProviderHub.DailyRecResult? = withContext(Dispatchers.IO) {
-        val batch = native?.daily(page) ?: return@withContext null
-        if (batch.items.isEmpty()) return@withContext null
+    suspend fun daily(page: Int = 1): MusicProviderHub.DailyRecResult? = runInterruptible(Dispatchers.IO) {
+        val batch = native?.daily(page) ?: return@runInterruptible null
+        if (batch.items.isEmpty()) return@runInterruptible null
         val origin = if (batch.personalized) MusicProviderHub.DailyOrigin.PersonalDaily else MusicProviderHub.DailyOrigin.PublicDaily
         MusicProviderHub.DailyRecResult(batch.items, origin, "$name · ${batch.items.size} 首", batch.hasMore)
     }
@@ -75,8 +81,8 @@ internal data class MusicCatalogSource(
         return MusicProviderHub.DailyRecResult(tracks, MusicProviderHub.DailyOrigin.ChartSelection, "$name · ${tracks.size} 首")
     }
 
-    suspend fun fm(): MusicProviderHub.PersonalFMResult? = withContext(Dispatchers.IO) {
-        val (tracks, personal, label) = native?.fm(15) ?: return@withContext null
+    suspend fun fm(): MusicProviderHub.PersonalFMResult? = runInterruptible(Dispatchers.IO) {
+        val (tracks, personal, label) = native?.fm(15) ?: return@runInterruptible null
         if (tracks.isEmpty()) null else MusicProviderHub.PersonalFMResult(tracks, personal, label)
     }
 

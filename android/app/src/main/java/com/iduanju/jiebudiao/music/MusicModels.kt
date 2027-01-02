@@ -164,7 +164,7 @@ data class MusicTrack(
         get() = extraMeta?.get("sourceName")?.takeIf { it.isNotBlank() }
             ?: pluginId?.let { pid ->
                 if (pid.startsWith("mf:")) com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.displayName(pid)
-                else com.iduanju.jiebudiao.IdjApp.instance.plugins.manifest(pid)?.name
+                else com.iduanju.jiebudiao.IdjApp.instance.plugins.plugins.firstOrNull { it.id == pid }?.name
             }
             ?: source.label
 
@@ -225,7 +225,7 @@ data class MusicChart(
     val displaySourceLabel: String
         get() = pluginId?.let { pid ->
             if (pid.startsWith("mf:")) com.iduanju.jiebudiao.IdjApp.instance.musicFreeStore.displayName(pid)
-            else com.iduanju.jiebudiao.IdjApp.instance.plugins.manifest(pid)?.name
+            else com.iduanju.jiebudiao.IdjApp.instance.plugins.plugins.firstOrNull { it.id == pid }?.name
         } ?: source.label
 }
 

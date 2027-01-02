@@ -74,7 +74,6 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGRankGenre
 import com.iduanju.jiebudiao.core.hongguo.HGRankSub
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
-import com.iduanju.jiebudiao.core.util.SearchResultGrouper
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.home.HomePosterCard
@@ -88,6 +87,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -141,7 +141,8 @@ fun SearchScreen(
     var groupSameTitle by vm.groupSameTitle
     var showSourcePicker by remember { mutableStateOf(false) }
     var scopeMenuOpen by remember { mutableStateOf(false) }
-    var pickedGroup by remember { mutableStateOf<SearchResultGrouper.Group?>(null) }
+    var pickedGroup by remember(submitted, source) { mutableStateOf<String?>(null) }
+    val pinnedSet = ia.settings.pinnedSearchSources.toSet()
     val sourceLabelById = remember(sources) { sources.toMap() }
     LaunchedEffect(Unit) {
         val scope = HomeSearchJump.scope
@@ -221,8 +222,8 @@ fun SearchScreen(
         val version = versions[selected] ?: return@LaunchedEffect
         val pid = selected.removePrefix("plugin:")
         delay(220)
-        val suggestions = withContext(Dispatchers.IO) {
-            if (!ia.plugins.hasCapability(pid, "suggestions")) return@withContext emptyList()
+        val suggestions = runInterruptible(Dispatchers.IO) {
+            if (!ia.plugins.hasCapability(pid, "suggestions")) return@runInterruptible emptyList()
             runCatching { ia.plugins.video(pid).suggestions(q, 10) }.getOrDefault(emptyList())
         }
         if (source == selected && versions[selected] == version && query.trim() == q && submitted.isEmpty()) {
@@ -230,9 +231,9 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(hotSources, hotGeneration, hotRetry) {
+    LaunchedEffect(hotSources, hotGeneration, hotRetry, submitted.isEmpty()) {
         val candidates = hotSources
-        if (candidates.isEmpty() || hot.isNotEmpty()) return@LaunchedEffect
+        if (submitted.isNotEmpty() || candidates.isEmpty() || hot.isNotEmpty()) return@LaunchedEffect
         fun current() = hotGeneration == HotCache.generation && candidates == hotSources
         hotErr = null
         val firstPlugin = withContext(Dispatchers.IO) { candidates.firstOrNull { !it.adult && ia.plugins.hasCapability(it.id, "peopleRank") } }
@@ -240,7 +241,7 @@ fun SearchScreen(
             ?: candidates.first()
         if (!current()) return@LaunchedEffect
         try {
-            val results = withContext(Dispatchers.IO) {
+            val results = runInterruptible(Dispatchers.IO) {
                 val prov = ia.plugins.video(firstPlugin.id)
                 val first = if (prov.categories.isEmpty()) prov.list("", 1) else null
                 val hotCat = prov.categories.firstOrNull { it.id.contains("hot_search") }
@@ -275,10 +276,7 @@ fun SearchScreen(
     fun loadMore(reset: Boolean, retry: Boolean = false, refreshVersionsOnly: Boolean = false) {
         val ids = sources.map { it.first }
         val targets = when {
-            source == "__all__" -> {
-                val pinned = ia.settings.pinnedSearchSources.toSet()
-                ids.sortedByDescending { it in pinned }
-            }
+            source == "__all__" -> ids.sortedByDescending { it in pinnedSet }
             source.startsWith("folder:type:") -> {
                 val type = source.removePrefix("folder:type:")
                 ia.plugins.visible(ia.cms.adultUnlocked).filter { it.type == type }.map { "plugin:${it.id}" }
@@ -290,9 +288,9 @@ fun SearchScreen(
             }
             else -> ids.filter { it == source }
         }
-        val targetVersions = targets.mapNotNull { id -> versions[id]?.let { id to it } }.toMap()
+        val targetVersions = targets.associateWith { versions[it] }
         val changed = vm.sourceVersions != targetVersions
-        if (refreshVersionsOnly && !changed) return
+        if (refreshVersionsOnly && !changed && !vm.paused) return
         vm.sourceVersions = targetVersions
         vm.load(targets, reset || changed, retry && !changed)
     }
@@ -378,8 +376,9 @@ fun SearchScreen(
 
     val reduceMotion = LocalReduceMotion.current
     val searchBackdrop = if (LocalHomeWallpaper.current == null) rememberGlassBackdrop(c.bg) else null
-    DisposableEffect(Unit) {
+    DisposableEffect(vm) {
         onDispose {
+            vm.stop()
             focusManager.clearFocus(force = true)
             keyboard?.hide()
         }
@@ -427,7 +426,7 @@ fun SearchScreen(
                         vm = vm,
                         source = source,
                         groupSameTitle = groupSameTitle,
-                        pinnedSet = ia.settings.pinnedSearchSources.toSet(),
+                        pinnedSet = pinnedSet,
                         submitted = submitted,
                         cols = cols,
                         topBarH = topBarH,
@@ -442,7 +441,7 @@ fun SearchScreen(
                         onToggleGroupSameTitle = { groupSameTitle = !groupSameTitle },
                         onPickGroup = { g ->
                             if (g.sourceCount > 1) {
-                                pickedGroup = g
+                                pickedGroup = g.key
                             } else {
                                 com.iduanju.jiebudiao.data.Catalog.rememberPreview(g.primary.seriesId, g.primary.title, g.primary.cover)
                                 openFromList(g.primary.seriesId)
@@ -572,10 +571,10 @@ fun SearchScreen(
                     onDismiss = { showSourcePicker = false },
                 )
             }
-            val activeGroup = pickedGroup
+            val activeGroup = pickedGroup?.let { vm.groupFor(it) }
             if (activeGroup != null) {
                 SearchGroupDialog(
-                    group = activeGroup,
+                    group = remember(activeGroup, pinnedSet) { vm.ranked(activeGroup, pinnedSet) },
                     itemSources = vm.itemSources,
                     sourceLabelById = sourceLabelById,
                     onOpenItem = openFromList,

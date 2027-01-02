@@ -117,6 +117,7 @@ internal fun MusicM1DailyScreen(
     model: MusicHomeViewModel, sourceId: String, state: MusicM1DailyState, onBack: () -> Unit,
 ) {
     val app = IdjApp.instance
+    app.rememberMusicFreePlugins() ?: return GlassLoadingBar()
     var selectedId by rememberSaveable(sourceId) { mutableStateOf(sourceId.ifBlank { app.musicStore.catalogId.orEmpty() }) }
     val sources = musicCatalogs(app).filter { source ->
         when {
@@ -152,7 +153,7 @@ internal fun MusicM1DailyScreen(
                 failed = false
                 try {
                     val catalog = page.source
-                    val fresh = catalog.daily(requested) ?: if (requested == 1) catalog.chartDaily(catalog.charts()) else null
+                    val fresh = catalog.daily(requested) ?: if (requested == 1) catalog.chartDaily(catalog.chartBatch().items) else null
                     ensureActive()
                     page.update(fresh, requested)
                 } catch (cancelled: CancellationException) {

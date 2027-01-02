@@ -112,10 +112,11 @@ object MusicFreeRuntime {
             trackPage(cfg, raw as JSONObject)
         }
 
-    suspend fun fetchCharts(cfg: MusicFreePluginConfig, maxBoards: Int = 100): List<MusicChart> = withContext(Dispatchers.IO) {
-        if (!cfg.supports("topLists")) return@withContext emptyList()
-        val raw = runJS(cfg.script, "globalThis.__mfCharts($maxBoards)", timeoutSec = 22)
-        val arr = raw as? JSONArray ?: return@withContext emptyList()
+    internal suspend fun fetchChartBatch(cfg: MusicFreePluginConfig, remaining: String?): MusicChartBatch = withContext(Dispatchers.IO) {
+        if (!cfg.supports("topLists")) return@withContext MusicChartBatch(emptyList())
+        val cursor = remaining?.let { JSONObject.quote(it) } ?: "null"
+        val raw = runJS(cfg.script, "globalThis.__mfCharts($cursor)", timeoutSec = 22) as JSONObject
+        val arr = raw.getJSONArray("items")
         val out = mutableListOf<MusicChart>()
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
@@ -139,7 +140,7 @@ object MusicFreeRuntime {
                 pluginId = cfg.pluginID,
             )
         }
-        out
+        MusicChartBatch(out, raw.optString("remaining").takeIf { it.isNotBlank() })
     }
 
     internal suspend fun fetchRecommendedPlaylists(cfg: MusicFreePluginConfig, page: Int): MusicPage<MusicPlaylist> =
@@ -969,25 +970,32 @@ object MusicFreeRuntime {
     const p = g.__mfResolvePlugin();
     return mfPage(await p.search(query, page, 'music'));
   };
-  g.__mfCharts = async (maxBoards) => {
+  g.__mfCharts = async (remaining) => {
     const p = g.__mfResolvePlugin();
-    if (typeof p.getTopLists !== 'function' || typeof p.getTopListDetail !== 'function') return [];
-    const groups = await p.getTopLists();
-    const flat = [];
-    for (const grp of (Array.isArray(groups) ? groups : [])) {
-      if (grp && Array.isArray(grp.data)) { for (const item of grp.data) flat.push(item); }
-      else if (grp && (grp.id || grp.title)) flat.push(grp);
+    if (typeof p.getTopLists !== 'function' || typeof p.getTopListDetail !== 'function') return {items: []};
+    const flat = remaining ? JSON.parse(remaining) : [];
+    if (!remaining) {
+      const groups = await p.getTopLists();
+      for (const grp of (Array.isArray(groups) ? groups : [])) {
+        if (grp && Array.isArray(grp.data)) { for (const item of grp.data) flat.push(item); }
+        else if (grp && (grp.id || grp.title)) flat.push(grp);
+      }
+      const hot = flat.findIndex(board => board && /热歌|热榜|热门/.test(board.title || board.name || ''));
+      if (hot > 0) flat.unshift(flat.splice(hot, 1)[0]);
     }
     const out = [];
-    for (const board of flat.slice(0, maxBoards)) {
+    const count = remaining ? 6 : 4;
+    let failed = 0;
+    for (const board of flat.splice(0, count)) {
       try {
         const det = await p.getTopListDetail(board, 1);
         const tracks = Array.isArray(det && det.musicList) ? det.musicList
           : (Array.isArray(det && det.data) ? det.data : (Array.isArray(det) ? det : []));
         if (tracks.length) out.push({ board: (det && det.topListItem) || board, tracks: tracks.slice(0, 100) });
-      } catch (_) {}
+      } catch (_) { failed++; }
     }
-    return out;
+    if (!out.length && failed) throw new Error('榜单详情加载失败');
+    return {items: out, remaining: flat.length ? JSON.stringify(flat) : ''};
   };
   g.__mfRecommendSheets = async (page) => {
     const p = g.__mfResolvePlugin();

@@ -4,13 +4,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
+import kotlinx.coroutines.flow.first
 
 internal class MusicM1ChartsState {
     private val pages = mutableMapOf<String, MusicM1ChartsPage>()
@@ -73,10 +77,10 @@ private fun ChartsList(
         }
     }
     when {
-        session.loading -> MusicM1Notice("正在刷新")
+        session.refreshing(CatalogSection.Charts) -> MusicM1Notice("正在刷新")
         CatalogSection.Charts in session.failures -> MusicM1Notice("刷新失败，已保留上次榜单", refresh)
     }
-    GlassPullToRefresh(session.refreshing, refresh, Modifier.fillMaxSize()) {
+    GlassPullToRefresh(session.refreshing(CatalogSection.Charts), refresh, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().musicM2Scroll(list, true), state = list,
             contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom)) {
             items(charts, key = { it.id }) { chart ->
@@ -89,6 +93,21 @@ private fun ChartsList(
                             page.saved[chart.id] = trackIds
                         }
                     })
+            }
+            if (session.hasMoreCharts) item("charts-more") {
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        session.loading(CatalogSection.Charts) -> GlassSpinner(size = 18.dp)
+                        session.moreChartsFailed -> TextButton(session::nextCharts) { Text("加载失败，点击重试") }
+                        else -> {
+                            LaunchedEffect(list, charts.size) {
+                                snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.key == "charts-more" } }.first { it }
+                                session.nextCharts()
+                            }
+                            TextButton(session::nextCharts) { Text("加载更多") }
+                        }
+                    }
+                }
             }
         }
     }

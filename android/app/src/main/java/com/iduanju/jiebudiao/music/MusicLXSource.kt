@@ -12,6 +12,7 @@ import com.iduanju.jiebudiao.plugin.plainJsValue
 import com.whl.quickjs.wrapper.JSObject
 import com.whl.quickjs.wrapper.QuickJSContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -240,7 +241,7 @@ class LXMusicSourceStore(context: Context) {
     fun setEnabled(id: String, on: Boolean) {
         val next = sources.map { if (it.id == id) it.copy(enabled = on) else it }
         sources = next
-        persist(next)
+        musicScriptWrites.launch { persist(next) }
     }
 
     fun promote(id: String) {
@@ -250,13 +251,13 @@ class LXMusicSourceStore(context: Context) {
         val item = next.removeAt(idx)
         next.add(0, item)
         sources = next
-        persist(next)
+        musicScriptWrites.launch { persist(next) }
     }
 
     fun remove(id: String) {
         val next = sources.filterNot { it.id == id }
         sources = next
-        persist(next)
+        musicScriptWrites.launch { persist(next) }
     }
 }
 

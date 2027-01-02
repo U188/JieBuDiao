@@ -140,6 +140,13 @@ delete globalThis.__host;
 
 /** One loaded plugin: its own thread, engine context and host (iOS PluginInstance). */
 class PluginInstance(val bundle: PluginBundle, val host: PluginHost, private val engineFactory: () -> PluginEngine) {
+    private companion object {
+        val catalogWorkers = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32)) { task ->
+            Thread(task, "music-catalog").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
+        val catalogMethods = setOf("daily", "charts", "playlists", "fm")
+    }
+
     private val thread = ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, ArrayBlockingQueue(32)) { task ->
         Thread(task, "plugin-" + bundle.manifest.id).apply { isDaemon = true }
     }
@@ -158,7 +165,7 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, private val
         }
     }
 
-    private fun startEngine() {
+    private fun newEngine(): PluginEngine {
         val runtime = engineFactory()
         try {
             runtime.install { name, args ->
@@ -167,7 +174,7 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, private val
             }
             runtime.eval(PluginGlue.prelude, "prelude.js")
             runtime.eval(PluginGlue.script(bundle.source), bundle.manifest.entry)
-            engine = runtime
+            return runtime
         } catch (failure: Throwable) {
             runCatching { runtime.close() }
             throw failure
@@ -186,7 +193,8 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, private val
         thread.allowCoreThreadTimeOut(true)
     }
 
-    private fun <T> run(timeout: Double, f: () -> T): T {
+    private fun <T> run(timeout: Double, catalog: Boolean = false, f: (PluginEngine) -> T): T {
+        val executor = if (catalog) catalogWorkers else thread
         val claimed = AtomicBoolean()
         val invocation = PluginHost.Invocation()
         val fut = FutureTask(Callable {
@@ -194,23 +202,28 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, private val
             try {
                 host.beginCall(invocation)
                 broken?.let { throw PluginException("E_INTERNAL", it) }
-                if (engine == null) startEngine()
-                val result = f()
+                val runtime = if (catalog) newEngine() else engine ?: newEngine().also { engine = it }
+                val result = try {
+                    f(runtime)
+                } finally {
+                    if (catalog) runCatching { runtime.close() }
+                }
                 broken?.let { throw PluginException("E_INTERNAL", it) }
                 result
             } finally { host.endCall() }
         })
         synchronized(thread) {
             broken?.let { throw PluginException("E_INTERNAL", it) }
-            thread.allowCoreThreadTimeOut(false)
-            try { thread.execute(fut) }
+            if (!catalog) thread.allowCoreThreadTimeOut(false)
+            try { executor.execute(fut) }
             catch (_: RejectedExecutionException) { throw PluginException("E_INTERNAL", "插件请求繁忙，请稍后重试") }
             pending.add(fut)
             lastUsed = null
         }
         return try { fut.get((timeout * 1000).toLong(), TimeUnit.MILLISECONDS) }
         catch (_: TimeoutException) {
-            if (!claimed.compareAndSet(false, true)) retire("插件执行超时")
+            if (catalog) invocation.cancel()
+            else if (!claimed.compareAndSet(false, true)) retire("插件执行超时")
             fut.cancel(true)
             throw PluginException("E_TIMEOUT", "${timeout.toInt()}s")
         } catch (interrupted: InterruptedException) {
@@ -223,7 +236,7 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, private val
             val c = e.cause
             throw if (c is PluginException) c else PluginException("E_INTERNAL", c?.message ?: c.toString())
         } finally {
-            if (fut.isCancelled) thread.remove(fut)
+            if (fut.isCancelled) executor.remove(fut)
             val idle = synchronized(thread) {
                 pending.remove(fut)
                 if (pending.isEmpty() && !thread.isShutdown) {
@@ -235,14 +248,15 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, private val
         }
     }
 
-    fun has(fn: String): Boolean = run(5.0) { engine?.eval("__idjHas(${JSONObject.quote(fn)})", "has.js") == true }
+    fun has(fn: String): Boolean = run(5.0) { it.eval("__idjHas(${JSONObject.quote(fn)})", "has.js") == true }
 
     /** Calls `default[fn](arg)`; returns the parsed JSON result (JSONObject/JSONArray/primitive/JSONObject.NULL). */
-    fun call(fn: String, arg: JSONObject, timeout: Double = 30.0): Any = run(timeout) {
-        val e = engine ?: throw PluginException("E_INTERNAL", "插件已停用")
-        e.eval("__idjCall(${JSONObject.quote(fn)}, ${JSONObject.quote(arg.toString())})", "call.js")
-        val st = e.eval("globalThis.__idjState", "st.js")?.toString()
-        val r = e.eval("globalThis.__idjResult", "r.js")?.toString() ?: ""
+    fun call(fn: String, arg: JSONObject, timeout: Double = 30.0): Any = run(
+        timeout, catalog = bundle.manifest.type == PluginType.music && fn in catalogMethods,
+    ) { runtime ->
+        runtime.eval("__idjCall(${JSONObject.quote(fn)}, ${JSONObject.quote(arg.toString())})", "call.js")
+        val st = runtime.eval("globalThis.__idjState", "st.js")?.toString()
+        val r = runtime.eval("globalThis.__idjResult", "r.js")?.toString() ?: ""
         when (st) {
             "ok" -> JSONTokener(r.ifEmpty { "null" }).nextValue()
             "error" -> throw PluginException.fromJSON(r)

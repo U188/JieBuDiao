@@ -14,6 +14,15 @@ object SearchResultGrouper {
     ) {
         val primary: HGSeries get() = items.first()
         val sourceCount: Int get() = items.size
+
+        fun ranked(sourceOf: (HGSeries) -> String, pinnedSourceIds: Set<String>): Group {
+            if (items.size < 2) return this
+            return copy(items = items.sortedWith(
+                compareByDescending<HGSeries> { sourceOf(it) in pinnedSourceIds }
+                    .thenByDescending { it.cover.isNotEmpty() }
+                    .thenByDescending { it.episodeCount },
+            ))
+        }
     }
 
     private val bracketNoiseRe = Regex("""[\(\[\{【（]([^)\]}】）]{1,18})[\)\]\}】）]""")
@@ -137,9 +146,7 @@ object SearchResultGrouper {
 
     fun rankByQuery(items: List<HGSeries>, query: String): List<HGSeries> {
         if (query.isBlank() || items.size <= 1) return items
-        return items.withIndex()
-            .sortedWith(compareBy<IndexedValue<HGSeries>> { searchRelevanceTier(it.value, query) }.thenBy { it.index })
-            .map { it.value }
+        return items.groupBy { searchRelevanceTier(it, query) }.toSortedMap().values.flatten()
     }
 
     fun group(
@@ -167,13 +174,7 @@ object SearchResultGrouper {
         val groups = order.mapNotNull { key ->
             val list = buckets[key] ?: return@mapNotNull null
             if (list.isEmpty()) return@mapNotNull null
-            val ranked = list.withIndex().sortedWith(
-                compareByDescending<IndexedValue<HGSeries>> { sourceOf(it.value) in pinnedSourceIds }
-                    .thenByDescending { it.value.cover.isNotEmpty() }
-                    .thenByDescending { it.value.episodeCount }
-                    .thenBy { it.index },
-            ).map { it.value }
-            Group(key = key, items = ranked)
+            Group(key, list).ranked(sourceOf, pinnedSourceIds)
         }
         if (query.isBlank() || groups.size <= 1) return groups
         return groups.withIndex()

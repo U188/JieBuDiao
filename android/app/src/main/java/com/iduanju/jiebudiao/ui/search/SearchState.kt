@@ -79,17 +79,22 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import com.iduanju.jiebudiao.core.hongguo.HGPage
 import com.iduanju.jiebudiao.core.util.VerificationRequiredException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import java.net.SocketTimeoutException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicReference
 
 
 /** Search state, hot cache and pinyin matcher split out of SearchScreen.kt; no behaviour change. */
@@ -147,6 +152,7 @@ internal object HotCache {
 internal fun clearSearchHotCache() = HotCache.clear()
 
 internal fun videoSearchPermits() = Semaphore(8)
+private const val SOURCE_TIMEOUT_MS = 8_000L
 
 internal data class VideoSearchRequest(
     val source: String, val page: Int = 1, val cursor: String? = null,
@@ -164,41 +170,78 @@ internal data class VideoSearchRequest(
     }
 }
 
+private fun searchVideoSource(request: VideoSearchRequest, keyword: String, onCall: (Call) -> Unit): HGPage {
+    val app = IdjApp.instance
+    val (target, page, cursor) = request
+    return when {
+        target == "hongguo" -> app.hongguo.search(keyword, cursor = cursor)
+        target == "huangguo" -> HGPage(app.huangguo.search(keyword), false)
+        target.startsWith("cms:") -> app.cms.site(target.removePrefix("cms:"))?.takeIf { it.enabled }?.let {
+            com.iduanju.jiebudiao.core.cms.MacCMS.search(it, keyword, page, onCall)
+        } ?: HGPage(emptyList(), false)
+        else -> try {
+            app.plugins.video(target.removePrefix("plugin:")).search(keyword, page, cursor)
+        } catch (error: com.iduanju.jiebudiao.core.plugin.PluginException) {
+            if (error.code == "E_TIMEOUT") throw SocketTimeoutException(error.friendly)
+            throw com.iduanju.jiebudiao.core.util.ProviderException(error.friendly, error)
+        }
+    }
+}
+
 /** Kept with the page: opening a drama and coming back shows the same query, source, results and scroll position. */
-class SearchState : ViewModel() {
+internal class SearchState(
+    private val search: (VideoSearchRequest, String, (Call) -> Unit) -> HGPage = ::searchVideoSource,
+) : ViewModel() {
     val query = mutableStateOf("")
     val submitted = mutableStateOf("")
     var resultRecorded = false
     val source = mutableStateOf("")
     val items = mutableStateListOf<HGSeries>()
     val itemSources = mutableStateMapOf<String, String>()
+    val groups = mutableStateListOf<SearchResultGrouper.Group>()
+    private val groupPositions = mutableMapOf<String, Int>()
     val groupSameTitle = mutableStateOf(true)
 
     private val permits = videoSearchPermits()
-    internal var sourceVersions = emptyMap<String, Pair<String, String?>>()
+    internal var sourceVersions = emptyMap<String, Pair<String, String?>?>()
     private var job: Job? = null
     private val pending = mutableListOf<VideoSearchRequest>()
     private val failed = linkedMapOf<VideoSearchRequest, Throwable>()
+    private val remaining = linkedSetOf<VideoSearchRequest>()
+    private var batchSize = 0
+    private var batchStart = 0
+    val paused get() = !loading.value && remaining.isNotEmpty()
+    var progress by mutableStateOf<String?>(null)
+        private set
     var manualMore by mutableStateOf(false)
         private set
     val hasMore = mutableStateOf(false)
     val loading = mutableStateOf(false)
     val err = mutableStateOf<String?>(null)
-    val verify = mutableStateOf<com.iduanju.jiebudiao.core.util.VerificationRequiredException?>(null)
+    val verify = mutableStateOf<VerificationRequiredException?>(null)
     private var generation = 0
     val grid = LazyGridState()
     var started = false
 
-    fun clearResults() {
+    fun stop() {
         generation++
         job?.cancel()
+        job = null
+        loading.value = false
+        progress = null
+    }
+
+    fun clearResults() {
+        stop()
         items.clear()
         itemSources.clear()
+        groups.clear()
+        groupPositions.clear()
+        remaining.clear()
         failed.clear()
         pending.clear()
         manualMore = false
         hasMore.value = false
-        loading.value = false
         err.value = null
         verify.value = null
     }
@@ -210,80 +253,104 @@ class SearchState : ViewModel() {
             clearResults()
             targets.distinct().mapTo(pending) { VideoSearchRequest(it) }
         }
-        val requests = (if (retry) failed.keys else pending).filter { it.source in targets }
-        if (requests.isEmpty()) {
-            if (!retry) hasMore.value = false else { failed.clear(); err.value = null; verify.value = null }
-            return
+        if (remaining.isEmpty()) {
+            val queue = if (retry) failed.keys else pending
+            if (queue.isEmpty()) return
+            remaining.addAll(queue)
+            queue.clear()
+            batchSize = remaining.size
+            batchStart = items.size
         }
         val mine = generation
         val aggregate = source.value == "__all__" || source.value.startsWith("folder:")
-        val seen = items.mapTo(HashSet()) { it.seriesId }
         loading.value = true
+        updateProgress()
         job = viewModelScope.launch {
-            try {
-                val pages = requests.map { request ->
-                    async(Dispatchers.IO) {
-                        permits.withPermit {
-                            try {
-                                Result.success(search(request, keyword))
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                Result.failure(error)
-                            }
-                        }
+            for (request in remaining.toList()) launch {
+                val response = try {
+                    val page = permits.withPermit {
+                        withTimeoutOrNull(SOURCE_TIMEOUT_MS) { fetch(request, keyword) }
+                            ?: throw SocketTimeoutException("片源搜索超时")
                     }
-                }.awaitAll()
-                if (mine != generation) return@launch
-                if (retry) failed.clear() else pending.clear()
-                val fresh = ArrayList<HGSeries>()
-                for ((request, result) in requests.zip(pages)) {
-                    val error = result.exceptionOrNull()
-                    if (error != null) {
-                        failed[request] = error
-                        continue
+                    withContext(Dispatchers.Default) {
+                        val distinct = page.items.distinctBy { it.seriesId }
+                        val ranked = if (aggregate || request.page == 1) SearchResultGrouper.rankByQuery(distinct, keyword) else distinct
+                        val titles = if (aggregate) ranked.associate { it.seriesId to SearchResultGrouper.normalizeTitle(it.title) } else emptyMap()
+                        page.copy(items = ranked) to titles
                     }
-                    val page = result.getOrThrow()
-                    val before = fresh.size
-                    for (item in page.items) if (seen.add(item.seriesId)) {
-                        itemSources[item.seriesId] = request.source
-                        fresh.add(item)
-                    }
-                    request.next(page, fresh.size > before)?.let(pending::add)
+                } catch (error: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (mine == generation) failed[request] = error
+                    null
                 }
-                val ranked = if (aggregate || reset) withContext(Dispatchers.Default) {
-                    SearchResultGrouper.rankByQuery(fresh, keyword)
-                } else fresh
-                if (mine != generation) return@launch
-                items.addAll(ranked)
-                hasMore.value = pending.isNotEmpty()
-                manualMore = fresh.isEmpty() && hasMore.value
-                verify.value = failed.values.filterIsInstance<VerificationRequiredException>().firstOrNull()
-                err.value = when {
-                    failed.isEmpty() -> null
-                    aggregate -> "${failed.size} 个片源请求失败"
-                    else -> failed.values.first().message ?: "搜索失败"
+                if (mine == generation) {
+                    if (response != null) append(request, response.first, response.second)
+                    remaining.remove(request)
+                    updateProgress()
                 }
-            } finally {
-                if (mine == generation) loading.value = false
             }
         }
     }
 
-    private suspend fun search(request: VideoSearchRequest, keyword: String): HGPage {
-        val app = IdjApp.instance
-        val (target, page, cursor) = request
-        return when {
-            target == "hongguo" -> app.hongguo.search(keyword, cursor = cursor)
-            target == "huangguo" -> HGPage(app.huangguo.search(keyword), false)
-            target.startsWith("cms:") -> app.cms.site(target.removePrefix("cms:"))?.takeIf { it.enabled }?.let {
-                com.iduanju.jiebudiao.core.cms.MacCMS.search(it, keyword, page)
-            } ?: HGPage(emptyList(), false)
-            else -> try {
-                app.plugins.video(target.removePrefix("plugin:")).search(keyword, page, cursor)
-            } catch (error: com.iduanju.jiebudiao.core.plugin.PluginException) {
-                throw com.iduanju.jiebudiao.core.util.ProviderException(error.friendly, error)
+    private suspend fun fetch(request: VideoSearchRequest, keyword: String): HGPage =
+        suspendCancellableCoroutine { continuation ->
+            val activeCall = AtomicReference<Call>()
+            val task = FutureTask {
+                continuation.resumeWith(runCatching {
+                    search(request, keyword) { call ->
+                        activeCall.set(call)
+                        if (!continuation.isActive) call.cancel()
+                    }
+                })
             }
+            continuation.invokeOnCancellation {
+                task.cancel(true)
+                activeCall.get()?.cancel()
+            }
+            Dispatchers.IO.asExecutor().execute(task)
+        }
+
+    fun groupFor(key: String) = groupPositions[key]?.let { groups[it] }
+
+    fun ranked(group: SearchResultGrouper.Group, pinned: Set<String>) =
+        group.ranked({ itemSources[it.seriesId] ?: SearchResultGrouper.inferSourceId(it.seriesId) }, pinned)
+
+    private fun append(request: VideoSearchRequest, page: HGPage, titles: Map<String, String>) {
+        val fresh = page.items.filterNot { it.seriesId in itemSources }
+        request.next(page, fresh.isNotEmpty())?.let(pending::add)
+        if (fresh.isEmpty()) return
+        for (item in fresh) itemSources[item.seriesId] = request.source
+        items.addAll(fresh)
+        if (titles.isEmpty()) return
+        for ((key, additions) in fresh.groupBy { titles.getValue(it.seriesId) }) {
+            val index = groupPositions[key]
+            if (index == null) {
+                groupPositions[key] = groups.size
+                groups.add(SearchResultGrouper.Group(key, additions))
+            } else {
+                val group = groups[index]
+                groups[index] = group.copy(items = group.items + additions)
+            }
+        }
+    }
+
+    private fun updateProgress() {
+        if (remaining.isNotEmpty()) {
+            progress = "已完成 ${batchSize - remaining.size}/$batchSize 源"
+            return
+        }
+        progress = null
+        loading.value = false
+        hasMore.value = pending.isNotEmpty()
+        manualMore = items.size == batchStart && hasMore.value
+        verify.value = failed.values.filterIsInstance<VerificationRequiredException>().firstOrNull()
+        val timeouts = failed.values.count { it is SocketTimeoutException }
+        val errors = failed.values.count { it !is SocketTimeoutException && it !is VerificationRequiredException }
+        err.value = when {
+            errors + timeouts == 0 -> null
+            timeouts > 0 -> "$timeouts 个片源超时" + if (errors > 0) " · $errors 个失败" else ""
+            source.value == "__all__" || source.value.startsWith("folder:") -> "$errors 个片源请求失败"
+            else -> failed.values.first().message ?: "搜索失败"
         }
     }
 }

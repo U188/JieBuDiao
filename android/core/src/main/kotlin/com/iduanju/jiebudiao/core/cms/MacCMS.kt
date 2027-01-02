@@ -10,6 +10,7 @@ import com.iduanju.jiebudiao.core.hongguo.HGStreamKind
 import com.iduanju.jiebudiao.core.util.ContentFilter
 import com.iduanju.jiebudiao.core.util.NetGuard
 import com.iduanju.jiebudiao.core.util.ProviderException
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -96,7 +97,7 @@ object MacCMS {
         return b.build().toString()
     }
 
-    fun fetch(api: String, q: Map<String, String>): JSONObject {
+    fun fetch(api: String, q: Map<String, String>, onCall: (Call) -> Unit = {}): JSONObject {
         val u = url(api, q) ?: throw ProviderException.invalid("采集接口地址无效")
         val parsed = u.toHttpUrlOrNull()!!
         if (parsed.scheme != "https") throw ProviderException.invalid("采集接口地址无效")
@@ -115,7 +116,7 @@ object MacCMS {
                 if (blockedDetail != null) {
                     throw ProviderException.invalid("采集接口解析或跳转到内网地址：$blockedDetail")
                 }
-                http.newCall(Request.Builder().url(cur).header("User-Agent", UA).build()).execute().use { r ->
+                http.newCall(Request.Builder().url(cur).header("User-Agent", UA).build()).also(onCall).execute().use { r ->
                     val loc = r.header("Location")
                     if (r.code in listOf(301, 302, 303, 307, 308) && loc != null) {
                         if (hop == 5) throw ProviderException.upstream("采集站重定向过多")
@@ -250,7 +251,8 @@ object MacCMS {
         val q = mutableMapOf("ac" to "detail", "pg" to p.toString()); if (categoryId.isNotEmpty()) q["t"] = categoryId
         return page(fetch(site.api, q), site.key, p)
     }
-    fun search(site: CMSSite, q: String, p: Int): HGPage = page(fetch(site.api, mapOf("ac" to "detail", "wd" to q, "pg" to p.toString())), site.key, p)
+    fun search(site: CMSSite, q: String, p: Int, onCall: (Call) -> Unit = {}): HGPage =
+        page(fetch(site.api, mapOf("ac" to "detail", "wd" to q, "pg" to p.toString()), onCall), site.key, p)
     fun detail(site: CMSSite, seriesId: String): HGSeriesDetail {
         val id = parseSid(seriesId)?.second ?: seriesId
         return parseDetail(fetch(site.api, mapOf("ac" to "detail", "ids" to id)), HGSeries(seriesId = seriesId), site.name)

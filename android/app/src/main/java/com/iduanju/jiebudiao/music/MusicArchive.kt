@@ -46,6 +46,7 @@ internal fun ArchiveTab(
     tracks: List<MusicTrack>, currentIndex: Int, onBack: (() -> Unit)? = null, onChangeIndex: (Int) -> Unit,
 ) {
     val app = IdjApp.instance
+    app.rememberMusicFreePlugins() ?: return GlassLoadingBar()
     val store = app.musicStore
     val state = remember { MusicM4LibraryState(LibraryTabKind.Liked) }
     val recent = remember { store.recents }

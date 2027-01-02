@@ -32,6 +32,7 @@ internal fun MusicM1Overview(
     content: @Composable (MusicCatalogSource, MusicCatalogSession, Dp, () -> Unit) -> Unit,
 ) {
     val app = IdjApp.instance
+    app.rememberMusicFreePlugins() ?: return GlassLoadingBar()
     val charts = section == CatalogSection.Charts
     val title = if (charts) "排行榜" else "全部推荐歌单"
     var selectedId by rememberSaveable(sourceId) { mutableStateOf(sourceId.ifBlank { app.musicStore.catalogId.orEmpty() }) }
@@ -52,10 +53,10 @@ internal fun MusicM1Overview(
     }
     var started by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session) {
-        session.refreshIfNeeded()
+        session.refreshIfNeeded(only = section)
         started = true
     }
-    val refresh = { session.refreshIfNeeded(force = true, retry = section) }
+    val refresh = { session.refreshIfNeeded(force = true, only = section) }
     val search = onSearch?.let { open ->
         {
             if (source != null) app.musicStore.selectCatalog(source.id)
@@ -67,12 +68,12 @@ internal fun MusicM1Overview(
         val width = maxWidth.coerceAtMost(540.dp)
         Column(Modifier.width(width).fillMaxHeight()) {
             MusicM1OverviewBar(title, sources, source, onBack, search, picker, { picker = true }, select,
-                refresh = refresh.takeIf { charts && source != null && !session.loading })
+                refresh = refresh.takeIf { charts && source != null && !session.loading(section) })
             key(session) {
                 when {
                     source == null -> OverviewUnavailable(section.label, true, false, sources.isNotEmpty(), { picker = true }, refresh, onOpenPlugins)
                     populated -> content(source, session, width, refresh)
-                    !started || session.loading -> {
+                    !started || session.loading(section) -> {
                         MusicM1Notice("正在加载${section.label}")
                         placeholder(width)
                     }

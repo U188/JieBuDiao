@@ -122,14 +122,14 @@ private fun RecommendationList(
         }
     }
     when {
-        result.loading && session.refreshing -> MusicM1Notice("正在刷新")
+        result.loading && session.refreshing(CatalogSection.Playlists) -> MusicM1Notice("正在刷新")
         CatalogSection.Playlists in session.failures -> MusicM1Notice("刷新失败，已保留上次推荐", refresh)
     }
     fun open(row: Int, item: MusicPlaylist) {
         page.open(row, item)
         onOpen(item)
     }
-    GlassPullToRefresh(session.refreshing, refresh, Modifier.fillMaxSize()) {
+    GlassPullToRefresh(session.refreshing(CatalogSection.Playlists), refresh, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().musicM2Scroll(list, true), state = list,
             contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom)) {
             if (page.listMode) {

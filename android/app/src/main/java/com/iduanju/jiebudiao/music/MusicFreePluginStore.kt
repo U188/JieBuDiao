@@ -10,6 +10,7 @@ import com.iduanju.jiebudiao.core.util.replaceAtomically
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
@@ -91,8 +92,14 @@ class MusicFreePluginStore(private val context: Context) {
         }
     }
 
+    private fun save() {
+        val items = plugins
+        val subs = subscriptions
+        musicScriptWrites.launch { persist(items, subs) }
+    }
+
     @Synchronized
-    private fun persist(items: List<MusicFreePluginConfig> = plugins, subs: List<MusicFreeSubscription> = subscriptions, required: Boolean = false) {
+    private fun persist(items: List<MusicFreePluginConfig>, subs: List<MusicFreeSubscription>, required: Boolean = false) {
         if (items !== plugins || subs !== subscriptions) return
         runCatching {
             pluginsFile.replaceAtomically { it.writeText(gson.toJson(items)) }
@@ -195,8 +202,8 @@ class MusicFreePluginStore(private val context: Context) {
             val idx = next.indexOfFirst { it.url == subURL }
             if (idx >= 0) next[idx] = sub else next.add(0, sub)
             subscriptions = next
-            persist()
         }
+        persist(plugins, subscriptions, required = true)
         MusicFreeImportSummary(imported, sub, failed)
     }
 
@@ -231,8 +238,8 @@ class MusicFreePluginStore(private val context: Context) {
             val idx = next.indexOfFirst { it.id == cfg.id }
             if (idx >= 0) next[idx] = cfg else next.add(0, cfg)
             plugins = next
-            persist()
         }
+        withContext(Dispatchers.IO) { persist(plugins, subscriptions, required = true) }
         return cfg
     }
 
@@ -246,7 +253,7 @@ class MusicFreePluginStore(private val context: Context) {
 
     fun setEnabled(id: String, on: Boolean) {
         plugins = plugins.map { if (it.id == id) it.copy(enabled = on) else it }
-        persist()
+        save()
     }
 
     fun promote(id: String) {
@@ -256,16 +263,16 @@ class MusicFreePluginStore(private val context: Context) {
         val item = next.removeAt(idx)
         next.add(0, item)
         plugins = next
-        persist()
+        save()
     }
 
     fun remove(id: String) {
         plugins = plugins.filterNot { it.id == id }
-        persist()
+        save()
     }
 
     fun removeSubscription(id: String) {
         subscriptions = subscriptions.filterNot { it.id == id }
-        persist()
+        save()
     }
 }

@@ -70,8 +70,12 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
     val updater by lazy { com.iduanju.jiebudiao.update.AppUpdater(this) }
     val webdav by lazy { com.iduanju.jiebudiao.data.WebDAVSync(this) }
     val musicStore by lazy { com.iduanju.jiebudiao.music.MusicStore(this) }
-    val lxMusicStore by lazy { com.iduanju.jiebudiao.music.LXMusicSourceStore(this) }
-    val musicFreeStore by lazy { com.iduanju.jiebudiao.music.MusicFreePluginStore(this) }
+    private val lxSources = LazyLibrary { com.iduanju.jiebudiao.music.LXMusicSourceStore(this) }
+    private val musicFreePlugins = LazyLibrary { com.iduanju.jiebudiao.music.MusicFreePluginStore(this) }
+    val lxMusicStore by lxSources
+    val musicFreeStore by musicFreePlugins
+    @Composable internal fun rememberLxSources() = lxSources.rememberLoaded()
+    @Composable internal fun rememberMusicFreePlugins() = musicFreePlugins.rememberLoaded()
     internal var existingMusicPlayer by mutableStateOf<com.iduanju.jiebudiao.music.MusicPlayerController?>(null)
         private set
     val musicPlayer by lazy {

@@ -498,16 +498,7 @@ internal fun SearchResultsContent(
     val grid = vm.grid
     val items = vm.items.toList()
     val isMultiSource = source == "__all__" || source.startsWith("folder:")
-    val groups = remember(items, isMultiSource, groupSameTitle, pinnedSet, submitted) {
-        if (isMultiSource && groupSameTitle) {
-            SearchResultGrouper.group(
-                items = items,
-                sourceOf = { vm.itemSources[it.seriesId] ?: SearchResultGrouper.inferSourceId(it.seriesId) },
-                pinnedSourceIds = pinnedSet,
-                query = submitted,
-            )
-        } else emptyList()
-    }
+    val groups = if (isMultiSource && groupSameTitle) vm.groups.toList() else emptyList()
     val renderedCount = if (isMultiSource && groupSameTitle) groups.size else items.size
     val manualMore = vm.manualMore
     LaunchedEffect(grid, renderedCount, items.size, hasMore, loading, err, verify, manualMore) {
@@ -518,7 +509,11 @@ internal fun SearchResultsContent(
     }
     val inset = LocalLayoutMetrics.current.pagePadding
     val showTickets = !isMultiSource || groupSameTitle
-    val ticketCount = if (!showTickets) 0 else if (renderedCount <= 3) renderedCount else 1
+    val ticketCount = when {
+        !showTickets -> 0
+        !isMultiSource && renderedCount <= 3 -> renderedCount
+        else -> 1
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(cols),
         modifier = Modifier.fillMaxSize(),
@@ -527,8 +522,8 @@ internal fun SearchResultsContent(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (items.isNotEmpty()) item("group_header", full, "group_header") {
-            val note = if (isMultiSource && groupSameTitle) "${groups.size} 部 · ${items.size} 条" else "共 ${items.size} 条"
+        if (loading || items.isNotEmpty()) item("group_header", full, "group_header") {
+            val note = vm.progress ?: if (isMultiSource && groupSameTitle) "${groups.size} 部 · ${items.size} 条" else "共 ${items.size} 条"
             VideoSectionHeader("搜索结果", note, inset = 0.dp, modifier = Modifier.heightIn(min = 40.dp), marker = searchMarker) {
                 if (isMultiSource) {
                     Row(Modifier.heightIn(min = 44.dp).pressClick(onClick = onToggleGroupSameTitle), verticalAlignment = Alignment.CenterVertically) {
@@ -548,7 +543,8 @@ internal fun SearchResultsContent(
             span = { index -> GridItemSpan(if (index < ticketCount) maxLineSpan else 1) },
             contentType = { index -> if (index < ticketCount) "ticket" else "poster" },
         ) { index ->
-            val group = groups.getOrNull(index)
+            val rawGroup = groups.getOrNull(index)
+            val group = remember(rawGroup, pinnedSet) { rawGroup?.let { vm.ranked(it, pinnedSet) } }
             val series = group?.primary ?: items[index]
             val count = group?.sourceCount ?: 1
             val sourceId = vm.itemSources[series.seriesId] ?: SearchResultGrouper.inferSourceId(series.seriesId)
@@ -568,6 +564,9 @@ internal fun SearchResultsContent(
             }
         }
         val v = verify
+        if (!loading && v != null && err != null) item("partial_failure", full) {
+            Text(err, color = c.secondary, style = IdjType.meta)
+        }
         if (items.isEmpty() && !hasMore) when {
             loading -> {
                 if (showTickets) item("ticketSkeleton", full) { SkeletonBlock(Modifier.fillMaxWidth().height(132.dp), 16.dp) }
@@ -587,7 +586,7 @@ internal fun SearchResultsContent(
                     err != null -> GlassTextButton("$err · 点击重试", fontSize = 13.sp) { onLoadMore(true) }
                     !hasMore -> Text("没有更多了", color = c.tertiary, fontSize = 12.sp)
                 }
-                if (hasMore && !loading && (manualMore || err != null)) {
+                if (hasMore && !loading && (manualMore || err != null || v != null)) {
                     GlassTextButton("继续加载", fontSize = 13.sp) { onLoadMore(false) }
                 }
             }

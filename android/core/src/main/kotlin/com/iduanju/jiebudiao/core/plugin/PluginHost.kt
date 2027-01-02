@@ -67,8 +67,12 @@ class PluginHost(
 ) {
     val id get() = manifest.id
     @Volatile private var retired = false
-    @Volatile private var invocation: Invocation? = null
+    private val calls = ThreadLocal<Invocation>()
+    private val invocation get() = calls.get()
+    private val activeCalls = mutableSetOf<Invocation>()
     internal class Invocation {
+        var requests = 0
+        val nodes = HashMap<Int, Element>()
         @Volatile var cancelled = false
             private set
         @Volatile var request: Call? = null
@@ -81,7 +85,7 @@ class PluginHost(
 
     fun retire() {
         retired = true
-        invocation?.cancel()
+        synchronized(activeCalls) { activeCalls.toList() }.forEach { it.cancel() }
     }
 
     private fun checkActive() {
@@ -163,13 +167,10 @@ class PluginHost(
         else -> if (direct) directHttp else baseHttp
     }
 
-    private var requestsThisCall = 0
     // Two-phase ECDH: handle -> (ephemeral private key, expiry). The private key never
     // leaves the host; a handle is consumed by a successful derive (see ecdhDerive).
     private val ecdhHandles = LinkedHashMap<String, Pair<PrivateKey, Long>>()
     private val window = ArrayDeque<Long>()
-    private val html = HashMap<Int, Element>()
-    private var nextNode = 1
     private val kv: JSONObject = try { JSONObject(File(dir, "storage.json").readText()) } catch (_: Exception) { JSONObject() }
     @Volatile var learnedUA: String? = null
     /** Optional interactive user-verification hook (opens visible WebView so the user can complete verification). */
@@ -326,14 +327,17 @@ class PluginHost(
     }
 
     internal fun beginCall(current: Invocation) {
-        invocation = current
+        calls.set(current)
+        synchronized(activeCalls) { activeCalls.add(current) }
         checkActive()
-        requestsThisCall = 0
     }
     internal fun endCall() {
-        invocation = null
-        synchronized(html) { html.clear(); nextNode = 1 }
+        val current = invocation ?: return
+        synchronized(activeCalls) { activeCalls.remove(current) }
+        calls.remove()
     }
+
+    private fun callState() = invocation ?: Invocation().also { calls.set(it) }
 
     private fun perm(m: String) = PluginException("E_PERMISSION", m)
 
@@ -578,7 +582,7 @@ class PluginHost(
 
     // ---- http ----
     private fun httpRequest(a: JSONObject): JSONObject {
-        if (++requestsThisCall > MAX_REQUESTS_PER_CALL) throw PluginException("E_RATE_LIMIT", "单次调用最多 $MAX_REQUESTS_PER_CALL 个请求")
+        if (++callState().requests > MAX_REQUESTS_PER_CALL) throw PluginException("E_RATE_LIMIT", "单次调用最多 $MAX_REQUESTS_PER_CALL 个请求")
         var url = check(secretsIn(a.optString("url")))
         val method = a.optString("method", "GET").uppercase()
         val headers = LinkedHashMap<String, String>()
@@ -713,11 +717,14 @@ class PluginHost(
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%7E", "~")
 
     // ---- html (jsoup; node handles valid for one call) ----
-    private fun register(e: Element): Int = synchronized(html) {
-        if (html.size >= MAX_NODES) throw PluginException("E_MEMORY", "节点太多")
-        val i = nextNode++; html[i] = e; i
+    private fun register(e: Element): Int {
+        val nodes = callState().nodes
+        if (nodes.size >= MAX_NODES) throw PluginException("E_MEMORY", "节点太多")
+        val index = nodes.size + 1
+        nodes[index] = e
+        return index
     }
-    private fun node(i: Int): Element = synchronized(html) { html[i] } ?: throw PluginException("E_INTERNAL", "节点已失效")
+    private fun node(i: Int): Element = callState().nodes[i] ?: throw PluginException("E_INTERNAL", "节点已失效")
     private fun htmlParse(text: String, base: String): Int = register(Jsoup.parse(text, base))
     private fun htmlSelect(i: Int, q: String, first: Boolean): List<Int> {
         val n = node(i)

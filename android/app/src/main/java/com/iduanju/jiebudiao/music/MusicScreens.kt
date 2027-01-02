@@ -32,7 +32,7 @@ import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -53,6 +53,7 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
         store.prepareLibrary()
     }
     val go = LocalNavigate.current
+    IdjApp.instance.rememberMusicFreePlugins() ?: return GlassLoadingBar()
     val sources by remember { derivedStateOf { musicCatalogs(IdjApp.instance) } }
     val source = sources.selectedCatalog(store.catalogId)
     val session = remember(source) { vm.sessionFor(source) }
@@ -240,6 +241,10 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
         { term, page -> source?.searchPlaylists(term, page) ?: MusicPage() })
     var charts by mutableStateOf<List<MusicChart>>(emptyList())
         private set
+    private var remainingCharts by mutableStateOf<String?>(null)
+    val hasMoreCharts get() = remainingCharts != null
+    var moreChartsFailed by mutableStateOf(false)
+        private set
     var daily by mutableStateOf<MusicProviderHub.DailyRecResult?>(null)
         private set
     var dailyDate by mutableStateOf<LocalDate?>(null)
@@ -250,27 +255,30 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
     private var playlistJob: Job? = null
     var fm by mutableStateOf<MusicProviderHub.PersonalFMResult?>(null)
         private set
-    var loading by mutableStateOf(false)
-        private set
-    var refreshing by mutableStateOf(false)
-        private set
+    private val jobs = mutableStateMapOf<CatalogSection, Job>()
+    private val refreshingSections = mutableStateSetOf<CatalogSection>()
+    val loading get() = jobs.isNotEmpty()
+    val refreshing get() = refreshingSections.isNotEmpty()
+    fun loading(section: CatalogSection) = section in jobs
+    fun refreshing(section: CatalogSection) = section in refreshingSections
     private val nextRefresh = mutableMapOf<CatalogSection, Long>()
-    private var loadJob: Job? = null
     var failures by mutableStateOf(emptySet<CatalogSection>())
         private set
 
     fun cancel() {
-        loadJob?.cancel()
-        loadJob = null
-        loading = false
-        refreshing = false
+        val previous = jobs.values.toList()
+        jobs.clear()
+        refreshingSections.clear()
+        previous.forEach { it.cancel() }
         playlistJob?.cancel()
+        playlistJob = null
+        recommendations.cancelLoad()
         search.cancel()
     }
 
     fun nextPlaylists(replace: Boolean = false) {
         val catalog = source ?: return
-        if (recommendations.loading || !recommendations.hasMore) return
+        if (loading(CatalogSection.Playlists) || recommendations.loading || !recommendations.hasMore) return
         playlistJob = scope.launch {
             val loaded = recommendations.load(replace = replace, fetch = catalog::playlists)
             if (loaded) failures = failures - CatalogSection.Playlists
@@ -282,44 +290,73 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
         }
     }
 
-    fun refreshIfNeeded(force: Boolean = false, retry: CatalogSection? = null) {
+    fun nextCharts() {
+        if (hasMoreCharts) refreshIfNeeded(only = CatalogSection.Charts, appendCharts = true)
+    }
+
+    private suspend fun loadCharts(catalog: MusicCatalogSource, append: Boolean) {
+        var cursor = if (append) remainingCharts else null
+        val existing = if (append) charts else emptyList()
+        while (true) {
+            val batch = catalog.chartBatch(cursor)
+            cursor = batch.remaining
+            val updated = (existing + batch.items.filter { it.tracks.isNotEmpty() }).distinctBy { it.id }
+            if (updated.size > existing.size || cursor == null) {
+                charts = updated
+                remainingCharts = cursor
+                moreChartsFailed = false
+                return
+            }
+        }
+    }
+
+    fun refreshIfNeeded(force: Boolean = false, only: CatalogSection? = null, appendCharts: Boolean = false) {
         val catalog = source ?: return
-        if (catalog.isNas || loadJob?.isActive == true) return
+        if (catalog.isNas) return
         val now = System.nanoTime()
         val today = LocalDate.now()
         val sections = when {
-            retry != null -> listOf(retry)
+            only != null -> listOf(only)
             catalog.isMusicFree -> listOf(CatalogSection.Playlists, CatalogSection.Charts)
             else -> CatalogSection.entries
-        }.filter { force || retry != null || (nextRefresh[it] ?: now) <= now ||
-            (it == CatalogSection.Daily && dailyDate != null && dailyDate != today) }
-        if (sections.isEmpty()) return
-        loadJob = scope.launch {
-            loading = true
-            refreshing = force
-            suspend fun load(section: CatalogSection) {
-                if (section !in sections) return
+        }
+        for (section in sections) {
+            if (section in jobs || (section == CatalogSection.Playlists && recommendations.loading)) continue
+            val changedDay = section == CatalogSection.Daily && dailyDate != null && dailyDate != today
+            if (!appendCharts && !force && !changedDay && (nextRefresh[section] ?: now) > now) continue
+            val request = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     when (section) {
                         CatalogSection.Daily -> {
                             daily = catalog.daily()
                             dailyDate = today
                         }
-                        CatalogSection.Charts -> charts = catalog.charts().filter { it.tracks.isNotEmpty() }.distinctBy { it.id }
+                        CatalogSection.Charts -> loadCharts(catalog, appendCharts)
                         CatalogSection.Playlists -> {
-                            if (recommendations.loading) return
                             if (recommendations.load(refresh = true, fetch = catalog::playlists)) playlistBatch++
                         }
                         CatalogSection.Radio -> fm = catalog.fm()
                     }
-                    failures = if (section == CatalogSection.Playlists && recommendations.failed) failures + section
-                        else failures - section
+                    if (!appendCharts) {
+                        failures = if (section == CatalogSection.Playlists && recommendations.failed) failures + section
+                            else failures - section
+                    }
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (_: Exception) {
                     ensureActive()
+                    if (appendCharts) {
+                        moreChartsFailed = true
+                        return@launch
+                    }
                     failures = failures + section
+                } finally {
+                    if (jobs[section] === coroutineContext[Job]) {
+                        jobs.remove(section)
+                        refreshingSections.remove(section)
+                    }
                 }
+                if (appendCharts) return@launch
                 val populated = when (section) {
                     CatalogSection.Charts -> charts.isNotEmpty()
                     CatalogSection.Daily -> !daily?.tracks.isNullOrEmpty()
@@ -329,19 +366,9 @@ internal class MusicCatalogSession(val source: MusicCatalogSource?, private val 
                 val ttlSeconds = if (populated && section !in failures) 900L else 45L
                 nextRefresh[section] = System.nanoTime() + ttlSeconds * 1_000_000_000L
             }
-            try {
-                coroutineScope {
-                    launch { load(CatalogSection.Charts) }
-                    load(CatalogSection.Daily)
-                    load(CatalogSection.Playlists)
-                    load(CatalogSection.Radio)
-                }
-            } finally {
-                if (coroutineContext[Job]?.isActive == true) {
-                    loading = false
-                    refreshing = false
-                }
-            }
+            jobs[section] = request
+            if (force) refreshingSections.add(section)
+            request.start()
         }
     }
 }

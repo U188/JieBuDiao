@@ -105,9 +105,7 @@ internal fun MusicM1Spread(
     val count = pager.pageCount
     if (count == 0) return
     val index = pager.currentPage.coerceIn(0, count - 1)
-    val albums = remember(source) {
-        !source.isNas && (source.supportsSearch || IdjApp.instance.plugins.hasCapability(source.id, "album"))
-    }
+    val albums = !source.isNas && (source.supportsSearch || IdjApp.instance.plugins.knownCapability(source.id, "album"))
     Column(Modifier.fillMaxWidth().padding(top = if (layout.short) 10.dp else 16.dp)
         .spreadSurface(23.dp).padding(top = layout.inset, bottom = if (layout.narrow && count > 1) 0.dp else 15.dp)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth(), pageSpacing = 12.dp) { page ->

@@ -81,7 +81,7 @@ internal fun M5Accounts(
         PluginLoginDialog(pluginId = id, onDismiss = { loginId = null }, onLoggedIn = {
             loginId = null
             GlassToast.show("登录成功")
-            if (app.plugins.hasCapability(id, "accountPlaylists")) vm.launch { store.syncCloudPlaylists() }
+            if (app.plugins.knownCapability(id, "accountPlaylists")) vm.launch { store.syncCloudPlaylists() }
         })
     }
     plugins.find { it.id == logoutId }?.let { plugin ->
@@ -100,7 +100,8 @@ private fun AccountCard(
     val accounts = app.pluginAccounts
     val id = plugin.id
     val profile = accounts.profile(id)
-    val manifest = app.plugins.manifest(id)
+    val manifest = app.plugins.cachedManifest(plugin)
+    LaunchedEffect(plugin, manifest) { if (manifest == null) app.plugins.loadManifest(plugin) }
     val syncing = id in accounts.syncing || app.musicStore.syncingCloudPlaylists
     val signingOut = id in vm.signingOut
     val cloudError = id in app.musicStore.cloudSyncFailures
@@ -114,7 +115,8 @@ private fun AccountCard(
             !plugin.enabled -> "已停用"
             signingOut -> "正在退出登录"
             profile != null -> "已登录 · ${profile.nickname}"
-            manifest?.login == true -> "未登录"
+            manifest == null -> "未获取登录信息"
+            manifest.login -> "未登录"
             else -> "无需登录"
         }
         M5Note("$status · v${plugin.version}" + if (duplicate) " · $id" else "")

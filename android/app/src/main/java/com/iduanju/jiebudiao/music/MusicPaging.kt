@@ -26,6 +26,7 @@ internal data class MusicPage<Item>(
 
 internal class MusicPager<Item>(private val id: (Item) -> String) {
     private val seen = HashSet<String>()
+    private var generation = 0
     var items by mutableStateOf<List<Item>>(emptyList())
         private set
     var page by mutableIntStateOf(0)
@@ -39,16 +40,23 @@ internal class MusicPager<Item>(private val id: (Item) -> String) {
     var personalized by mutableStateOf(false)
         private set
 
+    fun cancelLoad() {
+        generation++
+        loading = false
+    }
+
     suspend fun load(
         refresh: Boolean = false, replace: Boolean = false, fetch: suspend (Int) -> MusicPage<Item>,
     ): Boolean {
         if (loading || (!refresh && !hasMore)) return false
+        val mine = ++generation
         val target = if (refresh) 1 else page + 1
         loading = true
         failed = false
         try {
             val result = fetch(target)
             currentCoroutineContext().ensureActive()
+            if (mine != generation) return false
             if (refresh) seen.clear()
             val added = result.items.filter { seen.add(id(it)) }
             hasMore = result.hasMore && added.isNotEmpty()
@@ -61,10 +69,10 @@ internal class MusicPager<Item>(private val id: (Item) -> String) {
             throw cancelled
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
-            failed = true
+            if (mine == generation) failed = true
             return false
         } finally {
-            loading = false
+            if (mine == generation) loading = false
         }
     }
 }

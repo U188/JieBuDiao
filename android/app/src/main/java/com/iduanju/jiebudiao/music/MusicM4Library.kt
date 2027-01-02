@@ -301,7 +301,7 @@ private fun LibraryPlaylists(
                     }
                 }
                 items(playlists, key = { "$name:${it.id}" }) { item ->
-                    val label = if (!remote) "本机" else item.pluginId?.let { IdjApp.instance.plugins.manifest(it)?.name }
+                    val label = if (!remote) "本机" else item.pluginId?.let { id -> IdjApp.instance.plugins.plugins.firstOrNull { it.id == id }?.name }
                         ?: item.source?.label ?: "云端"
                     Row(Modifier.fillMaxWidth().pressClick(.985f) { onPlaylist(item) }.padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {

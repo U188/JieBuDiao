@@ -2,8 +2,13 @@ package com.iduanju.jiebudiao.music
 
 import android.util.Base64
 import com.iduanju.jiebudiao.core.plugin.PluginHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.io.InputStream
 import java.util.Locale
+
+internal val musicScriptWrites = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
 internal fun InputStream.readMusicImport(limitMiB: Int): String {
     val limit = limitMiB shl 20

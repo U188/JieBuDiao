@@ -175,7 +175,7 @@ internal fun DiscoverTab(
                         }
                         items(count, key = { "hot:$it" }) { index -> DiscoverSong(chart.tracks, index, count, spread.narrow) }
                     }
-                    if (charts.size > 1) item("charts") {
+                    if (charts.size > 1 || session.hasMoreCharts) item("charts") {
                         Spacer(Modifier.height(spread.sectionGap))
                         ShelfHeading("精品榜单", action = "全部榜单", onOpen = onOpenCharts)
                         val tileWidth = (width - pad * 2 - spread.shelfGap * 2) / 3
@@ -225,9 +225,9 @@ private fun RetrySection(session: MusicCatalogSession, section: CatalogSection) 
     Row(Modifier.fillMaxWidth().background(IdjThemeColors.surface, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text("${section.label}加载失败", Modifier.weight(1f), style = IdjType.action, color = IdjThemeColors.secondary)
-        TextButton(enabled = !session.loading, onClick = { session.refreshIfNeeded(retry = section) }) {
+        TextButton(enabled = !session.loading(section), onClick = { session.refreshIfNeeded(force = true, only = section) }) {
             Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp))
-            Text("重试")
+            Text(if (session.loading(section)) "重试中" else "重试")
         }
     }
 }

@@ -52,6 +52,8 @@ internal fun MusicM5Detail(
         return
     }
     val app = IdjApp.instance
+    if (page == M5Page.Accounts || page == M5Page.MusicFree) app.rememberMusicFreePlugins() ?: return GlassLoadingBar()
+    if (page == M5Page.Accounts || page == M5Page.LX) app.rememberLxSources() ?: return GlassLoadingBar()
     val catalogs = if (page == M5Page.Accounts || page == M5Page.MusicFree) musicCatalogs(app) else emptyList()
     val current = catalogs.selectedCatalog(app.musicStore.catalogId)
     var sources by rememberSaveable { mutableStateOf(false) }

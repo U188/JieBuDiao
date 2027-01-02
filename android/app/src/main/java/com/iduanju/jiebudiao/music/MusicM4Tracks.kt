@@ -54,7 +54,7 @@ internal fun rememberLibraryResults(
         remember(tracks, times, today) { libraryHistory(tracks, times, today) }
     } else emptyMap()
     val stems = if (tab == LibraryTabKind.Local) emptySet() else store.cachedStems
-    val lx = IdjApp.instance.lxMusicStore
+    val lx = IdjApp.instance.rememberLxSources() ?: return null
     val local = files?.tracks
     val fileError = files?.error
     val songs by produceState<List<LibrarySong>?>(null, tracks, local, fileError, configs, nas, network, failed,
