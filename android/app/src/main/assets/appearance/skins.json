@@ -214,6 +214,105 @@
           "mine": { "sky": "#681C1E", "mist": "#AC3C2B", "sunset": "#E19B61", "bay": "#3A1115", "foam": "#66432F", "peach": "#6E322E", "button": "#FFFCF8" }
         }
       }
+    },
+    {
+      "id": "cinnabar-classic",
+      "version": 2,
+      "name": "朱砂红·经典",
+      "description": "暖瓷底，朱砂红刊头、唱片与书封。",
+      "glass": { "liquid": true, "strength": 0.72 },
+      "light": {
+        "bg": "#FAF4F1", "surface": "#FFFEFD", "surfaceSelected": "#F4E4E1",
+        "text": "#2E2726", "secondary": "#62534F", "tertiary": "#77635D",
+        "accent": "#BD301B", "onAccent": "#FFFFFF", "hairline": "#DDC8BF",
+        "elevated": "#FFFEFD", "placeholder": "#F2DDD3", "ornamentGold": "#BC8F58",
+        "tabbar": "rgba(255,254,253,.95)", "success": "#25543C", "warning": "#753F0D",
+        "danger": "#862032", "favorite": "#902143", "liveDot": "#A32B19",
+        "scopes": {
+          "dock": { "selected": "#BD301B", "onSelected": "#FFFFFF", "inactive": "#71635F" },
+          "videoHeader": { "control": "rgba(114,24,19,.22)", "indicator": "#FFF8EF", "shadow": "#82221B" },
+          "musicSleeve": {
+            "middle": "#BD301B", "text": "#FFF8EF", "secondary": "#FFF0E2",
+            "button": "#FFF8EF", "onButton": "#A31D19", "vinyl": "#5B161C", "groove": "rgba(255,226,204,.11)"
+          },
+          "novelCover": {
+            "start": "#AE2B20", "end": "#6E1719", "text": "#FFF8EF", "secondary": "#FFDAC2",
+            "button": "#FFF8EF", "onButton": "#92201B", "frame": "rgba(255,218,194,.45)"
+          },
+          "audioHeader": {
+            "middle": "#BD301B", "end": "#92201B", "text": "#FFF8EF", "secondary": "#FFF0E2", "wave": "rgba(255,226,204,0)"
+          },
+          "sportsArena": { "edge": "#A9251C", "shade": "#70141D", "shadow": "#87201D" },
+          "profileHero": {
+            "start": "#A82819", "middle": "#6E1719", "bottom": "#291D28",
+            "button": "#FFF8EF", "onButton": "#A31D19", "artTint": "#DB5734"
+          }
+        },
+        "contentAccents": {
+          "video": {
+            "hero": "#CE371C", "hero2": "#A31D19", "heroInk": "#FFF8EF", "heroMuted": "#FFF8EF",
+            "primary": "#A31D19", "detail": "#A31D19", "marker": "#BD301B", "tag": "#BD301B", "onTag": "#FFF8EF",
+            "ticketStart": "#FFFEFD", "ticketEnd": "#F7DED6"
+          },
+          "music": { "wash": "#A31D19", "blush": "#CB321C", "text": "#FFF8EF", "detail": "#FFF0E2", "channel": "#A31D19" },
+          "novel": { "sage": "#92201B", "text": "#FFF8EF", "detail": "#FFDAC2", "tab": "#FFE5D2", "onTab": "#92201B" },
+          "audio": {
+            "apricot": "#CB321C", "teal": "#F5DCD0", "primary": "#A31D19", "detail": "#A31D19",
+            "ribbon": "#BD301B", "onRibbon": "#FFF8EF"
+          },
+          "sports": { "field": "#A9251C", "indicator": "#FFCE89", "action": "#FFF8EF", "actionInk": "#92201B", "phase": "#FFF8EF" },
+          "mine": {
+            "sky": "#A82819", "mist": "#DB5734", "sunset": "#FFD099", "bay": "#44202A", "sea": "#F6DCD2",
+            "foam": "#FFD099", "peach": "#F4B7A3", "shell": "#F9E4D4", "button": "#FFF8EF"
+          }
+        }
+      },
+      "dark": {
+        "bg": "#1D1719", "surface": "#2D2325", "surfaceSelected": "#483331",
+        "text": "#F3EAE7", "secondary": "#DCC9C2", "tertiary": "#C3A9A0",
+        "accent": "#FFA08C", "onAccent": "#45100E", "hairline": "#62443F",
+        "elevated": "#38292B", "placeholder": "#442D2B", "ornamentGold": "#D5A269",
+        "tabbar": "rgba(45,35,37,.96)", "success": "#A7DDB5", "warning": "#F3C180",
+        "danger": "#FFADB4", "favorite": "#F8ABBD", "liveDot": "#FFAA83",
+        "scopes": {
+          "dock": { "selected": "#B73120", "onSelected": "#FFFFFF", "inactive": "#C7BAB7" },
+          "videoHeader": { "control": "rgba(74,16,22,.32)", "indicator": "#FFE0D4", "shadow": "#160A10" },
+          "musicSleeve": {
+            "middle": "#8E231C", "text": "#FFE0D4", "secondary": "#FFECE0",
+            "button": "#FFE0D4", "onButton": "#68141A", "vinyl": "#300E16", "groove": "rgba(255,224,212,.10)"
+          },
+          "novelCover": {
+            "start": "#7C1B21", "end": "#3D101A", "text": "#FFE0D4", "secondary": "#FFDAC2",
+            "button": "#FFE0D4", "onButton": "#5F151B", "frame": "rgba(255,208,186,.25)"
+          },
+          "audioHeader": {
+            "middle": "#99271B", "end": "#5F151B", "text": "#FFE0D4", "secondary": "#FFECE0", "wave": "rgba(255,224,212,0)"
+          },
+          "sportsArena": { "edge": "#7F1B23", "shade": "#40101B", "shadow": "#160A10" },
+          "profileHero": {
+            "start": "#7F1B1E", "middle": "#4E1720", "bottom": "#211724",
+            "button": "#FFE0D4", "onButton": "#68141A", "artTint": "#BD412A"
+          }
+        },
+        "contentAccents": {
+          "video": {
+            "hero": "#AB2E1F", "hero2": "#5F151B", "heroInk": "#FFE0D4", "heroMuted": "#FFD0BA",
+            "primary": "#FFA08C", "detail": "#FFA08C", "marker": "#B73120", "tag": "#B73120", "onTag": "#FFFFFF",
+            "ticketStart": "#2D2325", "ticketEnd": "#542724"
+          },
+          "music": { "wash": "#68141A", "blush": "#B73120", "text": "#FFE0D4", "detail": "#FFECE0", "channel": "#FFA08C" },
+          "novel": { "sage": "#5F151B", "text": "#FFE0D4", "detail": "#FFDAC2", "tab": "#FFD0BA", "onTab": "#5F151B" },
+          "audio": {
+            "apricot": "#B73120", "teal": "#482A2A", "primary": "#FFA08C", "detail": "#FFA08C",
+            "ribbon": "#B73120", "onRibbon": "#FFFFFF"
+          },
+          "sports": { "field": "#7F1B23", "indicator": "#FFC080", "action": "#FFE0D4", "actionInk": "#5F151B", "phase": "#FFE0D4" },
+          "mine": {
+            "sky": "#7F1B1E", "mist": "#BD412A", "sunset": "#EBA16C", "bay": "#341523", "sea": "#33282C",
+            "foam": "#EBA16C", "peach": "#74443A", "shell": "#484135", "button": "#FFE0D4"
+          }
+        }
+      }
     }
   ]
 }

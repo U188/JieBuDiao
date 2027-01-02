@@ -38,7 +38,7 @@ internal class SkinStore(
     }
 
     fun loadCatalog() {
-        val known = installed
+        val known = installed.keys + bundled.definitions.map { it.id }
         val additions = directory.listFiles().orEmpty().asSequence()
             .filter { it.extension == "idjskin" && it.nameWithoutExtension !in known }
             .mapNotNull { readLocal(it.nameWithoutExtension) }
