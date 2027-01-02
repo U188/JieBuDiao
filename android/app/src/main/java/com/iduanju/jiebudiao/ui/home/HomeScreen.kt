@@ -123,6 +123,9 @@ import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.novel.NovelDisplay
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
@@ -348,9 +351,10 @@ internal fun HomeFeedFrame(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val fullyShown = remember(visibility) { derivedStateOf { visibility.value == 1f } }
+    val wallpaper = LocalHomeWallpaper.current != null
     Layout(modifier = modifier.fillMaxSize().clipToBounds(), content = {
-        Column(headerBackground?.let { Modifier.fillMaxWidth().background(it) } ?: Modifier, content = header)
-        Box(Modifier.fillMaxSize(), content = content)
+        Column(headerBackground?.let { if (wallpaper) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().background(it) } ?: Modifier, content = header)
+        Box(if (wallpaper) Modifier.fillMaxSize().clipToBounds() else Modifier.fillMaxSize(), content = content)
     }) { children, constraints ->
         val bar = children[0].measure(constraints.copy(minHeight = 0))
         val height = bar.height
@@ -362,7 +366,7 @@ internal fun HomeFeedFrame(
             } else {
                 val fraction = visibility.value
                 val visibleHeight = (fraction * height).roundToInt()
-                bar.placeWithLayer(0, visibleHeight - height) { alpha = fraction }
+                bar.placeWithLayer(0, visibleHeight - height) { alpha = if (wallpaper) 1f else fraction }
                 body.placeWithLayer(0, visibleHeight)
             }
         }
@@ -389,7 +393,7 @@ private fun HomeFeedBackdrop(source: String, feeds: Map<String, ScrollableState>
 }
 
 @Composable
-fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay: (String) -> Unit = {}, onOpenManga: (String) -> Unit = {}, onImmersiveChanged: (Boolean) -> Unit = {}) {
+fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay: (String) -> Unit = {}, onOpenManga: (String) -> Unit = {}, onNovelDisplayChanged: (NovelDisplay) -> Unit = {}) {
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
     val allManageable by remember { derivedStateOf { allManageableHomePages() } }
@@ -456,10 +460,11 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         if (reduced) snap() else tween(280, easing = FastOutSlowInEasing),
         label = "homeHeaderVisibility",
     )
-    var novelFullScreen by remember { mutableStateOf(false) }
-    val immersive by remember { derivedStateOf { current.target == HomeSource.novel && novelFullScreen } }
-    LaunchedEffect(immersive) { onImmersiveChanged(immersive) }
-    DisposableEffect(Unit) { onDispose { onImmersiveChanged(false) } }
+    var novelDisplay by remember { mutableStateOf(NovelDisplay.Home) }
+    val display = if (current.target == HomeSource.novel) novelDisplay else NovelDisplay.Home
+    val immersive = display != NovelDisplay.Home
+    LaunchedEffect(display) { onNovelDisplayChanged(display) }
+    DisposableEffect(Unit) { onDispose { onNovelDisplayChanged(NovelDisplay.Home) } }
     val ctx = LocalContext.current
     var pendingFolderUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showFallbackDialog by remember { mutableStateOf(false) }
@@ -552,7 +557,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     val menu = remember { ChannelMenuState() }
     val metrics = LocalLayoutMetrics.current
     val titleInset = if (metrics.useRail) 0.dp else metrics.pagePadding - 5.dp
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    Box(Modifier.fillMaxSize().homeBackground(c.bg)) {
         HomeFeedBackdrop(current.key, feeds)
         val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
         val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
@@ -731,7 +736,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 CompositionLocalProvider(LocalFeedScroll provides report, LocalHeaderVisibility provides headerVisibility, LocalHomeSourceRowVisible provides hasSourceRow) {
                     when (val target = page.target) {
                         HomeSource.manga -> com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga)
-                        HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })
+                        HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onDisplayChange = { novelDisplay = it })
                         "empty-plugins" -> HomePluginsEmptyPage()
                         is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
                         is PluginStore.Installed -> if (target.type == "live") {

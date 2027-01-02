@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.manga
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
@@ -379,7 +380,7 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, String, I
     val pinned by remember(pinAt) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > pinAt } }
     val chapters = remember(detail, asc) { detail?.chapters.orEmpty().let { if (asc) it else it.reversed() } }
     val maxWidth = LocalLayoutMetrics.current.detailMaxWidth
-    Box(Modifier.fillMaxSize().background(c.bg), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().homeBackground(c.bg), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             CoverGlow(shown.cover, p.imageHeaders)
             LazyColumn(
@@ -448,7 +449,7 @@ private val DetailSize = DpSize(110.dp, 147.dp)
 private fun MangaNav(title: String, pinned: Boolean, onBack: () -> Unit) {
     val alpha by animateFloatAsState(if (pinned) 1f else 0f, Motion.fade(), label = "mangaNav")
     Box(Modifier.fillMaxWidth().dsPinned(pinned)) {
-        DSNavBar(title, Modifier.statusBarsPadding().padding(bottom = 6.dp), titleAlpha = alpha, leading = {
+        DSNavBar(title, Modifier.statusBarsPadding().padding(bottom = 6.dp), titleAlpha = { alpha }, leading = {
             GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", backdrop = null, size = 36.dp, iconSize = 18.dp, onClick = onBack)
         })
     }
@@ -478,11 +479,12 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
     val deletion = rememberSaveable(id) { store.historyDeletion(id) }
     SystemBarIcons(LocalContext.current.findActivity()?.window, IdjThemeColors.dark)
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { store.flushProgress() }
-    DisposableEffect(id) {
-        IdjApp.instance.musicPlayer.enterImmersive("mangaReader")
+    val musicPlayer = IdjApp.instance.existingMusicPlayer
+    DisposableEffect(id, musicPlayer) {
+        musicPlayer?.enterImmersive("mangaReader")
         onDispose {
             store.flushProgress()
-            IdjApp.instance.musicPlayer.leaveImmersive("mangaReader")
+            musicPlayer?.leaveImmersive("mangaReader")
         }
     }
     val item = store.itemFor(id)

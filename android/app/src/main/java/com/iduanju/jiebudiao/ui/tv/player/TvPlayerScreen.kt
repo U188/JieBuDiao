@@ -59,15 +59,13 @@ import kotlinx.coroutines.delay
 private const val RETRY_KEY = "player:retry"
 private const val TOGGLE_KEY = "player:toggle"
 
-internal fun tvPlayerCanResolve(inPip: Boolean, backgroundPlay: Boolean, lifecycleStarted: Boolean): Boolean =
-    inPip || backgroundPlay || lifecycleStarted
-
 /**
  * 电视端播放页：复用 PlayerSession（加载、线路、续播与进度记录），只重写控件层。
  * 按键分流见 [TvPlayerKeys]；返回键先收起控件，再按一次退出。
  */
 @Composable
 fun TvPlayerScreen(seriesId: String, startEp: Int, lineId: String? = null) {
+    if (IdjApp.instance.rememberLibrary() == null) return
     val ctx = LocalContext.current
     val registry = LocalTvRegistry.current
     val scope = rememberCoroutineScope()
@@ -205,14 +203,14 @@ private fun ResumeNotice(session: PlayerSession, startEp: Int, toast: TvToast) {
 private fun PlayerLifecycle(session: PlayerSession) {
     val owner = LocalLifecycleOwner.current
     val activity = LocalContext.current.findActivity()
+    val awake = session.playing || (session.playRequested && session.error == null)
+    DisposableEffect(activity, awake) {
+        if (awake) com.iduanju.jiebudiao.ui.player.keepScreenOn(activity, true)
+        onDispose { if (awake) com.iduanju.jiebudiao.ui.player.keepScreenOn(activity, false) }
+    }
     DisposableEffect(session, owner) {
-        session.inForeground = {
-            val inPip = activity.inPipMode()
-            tvPlayerCanResolve(
-                inPip = inPip,
-                backgroundPlay = PlayerPrefs.backgroundPlay,
-                lifecycleStarted = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
-            )
+        session.isVisible = {
+            activity.inPipMode() || owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -296,7 +294,6 @@ private fun TvPlayerDanmaku(session: PlayerSession, enabled: Boolean, previewAct
             externalUrl = externalUrl,
             externalLan = session.stream?.lan ?: true,
             externalEndpointPluginId = session.endpointPluginId,
-            playing = session.playing,
         ) { android.util.Log.i("IDJ", "TV danmaku: $it") }
     }
 }

@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.novel
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -113,7 +114,7 @@ internal fun NovelBookDetail(
     var catalog by remember(book.url, source?.id) { mutableStateOf(false) }
     var expanded by remember(intro) { mutableStateOf(false) }
     var overflow by remember(intro) { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(colors.bg).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().homeBackground(colors.bg).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         NovelHeader("书籍详情", onBack) {
             if (!media && enabled) PlainIconButton(Icons.Rounded.Download, "缓存与下载", onClick = onDownload)
         }

@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.audiobook
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -121,7 +122,7 @@ internal fun AudiobookHistoryScreen(onBack: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(colors.bg).testTag("audiobookLibrary")
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg).testTag("audiobookLibrary")
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .padding(bottom = rootBottomInset()),
         contentAlignment = Alignment.TopCenter) {

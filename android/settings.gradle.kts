@@ -1,4 +1,8 @@
 pluginManagement {
+    buildscript {
+        repositories { google() }
+        dependencies { classpath("com.android.tools:r8:9.1.57") }
+    }
     repositories {
         google()
         maven("https://maven-central.storage-download.googleapis.com/maven2")

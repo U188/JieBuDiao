@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,7 +80,11 @@ import com.iduanju.jiebudiao.ui.home.HomePosterCard
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import com.iduanju.jiebudiao.ui.theme.SharedOverlay
+import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.ui.theme.homeSkin
+import com.iduanju.jiebudiao.ui.theme.wallGlass
+import com.iduanju.jiebudiao.ui.theme.wallGlassColors
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 
 @Composable
 internal fun GroupedSearchPosterCard(
@@ -137,9 +142,10 @@ internal fun GroupedSearchPosterCard(
                 )
             }
         }
-        Text(
+        WallCaption(
             series.title,
             color = c.text,
+            role = WallRole.Title,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
@@ -148,7 +154,7 @@ internal fun GroupedSearchPosterCard(
         )
         val meta = HomeFmt.meta(series)
         if (meta.isNotEmpty()) {
-            Text(meta, color = c.secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            WallCaption(meta, color = c.secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -251,7 +257,7 @@ internal fun SearchLandingContent(
                         Row(Modifier.animateItem().heightIn(min = 44.dp).widthIn(max = 190.dp)
                             .pressClick { if (editing) onRemoveHistory(term) else onPick(term) },
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(term, Modifier.weight(1f, fill = false), color = c.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            WallCaption(term, Modifier.weight(1f, fill = false), color = c.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (editing) Icon(Icons.Filled.Close, "删除", Modifier.size(13.dp), tint = c.secondary)
                         }
                     }
@@ -272,7 +278,7 @@ internal fun SearchLandingContent(
                 Row(Modifier.heightIn(min = 44.dp).pressClick(onClick = onRefreshSeed),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(Icons.Rounded.Sync, null, Modifier.size(16.dp), tint = c.secondary)
-                    Text("换一批", color = c.secondary, fontSize = 13.sp)
+                    WallCaption("换一批", color = c.secondary, fontSize = 13.sp)
                 }
             }
             val columns = if (metrics.widthDp < 600) 2 else 4
@@ -348,7 +354,8 @@ internal fun SearchSuggestionsList(
             Row(Modifier.fillMaxWidth().pressClick { onSubmit(term) }.heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Filled.History, null, Modifier.size(18.dp), tint = c.secondary)
-                Text(highlighted(term), Modifier.weight(1f), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(highlighted(term), Modifier.weight(1f), color = c.text, style = LocalTextStyle.current.withWallEdge(WallRole.Title),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 PlainIconButton(Icons.Filled.NorthWest, "填入搜索词", tint = c.secondary, iconSize = 16.dp) { onFill(term) }
             }
         }
@@ -371,9 +378,10 @@ internal fun SearchSuggestionsList(
                             color = Color.White, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(highlighted(item.title), color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(highlighted(item.title), color = c.text, style = LocalTextStyle.current.withWallEdge(WallRole.Title),
+                            fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val meta = HomeFmt.meta(item)
-                        if (meta.isNotBlank()) Text(meta, color = c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (meta.isNotBlank()) WallCaption(meta, color = c.secondary, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (live) PlainIconButton(Icons.Filled.NorthWest, "填入搜索词", tint = c.secondary, iconSize = 16.dp) { onFill(item.title) }
                     else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(17.dp), tint = c.secondary)
@@ -600,7 +608,7 @@ if (atMentionCandidates.isNotEmpty()) {
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         item(key = "at_hint") {
-            Text("@锁定片源:", color = c.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("@锁定片源:", color = c.secondary.wallHeaderInk(WallRole.Detail), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         }
         items(atMentionCandidates, key = { it.first }) { (id, name) ->
             OptionChip(name, false, minHeight = 30.dp) { onPick(id) }
@@ -625,7 +633,7 @@ internal data class SearchScopeSection(val title: String, val rows: List<SearchS
 /** 搜索框内左侧的范围按钮：当前范围标签 + 旋转 caret。 */
 @Composable
 private fun SearchScopeButton(label: String, caretRotation: Float, onClick: () -> Unit) {
-    val colors = IdjThemeColors
+    val colors = wallGlassColors
     Row(Modifier.pressClick(label = "切换搜索范围：$label", onClick = onClick)
         .heightIn(min = 44.dp).padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -702,7 +710,7 @@ private fun SearchScopeRow(entry: SearchScopeEntry, onClick: () -> Unit) {
 internal fun SearchTopBarRow(
     onBack: () -> Unit,
     reduceMotion: Boolean,
-    backdrop: GlassBackdropState,
+    backdrop: GlassBackdropState?,
     query: String,
     currentSourceLabel: String,
     scopeOpen: Boolean,
@@ -713,7 +721,7 @@ internal fun SearchTopBarRow(
     onClearQuery: () -> Unit,
     onSubmit: () -> Unit,
 ) {
-    val c = IdjThemeColors
+    val c = wallGlassColors
     val density = LocalDensity.current
     val menuShown = remember { MutableTransitionState(false) }
     LaunchedEffect(scopeOpen) { menuShown.targetState = scopeOpen }
@@ -727,12 +735,14 @@ internal fun SearchTopBarRow(
     val inset = LocalLayoutMetrics.current.pagePadding
     Row(Modifier.fillMaxWidth().padding(start = inset - 12.dp, end = inset, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        PlainIconButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", onClick = onBack)
+        PlainIconButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = c.text.wallHeaderInk(), onClick = onBack)
         BoxWithConstraints(Modifier.weight(1f)) {
             val limit = maxWidth * .43f
+            val shape = RoundedCornerShape(50)
+            val material = if (backdrop == null) Modifier.wallGlass(shape, lens = true)
+                else Modifier.glassSurface(shape, backdrop = backdrop, shadowRadius = 8.dp, veil = c.textVeil)
             Row(Modifier.fillMaxWidth().continuitySharedBounds(key = "search-bar-capsule", durationMs = Motion.MENU_DRAWER)
-                .glassSurface(RoundedCornerShape(50), backdrop = backdrop, shadowRadius = 8.dp, veil = c.textVeil)
-                .heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
+                .then(material).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (scopeSections.isNotEmpty()) {
                     Box(Modifier.widthIn(max = limit).onSizeChanged { scopeAnchorH = it.height }) {
                         SearchScopeButton(currentSourceLabel, caretRotation, onScopeToggle)

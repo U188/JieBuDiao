@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -71,9 +72,9 @@ private fun ChartHeading(chart: MusicChart, saved: Boolean, onOpen: () -> Unit, 
         horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         FlowRow(Modifier.weight(1f).heightIn(min = 48.dp).semantics { heading() }.pressClick(.985f, onClick = onOpen)
             .padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.Center) {
-            Text(chart.name, Modifier.align(Alignment.CenterVertically), style = IdjType.sectionTitle,
+            WallCaption(chart.name, Modifier.align(Alignment.CenterVertically), role = WallRole.Section, style = IdjType.sectionTitle,
                 color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("$update${chart.tracks.size} 首", Modifier.align(Alignment.CenterVertically), color = colors.secondary,
+            WallCaption("$update${chart.tracks.size} 首", Modifier.align(Alignment.CenterVertically), color = colors.secondary,
                 style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { selected = saved }.pressClick(label = action, onClick = onSave),
@@ -153,10 +154,10 @@ private fun ChartChoice(
         else Text("0${index + 1}", Modifier.widthIn(min = 20.dp), color = if (focused) colors.accent else colors.tertiary,
             fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontWeight = weight, fontSize = 16.sp, maxLines = 1)
         Column(Modifier.weight(1f).padding(start = if (compact) 4.dp else 7.dp)) {
-            Text(song.title, color = if (focused) colors.accent else colors.text,
+            WallCaption(song.title, role = if (focused) null else WallRole.Title, color = if (focused) colors.accent else colors.text,
                 style = MusicType.row.copy(fontWeight = weight),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (song.artist.isNotBlank()) Text(song.artist, Modifier.padding(top = 4.dp), color = colors.secondary,
+            if (song.artist.isNotBlank()) WallCaption(song.artist, Modifier.padding(top = 4.dp), role = if (focused) null else WallRole.Detail, color = colors.secondary,
                 style = MusicType.credit, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

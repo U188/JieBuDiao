@@ -5,7 +5,6 @@ import android.view.Window
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -56,6 +55,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import com.iduanju.jiebudiao.R
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.SharedOverlay
 import kotlinx.coroutines.CancellationException
@@ -71,14 +71,14 @@ val DialogShape = RoundedCornerShape(DesignTokens.Radii.lg)
 val MenuShape = RoundedCornerShape(DesignTokens.Radii.md)
 
 @Composable
-internal fun SystemBarIcons(window: Window?, dark: Boolean) {
+internal fun SystemBarIcons(window: Window?, dark: Boolean, navigationDark: Boolean = dark) {
     if (window == null) return
-    DisposableEffect(window, dark) {
+    DisposableEffect(window, dark, navigationDark) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val status = controller.isAppearanceLightStatusBars
         val navigation = controller.isAppearanceLightNavigationBars
         controller.isAppearanceLightStatusBars = !dark
-        controller.isAppearanceLightNavigationBars = !dark
+        controller.isAppearanceLightNavigationBars = !navigationDark
         onDispose {
             controller.isAppearanceLightStatusBars = status
             controller.isAppearanceLightNavigationBars = navigation
@@ -143,8 +143,12 @@ fun GlassDialog(
         val cfg = LocalConfiguration.current
         val reduceMotion = LocalReduceMotion.current
         val width = minOf(cfg.screenWidthDp.dp - 48.dp, maxWidth)
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        LaunchedEffect(window, reduceMotion) {
+            window?.setWindowAnimations(if (reduceMotion) 0 else R.style.GlassDialogMotion)
+        }
         val shown = remember { MutableTransitionState(false).apply { targetState = true } }
-        AnimatedVisibility(shown, enter = Motion.modalEnter(reduceMotion), exit = Motion.modalExit(reduceMotion)) {
+        AnimatedVisibility(shown, enter = Motion.modalEnter(reduceMotion), exit = androidx.compose.animation.ExitTransition.None) {
             Column(
                 modifier.width(width).heightIn(max = cfg.screenHeightDp.dp * 0.86f).overlaySurface(DialogShape)
                     .semantics { if (title != null) paneTitle = title }
@@ -306,7 +310,7 @@ fun GlassBottomSheet(
 
 @Composable
 private fun SheetHeader(title: String, doneText: String?, onDone: () -> Unit, leading: (@Composable () -> Unit)?) {
-    NavigationRow(title, Modifier.padding(horizontal = 14.dp), 1f, maxTitleLines = 2,
+    NavigationRow(title, Modifier.padding(horizontal = 14.dp), maxTitleLines = 2,
         leading = { leading?.invoke() }, trailing = {
             if (doneText != null) GlassTextButton(doneText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, onClick = onDone)
         })
@@ -314,12 +318,8 @@ private fun SheetHeader(title: String, doneText: String?, onDone: () -> Unit, le
 
 // MARK: menu
 
-private val LocalMenuStaggerActive = compositionLocalOf { false }
-
-/**
- * Mode f — Corner-origin anchored popup menu; expands from [origin] with transform-only scaling
- * and triggers 25ms staggered item fade-in after half-open. Fill it with [GlassMenuItem]s.
- */
+private val LocalMenuProgress = compositionLocalOf<State<Float>?> { null }
+private val LocalMenuExpanded = compositionLocalOf { true }
 @Composable
 fun GlassMenu(
     expanded: Boolean,
@@ -331,20 +331,12 @@ fun GlassMenu(
 ) = SharedOverlay {
     val c = IdjThemeColors
     val reduceMotion = LocalReduceMotion.current
-    val expandProgress = remember { Animatable(0f) }
-    val reducedAlpha = if (reduceMotion) animateFloatAsState(if (expanded) 1f else 0f,
-        tween(Motion.REDUCED_FADE), label = "menuFade").value else 1f
+    val expandProgress = remember { Animatable(if (expanded && reduceMotion) 1f else 0f) }
     LaunchedEffect(expanded, reduceMotion) {
-        if (expanded && !reduceMotion) {
-            expandProgress.snapTo(0f)
-            expandProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = Motion.MENU_DRAWER,
-                    easing = Motion.ContinuityEase,
-                ),
-            )
-        }
+        val target = if (expanded) 1f else 0f
+        if (reduceMotion) expandProgress.snapTo(target)
+        else if (expandProgress.value != target) expandProgress.animateTo(target,
+            tween(if (expanded) Motion.MEDIUM else Motion.QUICK, easing = if (expanded) Motion.ContinuityEase else Motion.Accelerate))
     }
     val menuWidth = minOf(320.dp, LocalLayoutMetrics.current.contentWidth())
     DropdownMenu(
@@ -353,15 +345,12 @@ fun GlassMenu(
         modifier = modifier
             .widthIn(min = minOf(192.dp, menuWidth), max = menuWidth)
             .graphicsLayer {
-                if (reduceMotion) {
-                    alpha = reducedAlpha
-                } else {
+                if (!reduceMotion) {
                     val p = expandProgress.value
                     transformOrigin = origin
                     val s = 0.86f + 0.14f * p
                     scaleX = s
                     scaleY = s
-                    alpha = p.coerceIn(0f, 1f)
                 }
             }
             .padding(horizontal = 6.dp),
@@ -372,7 +361,8 @@ fun GlassMenu(
         shadowElevation = DesignTokens.Editorial.glassShadow,
         border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
     ) {
-        CompositionLocalProvider(LocalMenuStaggerActive provides expanded) {
+        CompositionLocalProvider(LocalMenuProgress provides if (reduceMotion) null else expandProgress.asState(),
+            LocalMenuExpanded provides expanded) {
             content()
         }
     }
@@ -391,35 +381,26 @@ fun GlassMenuItem(
     onClick: () -> Unit,
 ) {
     val c = IdjThemeColors
-    val reduceMotion = LocalReduceMotion.current
-    val inMenu = LocalMenuStaggerActive.current
-    val itemAlpha = remember { Animatable(if (inMenu && !reduceMotion) 0f else 1f) }
-    LaunchedEffect(inMenu, staggerIndex, reduceMotion) {
-        if (!inMenu) return@LaunchedEffect
-        if (reduceMotion) {
-            itemAlpha.animateTo(1f, tween(Motion.REDUCED_FADE))
-        } else {
-            itemAlpha.snapTo(0f)
-            val halfOpenMs = (Motion.MENU_DRAWER * 0.45f).toLong()
-            delay(halfOpenMs + (staggerIndex.coerceAtLeast(0) * Motion.STAGGER_STEP).toLong())
-            itemAlpha.animateTo(1f, tween((Motion.MENU_DRAWER * 0.45f).toInt(), easing = Motion.ContinuityEase))
-        }
+    val progress = LocalMenuProgress.current
+    val start = (staggerIndex * Motion.STAGGER_STEP.toFloat() / Motion.MEDIUM).coerceIn(0f, .5f)
+    fun itemAlpha() = (((progress?.value ?: 1f) - start) / (1f - start)).coerceIn(0f, 1f)
+    val visible by remember(progress, start) {
+        derivedStateOf { itemAlpha() >= .5f }
     }
+    val interactive = enabled && LocalMenuExpanded.current && visible
     val src = remember { MutableInteractionSource() }
     val ink = when { !enabled -> c.disabled; destructive -> c.danger; selected -> c.accent; else -> c.text }
     Row(
         modifier
             .fillMaxWidth()
             .graphicsLayer {
-                alpha = itemAlpha.value
-                if (!reduceMotion && inMenu) {
-                    translationY = (1f - itemAlpha.value) * 6f
-                }
+                alpha = itemAlpha()
+                translationY = (1f - alpha) * 6f
             }
             .pressScale(src, 0.98f)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) c.selectionFill else Color.Transparent)
-            .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(src, null, enabled = interactive, role = Role.Button, onClick = onClick)
             .semantics { if (selected) this.selected = true }
             .heightIn(min = 48.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),

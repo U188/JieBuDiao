@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.LocalSkin
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.wallGlass
 
 private val PillShape = RoundedCornerShape(percent = 50)
 private val RailShape = RoundedCornerShape(28.dp)
@@ -126,6 +128,13 @@ fun Modifier.glassSurface(
 
 @Composable
 internal fun Modifier.chromeSurface(colors: IdjColors, mini: Boolean = false): Modifier {
+    val wall = LocalHomeWallpaper.current
+    if (wall != null) {
+        val shape = if (mini) RoundedCornerShape(24.dp) else CircleShape
+        val shade = colors.heroShadow.copy(alpha = if (wall.night) .34f else .19f)
+        return dropShadow(shape, Shadow(radius = 24.dp, color = shade, offset = DpOffset(0.dp, 10.dp)))
+            .wallGlass(shape, lens = true)
+    }
     val skin = LocalSkin.current
     val base = if (mini) colors.miniSurface else colors.tabbar
     val fill = if (skin.liquidGlass) base.copy(alpha = glassLerp(1f, base.alpha, skin.glassStrength)) else base

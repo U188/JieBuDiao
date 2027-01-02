@@ -8,7 +8,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
@@ -53,230 +52,9 @@ import kotlinx.coroutines.withContext
 class VideoQueueSession(val player: ExoPlayer, val transport: Player, val detail: HGSeriesDetail, val index: Int,
     val loading: Boolean, val failure: String?, val select: (Int) -> Unit)
 
-/** High-frequency playback state. Read it in lambdas / draw blocks only, never in a screen's composition. */
-@Stable
-class PlaybackClock {
-    companion object {
-        internal fun clampBufferedStart(startMs: Long, bufferedMs: Long): Long = startMs.coerceIn(0L, bufferedMs.coerceAtLeast(0L))
-    }
-    var pos by mutableLongStateOf(0L)
-        internal set
-    var dur by mutableLongStateOf(0L)
-        internal set
-    var buffered by mutableLongStateOf(0L)
-        internal set
-    var bufferedStart by mutableLongStateOf(0L)
-        internal set
-
-    private var seekHoldTargetMs: Long = -1L
-    private var seekHoldSoftUntilMs: Long = 0L
-    private var seekHoldHardUntilMs: Long = 0L
-
-    internal fun activeSeekTargetMs(nowMs: Long = android.os.SystemClock.elapsedRealtime()): Long? =
-        if (seekHoldTargetMs >= 0L && nowMs < seekHoldHardUntilMs) seekHoldTargetMs else null
-
-    internal fun beginSeekHold(
-        targetMs: Long,
-        nowMs: Long = android.os.SystemClock.elapsedRealtime(),
-        softWindowMs: Long = 3_000L,
-        hardWindowMs: Long = 10_000L,
-    ) {
-        val clamped = targetMs.coerceAtLeast(0L)
-        seekHoldTargetMs = clamped
-        seekHoldSoftUntilMs = nowMs + softWindowMs
-        seekHoldHardUntilMs = nowMs + hardWindowMs
-        pos = clamped
-    }
-
-    internal fun clearSeekHold() {
-        seekHoldTargetMs = -1L
-        seekHoldSoftUntilMs = 0L
-        seekHoldHardUntilMs = 0L
-    }
-
-    /**
-     * Applies a player clock sample without snapping the scrubber back to 0 during long-video seeks:
-     * - keeps the seek target while buffering/seeking until the engine settles near the target (or hard timeout);
-     * - preserves a previously known positive duration when ExoPlayer transiently reports `C.TIME_UNSET` (`<= 0`).
-     */
-    internal fun updateFromPlayer(
-        rawPosMs: Long,
-        rawDurMs: Long,
-        rawBufferedMs: Long,
-        rawBufferedStartMs: Long = 0L,
-        live: Boolean,
-        buffering: Boolean,
-        nowMs: Long = android.os.SystemClock.elapsedRealtime(),
-    ) {
-        val safePos = rawPosMs.coerceAtLeast(0L)
-        val shownPos = if (seekHoldTargetMs >= 0L) {
-            val settled = !buffering && (kotlin.math.abs(safePos - seekHoldTargetMs) <= 1_500L || nowMs >= seekHoldSoftUntilMs)
-            if (settled || nowMs >= seekHoldHardUntilMs) {
-                clearSeekHold()
-                safePos
-            } else {
-                seekHoldTargetMs
-            }
-        } else {
-            safePos
-        }
-        pos = shownPos
-        if (live) {
-            dur = 0L
-        } else if (rawDurMs > 0L) {
-            dur = rawDurMs
-        }
-        buffered = rawBufferedMs.coerceAtLeast(0L)
-        bufferedStart = clampBufferedStart(rawBufferedStartMs, buffered)
-    }
-
-    internal fun reset() {
-        clearSeekHold()
-        pos = 0L
-        dur = 0L
-        buffered = 0L
-        bufferedStart = 0L
-    }
-}
-
-internal data class RecoveryIdentity(
-    val epVid: String,
-    val lineIndex: Int,
-    val streamId: String,
-    val url: String,
-)
-
-/** Resolve a requested stream against a fresh result without confusing reused IDs for identity. */
-internal object ForcedStreamPolicy {
-    fun select(
-        streams: List<HGStream>,
-        forced: HGStream,
-        tried: Set<RecoveryIdentity> = emptySet(),
-        epVid: String = "",
-        lineIndex: Int = 0,
-        allowTriedIdentity: Boolean = false,
-        allowFreshUrlForSameId: Boolean = false,
-    ): HGStream? {
-        fun isUntried(candidate: HGStream) = RecoveryIdentity(epVid, lineIndex, candidate.streamId, candidate.url) !in tried
-        val eligible = streams.filter(::isUntried)
-        val requestedIdentity = RecoveryIdentity(epVid, lineIndex, forced.streamId, forced.url)
-        val exact = streams.firstOrNull { RecoveryIdentity(epVid, lineIndex, it.streamId, it.url) == requestedIdentity }
-        return exact?.takeIf { allowTriedIdentity || isUntried(it) }
-            ?: eligible.firstOrNull {
-                allowFreshUrlForSameId && it.streamId == forced.streamId &&
-                    it.quality == forced.quality && it.url != forced.url
-            }
-            // A reused stream ID is not enough to recover a failed/preview URL. Keep it out
-            // of the legacy quality fallback unless the complete identity matched above.
-            ?: forced.quality?.let { quality ->
-                eligible.filter { it.streamId != forced.streamId && it.quality == quality }.singleOrNull()
-            }
-    }
-}
-
 /** One selectable audio / subtitle track. */
 @Stable
 class TrackChoice(val label: String, val detail: String, val selected: Boolean, internal val group: Tracks.Group, internal val index: Int)
-
-/**
- * What an episode end means, decided without the player so unit tests can pin it: a preview fragment
- * never advances the series — it hands over to an untried complete stream when one exists and otherwise
- * stops in place. Only a complete stream may auto-next or finish the series.
- */
-internal object EndedDecision {
-    enum class Action { Next, Final, SwitchToComplete, StopAtPreview, Stay }
-
-    fun decide(preview: Boolean, hasCompleteUntried: Boolean, autoNext: Boolean, hasNext: Boolean): Action = when {
-        preview && hasCompleteUntried -> Action.SwitchToComplete
-        preview -> Action.StopAtPreview
-        hasNext && autoNext -> Action.Next
-        hasNext -> Action.Stay
-        else -> Action.Final
-    }
-}
-
-/**
- * Which rebuffer spell is still open, decided without the player so unit tests can pin it: a spell
- * interrupted by a watchdog / load / release / failover is ended exactly once, with the reading taken
- * at the interrupt, and a repeat interrupt (the load that follows the watchdog, the clear that
- * follows the release, …) finds nothing to end again. [StartupLog.flushRebuffer] is idempotent on
- * its own; this gate is what stops the session from even asking twice, and from asking for a spell
- * that already ended normally. Main thread only, like the session that owns it.
- *
- * Spell edges are decided here, never from the session's `buffering` shadow flag: that flag is UI
- * state other paths rewrite (a seek's target frame rendering mid-BUFFERING used to clear it via
- * frameShown, so the later READY saw wasBuffering=false and the spell stayed open until release).
- * A start needs this gate's own previous-state edge into BUFFERING; an end needs only a
- * non-BUFFERING state while this gate holds the spell open — so no shadow-flag clear, from
- * frameShown or anywhere else, can swallow the READY that closes the spell, and a repeated READY
- * finds the gate already closed and ends nothing twice.
- */
-internal class RebufferInterruptGate {
-    /** What one playback-state event means for the spell account. */
-    enum class Edge { None, Start, NormalEnd }
-
-    private var activeGen: Long? = null
-    private var prevState: Int? = null
-
-    /** A spell opened for [gen]; the newest spell owns the gate (an older one was flushed by its load). */
-    fun onStart(gen: Long) { activeGen = gen }
-
-    /** The spell for [gen] ended on its own (BUFFERING → READY): no interrupt may end it again. */
-    fun onNormalEnd(gen: Long) { if (activeGen == gen) activeGen = null }
-
-    /** True exactly once per spell: the first interrupt of [gen]'s open spell consumes it. */
-    fun tryInterrupt(gen: Long): Boolean {
-        if (activeGen != gen) return false
-        activeGen = null
-        return true
-    }
-
-    /**
-     * One playback-state event for attempt [gen]; [eligible] is the session's firstFrame &&
-     * mediaReady (startup buffering before the first frame is not a rebuffer spell). Start fires
-     * only on the edge into BUFFERING and only when [gen]'s spell is not already open (a second
-     * start inside an open spell keeps the first spell's clock and attribution, mirroring
-     * [StartupLog.onRebufferStart]); NormalEnd fires on any non-BUFFERING state while [gen]'s
-     * spell is open, whatever the previous state or the UI shadow flag say, and consumes the
-     * spell so it can be reported exactly once. After a NormalEnd the next BUFFERING edge starts
-     * a fresh spell in its turn.
-     */
-    fun onPlaybackState(state: Int, gen: Long, eligible: Boolean): Edge {
-        val prev = prevState
-        prevState = state
-        return when {
-            state == Player.STATE_BUFFERING ->
-                if (prev != Player.STATE_BUFFERING && eligible && activeGen != gen) {
-                    activeGen = gen
-                    Edge.Start
-                } else Edge.None
-            activeGen == gen -> {
-                activeGen = null
-                Edge.NormalEnd
-            }
-            else -> Edge.None
-        }
-    }
-
-    companion object {
-        /**
-         * The `buffering` UI flag after a frame is shown, from the player's real state: a frame
-         * can render while still BUFFERING (a seek's target frame lands before the resume buffer
-         * fills), and the waiting indicator must keep showing until playback actually resumes —
-         * clearing it unconditionally hid the wait and, when spell edges read the same flag,
-         * swallowed the READY that should have closed the spell.
-         */
-        fun bufferingAfterFrameShown(playbackState: Int): Boolean = playbackState == Player.STATE_BUFFERING
-
-        /**
-         * Buffered-ahead seconds at spell end, from the player's own positions; null when the player
-         * reports no buffered position ([C.TIME_UNSET]) — an honest "-", never a guess. A buffered
-         * position behind the playhead (a seek just landed) reads as 0, not a negative.
-         */
-        fun bufSec(bufferedMs: Long, currentMs: Long): Double? =
-            if (bufferedMs == C.TIME_UNSET) null else (bufferedMs - currentMs).coerceAtLeast(0L) / 1000.0
-    }
-}
 
 /**
  * Everything the one player knows, for every source: short drama, long video, TVBox VOD, TVBox live, novel video
@@ -401,11 +179,6 @@ class PlayerSession internal constructor(
         private set
     private var playable: Playable? = null
     private var rangePlayback: RangePlayback? = null
-    /** DLNA always uses the original stream URL; ExoPlayer may independently use a cached URI. */
-    internal val dlnaSource: Pair<String, String>?
-        get() {
-            return stream?.takeIf(Dlna::eligible)?.let { it.url to (episode?.title ?: detail?.title ?: "视频") }
-        }
     /** Plugin id when the playing stream is a plugin stream (aux fetches share its guard). */
     val endpointPluginId: String? get() = playable?.endpointPluginId
 
@@ -477,7 +250,8 @@ class PlayerSession internal constructor(
     /** False while the video has no surface (screen off, app in the background): no first frame can be rendered then. */
     internal var hasSurface: () -> Boolean = { true }
     /** False when the Activity is stopped (screen locked / backgrounded) and NOT in PiP: prevents ghost audio after resolve finishes. */
-    internal var inForeground: () -> Boolean = { true }
+    internal var isVisible: () -> Boolean = { true }
+    internal fun inForeground() = isVisible() || backgroundPlay
     /** The last episode ended and nothing follows. */
     internal var onFinalEnded: () -> Unit = {}
     /** The centre transport stays hidden after an episode change until the user taps. */
@@ -512,7 +286,7 @@ class PlayerSession internal constructor(
     private var reused = false
     /** Where this load started, so a switch before the first frame keeps the position. */
     private var startedAt = 0L
-    private val watchedMs = longArrayOf(0L)
+    private var watchedMs = 0L
 
     // Automatic switching, per episode.
     private var autoSwitches = 0
@@ -700,7 +474,7 @@ class PlayerSession internal constructor(
         }
     }
 
-    private fun pausePlayback(reason: PauseReason = PauseReason.User) {
+    private fun pausePlayback(reason: PauseReason = PauseReason.User, hidden: Boolean = !isVisible()) {
         pauseReason = reason
         loadGeneration++
         loadJob?.cancel()
@@ -715,12 +489,16 @@ class PlayerSession internal constructor(
         }
         active.pause()
         syncMediaSession()
+        if (hidden && !queued && !released && current === this) releaseBackgroundBuffers()
     }
 
     internal fun pauseForBackground() {
         if (queued || released || current !== this) return
-        if (backgroundPlay && pauseReason != PauseReason.User && pauseReason != PauseReason.Timer) return
-        pausePlayback(pauseReason ?: PauseReason.Background)
+        if (backgroundPlay && pauseReason == null && !ended && error == null) return
+        pausePlayback(pauseReason ?: PauseReason.Background, hidden = true)
+    }
+
+    private fun releaseBackgroundBuffers() {
         recordProgress(force = true)
         startedAt = resumeAnchor() ?: startedAt
         clearPreloads()
@@ -931,7 +709,7 @@ class PlayerSession internal constructor(
         val switching = epIndex >= 0
         skip.beginEpisode(allowIntro = switching || (!forceStartFromBeginning && restoredPosition == null))
         epIndex = index
-        watchedMs[0] = 0L
+        watchedMs = 0L
         resetAttempts()
         cutAt = -1L
         streams = emptyList(); stream = null; danmakuUrl = null
@@ -1664,6 +1442,7 @@ class PlayerSession internal constructor(
         error = message
         resolving = false
         syncMediaSession()
+        if (!isVisible() && !queued && !released && current === this) releaseBackgroundBuffers()
     }
 
     /** 重试: a fresh address for the same episode, from where it stopped. */
@@ -1884,10 +1663,16 @@ class PlayerSession internal constructor(
         if (pauseReason == null) pausePlayback(PauseReason.Cast)
     }
 
+    internal fun saveDlnaPosition(positionMs: Long) {
+        if (live || released || current !== this || pauseReason == null || pauseReason == PauseReason.Account) return
+        if (mediaReady) seekTo(positionMs) else clock.pos = positionMs
+        startedAt = clock.pos
+        recordProgress(force = true, castPosition = clock.pos)
+    }
+
     internal fun resumeAfterDlna(positionMs: Long, wasPlaying: Boolean) {
         if (pauseReason != PauseReason.Cast || released || current !== this || expireSleep()) return
-        if (positionMs > 0 && !live) seekTo(positionMs)
-        if (!ownsAudio || !inForeground() || !Dlna.shouldResumeAfterCast(wasPlaying)) return
+        if (!wasPlaying || !ownsAudio || !inForeground()) return
         pauseReason = null
         if (mediaReady) resumePrepared() else load(positionMs, forced = stream, forceResolve = true)
     }
@@ -2046,7 +1831,7 @@ class PlayerSession internal constructor(
                 frameShown("reuse")
             }
             if (isPlaying) {
-                watchedMs[0] += 250L
+                watchedMs += 250L
                 if (firstFrame) {
                     refill()
                     watchRendering()
@@ -2072,7 +1857,7 @@ class PlayerSession internal constructor(
         }
     }
 
-    private fun recordProgress(force: Boolean, finishedMs: Long? = null) {
+    private fun recordProgress(force: Boolean, finishedMs: Long? = null, castPosition: Long? = null) {
         if (queued || seriesId == PlayerFixture.COLOR_BARS || historyDeletion != lib.historyDeletion(seriesId)) return
         val d = detail ?: return
         val ep = episode ?: return
@@ -2081,9 +1866,9 @@ class PlayerSession internal constructor(
             lib.record(WatchProgress(seriesId, d.title, d.cover, epIndex, ep.ep, 0.0, 0.0, now, ep.title, ep.page.orEmpty()))
             return
         }
-        if (!mediaReady || !(firstFrame || active.playbackState == Player.STATE_READY)) return
-        val pos = finishedMs ?: runCatching { active.currentPosition }.getOrDefault(clock.pos).coerceAtLeast(0L)
-        val dur = finishedMs ?: runCatching { active.duration.coerceAtLeast(0L) }.getOrDefault(clock.dur)
+        if (castPosition == null && (!mediaReady || !(firstFrame || active.playbackState == Player.STATE_READY))) return
+        val pos = castPosition ?: finishedMs ?: runCatching { active.currentPosition }.getOrDefault(clock.pos).coerceAtLeast(0L)
+        val dur = finishedMs ?: runCatching { active.duration }.getOrNull()?.takeIf { it > 0 } ?: clock.dur
         if (playable?.preview == true) {
             // A preview's own length is not the episode's: recording it as the duration would read as
             // finished (fraction ~1). Keep the position as a resume point with an unknown duration,
@@ -2092,14 +1877,18 @@ class PlayerSession internal constructor(
             return
         }
         lib.record(WatchProgress(seriesId, d.title, d.cover, epIndex, ep.ep, pos / 1000.0, dur / 1000.0, now))
-        val pluginEp = PluginVideo.parseEp(ep.vid)
-        if (pluginEp != null && pos > 0L) {
-            val (pid, rawSid, rawEid) = pluginEp
-            if (!force) IdjApp.instance.pluginAccounts.reportProgressAsync(pid, rawSid, rawEid, ep.ep, pos, dur, watchedMs[0].coerceAtLeast(1500L), force = false)
-            else if (watchedMs[0] >= 1000L) IdjApp.instance.pluginAccounts.reportProgressAsync(pid, rawSid, rawEid, ep.ep, pos, dur, watchedMs[0], force = true)
-        } else if (com.iduanju.jiebudiao.data.Catalog.isHongguo(seriesId) && pos > 0L) {
-            if (!force) IdjApp.instance.hgWebAccount.reportProgressAsync(seriesId, ep.vid, ep.ep, pos, watchedMs[0].coerceAtLeast(1500L), force = false)
-            else if (watchedMs[0] >= 1000L) IdjApp.instance.hgWebAccount.reportProgressAsync(seriesId, ep.vid, ep.ep, pos, watchedMs[0], force = true)
+        reportProgress(ep, pos, dur, force)
+    }
+
+    private fun reportProgress(episode: HGEpisode, position: Long, duration: Long, force: Boolean) {
+        if (position <= 0L || force && watchedMs < 1000L) return
+        val elapsed = if (force) watchedMs else watchedMs.coerceAtLeast(1500L)
+        val plugin = PluginVideo.parseEp(episode.vid)
+        if (plugin != null) {
+            val (pluginId, series, video) = plugin
+            IdjApp.instance.pluginAccounts.reportProgressAsync(pluginId, series, video, episode.ep, position, duration, elapsed, force = force)
+        } else if (com.iduanju.jiebudiao.data.Catalog.isHongguo(seriesId)) {
+            IdjApp.instance.hgWebAccount.reportProgressAsync(seriesId, episode.vid, episode.ep, position, elapsed, force = force)
         }
     }
 

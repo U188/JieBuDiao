@@ -63,6 +63,7 @@ internal fun NavigationSettingsScreen(dock: DockNavigation, onBack: () -> Unit) 
             }
         } else {
             SkinPicker(dock, settings.skins)
+            WallpaperPicker(settings.wallpaper)
             TvModeSwitch()
         }
     }

@@ -36,22 +36,21 @@ internal val android.app.Activity.inMultiWindow: Boolean
 internal class RouteRequest(val route: String)
 
 internal fun ComponentActivity.observeHostLifecycle() {
-    val webdav = IdjApp.instance.webdav
     lifecycle.addObserver(object : DefaultLifecycleObserver {
         private var startup: kotlinx.coroutines.Job? = null
 
         override fun onStart(owner: LifecycleOwner) {
             AppAudioArbiter.onStart(owner)
-            IdjApp.instance.plugins.resumeSessionBudget()
-            IdjApp.instance.tvbox.engine.resumeSessionBudget()
+            IdjApp.instance.resumeSessionBudget()
             startup = owner.lifecycleScope.launch {
                 delay(2_200L)
-                webdav.autoSyncIfNeeded()
+                IdjApp.instance.webdav.autoSyncIfNeeded()
             }
         }
 
         override fun onStop(owner: LifecycleOwner) {
             AppAudioArbiter.onStop(owner)
+            if (!AppAudioArbiter.appInForeground) IdjApp.instance.savePendingLibrary()
             startup?.cancel()
             startup = null
         }

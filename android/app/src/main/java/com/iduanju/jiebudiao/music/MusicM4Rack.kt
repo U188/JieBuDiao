@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.iduanju.jiebudiao.ui.components.WallCaption
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -93,7 +94,7 @@ internal fun MusicM4Rack(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(track.title, style = IdjType.masthead, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(song.rackLabel(), Modifier.padding(top = 6.dp), style = MusicType.credit, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        WallCaption(song.rackLabel(), Modifier.padding(top = 6.dp), style = MusicType.credit, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     M4Heart(track, app.musicStore.isFavorite(track))
                     Box(Modifier.size(52.dp).spreadShadow(CircleShape, 8.dp, 22.dp, .18f).clip(CircleShape).background(colors.accent).clickable(role = Role.Button) {

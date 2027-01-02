@@ -1,9 +1,12 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallInk
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -43,10 +46,11 @@ internal fun DiscoverCover(
     Column(Modifier.fillMaxWidth().padding(top = if (spread.short) 0.dp else 4.dp)) {
         if (source.isNas) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("本地唱片", Modifier.weight(1f), style = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), color = colors.text)
+                WallCaption("本地唱片", Modifier.weight(1f), role = WallRole.Section, start = true,
+                    style = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), color = colors.text)
                 Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick { go(MusicRoutes.NAS) },
                     contentAlignment = Alignment.CenterEnd) {
-                    Text("NAS 设置", style = IdjType.meta, color = colors.accent)
+                    WallCaption("NAS 设置", role = WallRole.Action, style = IdjType.meta, color = colors.accent)
                 }
             }
         } else LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy((spread.page * .06f).coerceIn(20.dp, 32.dp))) {
@@ -56,7 +60,7 @@ internal fun DiscoverCover(
                 }
             }
             if (radar.isNotEmpty()) item {
-                if (daily.isEmpty()) Text("听歌雷达", Modifier.padding(vertical = 13.dp),
+                if (daily.isEmpty()) WallCaption("听歌雷达", Modifier.padding(vertical = 13.dp), role = WallRole.Section,
                     style = IdjType.category.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), color = colors.text)
                 else EditionTab("听歌雷达", useRadio) { radio = true }
             }
@@ -68,12 +72,14 @@ internal fun DiscoverCover(
 @Composable
 private fun EditionTab(title: String, active: Boolean, label: String? = null, onClick: () -> Unit) {
     val colors = IdjThemeColors
+    val indicator = colors.accent.wallInk()
     Box(Modifier.heightIn(min = 48.dp).semantics { selected = active }.pressClick(label = label, onClick = onClick)
         .drawBehind {
-            if (active) drawLine(colors.accent, Offset(center.x - 9.dp.toPx(), size.height - 3.dp.toPx()),
+            if (active) drawLine(indicator, Offset(center.x - 9.dp.toPx(), size.height - 3.dp.toPx()),
                 Offset(center.x + 9.dp.toPx(), size.height - 3.dp.toPx()), 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
         }, contentAlignment = Alignment.Center) {
-        Text(title, Modifier.padding(vertical = 10.dp), color = if (active) colors.text else colors.secondary,
+        WallCaption(title, Modifier.padding(vertical = 10.dp), color = if (active) colors.text else colors.secondary,
+            role = if (active) WallRole.Section else WallRole.Action,
             style = IdjType.category.copy(fontSize = 16.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal), maxLines = 1)
     }
 }

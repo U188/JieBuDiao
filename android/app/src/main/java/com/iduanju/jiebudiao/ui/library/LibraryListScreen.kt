@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.ui.library
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,6 +60,7 @@ private enum class ShelfFilter(val title: String) { All("全部"), Live("直播"
 fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay: (String, Int) -> Unit) {
     val colors = IdjThemeColors
     val app = IdjApp.instance
+    if (app.rememberLibrary() == null) return GlassLoadingBar()
     val haptics = rememberHaptics()
     val reduceMotion = LocalReduceMotion.current
     val scope = rememberCoroutineScope()
@@ -111,7 +113,7 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
         if (visible.isEmpty()) editing = false
         if (selectedIds.isNotEmpty()) selectedIds = selectedIds.intersect(visible.map { it.id }.toSet())
     }
-    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg).statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 1020.dp).fillMaxSize()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", iconSize = 19.dp, onClick = ::back)

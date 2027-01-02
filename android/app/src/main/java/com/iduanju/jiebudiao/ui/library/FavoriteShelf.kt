@@ -1,7 +1,6 @@
 package com.iduanju.jiebudiao.ui.library
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -35,11 +36,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import kotlin.math.roundToInt
 
 private val bindings = listOf(
     Color(0xFFA4BCB6), Color(0xFF274461), Color(0xFFEAA18A), Color(0xFF83A29E), Color(0xFF4C475D),
@@ -59,6 +62,8 @@ internal fun FavoriteShelf(
     val active = films[index]
     val first = row * slots
     val height = poster * 1.34f
+    val motion = remember(films.map { it.id }) { CoverMotion(index, films.size, Motion.ContinuityEase, durationMs = 330) }
+    LaunchedEffect(motion, index, reduced) { motion.settle(index, reduced, this) }
     val lift = remember { Animatable(0f) }
     var lastDraw by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf<ShelfFilm?>(null) }
@@ -110,15 +115,13 @@ internal fun FavoriteShelf(
             }, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 films.forEachIndexed { position, film ->
                     val open = position == index
-                    val reveal by animateFloatAsState(if (open) 1f else 0f,
-                        tween(if (reduced) 0 else 330, easing = Motion.ContinuityEase), label = "caseWidth")
-                    val width = spine + (poster - spine) * reveal
-                    val modifier = Modifier.width(width).height(height * (.94f + .06f * reveal))
+                    val reveal by remember(motion, position) { derivedStateOf { motion.weights[position] } }
+                    val modifier = Modifier
                         .graphicsLayer { translationY = if (open) -12.dp.toPx() * lift.value else 0f }
                         .semantics { selected = open }
                         .pressLongClick(.98f, "${film.title}，${film.source}，${film.status}", "收藏操作",
                             onLongClick = { menu = film }, onClick = { if (open) onOpen(film, false) else choose(film) })
-                    FilmCase(film, first + position, poster, reveal, modifier)
+                    FilmCase(film, first + position, poster, spine, { reveal }, modifier)
                 }
             }
         }
@@ -148,8 +151,8 @@ internal fun FavoriteShelf(
 }
 
 @Composable
-private fun FilmCase(film: ShelfFilm, number: Int, poster: Dp, reveal: Float, modifier: Modifier) {
-    val shape = RoundedCornerShape(5.dp, 8.dp, 6.dp, 4.dp)
+private fun FilmCase(film: ShelfFilm, number: Int, poster: Dp, spine: Dp, reveal: () -> Float, modifier: Modifier) {
+    val caseShape = RoundedCornerShape(5.dp, 8.dp, 6.dp, 4.dp)
     val color = bindings[number % bindings.size]
     val ink = if (color.luminance() < .25f) Color(0xFFFFF4DE) else Color(0xFF1B323D)
     val lineHeight = 18.sp
@@ -160,11 +163,29 @@ private fun FilmCase(film: ShelfFilm, number: Int, poster: Dp, reveal: Float, mo
             if (index == lines - 1 && letters.size > lines) "…" else String(Character.toChars(code))
         }.joinToString("\n")
     }
-    Box(modifier.shadow(2.dp + 3.dp * reveal, shape).clip(shape).background(color).border(1.dp, Color.Black.copy(.09f), shape)) {
+    val sheen = remember { Brush.horizontalGradient(
+        0f to Color.Black.copy(.17f), .04f to Color.White.copy(.32f), .09f to Color.Transparent,
+        .92f to Color.Transparent, 1f to Color.Black.copy(.12f)) }
+    Box(modifier.graphicsLayer {
+        shadowElevation = (2.dp + 3.dp * reveal()).toPx()
+        shape = caseShape
+        clip = true
+    }.background(color).border(1.dp, Color.Black.copy(.09f), caseShape)
+        .drawWithContent { drawContent(); drawRect(sheen) }
+        .layout { measurable, constraints ->
+            val fullWidth = poster.roundToPx()
+            val fullHeight = constraints.maxHeight
+            val content = measurable.measure(Constraints.fixed(fullWidth, fullHeight))
+            val amount = reveal()
+            val width = (spine + (poster - spine) * amount).roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+            val height = (fullHeight * (.94f + .06f * amount)).roundToInt().coerceIn(constraints.minHeight, fullHeight)
+            layout(width, height) { content.place((width - fullWidth) / 2, 0) }
+        }) {
         EditorialCover(film.cover, Modifier.align(Alignment.BottomCenter).requiredWidth(poster).fillMaxHeight(),
             aspect = .75f, radius = 0.dp, placeholder = Icons.Outlined.VideoLibrary)
-        if (reveal < 1f) {
-            Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - reveal }
+        val showSpine by remember(reveal) { derivedStateOf { reveal() < 1f } }
+        if (showSpine) {
+            Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - reveal() }
                 .background(Brush.verticalGradient(0f to color, .64f to color, 1f to color.copy(.18f)))
                 .padding(top = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text((number + 1).toString().padStart(2, '0'), color = ink, fontFamily = FontFamily.Monospace,
@@ -174,8 +195,5 @@ private fun FilmCase(film: ShelfFilm, number: Int, poster: Dp, reveal: Float, mo
                     textAlign = TextAlign.Center, maxLines = lines)
             }
         }
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-            0f to Color.Black.copy(.17f), .04f to Color.White.copy(.32f), .09f to Color.Transparent,
-            .92f to Color.Transparent, 1f to Color.Black.copy(.12f))))
     }
 }

@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.novel
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -63,9 +65,9 @@ internal fun <Item> NovelStrip(items: List<Item>, current: Item?, label: (Item) 
             val selected = current == item
             Box(Modifier.selectable(selected, role = Role.Tab) { onSelect(item) }.sizeIn(minHeight = 48.dp, minWidth = 48.dp),
                 contentAlignment = Alignment.Center) {
-                Text(label(item), Modifier.widthIn(max = 190.dp)
+                WallCaption(label(item), Modifier.widthIn(max = 190.dp)
                     .background(if (selected) colors.selectionFill else Color.Transparent, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
-                    color = if (selected) colors.accent else colors.secondary, style = IdjType.action,
+                    color = if (selected) colors.accent else colors.secondary, role = if (selected) null else WallRole.Detail, style = IdjType.action,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

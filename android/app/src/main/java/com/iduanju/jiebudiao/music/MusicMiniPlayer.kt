@@ -31,9 +31,11 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.DockHeight
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
+import com.iduanju.jiebudiao.ui.components.VisibleEffect
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.LocalSkin
 import com.iduanju.jiebudiao.ui.theme.ProvideColors
+import com.iduanju.jiebudiao.ui.theme.wallGlassColors
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -41,7 +43,7 @@ private val MiniLyricHeight = 16.sp
 
 @Composable
 internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp, reader: Boolean = false) {
-    val player = IdjApp.instance.musicPlayer
+    val player = IdjApp.instance.existingMusicPlayer ?: return
     val track = player.currentTrack ?: return
     if (player.miniBarDismissed) return
     val mediaKey = "music-${track.id}"
@@ -62,7 +64,7 @@ internal fun MusicMiniPlayerBar(modifier: Modifier, collapse: State<Float>, widt
 @Composable
 internal fun MiniScrubPreview(preview: AudioScrub, duration: Double, format: (Double) -> String = ::fmtSec) {
     Text(if (preview.cancelled) "取消定位" else "${format(preview.seconds)} / ${format(duration)}",
-        style = MusicType.credit, color = IdjThemeColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        style = MusicType.credit, color = wallGlassColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -73,7 +75,7 @@ private fun MiniLyric(player: MusicPlayerController, fallback: String) {
         }
     }
     val reduced = LocalReduceMotion.current
-    val colors = IdjThemeColors
+    val colors = wallGlassColors
     val current = line?.text?.takeIf { it.isNotBlank() }
     AnimatedContent(current, modifier = Modifier.fillMaxWidth().clipToBounds(), transitionSpec = {
         if (reduced) fadeIn(tween(Motion.REDUCED_FADE)) togetherWith fadeOut(tween(Motion.REDUCED_FADE))
@@ -99,7 +101,7 @@ internal fun SystemMusicVolumeControl() {
         if (!expanded) return@Box
         val maximum = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
         var current by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
-        LaunchedEffect(audioManager) {
+        VisibleEffect(audioManager) {
             while (true) {
                 delay(500)
                 current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -125,7 +127,7 @@ internal fun SystemMusicVolumeControl() {
 
 @Composable
 fun ReaderMusicMiniBar(modifier: Modifier = Modifier) {
-    val player = IdjApp.instance.musicPlayer
+    val player = IdjApp.instance.existingMusicPlayer ?: return
     if (player.currentTrack == null || player.miniBarDismissed) return
     ProvideColors(LocalSkin.current.branch(true).base) {
         BoxWithConstraints(modifier) {

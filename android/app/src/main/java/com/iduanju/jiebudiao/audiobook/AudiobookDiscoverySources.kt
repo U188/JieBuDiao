@@ -35,6 +35,7 @@ import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.PlainIconButton
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 
 @Composable
 internal fun DiscoveryMasthead(
@@ -52,7 +53,8 @@ internal fun DiscoveryMasthead(
                     SourceJacket(slot, placement.size(16.dp, 20.dp).border(1.dp, IdjThemeColors.bg, RoundedCornerShape(2.dp)))
                 }
             }
-            PlainIconButton(Icons.Rounded.Search, "搜索书名、作者、主播", Modifier.size(48.dp), iconSize = 22.dp, onClick = onSearch)
+            PlainIconButton(Icons.Rounded.Search, "搜索书名、作者、主播", Modifier.size(48.dp),
+                tint = IdjThemeColors.text.wallHeaderInk(trailing = true), iconSize = 22.dp, onClick = onSearch)
         }
     }
 }

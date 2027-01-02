@@ -31,6 +31,7 @@ import com.iduanju.jiebudiao.tvbox.ImportResult
 import com.iduanju.jiebudiao.ui.LocalBottomInset
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -93,9 +94,10 @@ fun PluginsScreen(onBack: () -> Unit) {
         busy = true
         vm.scope.launch {
             try { report(withContext(Dispatchers.IO) { work() }, null) }
+            catch (e: CancellationException) { throw e }
             catch (e: PluginException) { report(null, e.friendly) }
             catch (e: Exception) { report(null, e.message ?: "失败") }
-            busy = false
+            finally { vm.batchSnapshot = null; busy = false }
         }
     }
 
@@ -137,7 +139,7 @@ fun PluginsScreen(onBack: () -> Unit) {
         }
     }
 
-    val plugins = store.plugins.toList()
+    val plugins = vm.batchSnapshot ?: store.plugins.toList()
     val savedSubscriptions = store.subscriptions.toList()
     val subscriptions = remember(savedSubscriptions, adult) {
         savedSubscriptions.map { subscription ->
@@ -162,9 +164,10 @@ fun PluginsScreen(onBack: () -> Unit) {
     LaunchedEffect(directory, installed.isEmpty()) {
         if (directory || installed.isEmpty()) browser.manage(false)
     }
-    val loginIds by produceState(emptySet<String>(), installed) {
+    val loginIds by produceState(emptySet<String>(), installed, directory, tab) {
+        if (directory || tab != PluginTab.Installed) return@produceState
         value = withContext(Dispatchers.IO) {
-            installed.filter { store.manifest(it.id)?.login == true }.mapTo(mutableSetOf()) { it.id }
+            installed.filter { store.loadManifest(it)?.login == true }.mapTo(mutableSetOf()) { it.id }
         }
     }
 
@@ -188,6 +191,17 @@ fun PluginsScreen(onBack: () -> Unit) {
             }
         }
         map
+    }
+
+    fun updateAll(ids: Collection<String>) {
+        if (busy) return
+        val targets = ids.mapNotNull(updatesMap::get)
+        vm.batchSnapshot = plugins
+        run {
+            val updated = store.updatePlugins(targets)
+            val failed = targets.size - updated
+            "已更新 $updated 个插件" + if (failed > 0) "，失败 $failed 个" else ""
+        }
     }
 
     val subPresenceCount = remember(subscriptions) {
@@ -291,10 +305,11 @@ fun PluginsScreen(onBack: () -> Unit) {
                 }
                 when {
                     directory -> PluginDirectory(catalog, groups, updatesMap.size, installed.count { !it.enabled }, busy,
-                        if (canRefresh) ::refresh else null)
+                        if (canRefresh) ::refresh else null, onUpdateAll = { updateAll(updatesMap.keys) })
                     tab == PluginTab.Installed -> InstalledPluginList(
                         browser, installed, if (grouped) groups else emptyMap(), updatesMap.keys, loginIds, busy,
                         onDetails = { detailsId = it }, onUpdate = { updateId = it },
+                        onUpdateAll = if (canRefresh) ::updateAll else null,
                         onRemove = { removing = "plugin:" + it.id to it.name }, onAdd = { dialog = "add" }, runTask = ::run,
                     )
                     tab == PluginTab.Subscriptions -> SubscriptionList(catalog, subscriptions, installedById, pending, busy,
@@ -333,7 +348,10 @@ fun PluginsScreen(onBack: () -> Unit) {
             val change = if (plugin.version == entry.version) "同版本内容有更新" else "v${plugin.version} → v${entry.version}"
             GlassConfirm({ updateId = null }, "更新${plugin.name}？", "更新", {
                 updateId = null
-                run { describe(store.interpret(entry.manifest, "订阅：" + origin)) }
+                run {
+                    val updated = store.updatePlugin(origin, entry)
+                    "已更新「${updated.name}」${updated.version}"
+                }
             }, message = change, confirmEnabled = !busy)
         }
     }
@@ -386,6 +404,7 @@ fun PluginsScreen(onBack: () -> Unit) {
 
 internal class PluginsViewModel : androidx.lifecycle.ViewModel() {
     var busy by androidx.compose.runtime.mutableStateOf(false)
+    var batchSnapshot by mutableStateOf<List<PluginStore.Installed>?>(null)
     val browser = PluginBrowser()
     val scope: kotlinx.coroutines.CoroutineScope get() = viewModelScope
 }

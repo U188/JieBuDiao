@@ -1,5 +1,9 @@
 package com.iduanju.jiebudiao.ui.components
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+import com.iduanju.jiebudiao.ui.theme.wallInk
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,7 +95,7 @@ fun EditorialMasthead(
         }
         Column {
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f).semantics { heading() }, style = style, color = IdjThemeColors.text,
+                Text(title, Modifier.weight(1f).semantics { heading() }, style = style, color = IdjThemeColors.text.wallHeaderInk(),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!stack) {
                     Spacer(Modifier.width(12.dp))
@@ -217,7 +221,8 @@ fun EditorialSectionHeader(
         else Modifier.padding(top = 22.dp, bottom = 10.dp)
     Row(modifier.fillMaxWidth().then(spacing),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = IdjType.sectionTitle, color = colors.text,
+        WallCaption(title, Modifier.weight(1f).semantics { heading() }, role = WallRole.Section, start = true,
+            style = IdjType.sectionTitle, color = colors.text,
             fontWeight = if (largeTargets) FontWeight.Bold else IdjType.sectionTitle.fontWeight,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (onMore != null) Row(Modifier.clickable(role = Role.Button, onClick = onMore)
@@ -225,27 +230,27 @@ fun EditorialSectionHeader(
             horizontalArrangement = Arrangement.spacedBy(if (largeTargets) 6.dp else 0.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically) {
             val tint = if (largeTargets) colors.tertiary else colors.secondary
-            Text(action, style = IdjType.meta, color = tint, maxLines = 1)
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(14.dp), tint = tint)
+            WallCaption(action, role = WallRole.Action, style = IdjType.meta, color = tint, maxLines = 1)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(14.dp).wallInk(WallRole.Action), tint = tint)
         }
     }
 }
 
 @Composable
 fun SecondaryBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, actions: List<EditorialAction> = emptyList()) {
-    NavigationRow(title, modifier, 1f,
+    NavigationRow(title, modifier,
         leading = { PlainIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "返回", iconSize = DesignTokens.Icons.toolbar, onClick = onBack) },
         trailing = { ToolbarActions(actions, 2) })
 }
 
 @Composable
 internal fun NavigationRow(
-    title: String, modifier: Modifier, titleAlpha: Float, maxTitleLines: Int = 1,
+    title: String, modifier: Modifier, titleAlpha: () -> Float = { 1f }, maxTitleLines: Int = 1,
     leading: @Composable () -> Unit, trailing: @Composable () -> Unit,
 ) {
     Layout(modifier = modifier.fillMaxWidth().heightIn(min = 56.dp), content = {
         Box { leading() }
-        Text(title, Modifier.graphicsLayer { alpha = titleAlpha }.semantics { heading() },
+        Text(title, Modifier.graphicsLayer { alpha = titleAlpha() }.semantics { heading() },
             style = IdjType.navigationTitle, color = IdjThemeColors.text, textAlign = TextAlign.Center,
             maxLines = maxTitleLines, overflow = TextOverflow.Ellipsis)
         Box { trailing() }

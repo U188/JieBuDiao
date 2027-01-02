@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.audiobook
 
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -69,10 +72,10 @@ private fun DiscoveryBook(book: Audiobook, width: Dp, modifier: Modifier, onOpen
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         AudiobookJacket(book, Modifier.width(width), thumb = width)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(book.title, color = colors.text, style = IdjType.workTitle, fontSize = 15.sp, lineHeight = 20.sp,
+            WallCaption(book.title, color = colors.text, role = WallRole.Title, style = IdjType.workTitle, fontSize = 15.sp, lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val byline = book.narrator.ifBlank { book.author }
-            if (byline.isNotBlank()) Text(byline, color = colors.secondary, style = audiobookByline,
+            if (byline.isNotBlank()) WallCaption(byline, color = colors.secondary, style = audiobookByline,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

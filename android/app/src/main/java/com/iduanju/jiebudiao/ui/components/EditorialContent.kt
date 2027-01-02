@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.ui.components
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +56,7 @@ internal fun VideoSectionHeader(
         DoodleSparkle(if (marker == null) colors.accent else colors.text)
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column {
-                Text(title, modifier = Modifier.semantics { heading() }, style = IdjType.sectionTitle,
+                WallCaption(title, Modifier.semantics { heading() }, role = WallRole.Section, style = IdjType.sectionTitle,
                     color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Canvas(Modifier.size(24.dp, 4.dp)) {
                     val underline = Path().apply {
@@ -66,7 +67,7 @@ internal fun VideoSectionHeader(
                 }
             }
             if (!note.isNullOrBlank()) {
-                Text(note, Modifier.align(Alignment.CenterVertically), style = IdjType.meta, color = colors.secondary)
+                WallCaption(note, Modifier.align(Alignment.CenterVertically), style = IdjType.meta, color = colors.secondary)
             }
         }
         trailing()
@@ -161,19 +162,19 @@ fun EditorialCoverCell(
             val badge: @Composable () -> Unit = {
                 if (rating != null) Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(rating, Modifier.semantics { contentDescription = "评分 $rating" },
+                    WallCaption(rating, Modifier.semantics { contentDescription = "评分 $rating" }, role = WallRole.Action,
                         style = IdjType.score, color = colors.accent, maxLines = 1)
                     if (showStar) Icon(Icons.Filled.Star, null, Modifier.size(10.dp), tint = colors.ornamentGold)
                 }
             }
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(title, Modifier.weight(1f), style = IdjType.workTitle, color = colors.text,
+                    WallCaption(title, Modifier.weight(1f), start = true, role = WallRole.Title, style = IdjType.workTitle, color = colors.text,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (!below) badge()
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
-                    if (!meta.isNullOrBlank()) Text(meta, Modifier.weight(1f), style = IdjType.meta, color = colors.secondary,
+                    if (!meta.isNullOrBlank()) WallCaption(meta, Modifier.weight(1f), start = true, style = IdjType.meta, color = colors.secondary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (below) badge()
                 }

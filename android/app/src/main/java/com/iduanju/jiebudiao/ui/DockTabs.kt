@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
 import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlin.math.abs
@@ -150,8 +151,8 @@ private fun DockTabs(selected: Int, navigation: DockNavigation, onSelect: ((Int)
     val entry = navigation.musicIndex.takeIf { it in host.indices } ?: host.lastIndex
     val sharedMusic = navigation.musicIndex in host.indices && music.size > 2
     val sharedIndex = if (!sharedMusic) -1 else if (inMusic) 1 else entry
-    var finger by remember(inMusic, count) { mutableStateOf<Float?>(null) }
-    val hovered = finger?.roundToInt() ?: selected
+    var finger by remember(inMusic, count) { mutableStateOf<Int?>(null) }
+    val hovered = finger ?: selected
     val motion = if (reduced) snap<Float>() else spring(dampingRatio = .91f, stiffness = 225f, visibilityThreshold = .001f)
     val mode = animateFloatAsState(if (inMusic) 1f else 0f, motion, label = "dockMode")
     val density = LocalDensity.current
@@ -173,8 +174,8 @@ private fun DockTabs(selected: Int, navigation: DockNavigation, onSelect: ((Int)
             if (!interactive) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown()
-                fun target(x: Float) = (x / slot - .5f).coerceIn(0f, count - 1f)
-                var index = target(down.position.x).roundToInt()
+                fun target(position: Float) = (position / slot - .5f).coerceIn(0f, count - 1f).roundToInt()
+                var index = target(down.position.x)
                 var dragging = false
                 try {
                     while (true) {
@@ -194,8 +195,8 @@ private fun DockTabs(selected: Int, navigation: DockNavigation, onSelect: ((Int)
                             change.consume()
                             val current = target(change.position.x)
                             finger = current
-                            if (index != current.roundToInt()) {
-                                index = current.roundToInt()
+                            if (index != current) {
+                                index = current
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         }
@@ -290,7 +291,7 @@ private fun DockButton(
             scaleY = scaleX
         }, contentAlignment = Alignment.Center) { icon() }
         if (labels) {
-            val color = if (active) colors.accent else colors.secondary
+            val color = if (active) colors.accent else LocalHomeWallpaper.current?.lighting?.dockInk ?: colors.secondary
             val labelStyle = if (active) style.copy(fontWeight = FontWeight.Bold) else style
             if (labelMode == null) Text(label, style = labelStyle, color = color, maxLines = 1)
             else Box(contentAlignment = Alignment.Center) {

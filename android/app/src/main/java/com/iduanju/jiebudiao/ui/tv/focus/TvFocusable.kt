@@ -100,12 +100,13 @@ fun tvFocus(
     }
     val isFocused by focusState
     val legacy = android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.M
-    val scale = if (legacy || !scaleOnFocus) 1f else animateFloatAsState(if (isFocused) focusScale else 1f, tween(105), label = "tvFocusScale").value
-    val ringAlpha = if (!showFocusRing) 0f else if (legacy) {
-        if (isFocused) 1f else 0f
-    } else animateFloatAsState(if (isFocused) 1f else 0f, tween(105), label = "tvFocusRing").value
+    val animate = !legacy && !com.iduanju.jiebudiao.ui.components.LocalReduceMotion.current
+    val scale = if (animate && scaleOnFocus) animateFloatAsState(if (isFocused) focusScale else 1f, tween(105), label = "tvFocusScale") else null
+    val ringAlpha = if (animate && showFocusRing) animateFloatAsState(if (isFocused) 1f else 0f, tween(105), label = "tvFocusRing") else null
     val accent = com.iduanju.jiebudiao.ui.theme.IdjThemeColors.accent
-    val ring = if (showFocusRing && ringAlpha > 0f) Modifier.tvFocusHalo(shape, accent, ringAlpha) else Modifier
+    val ring = if (showFocusRing) Modifier.tvFocusHalo(shape, accent) {
+        ringAlpha?.value ?: if (isFocused) 1f else 0f
+    } else Modifier
     val tapModifier = if (enabled) {
         Modifier.pointerInput(key, registry) {
             detectTapGestures { registry.activateByTap(key, latestEnabled, latestOnClick) }
@@ -123,7 +124,7 @@ fun tvFocus(
         .then(focusObserver)
         .focusable(enabled = enabled || retainFocusWhenDisabled)
         .then(tapModifier)
-        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .graphicsLayer { scaleX = scale?.value ?: 1f; scaleY = scaleX }
         .then(ring)
         .semantics(mergeDescendants = true) {
             if (!enabled) disabled()
@@ -144,9 +145,9 @@ internal fun TvFocusRegistry.activateByTap(key: String, enabled: Boolean, onClic
  * 远距离高对比三层焦点环（绘制在内容层之上，避免被内部 .clip / .background 遮挡或与同色主按钮融为一体）：
  * 外圈荧光强调色光晕 + 中圈纯白实线 + 内圈深黑分隔线，在深色背景、浅色海报、白色选中行与绿色主按钮上均清晰可辨。
  */
-internal fun Modifier.tvFocusHalo(shape: Shape, accent: Color, alpha: Float = 1f): Modifier = drawWithContent {
+internal fun Modifier.tvFocusHalo(shape: Shape, accent: Color, alpha: () -> Float): Modifier = drawWithContent {
     drawContent()
-    val clamped = alpha.coerceIn(0f, 1f)
+    val clamped = alpha().coerceIn(0f, 1f)
     if (clamped <= 0f) return@drawWithContent
     val outerPad = 2.dp.toPx()
     val outerStroke = 3.2.dp.toPx()

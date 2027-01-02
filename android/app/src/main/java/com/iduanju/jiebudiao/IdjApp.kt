@@ -1,10 +1,37 @@
 package com.iduanju.jiebudiao
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import com.iduanju.jiebudiao.core.hongguo.HGPlayerDevice
 import com.iduanju.jiebudiao.core.hongguo.HongguoClient
 import com.iduanju.jiebudiao.data.LibraryStore
 import com.iduanju.jiebudiao.data.SettingsStore
+import com.iduanju.jiebudiao.music.AppAudioArbiter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private class LazyLibrary<Store : Any>(load: () -> Store) : Lazy<Store> by lazy(load) {
+    private var published by mutableStateOf<Store?>(null)
+
+    @Composable
+    fun rememberLoaded(): Store? {
+        val store = published
+        if (store == null) LaunchedEffect(this) {
+            published = withContext(Dispatchers.IO) { value }
+        }
+        return store
+    }
+}
 
 class IdjApp : Application(), coil.ImageLoaderFactory {
     lateinit var settings: SettingsStore
@@ -12,41 +39,54 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
     /** 用户可配置的内容过滤词表（我的 → 片源管理 → 内容过滤词表）；启动时把保存的词推入 core 过滤器。 */
     lateinit var contentFilter: com.iduanju.jiebudiao.data.ContentFilterStore
         private set
-    lateinit var hongguo: HongguoClient
-        private set
-    lateinit var hgWebAccount: com.iduanju.jiebudiao.data.HongguoWebAccount
-        private set
-    lateinit var library: LibraryStore
-        private set
-    lateinit var cms: com.iduanju.jiebudiao.data.CMSStore
-    lateinit var tvbox: com.iduanju.jiebudiao.tvbox.TVBoxStore
-        private set
-    lateinit var plugins: com.iduanju.jiebudiao.plugin.PluginStore
-        private set
-    lateinit var pluginAccounts: com.iduanju.jiebudiao.plugin.PluginAccountManager
-        private set
+    val hongguo by lazy { HongguoClient(filesDir) }
+    val hgWebAccount by lazy { com.iduanju.jiebudiao.data.HongguoWebAccount(this) }
+    private val videoLibrary = LazyLibrary {
+        LibraryStore(this) {
+            android.os.Handler(mainLooper).post {
+                com.iduanju.jiebudiao.ui.components.GlassToast.show("观看记录或收藏未保存，请检查存储空间。下次保存时将重试。", long = true)
+            }
+        }
+    }
+    val library by videoLibrary
+    @Composable internal fun rememberLibrary() = videoLibrary.rememberLoaded()
+    internal fun savePendingLibrary() {
+        if (videoLibrary.isInitialized()) library.savePending()
+    }
+    val cms by lazy { com.iduanju.jiebudiao.data.CMSStore(this) }
+    private val tvboxStore = lazy { com.iduanju.jiebudiao.tvbox.TVBoxStore(this) }
+    val tvbox by tvboxStore
+    private val pluginStore = lazy { com.iduanju.jiebudiao.plugin.PluginStore(this) }
+    val plugins by pluginStore
+    val pluginAccounts by lazy { com.iduanju.jiebudiao.plugin.PluginAccountManager(this) }
     val manga by lazy { com.iduanju.jiebudiao.manga.MangaStore(this) }
     internal val novelCacheDir by lazy { java.io.File(filesDir, "novel-cache-v2") }
     internal val localBooksDir by lazy { java.io.File(filesDir, "local-novels") }
     val novelCache by lazy { com.iduanju.jiebudiao.core.novel.NovelCache(novelCacheDir) }
     val localBooks by lazy { com.iduanju.jiebudiao.core.novel.LocalNovelLibrary(localBooksDir) }
-    lateinit var huangguo: com.iduanju.jiebudiao.core.huangguo.HuangguoClient
-        private set
-    lateinit var updater: com.iduanju.jiebudiao.update.AppUpdater
-        private set
-    lateinit var webdav: com.iduanju.jiebudiao.data.WebDAVSync
-        private set
-    lateinit var musicStore: com.iduanju.jiebudiao.music.MusicStore
-        private set
+    val huangguo by lazy {
+        com.iduanju.jiebudiao.core.huangguo.HuangguoClient(filesDir, com.iduanju.jiebudiao.huangguo.PrefsMap(this), com.iduanju.jiebudiao.huangguo.WebViewCookieJar)
+    }
+    val updater by lazy { com.iduanju.jiebudiao.update.AppUpdater(this) }
+    val webdav by lazy { com.iduanju.jiebudiao.data.WebDAVSync(this) }
+    val musicStore by lazy { com.iduanju.jiebudiao.music.MusicStore(this) }
     val lxMusicStore by lazy { com.iduanju.jiebudiao.music.LXMusicSourceStore(this) }
     val musicFreeStore by lazy { com.iduanju.jiebudiao.music.MusicFreePluginStore(this) }
-    lateinit var musicPlayer: com.iduanju.jiebudiao.music.MusicPlayerController
+    internal var existingMusicPlayer by mutableStateOf<com.iduanju.jiebudiao.music.MusicPlayerController?>(null)
         private set
+    val musicPlayer by lazy {
+        com.iduanju.jiebudiao.music.MusicPlayerController(this, musicStore).also { existingMusicPlayer = it }
+    }
     internal val audiobookSearchHistory by lazy { com.iduanju.jiebudiao.data.SearchHistoryStore(this, "audiobook", Int.MAX_VALUE) }
-    lateinit var audiobookStore: com.iduanju.jiebudiao.audiobook.AudiobookStore
+    private val audioLibrary = LazyLibrary { com.iduanju.jiebudiao.audiobook.AudiobookStore(this) }
+    val audiobookStore by audioLibrary
+    @Composable internal fun rememberAudiobookStore() = audioLibrary.rememberLoaded()
+    internal var existingAudiobookPlayer by mutableStateOf<com.iduanju.jiebudiao.audiobook.AudiobookPlayerController?>(null)
         private set
-    lateinit var audiobookPlayer: com.iduanju.jiebudiao.audiobook.AudiobookPlayerController
-        private set
+    val audiobookPlayer by lazy {
+        com.iduanju.jiebudiao.audiobook.AudiobookPlayerController(this, audiobookStore).also { existingAudiobookPlayer = it }
+    }
+    internal val audioOverlayOpen get() = existingMusicPlayer?.showFullPlayer == true || existingAudiobookPlayer?.showPlayer == true
 
     @Volatile private var coverCache: coil.memory.MemoryCache? = null
 
@@ -93,14 +133,19 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         trimCaches()
     }
 
+    internal fun resumeSessionBudget() {
+        if (pluginStore.isInitialized()) plugins.resumeSessionBudget()
+        if (tvboxStore.isInitialized()) tvbox.engine.resumeSessionBudget()
+    }
+
     private fun trimCaches() {
         com.iduanju.jiebudiao.ui.home.BoardCache.trim(8)
         com.iduanju.jiebudiao.ui.home.FeedGridCache.trim(6)
         com.iduanju.jiebudiao.ui.player.EpisodeCache.trimMemory()
         com.iduanju.jiebudiao.ui.player.PlayerNextDrama.trimMemory()
         com.iduanju.jiebudiao.core.novel.LegadoFiles.trimMemory()
-        plugins.trimMemory()
-        tvbox.engine.trimMemory()
+        if (pluginStore.isInitialized()) plugins.trimMemory()
+        if (tvboxStore.isInitialized()) tvbox.engine.trimMemory()
     }
 
     override fun onCreate() {
@@ -116,22 +161,16 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         HGPlayerDevice.overrideProvider = {
             settings.playerDeviceOverride()?.let { it }
         }
-        hongguo = HongguoClient(filesDir)
-        hgWebAccount = com.iduanju.jiebudiao.data.HongguoWebAccount(this)
         com.iduanju.jiebudiao.core.hls.HLSAdFilter.enabled = settings.adStripEnabled
-        library = LibraryStore(this)
-        cms = com.iduanju.jiebudiao.data.CMSStore(this)
-        tvbox = com.iduanju.jiebudiao.tvbox.TVBoxStore(this)
-        plugins = com.iduanju.jiebudiao.plugin.PluginStore(this)
-        pluginAccounts = com.iduanju.jiebudiao.plugin.PluginAccountManager(this)
-        huangguo = com.iduanju.jiebudiao.core.huangguo.HuangguoClient(filesDir, com.iduanju.jiebudiao.huangguo.PrefsMap(this), com.iduanju.jiebudiao.huangguo.WebViewCookieJar)
-        updater = com.iduanju.jiebudiao.update.AppUpdater(this)
-        webdav = com.iduanju.jiebudiao.data.WebDAVSync(this)
-        com.iduanju.jiebudiao.music.AppAudioArbiter.init(this)
-        musicStore = com.iduanju.jiebudiao.music.MusicStore(this)
-        musicPlayer = com.iduanju.jiebudiao.music.MusicPlayerController(this, musicStore)
-        audiobookStore = com.iduanju.jiebudiao.audiobook.AudiobookStore(this)
-        audiobookPlayer = com.iduanju.jiebudiao.audiobook.AudiobookPlayerController(this, audiobookStore)
+        AppAudioArbiter.init(this)
+        ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+                AppAudioArbiter.handleHeadphoneUnplugged()
+                existingMusicPlayer?.pausePlayback()
+                if (AppAudioArbiter.activeOwner == AppAudioArbiter.Owner.AUDIOBOOK) existingAudiobookPlayer?.pause()
+            }
+        }, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
         // idj1 novel plugins: core engine asks the app for a plugin instance; the reader's progress writes push
         // to the site's official bookshelf through the shared PluginAccountManager (SPEC_ZH §6.6).
         com.iduanju.jiebudiao.core.plugin.PluginNovelBridge.resolver = { id ->

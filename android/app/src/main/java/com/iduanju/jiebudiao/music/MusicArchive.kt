@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,7 +56,7 @@ internal fun ArchiveTab(
     val results = rememberLibraryResults(state, store, snapshot, files, network, musicCatalogs(app))
     val scope = rememberCoroutineScope()
     val go = LocalNavigate.current
-    Box(Modifier.fillMaxSize().background(IdjThemeColors.bg)
+    Box(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg)
         .then(if (onBack != null) Modifier.statusBarsPadding() else Modifier), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = LocalLayoutMetrics.current.editorialPadding)
             .padding(bottom = rootBottomInset())) {
@@ -139,7 +142,7 @@ private fun ColumnScope.ArchiveBrowser(
         focus.clearFocus()
         query = null
     }
-    BackHandler(searching && menu == null && !filters && !app.musicPlayer.showFullPlayer && !app.audiobookPlayer.showPlayer) {
+    BackHandler(searching && menu == null && !filters && !app.audioOverlayOpen) {
         cancelSearch()
     }
     val toolbar: @Composable RowScope.() -> Unit = {
@@ -171,7 +174,7 @@ private fun ColumnScope.ArchiveBrowser(
     } else if (onBack != null) {
         Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.Filled.ChevronLeft, "返回曲库", tint = colors.text) }
-            Text("典藏唱片架", Modifier.weight(1f), style = IdjType.navigationTitle, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("典藏唱片架", Modifier.weight(1f), style = IdjType.navigationTitle, color = colors.text.wallHeaderInk(), maxLines = 1, overflow = TextOverflow.Ellipsis)
             toolbar()
         }
     }
@@ -215,9 +218,9 @@ private fun ColumnScope.ArchiveBrowser(
                         val ring = if (active) Modifier.border(2.dp, colors.accent, RoundedCornerShape(11.dp)).padding(3.dp) else Modifier.padding(3.dp)
                         YMCoverImage(track.coverURL, Modifier.size(50.dp).then(ring), corner = 10.dp)
                         Column(Modifier.weight(1f)) {
-                            Text(track.title, style = MusicType.row, color = if (active) colors.accent else colors.text,
+                            WallCaption(track.title, role = if (active) null else WallRole.Title, style = MusicType.row, color = if (active) colors.accent else colors.text,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(song.rackLabel(), Modifier.padding(top = 5.dp), style = MusicType.credit, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            WallCaption(song.rackLabel(), Modifier.padding(top = 5.dp), style = MusicType.credit, color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     M4Heart(track, track.id in likes)

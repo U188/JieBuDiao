@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -76,7 +78,7 @@ internal fun SportsMasthead(options: List<LeagueOption>, selected: LeagueOption?
         if (options.size == 1) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Badge(badges.single(), Modifier.size(20.dp))
-                Text(selected.label, style = IdjType.category, color = Ivory, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(selected.label, style = IdjType.category, color = Ivory.wallHeaderInk(trailing = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
             StackedSourceSwitch(selected.label, "切换联赛", index, options.size, ::choose, { onExpanded(true) },

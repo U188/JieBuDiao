@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.iduanju.jiebudiao.ui.CompactDockHeight
 import com.iduanju.jiebudiao.ui.components.*
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -52,27 +53,41 @@ internal fun AudioPlayerSurface(
     val reduceMotion = LocalReduceMotion.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val dragOffsetY = remember { Animatable(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var returnJob by remember { mutableStateOf<Job?>(null) }
     val predictiveBackProgress = remember { Animatable(0f) }
     val range = with(density) { 280.dp.toPx() }
     val threshold = with(density) { 58.dp.toPx() }
     val visibleState = remember { MutableTransitionState(false) }
     visibleState.targetState = visible
     val dismiss by rememberUpdatedState(onDismiss)
-    fun dragProgress() = maxOf((dragOffsetY.value / range).coerceIn(0f, 1f), predictiveBackProgress.value)
+    fun dragProgress() = maxOf((dragOffsetY / range).coerceIn(0f, 1f), predictiveBackProgress.value)
     val notifyDrag by rememberUpdatedState(onDismissDragProgress)
+    fun settle(speed: Float) {
+        returnJob?.cancel()
+        returnJob = scope.launch {
+            animate(dragOffsetY, 0f, speed, spring(dampingRatio = .82f, stiffness = 420f)) { offset, _ ->
+                dragOffsetY = offset.coerceAtLeast(0f)
+            }
+        }
+    }
+    fun commitDismiss() {
+        notifyDrag(dragProgress())
+        dismiss()
+    }
     LaunchedEffect(range) {
         snapshotFlow { dragProgress() }.collect { notifyDrag(it) }
     }
     LaunchedEffect(visible) {
         if (!visible) snapshotFlow { visibleState.isIdle }.first { it }
-        dragOffsetY.snapTo(0f)
+        returnJob?.cancel()
+        dragOffsetY = 0f
         predictiveBackProgress.snapTo(0f)
     }
     PredictiveBackHandler(enabled = visible) { progressFlow ->
         try {
             progressFlow.collect { predictiveBackProgress.snapTo(it.progress.coerceIn(0f, 1f)) }
-            dismiss()
+            commitDismiss()
         } catch (_: kotlinx.coroutines.CancellationException) {
             predictiveBackProgress.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f))
         }
@@ -90,7 +105,7 @@ internal fun AudioPlayerSurface(
                     val corner = 28.dp * progress
                     scaleX = 1f - .18f * progress
                     scaleY = scaleX
-                    translationY = dragOffsetY.value + predictiveBackProgress.value * range * .28f
+                    translationY = dragOffsetY + predictiveBackProgress.value * range * .28f
                     shape = RoundedCornerShape(corner)
                     clip = corner > 0.dp
                 }
@@ -98,21 +113,20 @@ internal fun AudioPlayerSurface(
                 .pointerInput(mediaKey, reduceMotion, threshold) {
                     val velocity = VelocityTracker()
                     detectVerticalDragGestures(
-                        onDragStart = { velocity.resetTracking() },
+                        onDragStart = { returnJob?.cancel(); velocity.resetTracking() },
                         onVerticalDrag = { change, amount ->
-                            val next = (dragOffsetY.value + amount).coerceAtLeast(0f)
-                            if (next > 0f || dragOffsetY.value > 0f) {
+                            val next = (dragOffsetY + amount).coerceAtLeast(0f)
+                            if (next > 0f || dragOffsetY > 0f) {
                                 change.consume()
                                 velocity.addPosition(change.uptimeMillis, change.position)
-                                scope.launch { dragOffsetY.snapTo(next) }
+                                dragOffsetY = next
                             }
                         },
                         onDragEnd = {
                             val speed = velocity.calculateVelocity().y
-                            if (dragOffsetY.value > threshold || speed > 950f) dismiss()
-                            else scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f), speed) }
+                            if (dragOffsetY > threshold || speed > 950f) commitDismiss() else settle(speed)
                         },
-                        onDragCancel = { scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f)) } },
+                        onDragCancel = { settle(0f) },
                     )
                 }) { content() }
         }

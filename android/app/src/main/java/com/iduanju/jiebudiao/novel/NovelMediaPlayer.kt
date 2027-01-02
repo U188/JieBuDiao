@@ -100,9 +100,10 @@ fun NovelMediaPlayer(state: NovelPlayback.State, onClose: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? android.app.Activity
     val inPip = activity.inPipMode()
-    DisposableEffect(Unit) {
-        com.iduanju.jiebudiao.IdjApp.instance.musicPlayer.enterImmersive("novelAudio")
-        onDispose { com.iduanju.jiebudiao.IdjApp.instance.musicPlayer.leaveImmersive("novelAudio") }
+    val musicPlayer = com.iduanju.jiebudiao.IdjApp.instance.existingMusicPlayer
+    DisposableEffect(musicPlayer) {
+        musicPlayer?.enterImmersive("novelAudio")
+        onDispose { musicPlayer?.leaveImmersive("novelAudio") }
     }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     DisposableEffect(lifecycle, player, state.queue, context, activity) {
@@ -157,11 +158,11 @@ fun NovelMediaPlayer(state: NovelPlayback.State, onClose: () -> Unit) {
         player.addListener(l)
         onDispose { player.removeListener(l) }
     }
-    LaunchedEffect(player, state.index, state.video, playing) {
-        if (state.video) return@LaunchedEffect
+    VisibleEffect(player, state.index, state.video, playing) {
+        if (state.video) return@VisibleEffect
         position = player.currentPosition.coerceAtLeast(0L)
         duration = player.duration.coerceAtLeast(0L)
-        if (!playing) return@LaunchedEffect
+        if (!playing) return@VisibleEffect
         while (isActive) {
             delay(250)
             position = player.currentPosition.coerceAtLeast(0L)

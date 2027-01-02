@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -156,7 +157,7 @@ internal fun MusicM4TrackList(
     }
     LaunchedEffect(page.query, page.filter, page.day) { messages.currentSnackbarData?.dismiss() }
     val selecting = selected != null
-    BackHandler(selecting && !player.showFullPlayer && !app.audiobookPlayer.showPlayer) { selected = null }
+    BackHandler(selecting && !app.audioOverlayOpen) { selected = null }
 
     fun changeLikes(targets: List<MusicTrack>, remove: Boolean) {
         selected = null
@@ -292,19 +293,19 @@ private fun LibraryTrackRow(
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(track.title, style = MusicType.row, color = if (active) colors.accent else colors.text,
+                WallCaption(track.title, role = if (active) null else WallRole.Title, style = MusicType.row, color = if (active) colors.accent else colors.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val credit = listOfNotNull(track.artist, track.extraMeta?.get("fileName")?.takeIf { local })
                     .filter(String::isNotBlank).joinToString(" · ")
-                if (credit.isNotEmpty()) Text(credit, style = MusicType.credit, color = colors.secondary,
+                if (credit.isNotEmpty()) WallCaption(credit, style = MusicType.credit, color = colors.secondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(song.label, style = IdjType.meta, color = colors.tertiary,
+                    WallCaption(song.label, style = IdjType.meta, color = colors.tertiary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (song.cached) Text("临时缓存", Modifier.background(colors.selectionFill, RoundedCornerShape(6.dp))
                         .padding(horizontal = 5.dp), color = colors.accent, style = IdjType.dockLabel, maxLines = 1)
                     if (song.blocked != null || !narrow && song.stamp.isNotBlank()) {
-                        Text(song.blocked ?: song.stamp, style = IdjType.meta,
+                        WallCaption(song.blocked ?: song.stamp, role = if (song.blocked == null) WallRole.Detail else null, style = IdjType.meta,
                             color = if (song.blocked == null) colors.tertiary else colors.danger)
                     }
                 }

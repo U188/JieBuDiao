@@ -82,6 +82,12 @@ private fun PlayingPreferences(speed: Float, onSpeed: (Float) -> Unit) {
 
 @Composable
 private fun DanmakuPreferences() {
+    DisposableEffect(Unit) {
+        onDispose {
+            DanmakuPrefs.saveOpacity()
+            DanmakuPrefs.saveFontScale()
+        }
+    }
     ProfileCard(Modifier.padding(top = 24.dp)) {
         SwitchRow("默认开启弹幕", null, null, PlayerPrefs.danmaku) {
             PlayerPrefs.danmaku = it
@@ -99,11 +105,13 @@ private fun DanmakuPreferences() {
             ProfileTabs(DanmakuPrefs.SPEED_LABELS, DanmakuPrefs.speedLevel) { DanmakuPrefs.speedLevel = it }
             Hairline()
             PreferenceLabel("不透明度", "${(DanmakuPrefs.opacity * 100).roundToInt()}%")
-            GlassSlider(DanmakuPrefs.opacity, { DanmakuPrefs.opacity = it }, Modifier.heightIn(min = 48.dp), valueRange = .2f..1f, steps = 15,
+            GlassSlider(DanmakuPrefs.opacity, DanmakuPrefs::previewOpacity, Modifier.heightIn(min = 48.dp), valueRange = .2f..1f, steps = 15,
+                onValueChangeFinished = DanmakuPrefs::saveOpacity,
                 label = "弹幕不透明度", valueText = { "${(it * 100).roundToInt()}%" })
             Hairline()
             PreferenceLabel("字号缩放", "${DanmakuPrefs.fontPercent}%")
-            GlassSlider(DanmakuPrefs.fontScale, { DanmakuPrefs.fontScale = it }, Modifier.heightIn(min = 48.dp),
+            GlassSlider(DanmakuPrefs.fontScale, DanmakuPrefs::previewFontScale, Modifier.heightIn(min = 48.dp),
+                onValueChangeFinished = DanmakuPrefs::saveFontScale,
                 valueRange = DanmakuPrefs.MIN_FONT_SCALE..DanmakuPrefs.MAX_FONT_SCALE, steps = 37,
                 label = "弹幕字号缩放", valueText = { "${(it * 100).roundToInt()}%" })
             val presets = DanmakuPrefs.FONT_PRESETS

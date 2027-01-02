@@ -21,10 +21,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -43,7 +52,12 @@ import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.ProvideColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+import com.iduanju.jiebudiao.ui.theme.wallInk
 
 @Composable
 internal fun AudiobookShelfHome(
@@ -73,16 +87,37 @@ internal fun AudiobookShelfHome(
     fun manage(key: String = "") {
         go("audiobook/library?tab=favorites&source=${Uri.encode(source)}&filter=${category.name}&manage=${Uri.encode(key)}")
     }
+    val style = homeSkin.audioShelf
+    val background = if (LocalHomeWallpaper.current == null) style.background else null
+    @Composable fun masthead() {
+        AudiobookMasthead(true, { if (!it) onDiscover() }) {
+            Row {
+                val ink = IdjThemeColors.text.wallHeaderInk(trailing = true)
+                if (shelf.recent.isNotEmpty()) PlainIconButton(Icons.Rounded.History, "收听历史", Modifier.size(48.dp), tint = ink) {
+                    go("audiobook/library?tab=history")
+                }
+                if (!empty && enabledSources.isNotEmpty()) PlainIconButton(Icons.Rounded.Search, "搜索全部听书源",
+                    Modifier.size(48.dp), tint = ink, onClick = onSearch)
+            }
+        }
+    }
+    @Composable fun desk(entry: AudiobookProgress) {
+        val book = entry.book
+        AudiobookDesk(shelf, entry, names[book.pluginId] ?: book.pluginId, book.pluginId in enabledSources,
+            onSelect = { selectedKey = it }, onOpen = { go(audiobookDetailRoute(book)) },
+            onDirectory = { go(audiobookDetailRoute(book) + "?directory=true&chapter=${Uri.encode(entry.chapterId)}") },
+            onManageSources = onManageSources)
+    }
     LazyColumn(Modifier.widthIn(max = 520.dp).fillMaxSize().testTag("audiobookShelfHome"),
         contentPadding = PaddingValues(bottom = bottom + 20.dp)) {
         item("masthead") {
-            AudiobookMasthead(true, { if (!it) onDiscover() }, hasDesk = selected != null) {
-                Row {
-                    if (shelf.recent.isNotEmpty()) PlainIconButton(Icons.Rounded.History, "收听历史", Modifier.size(48.dp)) {
-                        go("audiobook/library?tab=history")
+            if (background == null) masthead() else {
+                val headerHeight = remember { mutableIntStateOf(0) }
+                Column(Modifier.fillMaxWidth().shelfBackdrop(background, style.wave, headerHeight)) {
+                    Box(Modifier.onSizeChanged { headerHeight.intValue = it.height }) {
+                        ProvideColors(style.headerColors ?: IdjThemeColors) { masthead() }
                     }
-                    if (!empty && enabledSources.isNotEmpty()) PlainIconButton(Icons.Rounded.Search, "搜索全部听书源",
-                        Modifier.size(48.dp), onClick = onSearch)
+                    if (selected != null) desk(selected)
                 }
             }
         }
@@ -92,13 +127,7 @@ internal fun AudiobookShelfHome(
                 icon = if (noSources) Icons.Rounded.Tune else Icons.AutoMirrored.Rounded.MenuBook,
                 actionText = if (noSources) "管理听书源" else "搜书", onAction = if (noSources) onManageSources else onSearch)
         }
-        if (selected != null) item("desk") {
-            val book = selected.book
-            AudiobookDesk(shelf, selected, names[book.pluginId] ?: book.pluginId, book.pluginId in enabledSources,
-                onSelect = { selectedKey = it }, onOpen = { go(audiobookDetailRoute(book)) },
-                onDirectory = { go(audiobookDetailRoute(book) + "?directory=true&chapter=${Uri.encode(selected.chapterId)}") },
-                onManageSources = onManageSources)
-        }
+        if (background == null && selected != null) item("desk") { desk(selected) }
         if (shelf.favorites.isNotEmpty()) {
             item("filters") {
                 ShelfFilters(category, { category = it }, sources.size > 1, sources[source], { showSources = true }) { manage() }
@@ -127,19 +156,52 @@ private fun ShelfFilters(
         Row(Modifier.selectableGroup()) {
             ShelfFilter.entries.forEach { filter ->
                 val active = category == filter
-                Text(filter.label, Modifier.selectable(active, role = Role.Tab) { select(filter) }
+                WallCaption(filter.label, Modifier.selectable(active, role = Role.Tab) { select(filter) }
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentSize().padding(horizontal = 5.dp),
+                    role = if (active) WallRole.Title else WallRole.Detail,
                     color = if (active) colors.text else colors.secondary, style = if (active) audiobookHeading else IdjType.body,
                     fontSize = if (active) 19.sp else 15.sp)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (multiple) {
-                if (source == null) PlainIconButton(Icons.Rounded.Tune, "筛选收藏来源，全部来源", Modifier.size(48.dp), onClick = pick)
-                else Text(source, Modifier.widthIn(min = 48.dp, max = 72.dp).clickable(role = Role.Button, onClickLabel = "筛选收藏来源", onClick = pick)
-                    .heightIn(min = 48.dp).wrapContentSize(), color = colors.accent, style = audiobookByline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (source == null) PlainIconButton(Icons.Rounded.Tune, "筛选收藏来源，全部来源", Modifier.size(48.dp).wallInk(), onClick = pick)
+                else WallCaption(source, Modifier.widthIn(min = 48.dp, max = 72.dp).clickable(role = Role.Button, onClickLabel = "筛选收藏来源", onClick = pick)
+                    .heightIn(min = 48.dp).wrapContentSize(), role = WallRole.Action, color = colors.accent, style = audiobookByline, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            GlassTextButton("管理", fontSize = 14.sp, onClick = manage)
+            GlassTextButton("管理", Modifier.wallInk(WallRole.Action), fontSize = 14.sp, onClick = manage)
+        }
+    }
+}
+
+private fun Modifier.shelfBackdrop(background: Brush, wave: Color?, headerHeight: IntState) = drawWithCache {
+    val header = headerHeight.intValue.toFloat()
+    val bottom = minOf(size.height, header + 106.dp.toPx())
+    val arc = Path().apply {
+        addRect(Rect(0f, 0f, size.width, header))
+        if (bottom > header) {
+            val center = Offset(size.width * .05f, (header - 68.dp.toPx()).coerceAtLeast(0f))
+            val radius = Offset(size.width * 1.09f, (bottom - center.y) * 1.02f)
+            addOval(Rect(center - radius, center + radius))
+        }
+    }
+    val origin = Offset(size.width * .1f, bottom * 1.23f)
+    val stroke = Stroke(1.dp.toPx())
+    val step = 14.dp.toPx()
+    val ratio = bottom * 1.04f / (size.width * .72f)
+    val outerRadius = kotlin.math.hypot(size.width - origin.x, origin.y / ratio)
+    onDrawBehind {
+        clipRect(bottom = bottom) {
+            clipPath(arc) {
+                drawRect(background)
+                wave?.takeIf { it.alpha > 0f }?.let { ink ->
+                    repeat((outerRadius / step).toInt()) { ring ->
+                        val radius = (ring + 1) * step
+                        drawOval(ink, topLeft = Offset(origin.x - radius, origin.y - radius * ratio),
+                            size = Size(radius * 2, radius * 2 * ratio), style = stroke)
+                    }
+                }
+            }
         }
     }
 }

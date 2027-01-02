@@ -80,6 +80,8 @@ internal class NovelPageView(context:Context):View(context) {
     var onMenu:()->Unit={};var onEdge:(Int)->Unit={};var onPosition:(Int,Int,Int)->Unit={_,_,_->}
     var enabledTurns=true
     fun cancelTurn() {
+        touching = false
+        dragging = false
         animator?.cancel()
         drag = 0f
         invalidate()
@@ -90,6 +92,10 @@ internal class NovelPageView(context:Context):View(context) {
     private val foldPath=Path();private val bandPath=Path();private var header="";private var headerFor:String?=null;private var headerFit=0f
     private val density=resources.displayMetrics.density;private val scale=resources.displayMetrics.scaledDensity
     private var drag=0f;private var downX=0f;private var downY=0f;private var moved=false;private var animator:ValueAnimator?=null
+    private var touching = false
+    private var dragging = false
+    private var returning = false
+    private var dragStart = 0f
     private val margin get()=(12+28*settings.margin)*density
     private val bodyHeight get()=(height-62*density).coerceAtLeast(1f)
     private val palette get()=ReaderPalette.of(settings.theme)
@@ -99,14 +105,18 @@ internal class NovelPageView(context:Context):View(context) {
         if(key==newKey && body==text && chapter==title && settings==s && highlight==match)return
         highlight = match
         val same=key==newKey;val preserve=if(same)currentOffset() else offset
-        animator?.cancel();key=newKey;body=text;chapter=title;settings=s;pendingOffset=preserve;drag=0f;rebuild()
+        key=newKey;body=text;chapter=title;settings=s;pendingOffset=preserve;rebuild()
     }
     fun currentOffset():Int {val l=layout?:return pendingOffset;return (l.getLineStart(firstLines.getOrElse(page){0})-(if(chapter.isBlank())0 else chapter.length+2)).coerceAtLeast(0)}
     fun goToOffset(offset:Int){pendingOffset=offset;rebuild()}
-    fun firstPage(){page=0;drag=0f;notifyPosition();invalidate()}
-    fun next(direction:Int=1){if(!enabledTurns||animator?.isRunning==true)return;val target=page+direction;if(target !in firstLines.indices){onEdge(direction);return};animateTurn(direction,0f)}
+    fun firstPage(){cancelTurn();page=0;notifyPosition()}
+    fun next(direction: Int = 1) {
+        if (!enabledTurns || touching || animator?.isRunning == true) return
+        if (page + direction in firstLines.indices) animateTurn(direction, 0f) else onEdge(direction)
+    }
     override fun onSizeChanged(w:Int,h:Int,ow:Int,oh:Int){pendingOffset=currentOffset();rebuild()}
     private fun rebuild(){
+        cancelTurn()
         if(width<=0||height<=0)return
         ink.textSize=settings.font*scale;ink.typeface=ReaderText.typeface(context,settings.fontID);ink.color=palette.ink
         val text=ReaderText.content(body,chapter,settings,scale,highlight)
@@ -172,6 +182,7 @@ internal class NovelPageView(context:Context):View(context) {
         }
     }
     private fun animateTurn(direction:Int,from:Float){
+        returning = false
         if(settings.turn=="none"){page+=direction;drag=0f;notifyPosition();invalidate();return}
         animator=ValueAnimator.ofFloat(from,-direction*width.toFloat()).apply{duration=Motion.MEDIUM.toLong();interpolator=settleCurve
             addUpdateListener{drag=it.animatedValue as Float;invalidate()}
@@ -179,20 +190,61 @@ internal class NovelPageView(context:Context):View(context) {
     }
     /** A drag that turned no page glides back instead of jumping. */
     private fun settleBack(){
+        returning = true
         if(abs(drag)<1f){drag=0f;invalidate();return}
         animator=ValueAnimator.ofFloat(drag,0f).apply{duration=Motion.SHORT.toLong();interpolator=settleCurve;addUpdateListener{drag=it.animatedValue as Float;invalidate()};start()}
     }
-    override fun onTouchEvent(e:MotionEvent):Boolean{
-        if(e.actionMasked==MotionEvent.ACTION_DOWN){downX=e.x;downY=e.y;moved=false;animator?.cancel();if(drag!=0f){drag=0f;invalidate()}}
-        if(e.actionMasked==MotionEvent.ACTION_MOVE){val dx=e.x-downX;val dy=e.y-downY;if(abs(dx)>12*density||abs(dy)>12*density)moved=true
-            if(moved&&abs(dx)>abs(dy)&&enabledTurns){drag=dx.coerceIn(-width.toFloat(),width.toFloat());invalidate()}}
-        if(e.actionMasked==MotionEvent.ACTION_UP && !moved){when{e.x<width/3f->next(-1);e.x>width*2/3f->next(1);else->performClick()}}
-        if(e.actionMasked==MotionEvent.ACTION_UP && moved){val dx=e.x-downX;val dy=e.y-downY
-            if(abs(dy)>abs(dx)&&dy< -40*density){drag=0f;onMenu();invalidate()}
-            else if(abs(dx)>width*.15f && enabledTurns){val dir=if(dx<0)1 else -1;if(page+dir in firstLines.indices)animateTurn(dir,drag) else{drag=0f;onEdge(dir);invalidate()}}
-            else settleBack()}
-        if(e.actionMasked==MotionEvent.ACTION_CANCEL)settleBack();return true
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!touching && event.actionMasked != MotionEvent.ACTION_DOWN) return true
+        val dx = event.x - downX
+        val dy = event.y - downY
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touching = true
+                downX = event.x
+                downY = event.y
+                moved = false
+                dragging = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (abs(dx) > 12 * density || abs(dy) > 12 * density) moved = true
+                if (moved && abs(dx) > abs(dy) && enabledTurns) {
+                    if (!dragging) {
+                        animator?.takeIf { it.isRunning }?.let { if (returning) it.cancel() else it.end() }
+                        dragStart = drag
+                        dragging = true
+                    }
+                    if (settings.turn != "none") {
+                        drag = (dragStart + dx).coerceIn(-width.toFloat(), width.toFloat())
+                        invalidate()
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                touching = false
+                if (!moved) {
+                    animator?.takeIf { it.isRunning }?.end()
+                    when {
+                        event.x < width / 3f -> next(-1)
+                        event.x > width * 2 / 3f -> next(1)
+                        else -> performClick()
+                    }
+                } else if (abs(dy) > abs(dx) && dy < -40 * density) {
+                    if (dragging) settleBack()
+                    onMenu()
+                } else if (dragging && enabledTurns && abs(dx) > width * .15f) {
+                    val direction = if (dx < 0) 1 else -1
+                    if (page + direction in firstLines.indices) animateTurn(direction, drag)
+                    else { drag = 0f; onEdge(direction); invalidate() }
+                } else if (dragging) settleBack()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                if (dragging) settleBack()
+            }
+        }
+        return true
     }
     override fun performClick():Boolean{onMenu();return super.performClick()}
-    override fun onDetachedFromWindow(){animator?.cancel();super.onDetachedFromWindow()}
+    override fun onDetachedFromWindow(){cancelTurn();super.onDetachedFromWindow()}
 }

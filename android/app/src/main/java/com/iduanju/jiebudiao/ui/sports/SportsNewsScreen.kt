@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -77,13 +80,15 @@ internal fun NewsRow(
     val largeText = LocalDensity.current.fontScale >= 1.5f
     @Composable fun Caption(modifier: Modifier) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(if (lead) 8.dp else 6.dp)) {
-            Text(article.title, color = Ivory, style = if (lead) SpotlightStyle else TeamNameStyle,
+            val onPanel = lead && image != null
+            WallCaption(article.title, color = Ivory, role = if (onPanel) null else WallRole.Title, style = if (lead) SpotlightStyle else TeamNameStyle,
                 maxLines = if (lead) Int.MAX_VALUE else if (home || largeText) 3 else 2, overflow = TextOverflow.Ellipsis)
             if (!home && (!lead || image == null)) article.excerpt?.let {
                 Text(it, color = Sand, style = if (lead) IdjType.body else SubtitleStyle,
                     maxLines = if (lead) 3 else 2, overflow = TextOverflow.Ellipsis)
             }
-            if (metadata.isNotBlank()) Text(metadata, color = Muted, style = TimeStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (metadata.isNotBlank()) WallCaption(metadata, color = Muted, role = if (onPanel) null else WallRole.Detail,
+                style = TimeStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
     if (lead) {

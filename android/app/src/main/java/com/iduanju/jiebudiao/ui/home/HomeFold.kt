@@ -1,5 +1,9 @@
 package com.iduanju.jiebudiao.ui.home
 
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallInk
+
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -319,7 +323,7 @@ private fun FoldCaption(
             alpha = .7f + exposure * .3f
             translationY = (1f - exposure) * 3.dp.toPx()
         }) {
-            Text(film.title, Modifier.testTag("home.hero.title.$index"), color = colors.text, fontSize = size.sp,
+            Text(film.title, Modifier.testTag("home.hero.title.$index").wallInk(), color = colors.text, fontSize = size.sp,
                 lineHeight = (size * 1.22f).sp, letterSpacing = (-.35).sp, fontWeight = FontWeight.ExtraBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(if (wide) 12.dp else 6.dp))
@@ -329,13 +333,13 @@ private fun FoldCaption(
             }
             if (stacked || meta.isEmpty()) {
                 label(Modifier)
-                if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 4.dp), color = colors.secondary,
+                if (meta.isNotEmpty()) WallCaption(meta, Modifier.padding(top = 4.dp), color = colors.secondary,
                     fontSize = if (wide) 13.sp else 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     label(Modifier.widthIn(max = (metrics.widthDp * .36f).dp))
                     Spacer(Modifier.size(1.dp, 10.dp).background(colors.secondary.copy(.34f)))
-                    Text(meta, color = colors.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    WallCaption(meta, color = colors.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -359,7 +363,7 @@ internal fun HomeMore(text: String, modifier: Modifier = Modifier) {
     val ink = IdjThemeColors.secondary
     Row(modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) {
-        Text(text, color = ink, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = ink)
+        WallCaption(text, color = ink, role = WallRole.Action, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = ink.wallInk(WallRole.Action))
     }
 }

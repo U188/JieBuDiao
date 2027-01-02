@@ -3,10 +3,6 @@ package com.iduanju.jiebudiao.audiobook
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.BroadcastReceiver
-import android.content.IntentFilter
-import android.media.AudioManager
-import android.os.Build
 import android.os.SystemClock
 import com.iduanju.jiebudiao.playback.SleepTimer
 import com.iduanju.jiebudiao.playback.audioPlayRequested
@@ -83,21 +79,6 @@ class AudiobookPlayerController(private val context: Context, private val store:
         AppAudioArbiter.interruptionHooks[this] = AppAudioArbiter.Owner.AUDIOBOOK to {
             if (loading || playing || exo?.playWhenReady == true) pause()
             showPlayer = false
-        }
-        // Also cancel a chapter still being resolved, before ExoPlayer has acquired audio focus.
-        val noisy = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && ownsAudio) {
-                    AppAudioArbiter.handleHeadphoneUnplugged()
-                    pause()
-                }
-            }
-        }
-        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
-        else {
-            @Suppress("DEPRECATION")
-            context.registerReceiver(noisy, filter)
         }
     }
 
@@ -456,7 +437,8 @@ class AudiobookPlayerController(private val context: Context, private val store:
                     else sleepRemainingSec = remaining
                 }
                 if (!playing && !loading && sleepAt == null) break
-                delay(500)
+                val untilSleep = sleepAt?.let { it - SystemClock.elapsedRealtime() } ?: 5_000L
+                AppAudioArbiter.waitForProgressTick(500L, untilSleep.coerceIn(1L, 5_000L))
             }
         }
     }

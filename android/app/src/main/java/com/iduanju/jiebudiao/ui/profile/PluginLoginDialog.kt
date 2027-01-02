@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.webkit.WebViewFeature
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -119,7 +121,8 @@ private fun PluginLoginContent(pluginId: String, onDismiss: () -> Unit, onLogged
         }
     }
 
-    LaunchedEffect(pluginId, generation, supportsQr, useManualCookie, showWebLogin) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(pluginId, generation, supportsQr, useManualCookie, showWebLogin, lifecycle) {
         if (!supportsQr || useManualCookie || showWebLogin) return@LaunchedEffect
         loading = true
         expired = false
@@ -148,6 +151,8 @@ private fun PluginLoginContent(pluginId: String, onDismiss: () -> Unit, onLogged
         val deadline = System.currentTimeMillis() + session.expiresIn * 1000L
         while (System.currentTimeMillis() < deadline) {
             delay(2000L)
+            lifecycle.withResumed { }
+            if (System.currentTimeMillis() >= deadline) break
             when (val st = accounts.pollQrLogin(session)) {
                 is PluginQrStatus.Waiting -> statusText = "请扫码并在手机上确认登录"
                 is PluginQrStatus.Scanned -> statusText = "已扫码，请在手机上点击确认…"

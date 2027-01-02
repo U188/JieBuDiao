@@ -35,6 +35,7 @@ import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.components.PillButton
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.WallpaperGlassContent
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -242,7 +243,9 @@ internal fun ScheduleBody(sources: List<SportsHomeSource>, date: String, filter:
 }
 
 @Composable
-private fun LiveTicket(match: SportsMatch, info: String, first: Boolean, last: Boolean, action: HomeGameAction?, open: () -> Unit) {
+private fun LiveTicket(
+    match: SportsMatch, info: String, first: Boolean, last: Boolean, action: HomeGameAction?, open: () -> Unit,
+) = WallpaperGlassContent {
     val rule = Rule
     val paper = Ink
     val top = if (first) 22.dp else 0.dp

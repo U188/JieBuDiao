@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.audiobook
 
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -187,11 +190,11 @@ internal fun AudiobookTile(
                 .padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 6.dp),
                 color = Color.White, style = IdjType.meta, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(book.title, Modifier.padding(top = 12.dp), style = IdjType.workTitle, fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (byline.isNotBlank()) Text(byline, Modifier.padding(top = 4.dp), style = audiobookByline,
+        WallCaption(book.title, Modifier.padding(top = 12.dp), style = IdjType.workTitle, fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold, color = colors.text, role = WallRole.Title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (byline.isNotBlank()) WallCaption(byline, Modifier.padding(top = 4.dp), style = audiobookByline,
             color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (source.isNotBlank()) Text(source, Modifier.padding(top = 4.dp), style = IdjType.meta,
+        if (source.isNotBlank()) WallCaption(source, Modifier.padding(top = 4.dp), style = IdjType.meta,
             color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

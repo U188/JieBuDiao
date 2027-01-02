@@ -8,7 +8,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -31,12 +33,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.BuildConfig
+import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.inPipMode
 import com.iduanju.jiebudiao.ui.UiEvidence
 import com.iduanju.jiebudiao.ui.components.DS
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.MiniButton
 import com.iduanju.jiebudiao.ui.components.GlassBackdropState
+import com.iduanju.jiebudiao.ui.components.GlassLoadingBar
 import com.iduanju.jiebudiao.ui.theme.mediaColors
 import com.iduanju.jiebudiao.ui.theme.mediaSkin
 import com.iduanju.jiebudiao.ui.theme.homeSkin
@@ -53,6 +57,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession? = null, onSwitchSeries: (String) -> Unit = {}, forceStartFromBeginning: Boolean = false, startLineId: String? = null) {
+    if (IdjApp.instance.rememberLibrary() == null) return GlassLoadingBar()
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     val scope = rememberCoroutineScope()
@@ -70,30 +75,29 @@ fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: Vide
     val nextDrama = remember(session) { NextDramaController(ctx.applicationContext, session) }
     val hud = remember { GestureHud() }
     val seekPreview = remember(session, session.episode?.vid, dims.landscape, inPip) { SeekPreviewState() }
-    val cast = remember(session, scope, ctx) { DlnaCastState(ctx, session, scope) }
+    val cast = remember(session, session.episode, session.replay, scope, ctx) { DlnaCastState(ctx, session, scope) }
     val pip = remember(session, activity) { PlayerPip(ctx, activity, session, ui) }
     val switchSeries by rememberUpdatedState(onSwitchSeries)
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(Unit) {
-        com.iduanju.jiebudiao.IdjApp.instance.musicPlayer.enterImmersive("video")
-        onDispose { com.iduanju.jiebudiao.IdjApp.instance.musicPlayer.leaveImmersive("video") }
+    val musicPlayer = IdjApp.instance.existingMusicPlayer
+    DisposableEffect(musicPlayer) {
+        musicPlayer?.enterImmersive("video")
+        onDispose { musicPlayer?.leaveImmersive("video") }
     }
     DisposableEffect(session, lifecycleOwner, activity) {
         session.beforePrepare = { enhance.sync(activity); enhance.install() }
         session.onEffectFailure = { enhance.onFailure() }
         session.onFinalEnded = { nextDrama.onFinalEnded() }
         session.hasSurface = { enhance.textureView?.isAvailable == true }
-        session.inForeground = {
-            val pipNow = activity.inPipMode()
-            pipNow || PlayerPrefs.backgroundPlay ||
-                lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        session.isVisible = {
+            activity.inPipMode() || lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         }
         nextDrama.onSwitchSeries = { switchSeries(it) }
         session.start()
-        onDispose { cast.dispose(); session.release() }
+        onDispose { session.release() }
     }
+    DisposableEffect(cast) { onDispose { cast.dispose() } }
     LaunchedEffect(queue?.index, queue?.loading, queue?.failure, queue?.detail) { queue?.let(session::onQueue) }
-    LaunchedEffect(session.episode?.vid) { cast.onEpisodeChanged() }
     LaunchedEffect(session.fixture) {
         if (!session.fixture) return@LaunchedEffect
         if (UiEvidence.landscape) setLandscape(activity, ui, true)
@@ -237,7 +241,7 @@ private fun PlayerStage(
             val danmakuOpen by rememberUpdatedState(ui.panel == PlayerPanel.Danmaku)
             val bottomAlpha = { if (locked || danmakuOpen) 0f else fade.value }
             ChromeScrims({ if (locked) 0f else fade.value }, if (session.shuttle) null else bottomAlpha, dims)
-            if (!ui.locked && !(session.shuttle && scrubbing)) TopBar(session, ui, enhance, dims, label, chromeOn, padCapable, alpha, onBack, onPip, cast.active != null, { if (cast.active != null) cast.dialog = true else cast.open() })
+            if (!ui.locked && !(session.shuttle && scrubbing)) TopBar(session, ui, enhance, dims, label, chromeOn, padCapable, alpha, onBack, onPip, cast.active != null, cast::open)
             if (!ui.locked && ui.panel != PlayerPanel.Danmaku) BottomConsole(
                 session, ui, dims, label, chromeOn, seekPreview, backdrop, alpha,
                 // A tablet held in landscape has nothing to exit; only offer the toggle where it can act.
@@ -279,10 +283,17 @@ private fun PlayerStage(
             onDismissRequest = { if (!cast.loading) cast.dialog = false },
             title = { Text(if (cast.active != null) "正在投屏到 ${cast.active?.name}" else "选择投屏设备") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (cast.loading) Text(if (cast.active == null) "正在搜索设备…" else "正在连接…")
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    cast.status?.let { Text(it) }
                     cast.error?.let { Text(it, color = mediaColors.accentWarm) }
-                    if (cast.active == null) cast.devices.forEach { device -> TextButton(onClick = { cast.cast(device) }, enabled = !cast.loading) { Text(device.name) } }
+                    cast.devices.forEach { device ->
+                        if (device.controlUrl != cast.active?.controlUrl) {
+                            TextButton(onClick = { cast.cast(device) }, enabled = !cast.loading) {
+                                Text(if (cast.active == null) device.name else "切换到 ${device.name}")
+                            }
+                        }
+                    }
+                    if (cast.active != null) TextButton(onClick = cast::discover, enabled = !cast.loading) { Text("搜索其他设备") }
                 }
             },
             confirmButton = { TextButton(onClick = { if (cast.active != null) cast.disconnect() else cast.discover() }, enabled = !cast.loading) { Text(if (cast.active != null) "停止投屏并继续本机播放" else "重新搜索") } },
@@ -312,7 +323,6 @@ private fun DanmakuLayer(session: PlayerSession, ui: PlayerUi, dims: PlayerDimen
         externalUrl = session.danmakuUrl,
         externalLan = session.stream?.lan ?: true,
         externalEndpointPluginId = session.endpointPluginId,
-        playing = session.playing,
     ) { android.util.Log.i("IDJ", "danmaku: $it") }
 }
 

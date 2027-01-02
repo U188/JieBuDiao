@@ -75,7 +75,17 @@ internal fun FolderFallbackPasswordDialog(context: Context, setup: Boolean, onDi
     val c = IdjThemeColors; val scope = rememberCoroutineScope()
     var first by remember { mutableStateOf("") }; var second by remember { mutableStateOf("") }; var old by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }; var message by remember { mutableStateOf("") }; var guard by remember { mutableStateOf(FolderFallbackPassword.guard(context)) }; var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis(); guard = FolderFallbackPassword.guard(context, now) } }
+    VisibleEffect(guard.lockedUntil) {
+        while (guard.lockedUntil > 0) {
+            now = System.currentTimeMillis()
+            if (guard.lockedUntil <= now) {
+                guard = FolderFallbackPassword.guard(context, now)
+                message = ""
+                break
+            }
+            delay(minOf(1000L, guard.lockedUntil - now))
+        }
+    }
     GlassDialog(onDismiss, title = if (setup) "设置兜底密码" else "验证兜底密码") {
         Text(if (setup) "全局密码，对所有已锁文件夹生效。请牢记，忘记无法找回。" else "输入兜底密码", color = c.secondary)
         val passwordKeyboard = KeyboardOptions(keyboardType = KeyboardType.Password)

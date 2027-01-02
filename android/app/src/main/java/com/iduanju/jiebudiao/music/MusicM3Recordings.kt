@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.pressClick
@@ -112,18 +114,18 @@ private fun RowScope.M3Caption(
     val colors = IdjThemeColors
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f, fill = false), style = MusicType.row,
+            WallCaption(title, Modifier.weight(1f, fill = false), role = if (active) null else WallRole.Title, style = MusicType.row,
                 color = if (active) colors.accent else colors.text,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (version.isNotBlank()) Text(version, Modifier.padding(start = 6.dp).widthIn(max = 94.dp)
                 .background(colors.selectionFill, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
                 color = colors.accent, style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (by.isNotBlank()) Text(by, color = colors.secondary, style = MusicType.credit, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (by.isNotBlank()) WallCaption(by, color = colors.secondary, style = MusicType.credit, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(6.dp).background(colors.accent, CircleShape))
-            Text(source, Modifier.weight(1f), style = IdjType.meta, color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (detail.isNotEmpty()) Text(detail, style = IdjType.meta, color = colors.tertiary)
+            WallCaption(source, Modifier.weight(1f), style = IdjType.meta, color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotEmpty()) WallCaption(detail, style = IdjType.meta, color = colors.tertiary)
         }
     }
 }

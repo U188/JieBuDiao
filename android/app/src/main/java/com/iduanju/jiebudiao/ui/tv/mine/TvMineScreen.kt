@@ -81,6 +81,7 @@ private val ObsidianCardBorder = Color.White.copy(alpha = 0.09f)
  */
 @Composable
 fun TvMineScreen() {
+    if (IdjApp.instance.rememberLibrary() == null) return
     val navigate = LocalTvNavigate.current
     val toast = LocalTvToast.current
     val backup = rememberMineBackupActions()

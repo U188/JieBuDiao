@@ -34,6 +34,7 @@ import com.iduanju.jiebudiao.core.plugin.SportsStandingGroup
 import com.iduanju.jiebudiao.core.plugin.SportsStandingRow
 import com.iduanju.jiebudiao.core.plugin.SportsTeam
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.WallpaperGlassContent
 
 private data class RankingColumn(val metric: RankingMetric, val width: Dp)
 
@@ -41,7 +42,7 @@ private fun Modifier.teamLink(action: (() -> Unit)?) =
     if (action == null) this else clickable(onClickLabel = "查看球队详情", onClick = action)
 
 @Composable
-internal fun RankingTable(table: SportsRanking, preview: Boolean, onOpenTeam: (String, String, String?) -> Unit) {
+internal fun RankingTable(table: SportsRanking, preview: Boolean, onOpenTeam: (String, String, String?) -> Unit) = WallpaperGlassContent(preview) {
     val groups = table.groups
     val comparison = groups.comparisonGroups()
     val density = LocalDensity.current
@@ -126,7 +127,7 @@ internal fun RankingTable(table: SportsRanking, preview: Boolean, onOpenTeam: (S
 }
 
 @Composable
-private fun MirrorRanking(groups: List<SportsStandingGroup>, canOpen: Boolean, open: (String) -> Unit) {
+private fun MirrorRanking(groups: List<SportsStandingGroup>, canOpen: Boolean, open: (String) -> Unit) = WallpaperGlassContent {
     val lines = remember(groups) { rankingLines(groups, preview = false) }
     val metrics = groups.map { it.metrics().take(2) }
     val same = metrics.first() == metrics.last()

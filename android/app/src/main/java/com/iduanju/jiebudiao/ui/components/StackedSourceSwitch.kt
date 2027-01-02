@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.ui.components
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -48,9 +51,10 @@ internal fun StackedSourceSwitch(
     Row(modifier.heightIn(min = 48.dp).cycleOnSwipe(index, count, 32.dp, onSelect).pressClick(onClick = onClick),
         horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
         stack()
+        val detail = colors.secondary.wallHeaderInk(WallRole.Detail, trailing = true)
         Text(name, Modifier.weight(1f, fill = false), style = if (muted) IdjType.meta else IdjType.action,
-            color = if (muted) colors.secondary else colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            color = if (muted) detail else colors.text.wallHeaderInk(trailing = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
         val turn by animateFloatAsState(if (expanded) 180f else 0f, tween(if (LocalReduceMotion.current) 0 else 200), label = "sourceArrow")
-        Icon(Icons.Filled.KeyboardArrowDown, action, Modifier.size(16.dp).rotate(turn), tint = colors.secondary)
+        Icon(Icons.Filled.KeyboardArrowDown, action, Modifier.size(16.dp).rotate(turn), tint = detail)
     }
 }

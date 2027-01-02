@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -43,7 +46,7 @@ internal fun MusicM3PlaylistScreen(playlist: MusicPlaylist?, origin: String = "�
     val store = IdjApp.instance.musicStore
     val accountList = playlist?.id?.startsWith("cloud:") == true
     val missing = accountList && (store.cloudPlaylists.none { it.id == playlist.id } || (owner != null && source?.account == null))
-    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize()) {
             if (playlist == null || missing || source != initialSource || (owner != null && source == null)) {
                 MusicDetailBar("歌单", origin, pad, onBack)
@@ -118,7 +121,7 @@ private fun PlaylistContent(
         player.playInOrder(queue)
         GlassToast.show("按选曲顺序播放 ${queue.size} 首")
     }
-    BackHandler((choices.picking || find.open) && !player.showFullPlayer && !IdjApp.instance.audiobookPlayer.showPlayer, ::back)
+    BackHandler((choices.picking || find.open) && !IdjApp.instance.audioOverlayOpen, ::back)
     MusicDetailBar("歌单", when { find.open -> "完成"; choices.picking -> "退出"; else -> origin }, pad, ::back,
         locate = if (playingIndex < 0) null else ({
             focus.clearFocus()
@@ -193,15 +196,15 @@ private fun PlaylistLoading() {
 @Composable
 internal fun MusicDetailBar(title: String, label: String, pad: Dp, back: () -> Unit, locate: (() -> Unit)? = null) {
     val colors = IdjThemeColors
-    NavigationRow(title, Modifier.heightIn(min = 58.dp).padding(horizontal = pad - 6.dp), 1f, leading = {
+    NavigationRow(title, Modifier.heightIn(min = 58.dp).padding(horizontal = pad - 6.dp), leading = {
         Row(Modifier.widthIn(max = 128.dp).sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(onClick = back),
             verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.ChevronLeft, null, tint = colors.accent)
-            Text(label, color = colors.accent, style = IdjType.category, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Filled.ChevronLeft, null, tint = colors.accent.wallHeaderInk(WallRole.Action))
+            Text(label, color = colors.accent.wallHeaderInk(WallRole.Action), style = IdjType.category, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }, trailing = {
         if (locate != null) IconButton(locate) {
-            Icon(Icons.Filled.MyLocation, "定位当前播放", tint = colors.accent)
+            Icon(Icons.Filled.MyLocation, "定位当前播放", tint = colors.accent.wallHeaderInk(WallRole.Action, trailing = true))
         }
     })
 }
@@ -223,7 +226,7 @@ private fun PlaylistHeading(
                     style = IdjType.masthead)
                 Icon(Icons.Filled.Info, "歌单信息", Modifier.size(16.dp), tint = colors.secondary)
             }
-            Text(listOfNotNull(source, length).joinToString(" · "), Modifier.padding(top = 5.dp), color = colors.secondary,
+            WallCaption(listOfNotNull(source, length).joinToString(" · "), Modifier.padding(top = 5.dp), color = colors.secondary,
                 style = IdjType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (choices.picking) {

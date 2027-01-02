@@ -1,5 +1,10 @@
 package com.iduanju.jiebudiao.novel
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.homeBackground
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+import com.iduanju.jiebudiao.ui.theme.wallInk
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
@@ -108,7 +113,7 @@ internal fun NovelShelf(
         if (visible.isEmpty()) finish()
         else if (managing) selectedKeys = selectedKeys.intersect(visible.map { it.key }.toSet())
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg)) {
+    BoxWithConstraints(Modifier.fillMaxSize().homeBackground(colors.bg)) {
         val scale = LocalDensity.current.fontScale
         val inset = LocalLayoutMetrics.current.editorialPadding.coerceIn(16.dp, 20.dp)
         val gap = (maxWidth * .0475f).coerceIn(16.dp, 20.dp)
@@ -129,20 +134,22 @@ internal fun NovelShelf(
         val tabsWidth = 112.dp * scale + maxOf(48.dp, 34.dp * scale) + if (compact) 14.dp else 22.dp
         val stacked = actions && available + 6.dp < 144.dp + tabsWidth
         val toolbar: @Composable () -> Unit = {
-            if (actions) PlainIconButton(Icons.Rounded.Search, "搜书", onClick = onSearch)
-            PlainIconButton(BooksIcon, "管理书源", onClick = onSources)
+            val ink = colors.text.wallHeaderInk(trailing = true)
+            if (actions) PlainIconButton(Icons.Rounded.Search, "搜书", tint = ink, onClick = onSearch)
+            PlainIconButton(BooksIcon, "管理书源", tint = ink, onClick = onSources)
             if (actions) RoundIconButton(Icons.Rounded.Add, "导入书籍与书源", Tone.Accent, onClick = onImport)
         }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = inset, end = inset - 6.dp, top = 10.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (managing) {
-                    Text("已选 ${selectedKeys.size} 本", Modifier.weight(1f), color = colors.text, style = shelfTitle)
+                    Text("已选 ${selectedKeys.size} 本", Modifier.weight(1f), color = colors.text.wallHeaderInk(), style = shelfTitle)
                     val all = selectedKeys.size == visible.size
-                    GlassTextButton(if (all) "取消全选" else "全选", fontSize = 14.sp) {
+                    val actionInk = colors.accent.wallHeaderInk(WallRole.Action, trailing = true)
+                    GlassTextButton(if (all) "取消全选" else "全选", color = actionInk, fontSize = 14.sp) {
                         selectedKeys = if (all) emptySet() else visible.map { it.key }.toSet()
                     }
-                    GlassTextButton("完成", fontSize = 14.sp, onClick = ::finish)
+                    GlassTextButton("完成", color = actionInk, fontSize = 14.sp, onClick = ::finish)
                 } else {
                     UnderlineTabs(listOf(true, false), true, { if (it) "我的书架" else "发现" }, small = compact,
                         onSelect = { if (it) state.list.requestScrollToItem(0) else onRank() },
@@ -177,13 +184,13 @@ internal fun NovelShelf(
                         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             ShelfFilter.entries.forEach { filter ->
                                 val active = state.filter == filter
-                                Text(filter.label, Modifier.selectable(active, role = Role.Tab) { changeFilter(filter) }
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentSize(),
+                                WallCaption(filter.label, Modifier.selectable(active, role = Role.Tab) { changeFilter(filter) }
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp).wrapContentSize(), role = if (active) WallRole.Title else WallRole.Detail,
                                     style = if (active) shelfTitle else IdjType.category,
                                     color = if (active) colors.text else colors.secondary)
                             }
                             Spacer(Modifier.weight(1f))
-                            if (visible.isNotEmpty()) GlassTextButton("管理", fontSize = 14.sp) { manage() }
+                            if (visible.isNotEmpty()) GlassTextButton("管理", Modifier.wallInk(WallRole.Action), fontSize = 14.sp) { manage() }
                         }
                     }
                     when {
@@ -218,15 +225,15 @@ internal fun NovelShelf(
                     }
                 }
                 if (!managing && cloud.isNotEmpty() && state.filter == ShelfFilter.All) {
-                    item(key = "cloud") { Text("云端书架", Modifier.padding(bottom = 12.dp), style = shelfTitle, color = colors.text) }
+                    item(key = "cloud") { WallCaption("云端书架", Modifier.padding(bottom = 12.dp), role = WallRole.Section, style = shelfTitle, color = colors.text) }
                     items(cloud, key = { "cloud|${it.first}|${it.second.id}" }) { (pluginId, book) ->
                         Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             NovelPoster(NovelHit(book.title, book.author, book.id, book.cover), Modifier.width(56.dp).aspectRatio(.71f), thumb = 56.dp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(book.title, style = IdjType.category, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                WallCaption(book.title, role = WallRole.Title, style = IdjType.category, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 val meta = listOfNotNull(book.author.takeIf { it.isNotBlank() }, book.chapterIndex?.let { "第 ${it + 1} 章" })
-                                if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = byline, color = colors.secondary,
+                                if (meta.isNotEmpty()) WallCaption(meta.joinToString(" · "), style = byline, color = colors.secondary,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             GlassButton("加入", tone = ButtonTone.Tinted, size = ButtonSize.Large) { onAdopt(pluginId, book) }
@@ -414,8 +421,8 @@ private fun ShelfTile(entry: ShelfEntry, modifier: Modifier, width: Dp, listMode
     }
     val info: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(entry.book.name, style = IdjType.workTitle, fontWeight = FontWeight.SemiBold,
-                fontSize = if (listMode) 16.sp else 15.sp, color = colors.text,
+            WallCaption(entry.book.name, style = IdjType.workTitle, fontWeight = FontWeight.SemiBold,
+                fontSize = if (listMode) 16.sp else 15.sp, color = colors.text, role = WallRole.Title,
                 maxLines = if (listMode) 2 else 1, overflow = TextOverflow.Ellipsis)
             val status = entry.fraction?.let { "${(it * 100).toInt()}%" } ?: "未读"
             val meta = when {
@@ -424,7 +431,7 @@ private fun ShelfTile(entry: ShelfEntry, modifier: Modifier, width: Dp, listMode
                 entry.totalChapters > 0 -> "未读 · ${entry.totalChapters} 章"
                 else -> status
             }
-            Text(meta, style = IdjType.meta, color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            WallCaption(meta, style = IdjType.meta, color = colors.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     if (listMode) Row(touch, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {

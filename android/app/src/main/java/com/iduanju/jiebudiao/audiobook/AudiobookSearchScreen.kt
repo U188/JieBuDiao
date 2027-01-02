@@ -1,7 +1,7 @@
 package com.iduanju.jiebudiao.audiobook
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -80,7 +80,7 @@ fun AudiobookSearchScreen(initialQuery: String, sourceId: String, initialCurrent
         if (resolved != null) controller.submit(text, targets)
         keyboard?.hide()
     }
-    Box(Modifier.fillMaxSize().background(colors.bg).testTag("audiobookAggregateSearch")
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg).testTag("audiobookAggregateSearch")
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .padding(bottom = rootBottomInset()), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {

@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -183,11 +184,11 @@ internal fun M3PlaylistRow(tracks: List<MusicTrack>, index: Int, local: Boolean,
                 horizontalArrangement = Arrangement.spacedBy(if (narrow) 7.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (active) Icon(if (playing) Icons.Filled.GraphicEq else Icons.Filled.Pause, "当前曲目，第 ${index + 1} 首",
                     Modifier.size(21.dp), tint = colors.accent)
-                else Text((index + 1).toString().padStart(2, '0'), Modifier.widthIn(min = 21.dp), style = IdjType.meta, color = colors.secondary)
+                else WallCaption((index + 1).toString().padStart(2, '0'), Modifier.widthIn(min = 21.dp), style = IdjType.meta, color = colors.secondary)
                 YMCoverImage(track.coverURL, Modifier.size(if (narrow) 38.dp else 44.dp), corner = 10.dp)
                 val credit = listOfNotNull(track.artist, track.album, if (local) track.sourceDisplayLabel else null)
                     .filter(String::isNotBlank).joinToString(" · ")
-                M3PlaylistLabel(track.m3Title, credit, Modifier.weight(1f), active || rank > 0)
+                M3PlaylistLabel(track.m3Title, credit, Modifier.weight(1f), active || rank > 0, onWallpaper = true)
                 if (picking) {
                     val fill = if (rank > 0) colors.accent else colors.bg
                     Box(Modifier.sizeIn(minWidth = 28.dp, minHeight = 28.dp).background(fill, CircleShape)
@@ -195,7 +196,7 @@ internal fun M3PlaylistRow(tracks: List<MusicTrack>, index: Int, local: Boolean,
                         if (rank > 0) Text("$rank", Modifier.padding(3.dp), style = IdjType.meta, color = colors.onAccent)
                     }
                 } else if (withDuration && track.duration.isFinite() && track.duration > 0) {
-                    Text(track.formattedDuration, style = IdjType.meta, color = colors.secondary)
+                    WallCaption(track.formattedDuration, style = IdjType.meta, color = colors.secondary)
                 }
             }
             if (!picking) IconButton({ info = true }) {
@@ -227,12 +228,13 @@ internal fun M3TrackInfo(
 }
 
 @Composable
-internal fun M3PlaylistLabel(title: String, credit: String, modifier: Modifier, highlighted: Boolean = false) {
+internal fun M3PlaylistLabel(title: String, credit: String, modifier: Modifier, highlighted: Boolean = false, onWallpaper: Boolean = false) {
     val colors = IdjThemeColors
     Column(modifier) {
-        Text(title, style = MusicType.row,
+        WallCaption(title, style = MusicType.row, role = if (onWallpaper && !highlighted) WallRole.Title else null,
             color = if (highlighted) colors.accent else colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (credit.isNotBlank()) Text(credit, Modifier.padding(top = 5.dp), style = MusicType.credit,
+        if (credit.isNotBlank()) WallCaption(credit, Modifier.padding(top = 5.dp), style = MusicType.credit,
+            role = if (onWallpaper) WallRole.Detail else null,
             color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

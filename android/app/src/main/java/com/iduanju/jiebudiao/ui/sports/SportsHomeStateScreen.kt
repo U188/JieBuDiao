@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
+
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,6 +18,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.IdjApp
@@ -27,10 +32,13 @@ import java.time.ZoneId
 
 @Composable
 internal fun rememberSportsTime(): Long {
-    val time by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(60_000L - value % 60_000L)
-            value = System.currentTimeMillis()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val time by produceState(System.currentTimeMillis(), lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(60_000L - value % 60_000L)
+            }
         }
     }
     return time
@@ -106,7 +114,7 @@ internal fun SportsHomeStateScreen(
         onPauseOrDispose { vm.setHomeVisible(false) }
     }
     ProvideTextStyle(IdjType.body.copy(color = Ivory)) {
-        Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding()
+        Column(Modifier.fillMaxSize().homeBackground(Ink).statusBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             GlassPullToRefresh(state.loading && !noSnapshot, {
                 vm.reloadHome()

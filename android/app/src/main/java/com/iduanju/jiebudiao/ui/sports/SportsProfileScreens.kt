@@ -42,6 +42,7 @@ import com.iduanju.jiebudiao.core.plugin.SportsPlayer
 import com.iduanju.jiebudiao.core.plugin.SportsPlayerDetail
 import com.iduanju.jiebudiao.core.plugin.SportsSide
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.WallpaperGlassContent
 import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 @Composable
@@ -76,8 +77,8 @@ private fun <T : Any> ProfilePage(
 }
 
 @Composable
-private fun ProfileMetrics(values: List<StatItem>, player: Boolean = false) {
-    if (values.isEmpty()) return
+private fun ProfileMetrics(values: List<StatItem>, player: Boolean = false) = WallpaperGlassContent(player) {
+    if (values.isEmpty()) return@WallpaperGlassContent
     val panel = if (player) Modifier.padding(horizontal = Gutter).sportsPanel(false) else Modifier
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()

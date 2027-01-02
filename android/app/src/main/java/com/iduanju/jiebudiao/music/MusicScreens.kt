@@ -26,6 +26,9 @@ import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.WallpaperPageColors
+import com.iduanju.jiebudiao.ui.theme.homeBackground
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -49,7 +52,6 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
         store.prepareNasIndex()
         store.prepareLibrary()
     }
-    val player = IdjApp.instance.musicPlayer
     val go = LocalNavigate.current
     val sources by remember { derivedStateOf { musicCatalogs(IdjApp.instance) } }
     val source = sources.selectedCatalog(store.catalogId)
@@ -60,7 +62,7 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
     val pad = LocalLayoutMetrics.current.editorialPadding
     val bottom = rootBottomInset()
 
-    BackHandler(enabled = !searchOnly && destination != MusicDestination.Discover && !player.showFullPlayer && !IdjApp.instance.audiobookPlayer.showPlayer) {
+    BackHandler(enabled = !searchOnly && destination != MusicDestination.Discover && !IdjApp.instance.audioOverlayOpen) {
         vm.backFromTab()
     }
     LaunchedEffect(destination) { focus.clearFocus() }
@@ -78,7 +80,7 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
         go(MusicRoutes.playlist(playlist.id))
     }
 
-    Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         val reduced = LocalReduceMotion.current
         AnimatedContent(destination, transitionSpec = {
             val direction = targetState.compareTo(initialState)
@@ -89,7 +91,7 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
                 val height = if (!discovery) 60.dp else if (LocalLayoutMetrics.current.heightDp <= 660) 48.dp else 56.dp
                 Row(Modifier.fillMaxWidth().padding(top = if (discovery) 8.dp else 0.dp).heightIn(min = height), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(tab.label, Modifier.weight(1f).semantics { heading() }, color = IdjThemeColors.text,
+                    Text(tab.label, Modifier.weight(1f).semantics { heading() }, color = IdjThemeColors.text.wallHeaderInk(),
                         style = MusicType.page)
                     if (discovery) {
                         DiscoverSourcePicker(sources, session, store::selectCatalog,
@@ -120,22 +122,24 @@ internal fun MusicHomePage(vm: MusicHomeViewModel, onSearchBack: (() -> Unit)? =
                 }
                 Box(Modifier.widthIn(max = 1120.dp + pad * 2).fillMaxSize().musicM2Scroll(listState, activePage),
                     contentAlignment = Alignment.TopCenter) {
-                    when (tab) {
-                        MusicDestination.Search -> MusicM3SearchTab(listState, pad, bottom, session, sources,
-                            vm.searchHistory, vm.searchPage, store::selectCatalog, ::openPlaylist, onSearchBack)
-                        MusicDestination.Discover -> DiscoverTab(listState, bottom, masthead, session,
-                            isCurrent = { vm.destination == MusicDestination.Discover },
-                            onOpenCharts = { go("music/charts?src=${Uri.encode(source?.id)}") },
-                            onOpenDaily = { go("music/daily?src=${Uri.encode(source?.id)}") },
-                            onOpenPlaylists = { go("music/recommendations?src=${Uri.encode(source?.id)}") },
-                            onOpenPlaylist = ::openPlaylist,
-                            onOpenChart = { chart ->
-                                MusicProviderHub.rememberChart(chart)
-                                go(MusicRoutes.chart(chart.id))
-                            })
-                        MusicDestination.Library -> MusicM4LibraryTab(listState, pad, bottom, vm.libraryPage, sources,
-                            store::saveLibraryFavorites, { vm.select(MusicDestination.Discover) }, ::openPlaylist)
-                        MusicDestination.Settings -> key(vm.settingsRoot) { MusicSettingsTab(listState, pad, bottom, sources, masthead) }
+                    WallpaperPageColors(tab != MusicDestination.Discover) {
+                        when (tab) {
+                            MusicDestination.Search -> MusicM3SearchTab(listState, pad, bottom, session, sources,
+                                vm.searchHistory, vm.searchPage, store::selectCatalog, ::openPlaylist, onSearchBack)
+                            MusicDestination.Discover -> DiscoverTab(listState, bottom, masthead, session,
+                                isCurrent = { vm.destination == MusicDestination.Discover },
+                                onOpenCharts = { go("music/charts?src=${Uri.encode(source?.id)}") },
+                                onOpenDaily = { go("music/daily?src=${Uri.encode(source?.id)}") },
+                                onOpenPlaylists = { go("music/recommendations?src=${Uri.encode(source?.id)}") },
+                                onOpenPlaylist = ::openPlaylist,
+                                onOpenChart = { chart ->
+                                    MusicProviderHub.rememberChart(chart)
+                                    go(MusicRoutes.chart(chart.id))
+                                })
+                            MusicDestination.Library -> MusicM4LibraryTab(listState, pad, bottom, vm.libraryPage, sources,
+                                store::saveLibraryFavorites, { vm.select(MusicDestination.Discover) }, ::openPlaylist)
+                            MusicDestination.Settings -> key(vm.settingsRoot) { MusicSettingsTab(listState, pad, bottom, sources, masthead) }
+                        }
                     }
                 }
             }

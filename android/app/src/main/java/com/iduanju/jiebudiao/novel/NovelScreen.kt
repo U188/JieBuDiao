@@ -1,8 +1,9 @@
 package com.iduanju.jiebudiao.novel
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
@@ -37,12 +38,14 @@ internal fun withPluginNovelSources(parsed: List<NovelSource>): List<NovelSource
     return base + injected
 }
 
+enum class NovelDisplay { Home, Content, Immersive }
+
 /** Imported sources and reading progress are private to this installation. */
 @Composable
 fun NovelScreen(
     onBack: () -> Unit,
     embedded: Boolean = false,
-    onFullScreenChange: (Boolean) -> Unit = {},
+    onDisplayChange: (NovelDisplay) -> Unit = {},
     isRootTab: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -306,10 +309,14 @@ fun NovelScreen(
         searchList.requestScrollToItem(0)
         vm.submitSearch(if (searchSource.isEmpty()) searchable else searchable.filter { it.id == searchSource }, query)
     }
-    val fullScreen = searching || (!shelf && !isRootTab) || sourcePage || currentBook != null || readerOpen ||
-        text.isNotEmpty() || (shelfVisible && shelfState.managing)
-    LaunchedEffect(fullScreen) { if (embedded) onFullScreenChange(fullScreen) }
-    DisposableEffect(Unit) { onDispose { if (embedded) onFullScreenChange(false) } }
+    val display = when {
+        sourcePage || readerOpen || text.isNotEmpty() || NovelPlayback.state?.queue?.readerAudio == false -> NovelDisplay.Immersive
+        searching || currentBook != null || (shelfVisible && shelfState.managing) -> NovelDisplay.Content
+        !shelf && !isRootTab -> NovelDisplay.Content
+        else -> NovelDisplay.Home
+    }
+    LaunchedEffect(display) { if (embedded) onDisplayChange(display) }
+    DisposableEffect(Unit) { onDispose { if (embedded) onDisplayChange(NovelDisplay.Home) } }
     fun work(block: suspend () -> Unit) = vm.work(block)
     fun launchRead(block: suspend () -> Unit) = vm.launchRead(block)
     DisposableEffect(Unit) {
@@ -590,7 +597,7 @@ fun NovelScreen(
         }
     }
     androidx.activity.compose.BackHandler(enabled=!embedded || !shelf || sourcePage || searching || currentBook!=null || readerOpen || text.isNotEmpty()) { back() }
-    NovelPlayback.state?.let { active ->
+    NovelPlayback.state?.takeUnless { it.queue.readerAudio }?.let { active ->
         NovelMediaPlayer(active) {
             if (active.queue.key == "${source?.id}|${currentBook?.url}") chapterIndex = active.index
             vm.cancelRead(); NovelPlayback.stop()
@@ -714,7 +721,7 @@ fun NovelScreen(
     if (!sourcePage && currentBook == null && !readerOpen && text.isEmpty()) NovelLibraryLayout(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.bg)
+            .homeBackground(c.bg)
             .then(if (!searching && (!shelf || !embedded || isRootTab)) Modifier.statusBarsPadding() else Modifier)
     ) {
         if (shelf && !searching) {

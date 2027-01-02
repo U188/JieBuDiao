@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
@@ -59,14 +60,14 @@ internal fun MusicM1OverviewBar(
         val compact = maxWidth < (if (onSearch == null) 352.dp else 398.dp) * density.fontScale
         Row(Modifier.fillMaxWidth().heightIn(min = if (metrics.heightDp < 600) 52.dp else 62.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onBack) { Icon(Icons.Filled.ChevronLeft, "返回发现", Modifier.size(26.dp), tint = colors.text) }
-            Text(title, Modifier.widthIn(max = titleWidth).semantics { heading() }, color = colors.text,
+            IconButton(onBack) { Icon(Icons.Filled.ChevronLeft, "返回发现", Modifier.size(26.dp), tint = colors.text.wallHeaderInk()) }
+            Text(title, Modifier.widthIn(max = titleWidth).semantics { heading() }, color = colors.text.wallHeaderInk(),
                 style = IdjType.navigationTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Box(Modifier.weight(1f).padding(start = 6.dp), contentAlignment = Alignment.CenterEnd) {
                 MusicCatalogSwitch(sources, source, expanded, onSelect, onPick, compact = compact)
             }
             if (onSearch != null) IconButton(onSearch) {
-                Icon(Icons.Filled.Search, "搜索音乐", Modifier.size(23.dp), tint = colors.text)
+                Icon(Icons.Filled.Search, "搜索音乐", Modifier.size(23.dp), tint = colors.text.wallHeaderInk(trailing = true))
             } else IconButton({ refresh?.invoke() }, enabled = refresh != null) {
                 Icon(Icons.Filled.Refresh, "刷新榜单", Modifier.size(22.dp))
             }

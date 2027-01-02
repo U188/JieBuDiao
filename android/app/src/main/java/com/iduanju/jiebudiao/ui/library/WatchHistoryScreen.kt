@@ -1,8 +1,8 @@
 package com.iduanju.jiebudiao.ui.library
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -102,6 +102,7 @@ internal fun WatchHistoryScreen(
 ) {
     val colors = IdjThemeColors
     val app = IdjApp.instance
+    if (app.rememberLibrary() == null) return GlassLoadingBar()
     val records by remember { derivedStateOf { app.historyEntries() } }
     val haptics = rememberHaptics()
     val list = rememberLazyListState()
@@ -157,7 +158,7 @@ internal fun WatchHistoryScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 940.dp).fillMaxSize()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", iconSize = 19.dp, onClick = ::back)

@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.ui.home
 
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.wallGlass
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,14 +48,16 @@ import com.iduanju.jiebudiao.ui.theme.homeSkin
 @Composable
 internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val skin = homeSkin
-    val colors = skin.base
+    val colors = LocalHomeWallpaper.current?.colors ?: skin.base
     val go = LocalNavigate.current
     val state = rememberLazyListState()
     val metrics = LocalLayoutMetrics.current
     val pair = metrics.widthDp.dp - metrics.railStartInset >= 700.dp && list.size > 1
     val stub = when { metrics.widthDp < 356 -> 48.dp; metrics.widthDp >= 550 -> 64.dp; else -> 57.dp }
     val shape = RoundedCornerShape(15.dp)
-    Box(modifier.fillMaxWidth().clip(shape).background(skin.ticket).border(.7.dp, colors.cardBorder, shape)) {
+    val material = if (LocalHomeWallpaper.current != null) Modifier.wallGlass(shape)
+        else Modifier.clip(shape).background(skin.ticket).border(.7.dp, colors.cardBorder, shape)
+    Box(modifier.fillMaxWidth().then(material)) {
         LazyRow(Modifier.fillMaxWidth().padding(end = stub), state = state,
             flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start)) {
             itemsIndexed(list, key = { _, record -> record.seriesId }) { index, record ->
@@ -82,7 +87,7 @@ internal fun ContinueRow(list: List<WatchProgress>, onOpen: (String) -> Unit, mo
 private fun WatchTicket(record: WatchProgress, onOpen: (String) -> Unit, modifier: Modifier) {
     val app = IdjApp.instance
     val skin = homeSkin
-    val colors = skin.base
+    val colors = LocalHomeWallpaper.current?.colors ?: skin.base
     val go = LocalNavigate.current
     val metrics = LocalLayoutMetrics.current
     val compact = metrics.widthDp < 356

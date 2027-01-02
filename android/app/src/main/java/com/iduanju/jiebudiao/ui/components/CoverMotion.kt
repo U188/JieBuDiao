@@ -22,7 +22,9 @@ import kotlin.math.roundToInt
 
 private val CoverEase = CubicBezierEasing(.22f, .76f, .23f, 1f)
 
-internal class CoverMotion(initial: Int, private val count: Int, private val easing: Easing = CoverEase) {
+internal class CoverMotion(
+    initial: Int, private val count: Int, private val easing: Easing = CoverEase, private val durationMs: Int = 280,
+) {
     var weights by mutableStateOf(FloatArray(count) { if (it == initial) 1f else 0f })
         private set
     private var settling: Job? = null
@@ -76,7 +78,7 @@ internal class CoverMotion(initial: Int, private val count: Int, private val eas
             return
         }
         settling = scope.launch {
-            animate(0f, 1f, animationSpec = tween(280, easing = easing)) { progress, _ ->
+            animate(0f, 1f, animationSpec = tween(durationMs, easing = easing)) { progress, _ ->
                 if (progress > 0f) weights = blend(from, target, progress)
             }
         }

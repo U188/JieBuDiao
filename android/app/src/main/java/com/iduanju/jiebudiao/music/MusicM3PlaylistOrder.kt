@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.music
 
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -28,17 +29,21 @@ import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
 import com.iduanju.jiebudiao.ui.components.Hairline
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class OrderDrag(val from: Int, val to: Int, val top: Int)
+private data class OrderDrag(val from: Int, val to: Int)
 
 @Composable
 internal fun M3PlaylistOrder(tracks: List<MusicTrack>, choices: M3PlaylistSelection, close: () -> Unit, listen: () -> Unit) {
     val order = choices.order
     val colors = IdjThemeColors
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var drag by remember(order) { mutableStateOf<OrderDrag?>(null) }
+    var dragTop by remember { mutableIntStateOf(0) }
     fun move(from: Int, to: Int) {
         if (choices.order != order) return
         val target = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == to }
@@ -61,8 +66,16 @@ internal fun M3PlaylistOrder(tracks: List<MusicTrack>, choices: M3PlaylistSelect
                 if (order.getOrNull(row.index) != row.key) return@awaitEachGesture
                 down.consume()
                 val edge = 24.dp.toPx()
-                val step = 10.dp.toPx()
+                val maxSpeed = 600.dp.toPx()
                 val grab = down.position.y - row.offset
+                var speed = 0f
+                var scroll: Job? = null
+                fun updateTarget() {
+                    val target = list.layoutInfo.visibleItemsInfo.minByOrNull {
+                        abs(it.offset + it.size / 2f - dragTop - row.size / 2f)
+                    } ?: return
+                    if (order.getOrNull(target.index) == target.key) drag = OrderDrag(row.index, target.index)
+                }
                 try {
                     while (true) {
                         val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
@@ -73,18 +86,33 @@ internal fun M3PlaylistOrder(tracks: List<MusicTrack>, choices: M3PlaylistSelect
                             break
                         }
                         val finger = change.position.y
-                        when {
-                            finger < edge -> list.dispatchRawDelta(-step)
-                            finger > size.height - edge -> list.dispatchRawDelta(step)
+                        dragTop = (finger - grab).roundToInt()
+                        updateTarget()
+                        speed = maxSpeed * when {
+                            finger < edge -> (finger - edge) / edge
+                            finger > size.height - edge -> (finger - size.height + edge) / edge
+                            else -> 0f
+                        }.coerceIn(-1f, 1f)
+                        if (speed == 0f) {
+                            scroll?.cancel()
+                            scroll = null
+                        } else if (scroll?.isActive != true) {
+                            scroll = scope.launch {
+                                list.scroll(MutatePriority.UserInput) {
+                                    var previous = withFrameNanos { it }
+                                    while (speed != 0f) {
+                                        val now = withFrameNanos { it }
+                                        val seconds = (now - previous).coerceAtMost(50_000_000L) / 1_000_000_000f
+                                        previous = now
+                                        if (scrollBy(speed * seconds) == 0f) break
+                                        updateTarget()
+                                    }
+                                }
+                            }
                         }
-                        val top = finger - grab
-                        val target = list.layoutInfo.visibleItemsInfo.minByOrNull {
-                            abs(it.offset + it.size / 2f - top - row.size / 2f)
-                        } ?: break
-                        if (order.getOrNull(target.index) != target.key) break
-                        drag = OrderDrag(row.index, target.index, top.roundToInt())
                     }
                 } finally {
+                    scroll?.cancel()
                     drag = null
                 }
             }
@@ -108,7 +136,7 @@ internal fun M3PlaylistOrder(tracks: List<MusicTrack>, choices: M3PlaylistSelect
             }
             drag?.let { moving ->
                 OrderRow(tracks[order[moving.from]], moving.from, order.lastIndex,
-                    Modifier.offset { IntOffset(0, moving.top) }.shadow(5.dp, RoundedCornerShape(10.dp))
+                    Modifier.offset { IntOffset(0, dragTop) }.shadow(5.dp, RoundedCornerShape(10.dp))
                         .background(colors.surface).clearAndSetSemantics {}, {}, {})
             }
         }

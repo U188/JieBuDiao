@@ -57,6 +57,7 @@ import com.iduanju.jiebudiao.core.tvbox.Trust
 import com.iduanju.jiebudiao.core.tvbox.VodItem
 import com.iduanju.jiebudiao.data.Catalog
 import com.iduanju.jiebudiao.ui.components.CapsuleButton
+import com.iduanju.jiebudiao.ui.components.VisibleEffect
 import com.iduanju.jiebudiao.ui.components.ChipRow
 import com.iduanju.jiebudiao.ui.components.DSPage
 import com.iduanju.jiebudiao.ui.components.DSProgressBar
@@ -485,7 +486,7 @@ private fun LiveSection(pane: LivePane, live: TVBoxLiveRef, onPlay: (String, Int
                 items(chunked, key = { it.first().key }, contentType = { "channelRow" }) { pair ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = metrics.pagePadding - 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         pair.forEach { row ->
-                            if (epg) LaunchedEffect(row.key) { pane.nowPlaying(row) }
+                            if (epg) VisibleEffect(pane, row.key) { pane.nowPlaying(row) }
                             Box(Modifier.weight(1f)) {
                                 ChannelRow(row, pane.now[row.key]?.text.orEmpty(), starred(row), live.live.logo, onFavorite = { toggle(row) }) {
                                     Catalog.rememberChannel(TVBoxId.live(pane.uid), LiveKey(row.number, row.group.name, row.channel.name, row.channel.urls.firstOrNull().orEmpty()))
@@ -498,7 +499,7 @@ private fun LiveSection(pane: LivePane, live: TVBoxLiveRef, onPlay: (String, Int
                 }
             } else {
                 items(shown, key = { it.key }, contentType = { "channel" }) { row ->
-                    if (epg) LaunchedEffect(row.key) { pane.nowPlaying(row) }
+                    if (epg) VisibleEffect(pane, row.key) { pane.nowPlaying(row) }
                     ChannelRow(row, pane.now[row.key]?.text.orEmpty(), starred(row), live.live.logo, onFavorite = { toggle(row) }) {
                         Catalog.rememberChannel(TVBoxId.live(pane.uid), LiveKey(row.number, row.group.name, row.channel.name, row.channel.urls.firstOrNull().orEmpty()))
                         onPlay(TVBoxId.live(pane.uid), row.number)

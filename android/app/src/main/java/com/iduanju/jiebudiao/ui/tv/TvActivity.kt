@@ -2,7 +2,6 @@ package com.iduanju.jiebudiao.ui.tv
 
 import android.os.Bundle
 import android.view.KeyEvent
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,7 +16,7 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.bundledSkins
 
 /**
- * 电视端入口（Android TV 桌面的 Leanback 入口）：横屏全屏、常亮，固定深色主题。
+ * 电视端入口（Android TV 桌面的 Leanback 入口）：横屏全屏，固定深色主题。
  */
 class TvActivity : ComponentActivity() {
     internal var onBackKey: ((androidx.compose.ui.input.key.KeyEvent) -> Unit)? = null
@@ -37,7 +36,6 @@ class TvActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         observeHostLifecycle()
         enableEdgeToEdge()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         TvDebugBridge.install()
         setContent {
             ProvideColors(bundledSkins.original.branch(true).legacy) {

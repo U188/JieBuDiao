@@ -1,6 +1,7 @@
 package com.iduanju.jiebudiao.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -103,9 +104,31 @@ internal val mediaSkin: SkinBranch @Composable get() = LocalSkin.current.branch(
 internal val mediaColors: IdjColors @Composable get() = mediaSkin.base
 
 @Composable
+internal fun WallpaperPageColors(enabled: Boolean, content: @Composable () -> Unit) {
+    WallpaperColors(if (enabled) LocalHomeWallpaper.current?.lighting?.pageColors else null, content)
+}
+
+@Composable
+internal fun WallpaperGlassContent(enabled: Boolean = true, content: @Composable () -> Unit) {
+    WallpaperColors(if (enabled) LocalHomeWallpaper.current?.colors else null, content)
+}
+
+@Composable
+private fun WallpaperColors(palette: IdjColors?, content: @Composable () -> Unit) {
+    ProvideColors(palette ?: IdjThemeColors) {
+        CompositionLocalProvider(LocalContentColor provides (palette?.text ?: LocalContentColor.current), content = content)
+    }
+}
+
+@Composable
 internal fun SharedOverlay(content: @Composable () -> Unit) {
     val colors = IdjThemeColors
-    ProvideColors(colors.overlayColors ?: colors, content)
+    val wall = LocalHomeWallpaper.current
+    val overlay = colors.overlayColors ?: colors
+    val foreground = if (colors === wall?.lighting?.pageColors || colors === wall?.colors) overlay.text else LocalContentColor.current
+    CompositionLocalProvider(LocalHomeWallpaper provides null, LocalContentColor provides foreground) {
+        ProvideColors(overlay, content)
+    }
 }
 
 @Composable

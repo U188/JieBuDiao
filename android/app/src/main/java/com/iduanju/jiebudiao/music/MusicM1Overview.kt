@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -62,7 +63,7 @@ internal fun MusicM1Overview(
         }
     }
     val populated = if (charts) session.charts.isNotEmpty() else session.recommendations.items.isNotEmpty()
-    BoxWithConstraints(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         val width = maxWidth.coerceAtMost(540.dp)
         Column(Modifier.width(width).fillMaxHeight()) {
             MusicM1OverviewBar(title, sources, source, onBack, search, picker, { picker = true }, select,

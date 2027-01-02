@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.audiobook
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -52,14 +53,15 @@ fun AudiobookDetailScreen(
     val source = app.plugins.audiobookPlugins().firstOrNull { it.id == pluginId }
     val revision = source?.let { "${it.version}:${it.entryHash}" }
     val model = viewModel<AudiobookDetailViewModel>()
+    val store = app.rememberAudiobookStore()
     var retry by remember { mutableIntStateOf(0) }
     LaunchedEffect(pluginId, bookId, revision, retry) { model.load(pluginId, bookId, revision) }
     val book = model.book?.takeIf { it.pluginId == pluginId && it.id == bookId && model.revision == revision }
-    Box(Modifier.fillMaxSize().background(colors.bg).testTag("audiobookDetail")
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg).testTag("audiobookDetail")
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .padding(bottom = rootBottomInset()), contentAlignment = Alignment.TopCenter) {
         val content = Modifier.widthIn(max = 520.dp).fillMaxSize()
-        if (source == null || book == null) {
+        if (source == null || book == null || store == null) {
             Column(content.verticalScroll(rememberScrollState())) {
                 DetailTitle(onBack)
                 when {

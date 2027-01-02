@@ -7,6 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Policy controlling whether background music automatically resumes after a video / TTS / audiobook finishes. */
 enum class MusicResumePolicy(val key: String, val label: String, val detail: String) {
@@ -31,6 +35,7 @@ object AppAudioArbiter : DefaultLifecycleObserver {
 
     interface MusicHooks {
         fun isPlaying(): Boolean
+        fun canResume(): Boolean
         fun fadeOutAndPause()
         fun fadeInAndResume()
     }
@@ -47,8 +52,13 @@ object AppAudioArbiter : DefaultLifecycleObserver {
         private set
     private var activeSpeaker: Any? = null
 
-    private var startedHosts = 0
-    val appInForeground get() = startedHosts > 0
+    private val startedHosts = MutableStateFlow(0)
+    val appInForeground get() = startedHosts.value > 0
+
+    internal suspend fun waitForProgressTick(visibleMs: Long, backgroundMs: Long) {
+        if (appInForeground) delay(visibleMs)
+        else withTimeoutOrNull(backgroundMs) { startedHosts.first { it > 0 } }
+    }
 
     var musicInterruptedAtMs: Long? = null
         private set
@@ -75,8 +85,8 @@ object AppAudioArbiter : DefaultLifecycleObserver {
             ?.edit()?.putString(POLICY_KEY, policy.key)?.apply()
     }
 
-    override fun onStart(owner: LifecycleOwner) { startedHosts++ }
-    override fun onStop(owner: LifecycleOwner) { startedHosts-- }
+    override fun onStart(owner: LifecycleOwner) { startedHosts.value++ }
+    override fun onStop(owner: LifecycleOwner) { startedHosts.value-- }
 
     /** Pure decision helper for unit tests and runtime evaluation. */
     fun shouldAutoResumeMusic(
@@ -116,26 +126,18 @@ object AppAudioArbiter : DefaultLifecycleObserver {
         if (activeOwner != owner || activeSpeaker !== speaker) return
         activeSpeaker = null
         val started = musicInterruptedAtMs
-        val shouldResume = if (started != null && musicInterruptedBy == owner) {
-            val res = shouldAutoResumeMusic(
+        val music = musicHooks
+        val shouldResume = started != null && musicInterruptedBy == owner &&
+            shouldAutoResumeMusic(
                 policy = resumePolicy,
                 wasPlayingBeforeInterrupt = true,
                 elapsedMs = nowMs - started,
                 appInForeground = inForeground,
                 headphoneUnplugged = headphoneUnpluggedDuringInterrupt,
-            )
-            clearPendingResume()
-            res
-        } else {
-            false
-        }
-
-        if (activeOwner == owner) {
-            activeOwner = if (shouldResume) Owner.MUSIC else Owner.NONE
-        }
-        if (shouldResume) {
-            musicHooks?.fadeInAndResume()
-        }
+            ) && music?.canResume() == true
+        clearPendingResume()
+        activeOwner = if (shouldResume) Owner.MUSIC else Owner.NONE
+        if (shouldResume) music.fadeInAndResume()
     }
 
     fun handleHeadphoneUnplugged() {

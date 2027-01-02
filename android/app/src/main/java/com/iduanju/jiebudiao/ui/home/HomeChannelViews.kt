@@ -1,5 +1,9 @@
 package com.iduanju.jiebudiao.ui.home
 
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.wallGlass
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -97,7 +101,10 @@ internal fun ChannelMasthead(
     val scope = rememberCoroutineScope()
     val settings = app.settings
     val colors = IdjThemeColors
-    val header = homeSkin.headerColors
+    val wallpaper = LocalHomeWallpaper.current
+    val header = wallpaper?.colors ?: homeSkin.headerColors
+    @Composable fun Modifier.control() = if (wallpaper == null) ymControlSurface(CircleShape, floating = false, panel = header.card)
+        else wallGlass(CircleShape, lens = true)
     val controlInk = header.secondary
     val haptics = rememberHaptics()
     val visibleTokens = remember(entries) { entries.map { it.token } }
@@ -319,7 +326,7 @@ internal fun ChannelMasthead(
         }
         if (onFind != null) {
             Box(Modifier.size(44.dp, 48.dp).pressClick(label = "筛选找片", onClick = onFind), contentAlignment = Alignment.CenterEnd) {
-                Box(Modifier.size(32.dp).ymControlSurface(CircleShape, floating = false, panel = header.card), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp).control(), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Camera, null, tint = controlInk, modifier = Modifier.size(18.dp))
                 }
             }
@@ -329,7 +336,7 @@ internal fun ChannelMasthead(
                 .padding(end = 4.dp),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            Box(Modifier.size(32.dp).ymControlSurface(CircleShape, floating = false, panel = header.card), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(32.dp).control(), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Search, null, tint = controlInk, modifier = Modifier.size(17.dp))
             }
         }
@@ -339,7 +346,7 @@ internal fun ChannelMasthead(
             contentAlignment = Alignment.Center,
         ) {
             Row(
-                Modifier.heightIn(min = 28.dp).ymControlSurface(CircleShape, floating = false, panel = header.card).padding(horizontal = 7.dp),
+                Modifier.heightIn(min = 28.dp).control().padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -532,7 +539,7 @@ private fun ChannelTab(token: String, label: String, onClick: () -> Unit, onLong
                     translationY = (1f - selectedProgress) * 4.dp.toPx()
                 },
                 style = activeTextStyle,
-                color = colors.text,
+                color = colors.text.wallHeaderInk(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

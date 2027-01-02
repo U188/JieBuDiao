@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.data.SearchHistoryStore
 import com.iduanju.jiebudiao.music.MusicSearchGroup.Playlists
@@ -95,8 +96,7 @@ internal fun MusicM3SearchTab(
         else -> state.preferred
     }
     val comparing = state.comparing && group == Songs && withSongs
-    val app = IdjApp.instance
-    BackHandler(comparing && !app.musicPlayer.showFullPlayer && !app.audiobookPlayer.showPlayer) {
+    BackHandler(comparing && !IdjApp.instance.audioOverlayOpen) {
         state.compare(false)
     }
     fun manageSources() {
@@ -131,9 +131,9 @@ internal fun MusicM3SearchTab(
                 focus.clearFocus()
                 if (comparing) state.compare(false) else onBack()
             }) {
-                Icon(Icons.Filled.ChevronLeft, if (comparing) "结束对照" else "返回推荐歌单", tint = colors.text)
+                Icon(Icons.Filled.ChevronLeft, if (comparing) "结束对照" else "返回推荐歌单", tint = colors.text.wallHeaderInk())
             }
-            Text("搜索", Modifier.semantics { heading() }, color = colors.text,
+            Text("搜索", Modifier.semantics { heading() }, color = colors.text.wallHeaderInk(),
                 style = MusicType.page)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 DiscoverSourcePicker(sources, session, { focus.clearFocus(); onSource(it) }, ::manageSources)

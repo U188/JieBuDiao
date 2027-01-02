@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.ui.profile
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -86,7 +87,7 @@ fun ActorProfileScreen(actor: HGCelebrity, onBack: () -> Unit, onOpen: (String) 
             grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > heroHeight * .65f
         }
     }
-    Box(Modifier.fillMaxSize().background(colors.bg), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg), contentAlignment = Alignment.TopCenter) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns), modifier = Modifier.widthIn(max = 1000.dp).fillMaxSize(), state = grid,
             contentPadding = PaddingValues(start = inset, end = inset, bottom = bottom + 18.dp),

@@ -25,7 +25,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.ui.components.ButtonSize
+import com.iduanju.jiebudiao.ui.components.ButtonTone
 import com.iduanju.jiebudiao.ui.components.GlassBottomSheet
+import com.iduanju.jiebudiao.ui.components.GlassButton
 import com.iduanju.jiebudiao.ui.components.GlassTextButton
 import com.iduanju.jiebudiao.ui.components.PlainIconButton
 import com.iduanju.jiebudiao.ui.components.pressClick
@@ -81,8 +84,21 @@ private fun PluginTypeRows(groups: Map<String, Int>, columns: Int, stackCount: B
 }
 
 @Composable
+internal fun PluginUpdateButton(count: Int, busy: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    GlassButton(
+        text = if (count > 0) "一键更新 · $count" else "一键更新",
+        modifier = modifier,
+        tone = ButtonTone.Tinted,
+        size = ButtonSize.Small,
+        enabled = !busy && count > 0,
+        onClick = onClick,
+    )
+}
+
+@Composable
 internal fun PluginDirectory(
     catalog: PluginCatalog, groups: Map<String, Int>, updates: Int, disabled: Int, busy: Boolean, onRefresh: (() -> Unit)?,
+    onUpdateAll: () -> Unit,
 ) {
     val colors = IdjThemeColors
     LazyColumn(state = catalog.directoryScroll, contentPadding = PaddingValues(top = 12.dp, bottom = 14.dp)) {
@@ -123,8 +139,10 @@ internal fun PluginDirectory(
         }
         item {
             ProfileSection("按类型浏览", compact = onRefresh != null) {
-                if (onRefresh != null) GlassTextButton("检查更新", icon = Icons.Outlined.Refresh,
-                    fontSize = 13.sp, enabled = !busy, onClick = onRefresh)
+                if (onRefresh != null) {
+                    GlassTextButton("检查更新", icon = Icons.Outlined.Refresh, fontSize = 13.sp, enabled = !busy, onClick = onRefresh)
+                    PluginUpdateButton(updates, busy, onClick = onUpdateAll)
+                }
             }
         }
         item { PluginTypeGrid(groups) { catalog.open(it) } }

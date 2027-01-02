@@ -1,5 +1,10 @@
 package com.iduanju.jiebudiao.ui.components
 
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.homeBackground
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -576,8 +581,8 @@ private fun ambientBrush(cs: List<Color>, cool: Boolean, width: Float, height: F
 /** Page ground + top glow. */
 @Composable
 fun DSPage(cool: Boolean = false, glow: Boolean = true, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    Box(modifier.fillMaxSize().background(IdjThemeColors.bg)) {
-        AmbientGlow(cool, glow)
+    Box(modifier.fillMaxSize().homeBackground(IdjThemeColors.bg)) {
+        if (LocalHomeWallpaper.current == null) AmbientGlow(cool, glow)
         content()
     }
 }
@@ -645,7 +650,11 @@ fun <T> UnderlineTabs(
             items.forEachIndexed { i, it ->
                 val on = i == idx
                 Text(label(it),
-                    color = if (on) c.text else c.secondary,
+                    color = when {
+                        !masthead -> if (on) c.text else c.secondary
+                        on -> c.text.wallHeaderInk()
+                        else -> c.secondary.wallHeaderInk(WallRole.Detail)
+                    },
                     style = if (on) activeStyle else idleStyle,
                     maxLines = 1,
                     modifier = (if (masthead) Modifier else Modifier
@@ -671,7 +680,7 @@ fun <T> UnderlineTabs(
             strokeDrawn.animateTo(1f, tween(DesignTokens.Motion.PANEL_MS, easing = FastOutSlowInEasing))
         }
         if (target != null) androidx.compose.foundation.Canvas(
-            Modifier.align(Alignment.BottomStart).offset(x = x, y = 0.dp).size(if (small) 26.dp else 34.dp, 6.dp),
+            Modifier.align(Alignment.BottomStart).offset { IntOffset(x.roundToPx(), 0) }.size(if (small) 26.dp else 34.dp, 6.dp),
         ) {
             val fullPath = androidx.compose.ui.graphics.Path().apply {
                 moveTo(2f, size.height * 0.72f)
@@ -719,7 +728,7 @@ fun <T> SegmentedTabs(items: List<T>, selected: T, label: (T) -> String, onSelec
                 .clip(thumbShape)
                 .background(c.selectionFill)
         }
-        Box(Modifier.offset(x = x).width(w).fillMaxHeight().then(thumbMod))
+        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight().then(thumbMod))
         Row(Modifier.fillMaxSize()) {
             items.forEachIndexed { i, it ->
                 val on = i == idx
@@ -852,7 +861,7 @@ fun MiniButton(title: String, onClick: () -> Unit) {
 // MARK: nav / search / headers
 
 @Composable
-fun DSNavBar(title: String, modifier: Modifier = Modifier, titleAlpha: Float = 1f, leading: @Composable () -> Unit = {}, trailing: @Composable () -> Unit = {}) {
+fun DSNavBar(title: String, modifier: Modifier = Modifier, titleAlpha: () -> Float = { 1f }, leading: @Composable () -> Unit = {}, trailing: @Composable () -> Unit = {}) {
     NavigationRow(title, modifier.padding(horizontal = 16.dp), titleAlpha, leading = leading, trailing = trailing)
 }
 

@@ -233,21 +233,29 @@ object Motion {
     val pagePopExit: ExitTransition get() =
         slideOutHorizontally(tween(MEDIUM, easing = ContinuityEase)) { it / 5 } + fadeOut(tween(SHORT))
 
+    fun replacementEnter(totalMs: Int, reduceMotion: Boolean): EnterTransition =
+        if (reduceMotion) fadeIn(tween(REDUCED_FADE))
+        else fadeIn(tween(totalMs / 2, easing = ContinuityEase))
+
+    fun replacementExit(totalMs: Int, reduceMotion: Boolean): ExitTransition =
+        if (reduceMotion) fadeOut(tween(REDUCED_FADE))
+        else fadeOut(tween(totalMs / 2, easing = Accelerate))
+
     fun pagePushEnter(reduceMotion: Boolean): EnterTransition =
         if (reduceMotion) fadeIn(tween(REDUCED_FADE))
-        else slideInHorizontally(tween(EXPAND_FULL, easing = ContinuityEase)) { it / 5 } + incomingFade(EXPAND_FULL)
+        else slideInHorizontally(tween(EXPAND_FULL, easing = ContinuityEase)) { it / 5 } + replacementEnter(EXPAND_FULL, false)
 
     fun pagePushExit(reduceMotion: Boolean): ExitTransition =
         if (reduceMotion) fadeOut(tween(REDUCED_FADE))
-        else slideOutHorizontally(tween(EXPAND_FULL, easing = ContinuityEase)) { -it / 12 } + outgoingFade(EXPAND_FULL)
+        else slideOutHorizontally(tween(EXPAND_FULL, easing = ContinuityEase)) { -it / 12 } + replacementExit(EXPAND_FULL, false)
 
     fun pagePopEnter(reduceMotion: Boolean): EnterTransition =
         if (reduceMotion) fadeIn(tween(REDUCED_FADE))
-        else slideInHorizontally(tween(MENU_DRAWER, easing = ContinuityEase)) { -it / 12 } + incomingFade(MENU_DRAWER)
+        else slideInHorizontally(tween(MENU_DRAWER, easing = ContinuityEase)) { -it / 12 } + replacementEnter(MENU_DRAWER, false)
 
     fun pagePopExit(reduceMotion: Boolean): ExitTransition =
         if (reduceMotion) fadeOut(tween(REDUCED_FADE))
-        else slideOutHorizontally(tween(MENU_DRAWER, easing = ContinuityEase)) { it / 5 } + outgoingFade(MENU_DRAWER)
+        else slideOutHorizontally(tween(MENU_DRAWER, easing = ContinuityEase)) { it / 5 } + replacementExit(MENU_DRAWER, false)
 
     private val videoFade = tween<Float>(LONG, easing = FastOutSlowInEasing)
     fun videoEnter(reduceMotion: Boolean) = fadeIn(if (reduceMotion) tween(REDUCED_FADE) else videoFade)
@@ -261,13 +269,13 @@ object Motion {
         if (reduceMotion || direction == 0) fadeIn(tween(REDUCED_FADE))
         else slideInHorizontally(tween(CAPSULE, easing = ContinuityEase)) { w ->
             (w * 0.10f).toInt() * if (direction > 0) 1 else -1
-        } + incomingFade(CAPSULE)
+        } + replacementEnter(CAPSULE, false)
 
     fun tabExit(direction: Int, reduceMotion: Boolean): ExitTransition =
         if (reduceMotion || direction == 0) fadeOut(tween(REDUCED_FADE))
         else slideOutHorizontally(tween(CAPSULE, easing = ContinuityEase)) { w ->
             (w * 0.06f).toInt() * if (direction > 0) -1 else 1
-        } + outgoingFade(CAPSULE)
+        } + replacementExit(CAPSULE, false)
 }
 
 /**

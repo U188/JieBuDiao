@@ -1,6 +1,6 @@
 package com.iduanju.jiebudiao.ui.profile
 
-import androidx.compose.foundation.background
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -58,11 +58,11 @@ internal fun SubPage(
     val haze = remember { HazeState() }
     val latest by rememberUpdatedState(pinned)
     val on by remember { derivedStateOf { latest() } }
-    if (under) Box(Modifier.fillMaxSize().background(IdjThemeColors.bg)) {
+    if (under) Box(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg)) {
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 44.dp
         Box(Modifier.fillMaxSize().then(if (com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)) { content(top) }
         SubPageHeader(title, onBack, on, haze, trailing)
-    } else Column(Modifier.fillMaxSize().background(IdjThemeColors.bg)) {
+    } else Column(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg)) {
         SubPageHeader(title, onBack, on, null, trailing)
         Box(Modifier.fillMaxWidth().weight(1f)) { content(0.dp) }
     }

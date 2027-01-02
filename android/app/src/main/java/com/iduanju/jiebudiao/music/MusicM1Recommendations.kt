@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
@@ -235,9 +236,9 @@ private fun RecommendationTitle(item: MusicPlaylist, marked: Boolean, modifier: 
     val count = item.displayTrackCount
     val credit = if (caption || count <= 0) item.subtitle else if (item.subtitle.isBlank()) "$count 首" else "$count 首 · ${item.subtitle}"
     Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(item.name, color = if (marked) colors.accent else colors.text, style = if (caption) IdjType.sectionTitle else MusicType.row,
+        WallCaption(item.name, role = if (marked) null else WallRole.Title, color = if (marked) colors.accent else colors.text, style = if (caption) IdjType.sectionTitle else MusicType.row,
             maxLines = lines, overflow = TextOverflow.Ellipsis)
-        if (credit.isNotBlank()) Text(credit, color = colors.secondary, style = IdjType.meta,
+        if (credit.isNotBlank()) WallCaption(credit, color = colors.secondary, style = IdjType.meta,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

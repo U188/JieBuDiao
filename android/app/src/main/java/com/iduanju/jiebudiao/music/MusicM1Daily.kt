@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -133,7 +135,7 @@ internal fun MusicM1DailyScreen(
         selectedId = id
         app.musicStore.selectCatalog(id)
     }
-    Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         key(page) {
             var requested by remember { mutableIntStateOf(if (page != null && page.result == null) 1 else 0) }
             val loading = requested > 0
@@ -387,14 +389,14 @@ private fun DailyTrack(
                         else Icon(if (app.musicPlayer.isPlaying) Icons.Filled.GraphicEq else Icons.Filled.Pause,
                             "当前曲目", Modifier.size(16.dp), tint = colors.accent)
                     }
-                    Text(track.title, Modifier.weight(1f, fill = false), color = if (current) colors.accent else colors.text,
+                    WallCaption(track.title, Modifier.weight(1f, fill = false), role = if (current) null else WallRole.Title, color = if (current) colors.accent else colors.text,
                         style = IdjType.workTitle.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = if (current) FontWeight.Bold else FontWeight.SemiBold),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(credit, color = colors.secondary, style = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                WallCaption(credit, color = colors.secondary, style = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (duration) Text(track.formattedDuration, style = IdjType.meta, color = colors.tertiary)
+            if (duration) WallCaption(track.formattedDuration, style = IdjType.meta, color = colors.tertiary)
         }
         MusicM1FavoriteButton(track, cover = true)
         IconButton({ menu = true }, Modifier.size(48.dp)) {

@@ -42,6 +42,8 @@ import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallInk
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
@@ -137,6 +139,7 @@ internal fun FeedTabs(
             val active = selected == index
             Box(Modifier.sizeIn(minWidth = 40.dp, minHeight = 44.dp)
                 .selectable(active, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(index) }
+                .wallInk(if (active) WallRole.Title else WallRole.Detail)
                 .drawBehind {
                     if (active) {
                         val baseline = size.height - 5.dp.toPx()
@@ -177,7 +180,7 @@ private fun EditorialTab(
             }
         }
         val action = onOpen.takeIf { plugin == null || (plugin.enabled && hasDetail == true) }
-        val watching by remember(isPrimary) { derivedStateOf { if (isPrimary) app.library.continueWatching.take(10) else emptyList() } }
+        val watching = if (isPrimary) app.rememberLibrary()?.homeWatching.orEmpty() else emptyList()
         val scope = rememberCoroutineScope()
         val focus = rememberSaveable { mutableStateOf<String?>(null) }
         var refreshing by remember { mutableStateOf(false) }
@@ -257,7 +260,8 @@ private fun BoardShelf(board: BoardSpec, first: Boolean, revision: String, onOpe
 @Composable
 internal fun HomeSectionHeader(title: String, more: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(title, Modifier.weight(1f), color = IdjThemeColors.text, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+        WallCaption(title, Modifier.weight(1f), role = WallRole.Section, start = true, color = IdjThemeColors.text,
+            fontSize = 18.sp, fontWeight = FontWeight.Bold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         HomeMore(more, Modifier.pressClick(label = "$title · $more", onClick = onClick))
     }
@@ -287,10 +291,10 @@ internal fun FeedCard(
                     fontWeight = FontWeight.Bold, letterSpacing = (-.6).sp)
             }
         }
-        Text(film.title, Modifier.padding(top = 8.dp).then(if (shared) Modifier.videoTitleTransition(film.seriesId) else Modifier),
-            color = colors.text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
+        WallCaption(film.title, Modifier.padding(top = 8.dp).then(if (shared) Modifier.videoTitleTransition(film.seriesId) else Modifier),
+            color = colors.text, role = WallRole.Title, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (meta.isNotBlank()) Text(meta, Modifier.padding(top = 2.dp), color = colors.secondary, fontSize = 11.5.sp,
+        if (meta.isNotBlank()) WallCaption(meta, Modifier.padding(top = 2.dp), color = colors.secondary, fontSize = 11.5.sp,
             lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -329,9 +333,9 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
             AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             HomeFmt.progress(s)?.let { HomeBadge(it, Modifier.align(Alignment.BottomEnd).padding(5.dp)) }
         }
-        Text(
+        WallCaption(
             s.title,
-            color = c.text,
+            color = c.text, role = WallRole.Title,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
@@ -340,7 +344,7 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
             modifier = Modifier.padding(top = 7.dp).then(if (shareActive) Modifier.videoTitleTransition(s.seriesId) else Modifier),
         )
         val meta = HomeFmt.meta(s)
-        if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+        if (meta.isNotEmpty()) WallCaption(meta, Modifier.padding(top = 2.dp), color = c.secondary, fontSize = 11.sp, maxLines = 1)
     }
 }
 

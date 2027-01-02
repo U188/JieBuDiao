@@ -27,6 +27,8 @@ internal class DlnaProxy internal constructor(
     private val allowedClient: String,
 ) {
     private val resourceLock = Any()
+    @Volatile private var lastTraffic = -TRAFFIC_WINDOW_MS
+    internal fun recentTraffic() = android.os.SystemClock.elapsedRealtime() - lastTraffic < TRAFFIC_WINDOW_MS
     private val resources = HashMap<String, URI>()
     private val resourceIds = LinkedHashMap<URI, String>(32, 0.75f, true)
     private val currentManifestUris = LinkedHashSet<URI>()
@@ -140,7 +142,15 @@ internal class DlnaProxy internal constructor(
             }
             val length = response.header("Content-Length")?.toLongOrNull() ?: response.body?.contentLength() ?: -1L
             val headers = responseHeaders(response).toMutableMap()
-            val reply = ProxyReply(response.code, responseType.ifEmpty { "application/octet-stream" }, response.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0)), headers, length)
+            val input = response.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
+            val tracked = if (!response.isSuccessful) input else object : java.io.FilterInputStream(input) {
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+                    val bytes = super.read(buffer, offset, count)
+                    if (bytes > 0) lastTraffic = android.os.SystemClock.elapsedRealtime()
+                    return bytes
+                }
+            }
+            val reply = ProxyReply(response.code, responseType.ifEmpty { "application/octet-stream" }, tracked, headers, length)
             responseHandedOff = true
             return reply
         } finally {
@@ -158,9 +168,12 @@ internal class DlnaProxy internal constructor(
     private fun hlsReply(code: Int, method: String, bytes: ByteArray) = ProxyReply(
         code, "application/vnd.apple.mpegurl", if (method == "HEAD") ByteArrayInputStream(ByteArray(0)) else ByteArrayInputStream(bytes),
         mapOf("Cache-Control" to "no-store"), bytes.size.toLong()
-    )
+    ).also {
+        if (method == "GET" && code in 200..299 && bytes.isNotEmpty()) lastTraffic = android.os.SystemClock.elapsedRealtime()
+    }
 
     companion object {
+        private const val TRAFFIC_WINDOW_MS = 30_000L
         internal const val MAX_RESOURCES = 512
         internal const val MAX_HLS_HEAD_BYTES = 2 * 1024 * 1024
 

@@ -25,6 +25,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.music.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.wallGlassColors
 
 @Composable
 internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, width: Dp, shift: Dp) {
@@ -37,7 +38,7 @@ internal fun AudiobookMiniPlayer(modifier: Modifier, collapse: State<Float>, wid
         collapse, width, shift, "audiobookMini", scrub, player.durationMs / 1000.0, ::listeningTime, dismissLabel = "停止收听",
         subtitle = {
             Text(player.error ?: player.chapter?.title ?: "正在加载…", fontSize = 12.sp, lineHeight = 17.sp,
-                color = IdjThemeColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = wallGlassColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }, actions = { previous, next ->
             MiniTransport(key, "audiobookMini", player.canPause, player.loading, player::toggle,
                 if (previous) player::previous else null, if (next) player::next else null,

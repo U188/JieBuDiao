@@ -1,6 +1,6 @@
 package com.iduanju.jiebudiao.ui.detail
 
-import androidx.compose.foundation.background
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,8 +46,8 @@ object EpisodeGroups {
 fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> Unit, onPlayFromBeginning: (String, Int) -> Unit = onPlay, onOpenSeries: (String) -> Unit = {}) {
     val c = IdjThemeColors
     val ia = IdjApp.instance
-    val lib = ia.library
     val vm: DetailViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "detail:$seriesId") { DetailViewModel(seriesId) }
+    val lib = ia.rememberLibrary() ?: return GlassLoadingBar()
     val state by vm.state.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
     val activeSid = state.activeSid
     val reenable = com.iduanju.jiebudiao.data.Catalog.reenableAction(activeSid)
@@ -132,7 +132,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     val haze = remember { HazeState() }
     val contentWidth = if (twoPane) metrics.detailMaxWidth else 680.dp
     Box(
-        Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding(),
+        Modifier.fillMaxSize().homeBackground(c.bg).statusBarsPadding().navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         Row(

@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.ui.components
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -144,8 +146,8 @@ private fun StateBlock(title: String, note: String?, icon: ImageVector, actionTe
     val c = IdjThemeColors
     Column(modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         IconWell(icon, 60.dp)
-        Text(title, color = c.text, style = IdjType.workTitle, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
-        if (!note.isNullOrEmpty()) Text(note, color = c.secondary, style = IdjType.meta, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+        WallCaption(title, Modifier.padding(top = 14.dp), role = WallRole.Title, color = c.text, style = IdjType.workTitle, textAlign = TextAlign.Center)
+        if (!note.isNullOrEmpty()) WallCaption(note, Modifier.padding(top = 8.dp), color = c.secondary, style = IdjType.meta, textAlign = TextAlign.Center)
         if (actionText != null) GlassButton(actionText, Modifier.padding(top = 16.dp), ButtonTone.Primary, ButtonSize.Regular, onClick = onAction)
     }
 }

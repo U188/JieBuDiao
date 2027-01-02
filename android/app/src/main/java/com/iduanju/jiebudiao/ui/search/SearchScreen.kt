@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.ui.search
 
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
@@ -44,10 +46,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -96,7 +100,7 @@ fun SearchScreen(
     val c = IdjThemeColors
     val metrics = LocalLayoutMetrics.current
     val ia = IdjApp.instance
-    val lib = ia.library
+    val lib = ia.rememberLibrary() ?: return GlassLoadingBar()
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -372,9 +376,8 @@ fun SearchScreen(
     }
     BackHandler(enabled = scopeMenuOpen || editing || query.isNotEmpty() || submitted.isNotEmpty()) { back() }
 
-    val bgColor = c.bg
     val reduceMotion = LocalReduceMotion.current
-    val searchBackdrop = rememberGlassBackdrop(bgColor)
+    val searchBackdrop = if (LocalHomeWallpaper.current == null) rememberGlassBackdrop(c.bg) else null
     DisposableEffect(Unit) {
         onDispose {
             focusManager.clearFocus(force = true)
@@ -396,9 +399,12 @@ fun SearchScreen(
         onOpenDetail(sid)
     }
 
-    Box(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
-        // Content layer recorded into backdrop for floating Liquid Glass header
-        Box(Modifier.fillMaxSize().glassBackdropSource(searchBackdrop, bgColor)) {
+    Box(Modifier.fillMaxSize().homeBackground(c.bg).statusBarsPadding()) {
+        val content = if (searchBackdrop != null) Modifier.glassBackdropSource(searchBackdrop, c.bg)
+        else Modifier.drawWithContent {
+            clipRect(top = topBarH.toPx()) { this@drawWithContent.drawContent() }
+        }
+        Box(Modifier.fillMaxSize().then(content)) {
             when {
                 sources.isEmpty() -> {
                     val go = com.iduanju.jiebudiao.ui.LocalNavigate.current
@@ -492,8 +498,7 @@ fun SearchScreen(
             }
         }
 
-        // Subtle gradient scrim beneath floating header
-        Box(
+        if (searchBackdrop != null) Box(
             Modifier
                 .fillMaxWidth()
                 .height(topBarH + 14.dp)

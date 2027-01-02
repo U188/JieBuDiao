@@ -23,6 +23,8 @@ import com.iduanju.jiebudiao.data.SearchHistoryStore
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 
 @Composable
 internal fun NovelSourceSwitch(sources: List<NovelSource>, selected: String, all: Boolean, onSelect: (String) -> Unit, onManage: () -> Unit) {
@@ -36,11 +38,11 @@ internal fun NovelSourceSwitch(sources: List<NovelSource>, selected: String, all
         if (id != selected) onSelect(id)
     }
     BoxWithConstraints(Modifier.widthIn(max = 210.dp)) {
-        if (maxWidth < 78.dp) PlainIconButton(BooksIcon, "选择书源", onClick = { open = true })
+        if (maxWidth < 78.dp) PlainIconButton(BooksIcon, "选择书源", tint = colors.text.wallHeaderInk(trailing = true), onClick = { open = true })
         else StackedSourceSwitch(sources.getOrNull(index)?.name ?: allLabel, "选择书源", index + offset, sources.size + offset,
             { choose(sources.getOrNull(it - offset)?.id.orEmpty()) }, { open = true }, modifier = Modifier.widthIn(min = 48.dp),
             expanded = open, compact = true, muted = true) {
-            if (maxWidth >= 112.dp) Icon(BooksIcon, null, Modifier.size(20.dp), tint = colors.secondary)
+            if (maxWidth >= 112.dp) Icon(BooksIcon, null, Modifier.size(20.dp), tint = colors.secondary.wallHeaderInk(WallRole.Detail, trailing = true))
         }
     }
     if (!open) return

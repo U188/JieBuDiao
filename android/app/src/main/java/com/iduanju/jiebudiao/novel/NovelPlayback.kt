@@ -28,6 +28,7 @@ import androidx.media3.session.MediaSession
 import com.iduanju.jiebudiao.MainActivity
 import com.iduanju.jiebudiao.core.novel.NovelMedia
 import com.iduanju.jiebudiao.music.AppAudioArbiter
+import com.iduanju.jiebudiao.playback.redirectMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +38,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /** Transport intent survives a gate pause and chapter resolution, but never an explicit user pause. */
 internal class NovelVideoPlaybackGate {
@@ -73,7 +76,8 @@ object NovelPlayback {
         }
     }
     /** One book's chapters. [resolve] blocks on the network and only runs off the main thread. */
-    class Queue(val key: String, val book: String, val type: Int, val titles: List<String>, val cover: String = "", val source: com.iduanju.jiebudiao.core.novel.NovelSource, val resolve: (Int) -> NovelMedia)
+    class Queue(val key: String, val book: String, val type: Int, val titles: List<String>, val cover: String = "",
+        val source: com.iduanju.jiebudiao.core.novel.NovelSource, val resolve: (Int) -> NovelMedia, val readerAudio: Boolean = false)
 
     class State(val queue: Queue, val index: Int, val media: NovelMedia?, val failure: String?) {
         val title: String get() = queue.titles.getOrElse(index) { queue.book }
@@ -221,6 +225,10 @@ object NovelPlayback {
                 }
                 if (state?.video != true || internalTransport) return
                 videoGate.transport(playWhenReady)
+                if (!playWhenReady && !videoVisible) {
+                    prefetch?.cancel()
+                    if (exo.playbackState != Player.STATE_IDLE) updateTransport { exo.stop() }
+                }
                 if (playWhenReady && !videoGate.shouldPlay(state?.media != null, job?.isActive == true)) {
                     updateTransport { exo.pause() }
                 }
@@ -283,13 +291,27 @@ object NovelPlayback {
 
     /** Goes on with the next chapter's prefetched address; [skip] resolves it when there is none yet. */
     private fun advance(to: Int) {
-        val ready = upcoming?.takeIf { it.first == to }?.second
-        skip(to, ready = ready, prefetched = ready != null)
+        skip(to, prefetched = upcoming?.takeIf { it.first == to }?.second)
     }
 
-    private fun skip(to: Int, positionMs: Long = 0, retry: Boolean = false, ready: NovelMedia? = null, prefetched: Boolean = false) {
+    private fun resumePreparedAudio(current: State): Boolean {
+        val player = exo ?: return false
+        val item = player.currentMediaItem ?: return false
+        if (player.playerError != null || item.mediaId != current.index.toString() ||
+            item.localConfiguration?.uri?.toString() != current.media?.url) return false
+        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return false
+        updateTransport { player.play() }
+        if (player.playbackState == Player.STATE_READY) prefetchNext()
+        return true
+    }
+
+    private fun skip(to: Int, positionMs: Long = 0, retry: Boolean = false, prefetched: NovelMedia? = null, resume: State? = null) {
         val queue = state?.queue ?: return
-        job?.cancel(); prefetch?.cancel(); upcoming = null
+        job?.cancel()
+        if (resume == null) {
+            prefetch?.cancel()
+            upcoming = null
+        }
         if (!retry) recovered = 0
         val context = app ?: return
         val preparation = if (queue.type != 4) {
@@ -297,16 +319,25 @@ object NovelPlayback {
             audioRequested = true
             NovelPlaybackService.beginPreparation(context)
         } else null
-        state = State(queue, to, null, null)
-        updateTransport { exo?.pause() }
+        if (resume == null) {
+            state = State(queue, to, null, null)
+            updateTransport { exo?.pause() }
+        }
         job = main.launch {
             try {
                 if (preparation != null && !NovelPlaybackService.prepare(context, preparation)) {
                     throw IllegalStateException("无法启动播放服务，请返回应用后重试")
                 }
-                val media = ready ?: runInterruptible(Dispatchers.IO) { queue.resolve(to) }
                 ensureActive()
-                load(queue, to, media, positionMs, resolvedNow = !prefetched)
+                if (resume != null) {
+                    if (state !== resume || !audioRequested) return@launch
+                    if (resumePreparedAudio(resume)) return@launch
+                    state = State(queue, to, null, null)
+                }
+                val cached = resume?.media ?: prefetched
+                val media = cached ?: runInterruptible(Dispatchers.IO) { queue.resolve(to) }
+                ensureActive()
+                load(queue, to, media, positionMs, resolvedNow = cached == null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -330,8 +361,26 @@ object NovelPlayback {
         }
     }
 
+    private val pluginReaderClient by lazy {
+        OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false).followSslRedirects(false)
+            .addInterceptor { chain ->
+                var request = chain.request()
+                repeat(6) {
+                    val response = chain.proceed(request)
+                    if (response.code !in listOf(301, 302, 303, 307, 308)) return@addInterceptor response
+                    val location = response.header("Location")
+                    response.close()
+                    val next = location?.let(request.url::resolve) ?: throw IOException("音频重定向地址无效")
+                    request = request.redirectMedia(next)
+                }
+                throw IOException("音频重定向异常")
+            }.build()
+    }
+
     private fun source(queue: Queue, index: Int, media: NovelMedia): MediaSource {
-        val client = guarded.newBuilder()
+        val client = (if (queue.readerAudio) pluginReaderClient else guarded).newBuilder()
             .addInterceptor {
                 SourceMemo.requireEnabled(queue.source)
                 it.proceed(guardedMediaRequest(it.request(), media.url))
@@ -352,7 +401,10 @@ object NovelPlayback {
         override fun play() {
             val current = NovelPlayback.state ?: return
             if (!current.video) {
-                if (!audioRequested) skip(current.index, if (current.media == null || playbackState == Player.STATE_ENDED) 0 else currentPosition, ready = current.media)
+                if (audioRequested) return
+                val position = if (current.media == null || playbackState == Player.STATE_ENDED) 0 else currentPosition
+                val resume = current.takeIf { it.media != null && it.failure == null && playerError == null }
+                skip(current.index, position, resume = resume)
                 return
             }
             videoGate.transport(true)

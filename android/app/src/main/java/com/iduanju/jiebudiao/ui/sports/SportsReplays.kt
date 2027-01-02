@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -171,11 +174,11 @@ internal fun ReplayPreview(models: List<ReplayViewModel>, more: () -> Unit,
                                 RoundIconButton(Icons.Rounded.PlayArrow, "播放回放，${match.nbaTitle(false)}", Tone.Overlay, 28.dp) { target = row }
                             }
                         }
-                        Text(match.nbaTitle(false), Modifier.padding(top = 11.dp), style = IdjType.workTitle, fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Ivory)
+                        WallCaption(match.nbaTitle(false), Modifier.padding(top = 11.dp), style = IdjType.workTitle, fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Ivory, role = WallRole.Title)
                         val day = match.recordedDay()?.let { "${it.monthValue} 月 ${it.dayOfMonth} 日" }
                         val info = listOfNotNull(day, row.source.name.takeIf { models.size > 1 }).joinToString(" · ")
-                        if (info.isNotEmpty()) Text(info, Modifier.padding(top = 4.dp), style = TimeStyle, color = Muted)
+                        if (info.isNotEmpty()) WallCaption(info, Modifier.padding(top = 4.dp), style = TimeStyle, color = Muted)
                     }
                 }
                 if (rows.size == 1) Spacer(Modifier.weight(1f))

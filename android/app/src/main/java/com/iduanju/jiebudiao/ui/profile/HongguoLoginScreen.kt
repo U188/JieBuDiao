@@ -49,6 +49,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +91,7 @@ import com.iduanju.jiebudiao.ui.components.decodeQrBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -467,14 +471,16 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
     var qrCsrfToken by remember { mutableStateOf<String?>(null) }
     var qrTraceId by remember { mutableStateOf<String?>(null) }
     var verifyingNow by remember { mutableStateOf(false) }
+    val verifying = remember { java.util.concurrent.atomic.AtomicBoolean() }
     val qrSeq = remember { AtomicLong(0L) }
     var savingQr by remember { mutableStateOf(false) }
     var saveNotice by remember { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    fun resumed() = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
     suspend fun verifyQrAndLogin(userInitiated: Boolean) {
-        if (loggedInName != null) return
+        if (!resumed() || loggedInName != null || !verifying.compareAndSet(false, true)) return
         if (userInitiated) verifyingNow = true
         try {
             webView?.evaluateJavascript("window.__idjActions && window.__idjActions.pollQrNow();", null)
@@ -493,11 +499,10 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                     else -> Unit
                 }
             }
+            if (!resumed()) return
             val p = account.refreshProfile()
             if (p != null) {
                 loggedInName = p.nickname
-                delay(600)
-                currentOnBack()
                 return
             }
             if (pollRes is HongguoWebAccount.QRPollResult.Confirmed) {
@@ -505,8 +510,6 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                 val p2 = account.refreshProfile()
                 if (p2 != null) {
                     loggedInName = p2.nickname
-                    delay(600)
-                    currentOnBack()
                     return
                 }
             }
@@ -520,6 +523,7 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                 }
             }
         } finally {
+            verifying.set(false)
             if (userInitiated) verifyingNow = false
         }
     }
@@ -533,26 +537,35 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && loggedInName == null) {
-                scope.launch {
-                    for (ms in longArrayOf(0L, 650L, 1800L)) {
-                        if (ms > 0L) delay(ms)
-                        if (loggedInName != null) break
-                        verifyQrAndLogin(userInitiated = false)
-                    }
-                }
+    val expired = qrStatus == "expired"
+    LifecycleResumeEffect(webView, expired) {
+        val view = webView
+        if (!expired) {
+            view?.onResume()
+            if (isTrustedHongguoHost(hostOf(view?.url))) view?.evaluateJavascript(BRIDGE_JS, null)
+        }
+        onPauseOrDispose {
+            if (webView === view) {
+                view?.evaluateJavascript("clearInterval(window.__idjStateObserver);clearInterval(window.__idjLoginOpenTimer);", null)
+                view?.onPause()
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) {
-        while (isActive && loggedInName == null) {
-            delay(2200)
-            verifyQrAndLogin(userInitiated = false)
+    LaunchedEffect(lifecycleOwner, loggedInName) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (loggedInName != null) {
+                delay(600)
+                currentOnBack()
+                return@repeatOnLifecycle
+            }
+            while (isActive && loggedInName == null) {
+                if (qrStatus == "expired") {
+                    androidx.compose.runtime.snapshotFlow { qrStatus }.first { it != "expired" }
+                }
+                verifyQrAndLogin(userInitiated = false)
+                delay(2200)
+            }
         }
     }
 
@@ -654,10 +667,6 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                                 onQr = { dataUrl, status ->
                                     val seq = qrSeq.incrementAndGet()
                                     scope.launch {
-                                        if (status == "expired" && !qrToken.isNullOrBlank() && qrStatus != "expired") {
-                                            verifyQrAndLogin(userInitiated = false)
-                                            return@launch
-                                        }
                                         val decoded = if (dataUrl.isNotBlank()) {
                                             withContext(Dispatchers.Default) {
                                                 decodeQrBitmap(dataUrl.substringAfter("base64,", "").trim())
@@ -719,13 +728,13 @@ fun HongguoLoginScreen(onBack: () -> Unit) {
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
                                 super.onPageCommitVisible(view, url)
                                 pageHost.set(hostOf(url))
-                                if (isTrustedHongguoHost(hostOf(url))) view?.evaluateJavascript(BRIDGE_JS, null)
+                                if (resumed() && qrStatus != "expired" && isTrustedHongguoHost(hostOf(url))) view?.evaluateJavascript(BRIDGE_JS, null)
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 pageHost.set(hostOf(url))
-                                if (isTrustedHongguoHost(hostOf(url))) view?.evaluateJavascript(BRIDGE_JS, null)
+                                if (resumed() && qrStatus != "expired" && isTrustedHongguoHost(hostOf(url))) view?.evaluateJavascript(BRIDGE_JS, null)
                             }
                         }
                         loadUrl(HongguoWebAccount.WEB_ORIGIN)

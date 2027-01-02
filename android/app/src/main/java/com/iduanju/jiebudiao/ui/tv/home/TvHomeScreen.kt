@@ -145,7 +145,7 @@ private fun shelfScroll(id: String): ScrollState = TvMemory.stateOf(LocalTvPageM
 /** 继续观看：只保留属于已启用片源的记录；没有记录时不显示。 */
 @Composable
 private fun ContinueShelf(scroll: ScrollState) {
-    val library = com.iduanju.jiebudiao.IdjApp.instance.library
+    val library = com.iduanju.jiebudiao.IdjApp.instance.rememberLibrary() ?: return
     val navigate = LocalTvNavigate.current
     val records = library.continueWatching.filter { TvSourceRepo.isShowVisible(it.seriesId) }.take(CONTINUE_LIMIT)
     if (records.isEmpty()) return

@@ -86,6 +86,7 @@ fun TvDetailScreen(seriesId: String) {
     var attempt by remember(seriesId) { mutableIntStateOf(0) }
     val registry = LocalTvRegistry.current
     LaunchedEffect(seriesId, attempt) { error = loadDetail(seriesId) { detail = it } }
+    if (IdjApp.instance.rememberLibrary() == null) return
     var discoveredSeasons by remember(seriesId, attempt) {
         mutableStateOf<List<HGSeries>>(emptyList())
     }

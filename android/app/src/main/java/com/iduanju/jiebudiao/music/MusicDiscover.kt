@@ -1,5 +1,11 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallGlass
+import com.iduanju.jiebudiao.ui.theme.wallGlassColors
+import com.iduanju.jiebudiao.ui.theme.wallInk
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -108,7 +114,7 @@ internal fun DiscoverTab(
                     if (source == null) item("install") {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             EmptyState("添加音乐音源", note = "安装音乐插件，或连接个人 NAS", actionText = "管理插件") { go("plugins") }
-                            TextButton({ go(MusicRoutes.NAS) }) { Text("连接个人 NAS") }
+                            TextButton({ go(MusicRoutes.NAS) }) { WallCaption("连接个人 NAS", color = Color.Unspecified, role = WallRole.Action) }
                         }
                     }
                     val loading = session.loading && !quick && chart == null && sheets.isEmpty()
@@ -245,20 +251,21 @@ private fun ShelfHeading(title: String, shuffle: (() -> Unit)? = null, action: S
     val gap = if (LocalLayoutMetrics.current.heightDp <= 660) 12.dp else 16.dp
     Row(Modifier.fillMaxWidth().padding(bottom = if (onOpen != null || shuffle != null) gap - 8.dp else gap).heightIn(min = 32.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, Modifier.weight(1f).spreadTitle().semantics { heading() }, style = IdjType.sectionTitle, color = colors.text,
-            fontWeight = FontWeight.Bold,
+        WallCaption(title, Modifier.weight(1f).spreadTitle().semantics { heading() }, role = WallRole.Section, start = true,
+            style = IdjType.sectionTitle, color = colors.text, fontWeight = FontWeight.Bold,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (note != null) Text(note, style = IdjType.meta, color = colors.tertiary)
+        if (note != null) WallCaption(note, style = IdjType.meta, color = colors.tertiary)
         if (shuffle != null) Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressClick(onClick = shuffle),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Filled.Refresh, null, Modifier.size(14.dp), tint = colors.secondary)
-            Text("换一批", style = IdjType.meta, color = colors.secondary)
+            Icon(Icons.Filled.Refresh, null, Modifier.size(14.dp), tint = colors.secondary.wallInk(WallRole.Action))
+            WallCaption("换一批", style = IdjType.meta, color = colors.secondary, role = WallRole.Action)
         }
         if (onOpen != null) Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .pressClick(label = if (action == "全部") "全部$title" else action, onClick = onOpen),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-            if (action != "全部") Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.padding(end = 6.dp).size(14.dp), tint = colors.secondary)
-            Text(action, style = IdjType.meta, color = if (action == "全部") colors.accent else colors.secondary)
+            val ink = if (action == "全部") colors.accent else colors.secondary
+            if (action != "全部") Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.padding(end = 6.dp).size(14.dp), tint = ink.wallInk(WallRole.Action))
+            WallCaption(action, style = IdjType.meta, color = ink, role = WallRole.Action)
         }
     }
 }
@@ -314,7 +321,7 @@ private fun MoodButton(scene: MusicMood, index: Int, loading: Boolean, narrow: B
             if (loading) GlassSpinner(size = 19.dp, color = colors.accent)
             else Icon(icon, null, Modifier.size(21.dp), tint = tint)
         }
-        Text(scene.title, style = IdjType.category.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.text, textAlign = TextAlign.Center,
+        WallCaption(scene.title, role = WallRole.Title, style = IdjType.category.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.text, textAlign = TextAlign.Center,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -322,7 +329,7 @@ private fun MoodButton(scene: MusicMood, index: Int, loading: Boolean, narrow: B
 @Composable
 private fun DiscoverSong(queue: List<MusicTrack>, index: Int, count: Int, narrow: Boolean) {
     val track = queue[index]
-    val colors = IdjThemeColors
+    val colors = wallGlassColors
     val player = IdjApp.instance.musicPlayer
     val active = player.hasActiveSession && player.currentTrack?.id == track.id
     val playing = active && player.canPause
@@ -332,7 +339,9 @@ private fun DiscoverSong(queue: List<MusicTrack>, index: Int, count: Int, narrow
     val shape = RoundedCornerShape(top, top, bottom, bottom)
     val leading = index < 3
     val duration = track.duration > 0 && track.duration.isFinite()
-    Row(Modifier.fillMaxWidth().background(colors.surface, shape)
+    val material = if (LocalHomeWallpaper.current == null) Modifier.background(colors.surface, shape)
+        else Modifier.wallGlass(shape, joined = count > 1)
+    Row(Modifier.fillMaxWidth().then(material)
         .padding(start = 14.dp, end = 4.dp, top = if (index == 0) 6.dp else 0.dp, bottom = if (index == count - 1) 6.dp else 0.dp)
         .heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min = 56.dp).pressClick(label = "歌曲操作，${track.title}") { menu = true },
@@ -375,10 +384,10 @@ private fun ChartLink(chart: MusicChart, index: Int, modifier: Modifier, onClick
             Text((index + 1).toString().padStart(2, '0'), style = IdjType.score.copy(fontSize = 26.sp, lineHeight = 30.sp), color = Color.White)
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(chart.name, style = IdjType.workTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+            WallCaption(chart.name, role = WallRole.Title, style = IdjType.workTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             chart.tracks.firstOrNull()?.let { first ->
-                Text(listOf(first.title, first.artist).filter { it.isNotBlank() }.joinToString(" · "),
+                WallCaption(listOf(first.title, first.artist).filter { it.isNotBlank() }.joinToString(" · "),
                     style = IdjType.meta.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

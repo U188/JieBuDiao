@@ -1,7 +1,7 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -32,7 +32,7 @@ internal fun MusicSettingsScreen(page: M5Page, onBack: () -> Unit) {
     val go = LocalNavigate.current
     val list = rememberLazyListState()
     val pad = LocalLayoutMetrics.current.editorialPadding
-    Box(Modifier.fillMaxSize().background(IdjThemeColors.bg).statusBarsPadding().musicM2Scroll(list, true),
+    Box(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg).statusBarsPadding().musicM2Scroll(list, true),
         contentAlignment = Alignment.TopCenter) {
         MusicM5Detail(page, list, pad, rootBottomInset(), open = { go(requireNotNull(it.sourceRoute)) }, back = onBack)
     }

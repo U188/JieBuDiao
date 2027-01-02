@@ -338,7 +338,7 @@ fun FeedGrid(
     var recommendationOffset by rememberSaveable(key, cacheGeneration) { mutableIntStateOf(0) }
     val rotateRecommendations = featured.isNotEmpty() && items.size > featured.size + 1
     val detail = onOpen.takeIf { hasDetail }
-    val watching by remember { derivedStateOf { IdjApp.instance.library.continueWatching.take(10) } }
+    val watching = if (isPrimary && isHomeCat && onPlayLive == null) IdjApp.instance.rememberLibrary()?.homeWatching.orEmpty() else emptyList()
     HomeFeedFrame(headerBackground = if (video) homeSkin.headerBrush else null, header = {
         if (hasCategoryRow) {
             val inset = if (video) 0.dp else metrics.pagePadding
@@ -406,10 +406,8 @@ fun FeedGrid(
                         if (featured.isNotEmpty()) item("hero", full, "hero") {
                             PosterHero(featured, focus, detail, source = sourceLabel)
                         }
-                        if (isPrimary && isHomeCat) {
-                            if (watching.isNotEmpty()) item("watching", full, "watching") {
-                                ContinueRow(watching, onOpen, Modifier.padding(top = 6.dp))
-                            }
+                        if (watching.isNotEmpty()) item("watching", full, "watching") {
+                            ContinueRow(watching, onOpen, Modifier.padding(top = 6.dp))
                         }
                         val remaining = items.size - featured.size
                         val offset = if (rotateRecommendations) recommendationOffset % remaining else 0

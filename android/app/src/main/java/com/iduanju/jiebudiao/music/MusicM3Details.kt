@@ -1,5 +1,6 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -91,7 +92,7 @@ internal fun M3DetailList(
     fun play(index: Int) {
         if (index == current) player.togglePlayPause() else player.play(tracks[index], tracks)
     }
-    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxSize()) {
             MusicDetailBar(title, "返回", pad, onBack, if (current < 0) null else ({
                 if (current >= limit) expand()
@@ -132,9 +133,9 @@ private fun DetailTrack(
                 color = if (active || ranking && index < 3) colors.accent else colors.secondary,
                 style = IdjType.action, fontWeight = if (ranking) FontWeight.Bold else FontWeight.Medium)
             if (!album) YMCoverImage(track.coverURL, Modifier.size(44.dp), corner = 10.dp)
-            M3PlaylistLabel(track.m3Title, credit, Modifier.weight(1f), active)
+            M3PlaylistLabel(track.m3Title, credit, Modifier.weight(1f), active, onWallpaper = true)
             if (LocalDensity.current.fontScale < 1.25f && track.duration.isFinite() && track.duration > 0) {
-                Text(track.formattedDuration, style = IdjType.meta, color = colors.secondary)
+                WallCaption(track.formattedDuration, style = IdjType.meta, color = colors.secondary)
             }
         }
         IconButton(onInfo) { Icon(Icons.Filled.Info, "歌曲信息，${track.m3Title}", Modifier.size(19.dp), tint = colors.secondary) }

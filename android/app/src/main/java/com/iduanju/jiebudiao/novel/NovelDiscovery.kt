@@ -1,5 +1,9 @@
 package com.iduanju.jiebudiao.novel
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+import com.iduanju.jiebudiao.ui.theme.wallInk
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
@@ -127,7 +131,7 @@ internal fun NovelDiscovery(
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     if (source != null) NovelSourceSwitch(enabled, source.id, false, onSelect, onManage)
                 }
-                if (state.category != null) PlainIconButton(Icons.Rounded.Search, "搜书", onClick = onSearch)
+                if (state.category != null) PlainIconButton(Icons.Rounded.Search, "搜书", tint = colors.text.wallHeaderInk(trailing = true), onClick = onSearch)
             }
         }
         if (groups.size > 1 || choices.isNotEmpty() || controls.isNotEmpty()) {
@@ -136,13 +140,13 @@ internal fun NovelDiscovery(
                 if (groups.size > 1) {
                     Row(Modifier.widthIn(min = 48.dp, max = 100.dp).heightIn(min = 48.dp).pressClick { showGroups = true },
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(state.group.ifBlank { "栏目" }, Modifier.weight(1f, fill = false), color = colors.text,
+                        WallCaption(state.group.ifBlank { "栏目" }, Modifier.weight(1f, fill = false), role = WallRole.Title, color = colors.text,
                             style = IdjType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.Rounded.ExpandMore, "切换栏目", Modifier.size(18.dp), tint = colors.secondary)
+                        Icon(Icons.Rounded.ExpandMore, "切换栏目", Modifier.size(18.dp).wallInk(WallRole.Detail), tint = colors.secondary)
                     }
                 }
                 NovelStrip(choices, state.category, { it.title }, Modifier.weight(1f)) { state.select(state.group, it) }
-                if (controls.isNotEmpty()) PlainIconButton(Icons.Rounded.Tune, "筛选", onClick = { showFilters = true })
+                if (controls.isNotEmpty()) PlainIconButton(Icons.Rounded.Tune, "筛选", Modifier.wallInk(), onClick = { showFilters = true })
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = edge).padding(top = 6.dp), contentAlignment = Alignment.Center) {
@@ -173,7 +177,7 @@ internal fun NovelDiscovery(
 internal fun NovelNotice(message: String, label: String? = null, action: () -> Unit = {}) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(message, color = IdjThemeColors.secondary, style = IdjType.body)
+        WallCaption(message, color = IdjThemeColors.secondary, style = IdjType.body)
         if (label != null) GlassButton(label, shape = androidx.compose.foundation.shape.CircleShape, onClick = action)
     }
 }
@@ -279,10 +283,10 @@ private fun WallBook(book: NovelHit, modifier: Modifier, width: Dp, featured: Bo
                      focus: Boolean = false, onOpen: (NovelHit) -> Unit) {
     Column(modifier.pressClick { onOpen(book) }, horizontalAlignment = Alignment.CenterHorizontally) {
         NovelCover(book, width, featured || focus, if (featured) -2f else 0f)
-        Text(book.name, Modifier.padding(top = 10.dp), style = if (featured) IdjType.navigationTitle else IdjType.workTitle,
-            color = IdjThemeColors.text, fontWeight = if (featured) FontWeight.Bold else FontWeight.SemiBold,
+        WallCaption(book.name, Modifier.padding(top = 10.dp), style = if (featured) IdjType.navigationTitle else IdjType.workTitle,
+            color = IdjThemeColors.text, role = WallRole.Title, fontWeight = if (featured) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (author && book.author.isNotBlank()) Text(book.author, Modifier.padding(top = 4.dp), style = IdjType.meta,
+        if (author && book.author.isNotBlank()) WallCaption(book.author, Modifier.padding(top = 4.dp), style = IdjType.meta,
             color = IdjThemeColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -294,11 +298,11 @@ private fun WallSide(book: NovelHit, modifier: Modifier, width: Dp, author: Bool
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         NovelCover(book, width)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(book.name, color = colors.text, style = IdjType.workTitle, fontSize = if (kind) 16.sp else 14.sp,
+            WallCaption(book.name, color = colors.text, role = WallRole.Title, style = IdjType.workTitle, fontSize = if (kind) 16.sp else 14.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (author && book.author.isNotBlank()) Text(book.author, color = colors.secondary, style = IdjType.meta,
+            if (author && book.author.isNotBlank()) WallCaption(book.author, color = colors.secondary, style = IdjType.meta,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (kind && book.kind.isNotBlank()) Text(book.kind, color = colors.tertiary, style = IdjType.meta,
+            if (kind && book.kind.isNotBlank()) WallCaption(book.kind, color = colors.tertiary, style = IdjType.meta,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

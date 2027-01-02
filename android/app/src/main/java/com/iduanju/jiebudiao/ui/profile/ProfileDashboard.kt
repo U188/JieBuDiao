@@ -53,6 +53,10 @@ import com.iduanju.jiebudiao.ui.library.LibrarySources
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import com.iduanju.jiebudiao.ui.theme.homeSkin
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.homeBackground
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 
 private enum class ProfileTool(val title: String, val hint: String, val icon: ImageVector, val route: String) {
     Playback("播放与弹幕", "倍速 · 连播 · 缓冲", Icons.Outlined.OndemandVideo, "playback-settings"),
@@ -68,10 +72,11 @@ fun ProfileScreen() {
     val app = IdjApp.instance
     val colors = IdjThemeColors
     val go = LocalNavigate.current
-    val recent by remember { derivedStateOf { app.library.history.maxByOrNull { it.updatedAt } } }
+    val library = app.rememberLibrary()
+    val recent = library?.homeWatching?.firstOrNull()
     val plugins = app.plugins.plugins.count { !it.adult || app.cms.adultUnlocked }
-    val favorites = app.library.favorites.size + app.tvbox.state.channelStars.size + app.tvbox.state.favorites.distinct().size
-    BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().padding(bottom = LocalBottomInset.current),
+    val favorites = (library?.favorites?.size ?: 0) + app.tvbox.state.channelStars.size + app.tvbox.state.favorites.distinct().size
+    BoxWithConstraints(Modifier.fillMaxSize().homeBackground(colors.bg).statusBarsPadding().padding(bottom = LocalBottomInset.current),
         contentAlignment = Alignment.TopCenter) {
         val large = LocalDensity.current.fontScale > 1.15f
         val narrow = maxWidth < 350.dp
@@ -82,9 +87,10 @@ fun ProfileScreen() {
         val rowHeight = (maxHeight * .112f).coerceIn(56.dp, 92.dp)
         Column(Modifier.widthIn(max = 740.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 55.dp else 72.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("我的", Modifier.weight(1f).semantics { heading() }, color = colors.text,
+                Text("我的", Modifier.weight(1f).semantics { heading() }, color = colors.text.wallHeaderInk(),
                     style = IdjType.masthead, fontSize = 28.sp, lineHeight = 36.sp)
-                GlassTextButton("观看历史", icon = ProfileIcons.history, color = colors.secondary, fontSize = 14.sp) { go("library/history") }
+                GlassTextButton("观看历史", icon = ProfileIcons.history, color = colors.secondary.wallHeaderInk(WallRole.Detail, trailing = true),
+                    fontSize = 14.sp) { go("library/history") }
             }
             recent?.let { progress ->
                 RecentWatchCard(progress, coverHeight)
@@ -117,7 +123,7 @@ fun ProfileScreen() {
 
 @Composable
 private fun RowScope.ToolCell(tool: ProfileTool, rowHeight: Dp, large: Boolean, narrow: Boolean, onClick: () -> Unit) {
-    val colors = IdjThemeColors
+    val colors = LocalHomeWallpaper.current?.colors ?: IdjThemeColors
     val skin = homeSkin
     val tint = when (tool) {
         ProfileTool.Playback, ProfileTool.Storage -> skin.clay

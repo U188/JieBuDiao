@@ -55,7 +55,7 @@ internal fun MusicM5OutputPage(listState: LazyListState, pad: Dp, bottom: Dp, on
         else -> null
     }
 
-    BackHandler(enabled = !player.showFullPlayer && !app.audiobookPlayer.showPlayer) {
+    BackHandler(enabled = !app.audioOverlayOpen) {
         if (sheet != null) dismiss() else onBack()
     }
     Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {

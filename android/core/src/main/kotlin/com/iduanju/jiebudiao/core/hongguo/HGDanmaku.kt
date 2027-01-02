@@ -257,7 +257,7 @@ class HGDanmakuClient(private val identity: () -> Pair<String, String>) {
                 val v = cursor.opt(k) ?: continue
                 val c = J.int64(v)
                 if (c == 0L && J.str(v) != "0") continue
-                if (nextMs == null || c > nextMs!!) nextMs = c
+                if (nextMs == null || c > nextMs) nextMs = c
                 break
             }
             if (hasMore == false) nextMs = null
@@ -285,7 +285,10 @@ class HGDanmakuClient(private val identity: () -> Pair<String, String>) {
         }
 
         fun normalizeColor(v: Any?): String {
-            if (v is Number && v !is Boolean) { val i = v.toLong(); return if (i < 0) "#FFFFFF" else String.format("#%06X", i and 0xFFFFFF) }
+            if (v is Number) {
+                val number = v.toLong()
+                return if (number < 0) "#FFFFFF" else String.format("#%06X", number and 0xFFFFFF)
+            }
             var s = (v as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return "#FFFFFF"
             if (s.startsWith("#")) {
                 s = s.drop(1); if (s.length == 3) s = s.map { "$it$it" }.joinToString("")
@@ -363,13 +366,14 @@ object DanmakuMerger {
         if (a == b) return true
         val short = minOf(a.length, b.length); if (short < 4) return false
         if (a.contains(b) || b.contains(a)) return short.toDouble() / maxOf(a.length, b.length) >= 0.75
-        val inter = ga.intersect(gb).size; val uni = (ga + gb).size
+        val inter = ga.count { it in gb }; val uni = ga.size + gb.size - inter
         return uni > 0 && inter.toDouble() / uni >= 0.8
     }
-    fun merge(items: List<HGDanmaku>, window: Double = 12.0): List<HGDanmaku> {
+    fun merge(items: List<HGDanmaku>, window: Double = 12.0, checkActive: () -> Unit = {}): List<HGDanmaku> {
         class G(val item: HGDanmaku, val key: String, val grams: Set<String>, var best: Int)
         var open = ArrayList<G>(); val out = ArrayList<HGDanmaku>()
         for (it0 in items.sortedBy { it.time }) {
+            checkActive()
             val it = it0.copy()
             val keep = ArrayList<G>(); for (g in open) if (it.time - g.item.time > window) out.add(g.item) else keep.add(g); open = keep
             val key = normalize(it.text)

@@ -62,6 +62,9 @@ import com.iduanju.jiebudiao.ui.theme.mediaColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -86,17 +89,19 @@ internal class NowNext(val now: Programme?, val next: Programme?)
 @Composable
 internal fun rememberNowNext(session: PlayerSession): State<NowNext> {
     val ep = session.episode
-    return produceState(NowNext(null, null), ep?.vid, session.seriesId) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(NowNext(null, null), ep?.vid, session.seriesId, lifecycle) {
         value = NowNext(null, null)
         if (ep == null || !session.channelList) return@produceState
-        // Flipping through channels must not fire a request for each of them.
-        delay(600)
-        val list = try { session.programmes(System.currentTimeMillis()) } catch (e: CancellationException) { throw e } catch (e: Exception) { return@produceState }
-        val sorted = withContext(Dispatchers.Default) { list.sortedBy { it.start } }
-        while (true) {
-            val t = System.currentTimeMillis()
-            value = NowNext(sorted.lastOrNull { it.start <= t && t < it.end }, sorted.firstOrNull { it.start > t })
-            delay(30_000)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            delay(600)
+            val list = try { session.programmes(System.currentTimeMillis()) } catch (e: CancellationException) { throw e } catch (e: Exception) { return@repeatOnLifecycle }
+            val sorted = withContext(Dispatchers.Default) { list.sortedBy { it.start } }
+            while (true) {
+                val now = System.currentTimeMillis()
+                value = NowNext(sorted.lastOrNull { it.start <= now && now < it.end }, sorted.firstOrNull { it.start > now })
+                delay(30_000)
+            }
         }
     }
 }

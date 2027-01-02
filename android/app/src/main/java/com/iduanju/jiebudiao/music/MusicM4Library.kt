@@ -30,6 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.LocalNavigate
 import com.iduanju.jiebudiao.ui.components.*
@@ -76,7 +78,7 @@ internal fun MusicM4LibraryTab(
     val canFilter = filters.size > 1 || page.filter.isNotEmpty()
     var filtersOpen by remember(tab, canFilter) { mutableStateOf(false) }
     BackHandler((page.query.isNotEmpty() || page.filter.isNotEmpty() || page.day != null) &&
-        !app.musicPlayer.showFullPlayer && !app.audiobookPlayer.showPlayer) {
+        !app.audioOverlayOpen) {
         focus.clearFocus()
         when {
             page.day != null -> state.refine(listState)
@@ -129,7 +131,7 @@ private fun LibraryHeader(
     val compact = density.fontScale > 1.15f
     if (WindowInsets.ime.getBottom(density) == 0) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("我的曲库", Modifier.weight(1f).semantics { heading() }, color = colors.text,
+            Text("我的曲库", Modifier.weight(1f).semantics { heading() }, color = colors.text.wallHeaderInk(),
                 style = MusicType.page)
             LibraryAction("典藏", onClick = onArchive)
         }
@@ -259,7 +261,7 @@ private fun LibraryPlaylists(
                     Row(Modifier.fillMaxWidth().padding(top = if (remote && filter != "cloud") 24.dp else 8.dp)
                         .heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(name, Modifier.weight(1f, fill = false).semantics { heading() }, style = MusicType.section, color = colors.text)
+                        WallCaption(name, Modifier.weight(1f, fill = false).semantics { heading() }, role = WallRole.Section, style = MusicType.section, color = colors.text)
                         if (playlists.isNotEmpty()) Text(playlists.size.toString(), Modifier.padding(horizontal = 8.dp),
                             style = IdjType.meta, color = colors.secondary)
                     }
@@ -296,10 +298,10 @@ private fun LibraryPlaylists(
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                         YMCoverImage(item.displayCoverURL, Modifier.size(59.dp), corner = 12.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(item.name, color = colors.text, style = MusicType.row,
+                            WallCaption(item.name, role = WallRole.Title, color = colors.text, style = MusicType.row,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val count = if (remote && item.displayTrackCount == 0) "" else " · ${item.displayTrackCount} 首"
-                            Text(label + count, style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            WallCaption(label + count, style = IdjType.meta, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

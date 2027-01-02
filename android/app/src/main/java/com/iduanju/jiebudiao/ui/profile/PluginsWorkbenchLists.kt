@@ -97,6 +97,7 @@ private fun ColumnScope.EmptyCatalog(icon: ImageVector, title: String, descripti
 internal fun ColumnScope.InstalledPluginList(
     browser: PluginBrowser, installed: List<PluginStore.Installed>, groups: Map<String, Int>, updates: Set<String>,
     loginIds: Set<String>, busy: Boolean, onDetails: (String) -> Unit, onUpdate: (String) -> Unit,
+    onUpdateAll: ((Collection<String>) -> Unit)?,
     onRemove: (PluginStore.Installed) -> Unit, onAdd: () -> Unit, runTask: (suspend () -> String) -> Unit,
 ) {
     if (installed.isEmpty()) {
@@ -135,12 +136,16 @@ internal fun ColumnScope.InstalledPluginList(
     }
     val rows = matches.pluginPage(page.number)
     val ids = remember(matches) { matches.map { it.id } }
+    val updateIds = remember(ids, updates) { ids.filter { it in updates } }
     val pageIds = rows.map { it.id }
     LaunchedEffect(ids) { browser.selected = browser.selected.intersect(ids.toSet()) }
     CatalogRows(catalog, rows, { it.id }, controls = {
         PluginFilters(labels, page.filter) {
             if (page.filter != it) browser.selected = emptySet()
             catalog.filter(it)
+        }
+        if (!browser.managing && onUpdateAll != null && matches.isNotEmpty()) {
+            PluginUpdateButton(updateIds.size, busy, Modifier.fillMaxWidth()) { onUpdateAll(updateIds) }
         }
         if (installed.size > DirectPluginLimit || catalog.searching) {
             val title = when {

@@ -132,8 +132,8 @@ internal fun BoxScope.PanelHost(
             AnimatedContent(
                 targetState = shown,
                 transitionSpec = {
-                    (Motion.incomingFade(Motion.MENU_DRAWER, reduceMotion) togetherWith
-                        Motion.outgoingFade(Motion.MENU_DRAWER, reduceMotion))
+                    (Motion.replacementEnter(Motion.MENU_DRAWER, reduceMotion) togetherWith
+                        Motion.replacementExit(Motion.MENU_DRAWER, reduceMotion))
                         .using(if (reduceMotion) null else SizeTransform(clip = false))
                 },
                 label = "playerPanelSwitch",

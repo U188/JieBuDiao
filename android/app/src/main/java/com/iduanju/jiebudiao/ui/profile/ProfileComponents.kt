@@ -1,5 +1,9 @@
 package com.iduanju.jiebudiao.ui.profile
 
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.wallGlass
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -54,6 +58,7 @@ import com.iduanju.jiebudiao.ui.LocalBottomInset
 import com.iduanju.jiebudiao.ui.components.DesignTokens
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.PlainIconButton
+import com.iduanju.jiebudiao.ui.components.WallCaption
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import com.iduanju.jiebudiao.ui.theme.LocalSkin
@@ -205,7 +210,8 @@ internal fun ProfileChoice(
 internal fun Modifier.clipProfilePanel(first: Boolean = true, last: Boolean = true): Modifier {
     val top = if (first) 18.dp else 0.dp
     val bottom = if (last) 18.dp else 0.dp
-    return clip(RoundedCornerShape(top, top, bottom, bottom)).background(IdjThemeColors.surface)
+    val shape = RoundedCornerShape(top, top, bottom, bottom)
+    return if (LocalHomeWallpaper.current != null) wallGlass(shape) else clip(shape).background(IdjThemeColors.surface)
 }
 
 @Composable
@@ -218,7 +224,7 @@ internal fun ProfileCard(modifier: Modifier = Modifier, content: @Composable Col
 internal fun ProfileSection(title: String, compact: Boolean = false, end: @Composable RowScope.() -> Unit = {}) {
     FlowRow(Modifier.fillMaxWidth().padding(start = 2.dp, top = if (compact) 16.dp else 24.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.semantics { heading() }, color = IdjThemeColors.text,
+        WallCaption(title, Modifier.semantics { heading() }, role = WallRole.Section, color = IdjThemeColors.text,
             style = IdjType.sectionTitle, fontWeight = FontWeight.Bold)
         end(this)
     }

@@ -1,15 +1,11 @@
 package com.iduanju.jiebudiao.data
 
 import android.content.Context
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import androidx.compose.runtime.snapshots.Snapshot
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -120,11 +116,10 @@ data class FavoritesMeta(
 }
 
 /** iOS LibraryStore: history (continue watching) + favourites + per-series playback choices. Main thread only. */
-class LibraryStore(ctx: Context) {
+class LibraryStore(ctx: Context, onWriteFailure: () -> Unit) {
     private val sp = ctx.getSharedPreferences("library", Context.MODE_PRIVATE)
-    private val disk = Dispatchers.IO.limitedParallelism(1)
-    private val io = CoroutineScope(SupervisorJob() + disk)
-    private var pendingSave: Job? = null
+    private val checkpoint = ctx.getSharedPreferences("library_playback", Context.MODE_PRIVATE)
+    private val writer = LibraryWriter(sp, checkpoint, onWriteFailure)
 
     val history = mutableStateListOf<WatchProgress>()
     private val historyDeleted = LinkedHashMap<String, Long>()
@@ -143,7 +138,7 @@ class LibraryStore(ctx: Context) {
     private val peekCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
 
     init {
-        loadFromPrefsLocked()
+        Snapshot.withMutableSnapshot { loadFromPrefsLocked() }
     }
 
     private fun loadFromPrefsLocked() {
@@ -162,10 +157,7 @@ class LibraryStore(ctx: Context) {
         runCatching {
             val records = JSONArray(sp.getString("history", "[]") ?: "[]")
             for (index in 0 until records.length()) records.optJSONObject(index)?.let {
-                val sid = normalizePortableSid(it.optString("sid"))
-                if (sid.isBlank() || it.isNull("sid")) return@let
-                val wp = WatchProgress(sid, it.optString("title"), it.optString("cover"), it.optInt("idx"),
-                    it.optInt("ep", 1), it.optDouble("sec", 0.0), it.optDouble("dur", 0.0), it.optLong("at"), it.optString("epTitle"), it.optString("epGroup"))
+                val wp = readProgress(it) ?: return@let
                 history.add(wp)
                 updatePeek(wp.seriesId, wp.title, wp.cover)
             }
@@ -185,6 +177,13 @@ class LibraryStore(ctx: Context) {
         val hMeta = WatchHistoryMeta.fromJSON(sp.getString("historyMeta", null))
         historyDeleted.putAll(hMeta.normalizedDeletions())
         historyClearedAt = hMeta.clearedAt
+        val latest = runCatching { checkpoint.getString("latest", null)?.let { readProgress(JSONObject(it)) } }.getOrNull()
+        val first = history.firstOrNull()
+        if (latest != null && first != null && latest.seriesId == first.seriesId &&
+            latest.updatedAt > maxOf(first.updatedAt, historyDeletion(latest.seriesId))) {
+            history[0] = latest
+            updatePeek(latest.seriesId, latest.title, latest.cover)
+        }
         val fMeta = FavoritesMeta.fromJSON(sp.getString("favMeta", null))
         fMeta.added.forEach { (k, v) ->
             val nk = normalizePortableSid(k)
@@ -296,6 +295,17 @@ class LibraryStore(ctx: Context) {
     }
 
     val continueWatching: List<WatchProgress> get() = history.sortedByDescending { it.updatedAt }
+    internal val homeWatching by derivedStateOf {
+        val limit = 10
+        val recent = ArrayList<WatchProgress>(limit)
+        for (record in history) {
+            if (recent.size == limit && record.updatedAt <= recent.last().updatedAt) continue
+            val before = recent.indexOfFirst { it.updatedAt < record.updatedAt }
+            if (recent.size == limit) recent.removeAt(recent.lastIndex)
+            if (before < 0) recent.add(record) else recent.add(before, record)
+        }
+        recent.toList()
+    }
     fun progress(sid: String): WatchProgress? = history.firstOrNull { it.seriesId == sid }
 
     internal fun historyDeletion(seriesId: String) = maxOf(historyDeleted[normalizePortableSid(seriesId)] ?: 0L, historyClearedAt)
@@ -304,10 +314,15 @@ class LibraryStore(ctx: Context) {
         val sid = normalizePortableSid(p.seriesId)
         val ts = maxOf(p.updatedAt, historyDeletion(sid) + 1L, (progress(sid)?.updatedAt ?: 0L) + 1L)
         val normalized = p.copy(seriesId = sid, updatedAt = ts)
-        history.removeAll { it.seriesId == sid }
-        history.add(0, normalized)
         updatePeek(normalized.seriesId, normalized.title, normalized.cover)
-        save()
+        if (history.firstOrNull()?.seriesId == sid) {
+            history[0] = normalized
+            writer.progress(history.toList())
+        } else {
+            history.removeAll { it.seriesId == sid }
+            history.add(0, normalized)
+            saveHistory()
+        }
     }
 
     fun clearHistory() {
@@ -317,7 +332,7 @@ class LibraryStore(ctx: Context) {
         historyClearedAt = maxOf(now, maxOf(maxExisting, maxDeleted, historyClearedAt) + 1L)
         historyDeleted.clear()
         history.clear()
-        save()
+        saveHistory()
     }
 
     fun removeProgress(sid: String) = removeWatchRecords(setOf(sid))
@@ -334,7 +349,7 @@ class LibraryStore(ctx: Context) {
             historyDeleted[sid] = maxOf(now, timestamp + 1L, historyDeletion(sid) + 1L)
         }
         history.removeAll { normalizePortableSid(it.seriesId) in timestamps }
-        save()
+        saveHistory()
     }
 
     fun mergeCloudWatchHistory(incoming: List<WatchProgress>): Int {
@@ -352,7 +367,7 @@ class LibraryStore(ctx: Context) {
         historyDeleted.clear(); historyDeleted.putAll(mergedMeta.deleted)
         historyClearedAt = mergedMeta.clearedAt
         for (p in merged) updatePeek(p.seriesId, p.title, p.cover)
-        save()
+        saveHistory()
         return merged.count { it.seriesId in incomingSids }
     }
 
@@ -378,7 +393,7 @@ class LibraryStore(ctx: Context) {
             nowFavorite = false
         }
         trimFavMeta()
-        save()
+        saveFavorites()
         com.iduanju.jiebudiao.core.plugin.PluginVideo.parseSid(nsid)?.let { (pid, rawSid) ->
             runCatching { com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.syncFavoriteAsync(pid, rawSid, nowFavorite) }
         }
@@ -392,7 +407,7 @@ class LibraryStore(ctx: Context) {
         favAdded.remove(nsid)
         favDeleted[nsid] = maxOf(now, prevAdd + 1L, (favDeleted[nsid] ?: 0L) + 1L)
         trimFavMeta()
-        save()
+        saveFavorites()
         com.iduanju.jiebudiao.core.plugin.PluginVideo.parseSid(nsid)?.let { (pid, rawSid) ->
             runCatching { com.iduanju.jiebudiao.IdjApp.instance.pluginAccounts.syncFavoriteAsync(pid, rawSid, false) }
         }
@@ -420,7 +435,7 @@ class LibraryStore(ctx: Context) {
         favDeleted.clear(); favDeleted.putAll(mergedFMeta.deleted)
         favClearedAt = mergedFMeta.clearedAt
         for ((sid, v) in mergedFavs) updatePeek(sid, v.first, v.second)
-        save()
+        saveFavorites()
     }
 
     fun removeFavorites(sids: Collection<String>) {
@@ -434,7 +449,7 @@ class LibraryStore(ctx: Context) {
             favDeleted[nsid] = maxOf(now, prevAdd + 1L, (favDeleted[nsid] ?: 0L) + 1L)
         }
         trimFavMeta()
-        save()
+        saveFavorites()
     }
 
     fun clearFavorites() {
@@ -450,7 +465,7 @@ class LibraryStore(ctx: Context) {
         favAdded.clear()
         favClearedAt = clearTs
         trimFavMeta()
-        save()
+        saveFavorites()
     }
 
     private fun trimFavMeta() {
@@ -463,14 +478,10 @@ class LibraryStore(ctx: Context) {
         }
     }
 
+    internal fun savePending() = writer.savePending()
+
     suspend fun flush() {
-        pendingSave?.cancel()
-        pendingSave = null
-        val items = history.toList()
-        val saved = favorites.toMap()
-        val historyMeta = watchHistoryMeta()
-        val favoriteMeta = favoritesMeta()
-        if (!withContext(disk) { writeSnapshotSync(items, saved, historyMeta, favoriteMeta) }) {
+        if (!writer.flush(history.toList(), watchHistoryMeta(), favorites.toMap(), favoritesMeta())) {
             throw AppBackup.BackupException("无法保存观看记录与收藏")
         }
     }
@@ -563,36 +574,17 @@ class LibraryStore(ctx: Context) {
         o.keys().forEach { into[it] = o.optString(it) }
     }
 
-    private fun writeSnapshotSync(
-        h: List<WatchProgress>,
-        fav: Map<String, Triple<String, String, Long>>,
-        hMeta: WatchHistoryMeta,
-        fMeta: FavoritesMeta,
-    ): Boolean {
-        val a = JSONArray()
-        h.forEach { a.put(JSONObject().put("sid", it.seriesId).put("title", it.title).put("cover", it.cover).put("idx", it.episodeIndex)
-            .put("ep", it.episodeNumber).put("sec", it.seconds).put("dur", it.duration).put("at", it.updatedAt).put("epTitle", it.episodeTitle).put("epGroup", it.episodeGroup)) }
-        val f = JSONObject()
-        fav.forEach { (k, v) -> f.put(k, JSONObject().put("title", v.first).put("cover", v.second).put("at", v.third)) }
-        return sp.edit()
-            .putString("history", a.toString())
-            .putString("historyMeta", hMeta.toJSON().toString())
-            .putString("fav", f.toString())
-            .putString("favMeta", fMeta.toJSON().toString())
-            .commit()
+    private fun readProgress(value: JSONObject): WatchProgress? {
+        val sid = normalizePortableSid(value.optString("sid"))
+        if (sid.isBlank() || value.isNull("sid")) return null
+        return WatchProgress(sid, value.optString("title"), value.optString("cover"), value.optInt("idx"),
+            value.optInt("ep", 1), value.optDouble("sec", 0.0), value.optDouble("dur", 0.0), value.optLong("at"),
+            value.optString("epTitle"), value.optString("epGroup"))
     }
 
-    private fun save() {
-        val h = history.toList()
-        val fav = favorites.toMap()
-        val hMeta = watchHistoryMeta()
-        val fMeta = favoritesMeta()
-        pendingSave?.cancel()
-        pendingSave = io.launch {
-            delay(120)
-            writeSnapshotSync(h, fav, hMeta, fMeta)
-        }
-    }
+    private fun saveHistory() = writer.history(history.toList(), watchHistoryMeta())
+
+    private fun saveFavorites() = writer.favorites(favorites.toMap(), favoritesMeta())
 
     companion object {
         const val SYNTHETIC_CLOUD_TS_MAX = 999L

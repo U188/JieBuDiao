@@ -1,5 +1,9 @@
 package com.iduanju.jiebudiao.audiobook
 
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallInk
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,9 +54,9 @@ internal fun DiscoveryChannel(
             if (groups.size > 1) {
                 Row(Modifier.widthIn(min = 48.dp, max = limit).clickable(role = Role.Button, onClick = onCategories)
                     .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(group, Modifier.weight(1f, fill = false), style = IdjType.action, color = colors.text,
+                    WallCaption(group, Modifier.weight(1f, fill = false), role = WallRole.Title, style = IdjType.action, color = colors.text,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Rounded.ExpandMore, "切换栏目", Modifier.size(18.dp), tint = colors.secondary)
+                    Icon(Icons.Rounded.ExpandMore, "切换栏目", Modifier.size(18.dp).wallInk(WallRole.Detail), tint = colors.secondary)
                 }
                 Spacer(Modifier.size(1.dp, 16.dp).background(colors.hairline))
             }
@@ -61,12 +65,12 @@ internal fun DiscoveryChannel(
                 Row(Modifier.widthIn(min = 48.dp, max = limit).clickable(role = Role.Button) { page.filter("") }
                     .heightIn(min = 48.dp).padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(narrator, Modifier.weight(1f, fill = false), color = colors.accent, style = IdjType.action,
+                    WallCaption(narrator, Modifier.weight(1f, fill = false), role = WallRole.Action, color = colors.accent, style = IdjType.action,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Rounded.Close, "清除主播筛选", Modifier.size(16.dp), tint = colors.accent)
+                    Icon(Icons.Rounded.Close, "清除主播筛选", Modifier.size(16.dp).wallInk(WallRole.Action), tint = colors.accent)
                 }
             } else if (page.narrators.size > 1) {
-                PlainIconButton(Icons.Rounded.Tune, "筛选主播", Modifier.size(48.dp), iconSize = 20.dp, onClick = onFilter)
+                PlainIconButton(Icons.Rounded.Tune, "筛选主播", Modifier.size(48.dp).wallInk(), iconSize = 20.dp, onClick = onFilter)
             }
         }
     }

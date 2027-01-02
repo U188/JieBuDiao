@@ -105,9 +105,10 @@ internal fun NovelReaderScreen(
     onLoadChapter:suspend(Int)->String,onSearch:suspend(String)->List<com.iduanju.jiebudiao.core.novel.NovelCache.SearchHit>,onPrefetch:(Int)->Unit,onPosition:(Int,Int)->Unit
 ) {
     val context=LocalContext.current;val view=LocalView.current;val scope=rememberCoroutineScope()
-    DisposableEffect(Unit){
-        com.iduanju.jiebudiao.IdjApp.instance.musicPlayer.enterImmersive("novelReader")
-        onDispose{com.iduanju.jiebudiao.IdjApp.instance.musicPlayer.leaveImmersive("novelReader")}
+    val musicPlayer = com.iduanju.jiebudiao.IdjApp.instance.existingMusicPlayer
+    DisposableEffect(musicPlayer){
+        musicPlayer?.enterImmersive("novelReader")
+        onDispose{musicPlayer?.leaveImmersive("novelReader")}
     }
     val prefs=remember{context.getSharedPreferences("novel",0)}
     val dark = com.iduanju.jiebudiao.ui.theme.IdjThemeColors.dark
@@ -122,8 +123,8 @@ internal fun NovelReaderScreen(
     val pluginCaps = rememberReaderCapabilities(pluginId)
     val pluginHasComments = pluginId != null && ("paragraphComments" in pluginCaps || "reviews" in pluginCaps)
     val pluginHasAudio = pluginId != null && "audioPlay" in pluginCaps
-    val pluginAudioState = remember(bookKey, pluginHasAudio) {
-        if (pluginHasAudio) PluginNovelAudioState(context.applicationContext, scope) else null
+    val pluginAudioState = remember(bookKey, pluginHasAudio, source) {
+        if (pluginHasAudio) PluginNovelAudioState(context.applicationContext, source, bookTitle) else null
     }
     DisposableEffect(pluginAudioState) {
         onDispose { pluginAudioState?.release() }

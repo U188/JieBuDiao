@@ -1,9 +1,9 @@
 package com.iduanju.jiebudiao.ui.category
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -129,7 +129,6 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     val haze = remember { HazeState() }
-    val backCorner = if (reduceMotion) 0.dp else (24.dp * predictiveBackProgress.value)
 
     Box(
         Modifier
@@ -141,11 +140,11 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
                     scaleX = s
                     scaleY = s
                     translationX = size.width * 0.06f * backP
-                    shape = RoundedCornerShape(backCorner)
+                    shape = RoundedCornerShape(24.dp * backP)
                     clip = true
                 }
             }
-            .background(c.bg),
+            .homeBackground(c.bg),
     ) {
         LazyVerticalGrid(
             GridCells.Fixed(cols),
@@ -203,16 +202,14 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
             }
         }
 
-        val navTitleAlpha = if (reduceMotion) {
-            if (pinned) 1f else 0f
-        } else {
-            ((collapseProgress - 0.45f) / 0.45f).coerceIn(0f, 1f)
-        }
         Box(Modifier.fillMaxWidth().dsPinned(pinned, haze)) {
             DSNavBar(
                 title = board.title,
                 modifier = Modifier.statusBarsPadding().padding(bottom = 6.dp),
-                titleAlpha = navTitleAlpha,
+                titleAlpha = {
+                    if (reduceMotion) { if (pinned) 1f else 0f }
+                    else ((collapseProgress - .45f) / .45f).coerceIn(0f, 1f)
+                },
                 leading = {
                     GlassIconButton(
                         Icons.AutoMirrored.Rounded.ArrowBackIos,

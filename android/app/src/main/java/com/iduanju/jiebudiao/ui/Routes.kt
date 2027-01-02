@@ -17,6 +17,13 @@ object Routes {
 
     internal fun isImmersive(route: String?): Boolean = isPlayer(route) || route?.startsWith("mangaRead/") == true
 
+    internal fun isWallpaperPage(route: String): Boolean = when (route.substringBefore('/').substringBefore('?')) {
+        "music", "sports", "audiobook" -> '/' in route && route != "audiobook/player"
+        "search", "category", "board", "plugin-board", "detail", "manga", "library",
+        "actor", "actorRank", "actorSearch" -> true
+        else -> false
+    }
+
     fun category(source: String): String = "category?source=${Uri.encode(source)}"
 
     fun detail(sid: String): String = "detail/${Uri.encode(sid)}"

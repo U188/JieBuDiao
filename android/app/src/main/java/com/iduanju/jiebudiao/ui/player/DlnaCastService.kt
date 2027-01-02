@@ -57,15 +57,14 @@ internal class DlnaCastService : Service() {
         private const val NOTIFICATION_ID = 348
         private val tokens = ConcurrentHashMap.newKeySet<String>()
 
-        fun start(context: Context, token: String) {
+        @Synchronized fun start(context: Context, token: String) {
             tokens += token
             val intent = Intent(context, DlnaCastService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
         }
 
-        fun stop(context: Context, token: String) {
-            tokens -= token
-            if (tokens.isEmpty()) context.stopService(Intent(context, DlnaCastService::class.java))
+        @Synchronized fun stop(context: Context, token: String) {
+            if (tokens.remove(token) && tokens.isEmpty()) context.stopService(Intent(context, DlnaCastService::class.java))
         }
     }
 }

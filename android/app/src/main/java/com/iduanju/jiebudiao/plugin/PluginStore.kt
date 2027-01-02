@@ -6,11 +6,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import com.iduanju.jiebudiao.core.plugin.*
 import com.iduanju.jiebudiao.data.AppBackup.BackupException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -39,6 +41,8 @@ class PluginStore(private val ctx: Context,
         val homeGroupKey: String? = null,
         val homeGroupLabel: String? = null,
     ) {
+        internal val indexJson by lazy { toJSON().toString() }
+
         fun toJSON() = JSONObject()
             .put("id", id)
             .put("name", name)
@@ -198,7 +202,7 @@ class PluginStore(private val ctx: Context,
     }
 
     private fun indexEditor(records: List<Installed>) =
-        sp.edit().putString(KEY, JSONArray(records.map { it.toJSON() }).toString())
+        sp.edit().putString(KEY, records.joinToString(",", "[", "]") { it.indexJson })
 
     internal fun backupRevision(): Any = stableIndex ?: throw BackupException("插件正在更新，请稍后重试备份")
 
@@ -393,36 +397,85 @@ class PluginStore(private val ctx: Context,
     }
 
     /** Validates + test-loads in a fresh engine before saving (a broken plugin never gets installed). */
-    fun install(text: String, origin: String = "manual"): Installed {
-        val b = PluginBundle.parse(text)
-        return changeFiles(setOf(b.manifest.id)) { installBundle(b, text, origin) }
+    fun install(text: String, origin: String = "manual"): Installed =
+        installBundle(text, origin, null).also { invalidateCatalogs() }
+
+    internal fun updatePlugin(origin: String, entry: PluginSubscription.Entry): Installed =
+        installUpdate(origin, entry).also { invalidateCatalogs() }
+
+    internal suspend fun updatePlugins(targets: List<Pair<String, PluginSubscription.Entry>>): Int {
+        var updated = 0
+        try {
+            for ((origin, entry) in targets) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    installUpdate(origin, entry)
+                    updated++
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    log(entry.id, "更新失败：${failure.message ?: entry.name}")
+                }
+            }
+        } finally {
+            if (updated > 0) invalidateCatalogs()
+        }
+        return updated
     }
 
-    private fun installBundle(b: PluginBundle, text: String, origin: String): Installed {
-        val dir = File(root, b.manifest.id)
+    private fun invalidateCatalogs() = onMainSync {
+        com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
+        com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
+    }
+
+    private fun installUpdate(origin: String, entry: PluginSubscription.Entry): Installed {
+        val body = download(entry.manifest)
+        val text = pluginBundleText(entry.manifest, body, pluginJson(body))
+        return installBundle(text, "订阅：$origin", entry)
+    }
+
+    private fun installBundle(text: String, origin: String, update: PluginSubscription.Entry?): Installed {
+        val bundle = PluginBundle.parse(text)
+        val candidate = describe(bundle)
+        val id = bundle.manifest.id
+        if (update != null && (id != update.id || bundle.manifest.version != update.version ||
+            update.hash != null && update.hash != candidate.entryHash)) {
+            throw PluginException("E_INSTALL", "插件与订阅信息不符，请重新检查更新")
+        }
+        return changeFiles(setOf(id)) {
+            if (update != null) {
+                val current = plugins.firstOrNull { it.id == id } ?: throw PluginException("E_INSTALL", "插件已卸载")
+                if (!update.isUpdate(current.version, current.entryHash)) throw PluginException("E_INSTALL", "插件已是最新版本")
+            }
+            probeAndInstall(bundle, candidate, text, origin)
+        }
+    }
+
+    private fun probeAndInstall(bundle: PluginBundle, candidate: Metadata, text: String, origin: String): Installed {
+        val manifest = candidate.manifest
+        val dir = File(root, manifest.id)
         // 安装确认（用户主动添加/安装）是唯一授权环节；probe 只做探活校验，
         // 不再收集或持久化任何域名/端点授权。
-        val probeHost = settingsStore.hostFor(b.manifest, dir, persistChanges = false) { log(b.manifest.id, it) }
-        val probe = PluginInstance(b, probeHost, ::QuickJSEngine)
+        val probeHost = settingsStore.hostFor(manifest, dir, persistChanges = false) { log(manifest.id, it) }
+        val probe = PluginInstance(bundle, probeHost, ::QuickJSEngine)
         try {
-            val missing = b.manifest.type?.required.orEmpty().filterNot { probe.has(it) }
+            val missing = manifest.type?.required.orEmpty().filterNot { probe.has(it) }
             if (missing.isNotEmpty()) {
                 throw PluginException("E_INSTALL", "脚本缺少必需导出函数：${missing.joinToString("、")}")
             }
         } finally {
             probe.close()
         }
-        val candidate = describe(b)
         val batch = PluginRestoreBatch(ctx.filesDir)
         return try {
-            val staged = File(batch.incoming, "${b.manifest.id}/bundle.idjplugin")
+            val staged = File(batch.incoming, "${manifest.id}/bundle.idjplugin")
             staged.parentFile!!.mkdirs()
             staged.outputStream().use { output ->
                 output.write(text.toByteArray())
                 output.fd.sync()
             }
             writeIndex { publishInstall(batch, candidate, origin) }
-            plugins.first { it.id == b.manifest.id }
+            plugins.first { it.id == manifest.id }
         } finally {
             batch.discardStaging()
         }
@@ -464,8 +517,6 @@ class PluginStore(private val ctx: Context,
                 (previous.type != record.type || previous.version != record.version || previous.entryHash != record.entryHash)) {
                 com.iduanju.jiebudiao.ui.player.EpisodeCache.invalidatePlugin(id)
             }
-            com.iduanju.jiebudiao.ui.search.clearSearchHotCache()
-            com.iduanju.jiebudiao.ui.profile.invalidateActorRanking()
             // 顶栏自动组：首次安装加入声明的 homeGroup、更新改组时迁移（失败不影响安装本身）。
             runCatching {
                 com.iduanju.jiebudiao.IdjApp.instance.settings.applyAutoHomeGroup(
@@ -765,8 +816,8 @@ class PluginStore(private val ctx: Context,
         }
         val app = ctx.applicationContext as? com.iduanju.jiebudiao.IdjApp ?: return
         val video = com.iduanju.jiebudiao.ui.player.PlayerSession.activeSeriesId?.let(com.iduanju.jiebudiao.data.Catalog::accountPluginId)
-        val music = if (app.musicPlayer.hasActiveSession) app.musicPlayer.currentTrack?.pluginId else null
-        val audiobook = app.audiobookPlayer.book?.pluginId
+        val music = app.existingMusicPlayer?.takeIf { it.hasActiveSession }?.currentTrack?.pluginId
+        val audiobook = app.existingAudiobookPlayer?.book?.pluginId
         candidates.mapNotNull { instance ->
             val id = instance.host.id
             if (id == video || id == music || id == audiobook) null else instance.lastUsed?.let { instance to it }
@@ -904,8 +955,7 @@ class PluginStore(private val ctx: Context,
         var existing: PluginSubscription? = null
         onMainSync { existing = subscriptions.firstOrNull { it.url == u } }
         val base = existing ?: return null
-        val updated = runCatching { PluginSubscription.apply(subscriptionLoader(u), u) }
-            .getOrElse { base.copy(error = (it as? PluginException)?.friendly ?: it.message) }
+        val updated = base.refreshed(subscriptionLoader)
         var applied = false
         onMainSync {
             val idx = subscriptions.indexOfFirst { it === base }
@@ -936,48 +986,13 @@ class PluginStore(private val ctx: Context,
             if (!SubscriptionRefreshPolicy.shouldRun(automatic, lastRefresh, System.currentTimeMillis(), snap.isNotEmpty())) return null
         }
         if (snap.isEmpty()) return SubscriptionRefreshResult(0, 0)
-        val workers = minOf(6, maxOf(1, snap.size))
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
-        val results = try {
-            val futures = snap.map { s ->
-                pool.submit<Pair<PluginSubscription, Boolean>> {
-                    try {
-                        PluginSubscription.apply(subscriptionLoader(s.url), s.url) to true
-                    } catch (t: Throwable) {
-                        if (t is InterruptedException) throw t
-                        s.copy(error = (t as? PluginException)?.friendly ?: t.message) to false
-                    }
-                }
-            }
-            try {
-                futures.mapIndexed { idx, f ->
-                    try {
-                        f.get()
-                    } catch (e: InterruptedException) {
-                        futures.forEach { it.cancel(true) }
-                        Thread.currentThread().interrupt()
-                        if (automatic) return null
-                        throw PluginException("E_INSTALL", "订阅刷新已中断")
-                    } catch (e: Exception) {
-                        snap[idx].copy(error = e.cause?.message ?: e.message ?: "刷新失败") to false
-                    }
-                }
-            } catch (t: Throwable) {
-                futures.forEach { it.cancel(true) }
-                throw t
-            }
-        } finally {
-            pool.shutdownNow()
-        }
-        val failed = results.count { !it.second }
-        val updatedByURL = results.associate { it.first.url to it.first }
+        val results = refreshBatch(snap, automatic, subscriptionLoader) ?: return null
+        val failed = results.values.count { it.error != null }
         onMainSync {
             // Apply only to entries that are still the exact snapshot value. This keeps adds,
             // removals, and concurrent single-subscription refreshes made while fetching intact.
             for (i in subscriptions.indices) {
-                val current = subscriptions[i]
-                val original = snap.firstOrNull { it.url == current.url } ?: continue
-                if (current === original) updatedByURL[current.url]?.let { subscriptions[i] = it }
+                results[subscriptions[i]]?.let { subscriptions[i] = it }
             }
             saveSubs()
         }
@@ -1021,18 +1036,24 @@ class PluginStore(private val ctx: Context,
         if (isTVBox(body)) return Pasted.TVBox(t)
         val decodedBody = runCatching { com.iduanju.jiebudiao.core.tvbox.TVBoxDecoder.decode(body.toByteArray()) }.getOrNull()
         if (decodedBody != null && isTVBox(decodedBody)) return Pasted.TVBox(t)
-        val o = runCatching { JSONObject(body) }.getOrNull() ?: throw PluginException("E_INSTALL", "这个链接不是插件 manifest / .idjplugin / 订阅列表 / M3U")
-        return when {
-            PluginSubscription.isSubscription(o) -> Pasted.Subscription(addSubscription(t))
-            o.has("manifest") -> Pasted.Plugin(install(body, origin ?: t))
-            o.has("schema") -> {
-                val entry = o.optString("entry")
-                if (!Regex("^[A-Za-z0-9_-]+\\.js$").matches(entry)) throw PluginException("E_INSTALL", "entry 地址无效")
-                val js = download(java.net.URI(t).resolve(entry).toString())
-                Pasted.Plugin(install(PluginSubscription.bundleFromManifest(body, js), origin ?: t))
-            }
-            else -> throw PluginException("E_INSTALL", "这个链接不是插件 manifest / .idjplugin / 订阅列表")
-        }
+        val json = pluginJson(body)
+        if (PluginSubscription.isSubscription(json)) return Pasted.Subscription(addSubscription(t))
+        return Pasted.Plugin(install(pluginBundleText(t, body, json), origin ?: t))
+    }
+
+    private fun pluginJson(body: String): JSONObject = try {
+        JSONObject(body)
+    } catch (_: org.json.JSONException) {
+        throw PluginException("E_INSTALL", "这个链接不是插件 manifest / .idjplugin / 订阅列表 / M3U")
+    }
+
+    private fun pluginBundleText(url: String, body: String, json: JSONObject): String {
+        if (json.has("manifest")) return body
+        if (!json.has("schema")) throw PluginException("E_INSTALL", "这个链接不是插件 manifest / .idjplugin / 订阅列表")
+        val entry = json.optString("entry")
+        if (!Regex("^[A-Za-z0-9_-]+\\.js$").matches(entry)) throw PluginException("E_INSTALL", "entry 地址无效")
+        val js = download(java.net.URI(url).resolve(entry).toString())
+        return PluginSubscription.bundleFromManifest(body, js)
     }
 
     /** Comments, trailing commas and bare keys are normal in these configs. */
@@ -1113,16 +1134,4 @@ class PluginStore(private val ctx: Context,
             throw PluginException("E_INSTALL","插件跳转过多")
         }
     }
-}
-
-/** Automatic checks are throttled; explicit/manual refreshes bypass this policy. */
-internal object SubscriptionRefreshPolicy {
-    fun shouldRun(automatic: Boolean, lastAutomaticRefreshMs: Long, nowMs: Long, hasSubscriptions: Boolean): Boolean =
-        hasSubscriptions && (!automatic || lastAutomaticRefreshMs <= 0L || nowMs - lastAutomaticRefreshMs >= PluginStore.AUTO_SUB_REFRESH_INTERVAL_MS)
-}
-
-internal class SubscriptionRefreshMutex {
-    private val locked = AtomicBoolean(false)
-    fun tryLock(): Boolean = locked.compareAndSet(false, true)
-    fun unlock() { locked.set(false) }
 }

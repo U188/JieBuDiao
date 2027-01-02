@@ -1,5 +1,10 @@
 package com.iduanju.jiebudiao.ui.sports
 
+import com.iduanju.jiebudiao.ui.theme.homeBackground
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
+import com.iduanju.jiebudiao.ui.theme.wallGlass
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -92,7 +97,7 @@ internal fun SportsPage(
         if (reduce) entrance.snapTo(0f) else if (entrance.value != 0f) entrance.animateTo(0f, tween(300))
     }
     CompositionLocalProvider(LocalContentColor provides Ivory) {
-        Column(Modifier.fillMaxSize().background(Ink).graphicsLayer {
+        Column(Modifier.fillMaxSize().homeBackground(Ink).graphicsLayer {
             translationX = 16.dp.toPx() * entrance.value
             alpha = 1f - kotlin.math.abs(entrance.value) * .32f
         }.windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(bottom = LocalBottomInset.current)))
@@ -100,10 +105,10 @@ internal fun SportsPage(
             Row(Modifier.fillMaxWidth().padding(horizontal = Gutter - 12.dp, vertical = 6.dp).semantics {
                 if (refresh != null) customActions = listOf(CustomAccessibilityAction("刷新") { refresh(); true })
             }, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回") }
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回", tint = Ivory.wallHeaderInk()) }
                 val link = if (switch) Modifier.clickable(role = Role.Button, onClickLabel = "切换栏目") { choosing = true } else Modifier
                 Row(Modifier.weight(1f).then(link).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f, fill = false), style = IdjType.navigationTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(title, Modifier.weight(1f, fill = false), color = Ivory.wallHeaderInk(), style = IdjType.navigationTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (switch) Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(18.dp), tint = Sand)
                 }
                 actions()
@@ -225,8 +230,8 @@ internal fun MatchStatus(match: SportsMatch, extra: String? = null) {
 @Composable
 internal fun Modifier.sportsPanel(hero: Boolean = true, shape: RoundedCornerShape = RoundedCornerShape(if (hero) 22.dp else 17.dp)): Modifier {
     val shade = SportsShadow
-    return shadow(if (hero) 11.dp else 6.dp, shape,
-        ambientColor = shade, spotColor = shade).background(IdjThemeColors.card)
+    val layer = shadow(if (hero) 11.dp else 6.dp, shape, ambientColor = shade, spotColor = shade)
+    return if (!hero && LocalHomeWallpaper.current != null) layer.wallGlass(shape) else layer.background(IdjThemeColors.card)
 }
 
 @Composable

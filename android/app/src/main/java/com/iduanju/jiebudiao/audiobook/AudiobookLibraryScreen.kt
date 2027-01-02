@@ -1,6 +1,6 @@
 package com.iduanju.jiebudiao.audiobook
 
-import androidx.compose.foundation.background
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -79,6 +79,7 @@ internal fun LazyListScope.favoriteRows(
 fun AudiobookLibraryScreen(
     onBack: () -> Unit, initialFavorites: Boolean = false, initialManagedKey: String = "", sourceId: String = "", filter: String = "",
 ) {
+    if (IdjApp.instance.rememberAudiobookStore() == null) return GlassLoadingBar()
     if (!initialFavorites && initialManagedKey.isEmpty()) {
         AudiobookHistoryScreen(onBack)
         return
@@ -99,7 +100,7 @@ fun AudiobookLibraryScreen(
     var confirm by remember { mutableStateOf(false) }
     val all = selected.size == keys.size
     val bottom = rootBottomInset()
-    Box(Modifier.fillMaxSize().background(colors.bg).testTag("audiobookLibrary")
+    Box(Modifier.fillMaxSize().homeBackground(colors.bg).testTag("audiobookLibrary")
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .padding(bottom = bottom), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {

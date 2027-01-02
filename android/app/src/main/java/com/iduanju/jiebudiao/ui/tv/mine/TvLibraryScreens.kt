@@ -105,7 +105,7 @@ fun TvHistoryScreen() {
     val navigate = LocalTvNavigate.current
     val host = LocalTvOverlayHost.current
     val toast = LocalTvToast.current
-    val lib = IdjApp.instance.library
+    val lib = IdjApp.instance.rememberLibrary() ?: return
     val records = lib.continueWatching
     var focusTarget by remember { mutableStateOf<String?>(null) }
     var deletion by remember { mutableStateOf(0) }
@@ -204,7 +204,7 @@ fun TvFavoritesScreen() {
     val navigate = LocalTvNavigate.current
     val host = LocalTvOverlayHost.current
     val toast = LocalTvToast.current
-    val lib = IdjApp.instance.library
+    val lib = IdjApp.instance.rememberLibrary() ?: return
     val shows = visibleTvFavorites(lib)
     var focusTarget by remember { mutableStateOf<String?>(null) }
     var deletion by remember { mutableStateOf(0) }

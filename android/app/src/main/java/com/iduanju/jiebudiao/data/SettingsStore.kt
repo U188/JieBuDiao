@@ -22,6 +22,7 @@ class SettingsStore(ctx: Context) {
     private val sp = ctx.getSharedPreferences("idj", Context.MODE_PRIVATE)
 
     internal val skins = SkinStore(File(ctx.noBackupFilesDir, "skins"), sp)
+    internal val wallpaper by lazy { WallpaperStore(ctx.applicationContext) }
 
     var showMangaTab by mutableStateOf(sp.getBoolean("stv.home.showManga", true))
         private set

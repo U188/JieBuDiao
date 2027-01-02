@@ -1,9 +1,11 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.components.WallCaption
+import com.iduanju.jiebudiao.ui.theme.WallRole
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,11 +81,11 @@ private fun SpreadCaption(playlist: MusicPlaylist, lead: Boolean, modifier: Modi
     val colors = IdjThemeColors
     val size = if (lead || LocalDensity.current.fontScale > 1.25f) 14.sp else 15.sp
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(playlist.name, style = IdjType.workTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = size),
-            color = if (lead) Color.White else colors.text,
+        WallCaption(playlist.name, style = IdjType.workTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = size),
+            color = if (lead) Color.White else colors.text, role = if (lead) null else WallRole.Title,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (playlist.displayTrackCount > 0) {
-            Text("${playlist.displayTrackCount} 首", style = IdjType.meta,
+            WallCaption("${playlist.displayTrackCount} 首", style = IdjType.meta, role = if (lead) null else WallRole.Detail,
                 color = if (lead) Color.White.copy(.93f) else colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -96,7 +98,7 @@ internal fun MusicM1SpreadLoading(layout: MusicM1SpreadLayout) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
         GlassSpinner(size = 20.dp, color = colors.secondary)
-        Text("正在加载发现内容", color = colors.secondary, style = IdjType.category)
+        WallCaption("正在加载发现内容", color = colors.secondary, style = IdjType.category)
     }
     Row(Modifier.fillMaxWidth().padding(top = 24.dp, end = layout.edge, bottom = 54.dp),
         horizontalArrangement = Arrangement.spacedBy(layout.page * .05f), verticalAlignment = Alignment.CenterVertically) {

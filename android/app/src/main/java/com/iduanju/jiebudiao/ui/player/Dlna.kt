@@ -2,16 +2,9 @@ package com.iduanju.jiebudiao.ui.player
 
 import android.content.Context
 import android.util.Xml
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
@@ -23,183 +16,9 @@ import java.net.URL
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 
 internal data class DlnaDevice(val name: String, val address: String, val controlUrl: String, val serviceType: String, val connectionManagerUrl: String? = null, val connectionManagerType: String? = null, val audioOnly: Boolean = false)
-
-/**
- * Cleanup must outlive an individual player session: a blocking SetURI/Play may
- * finish after dispose() has already requested Stop, and its late completion
- * must still be able to request another Stop. This scope intentionally lives
- * for the lifetime of the process so repeated cleanup is never cancelled with
- * a session.
- */
-private object DlnaCleanup {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    fun stop(device: DlnaDevice, generation: Long) {
-        scope.launch { runCatching { Dlna.stopIfCurrent(device, generation) } }
-    }
-}
-
-@Stable
-internal class DlnaCastState(private val context: Context, private val session: PlayerSession, private val scope: CoroutineScope) {
-    var devices by mutableStateOf<List<DlnaDevice>>(emptyList()); private set
-    var active by mutableStateOf<DlnaDevice?>(null); private set
-    var loading by mutableStateOf(false); private set
-    var error by mutableStateOf<String?>(null); private set
-    var dialog by mutableStateOf(false)
-    private var job: Job? = null
-    private var savedPosition = 0L
-    private var wasPlaying = false
-    private var operation = 0L
-    private var pendingObsolete: AtomicBoolean? = null
-    private var activeGeneration: Long? = null
-    private var proxy: DlnaProxy? = null
-    private var disposed = false
-    val canShowButton get() = active != null || available
-    val available get() = Dlna.eligible(session.stream)
-    private fun invalidatePendingCast() {
-        val pending = pendingObsolete ?: return
-        pending.set(true)
-        pendingObsolete = null
-        proxy?.stop()
-        proxy = null
-    }
-    fun onEpisodeChanged() {
-        pendingObsolete?.set(true)
-        pendingObsolete = null
-        job?.cancel(); job = null
-        operation++
-        proxy?.stop(); proxy = null
-        active?.let { device -> activeGeneration?.let { DlnaCleanup.stop(device, it) } }
-        active = null; activeGeneration = null
-        loading = false
-    }
-    fun open() { dialog = true; error = null; discover() }
-    fun discover() {
-        invalidatePendingCast()
-        job?.cancel(); loading = true; error = null
-        val token = ++operation
-        job = scope.launch { try { devices = Dlna.discover(context); if (devices.isEmpty()) error = "未发现投屏设备，请确认手机与电视连接同一 Wi-Fi。" } catch (t: CancellationException) { throw t } catch (t: Throwable) { error = t.message ?: "搜索投屏设备失败" } finally { if (operation == token) loading = false } }
-    }
-    fun cast(device: DlnaDevice) {
-        if (disposed) return
-        val currentStream = session.stream
-        val source = session.dlnaSource ?: run {
-            android.util.Log.w("DLNA", "Cast rejected before proxy: streamPresent=${currentStream != null}, kind=${currentStream?.kind}, streamUrlScheme=${runCatching { URI(currentStream?.url.orEmpty()).scheme }.getOrNull()}")
-            error = if (currentStream?.kind == com.iduanju.jiebudiao.core.hongguo.HGStreamKind.mp4Cenc)
-                "当前视频为 CENC 加密流，不支持 DLNA 投屏。"
-            else "当前视频地址无法通过 DLNA 代理播放。"
-            return
-        }
-        val startAt = if (session.live) 0L else session.clock.pos
-        val wasPlayingBeforeCast = if (active == null) session.playRequested else wasPlaying
-        val previousDevice = active
-        val previousGeneration = activeGeneration
-        pendingObsolete?.set(true)
-        proxy?.stop(); proxy = null
-        job?.cancel(); loading = true; error = null
-        val token = ++operation
-        val obsolete = AtomicBoolean(false)
-        pendingObsolete = obsolete
-        job = scope.launch {
-            var ownedProxy: DlnaProxy? = null
-            var ownedGeneration: Long? = null
-            var publishedActive = false
-            try {
-                if (previousDevice != null && previousGeneration != null) {
-                    Dlna.stopAndGetPosition(previousDevice, previousGeneration)
-                    if (disposed || operation != token || obsolete.get()) return@launch
-                    active = null; activeGeneration = null
-                }
-                val castProxy = DlnaProxy.start(context, session.stream ?: throw IllegalStateException("视频流已失效"), session.endpointPluginId, device.controlUrl)
-                ownedProxy = castProxy
-                if (disposed || operation != token || obsolete.get()) {
-                    castProxy.stop()
-                    return@launch
-                }
-                proxy = castProxy
-                // Pair the proxy publication with a second fence: invalidation can race
-                // between the first check and this assignment.
-                if (disposed || operation != token || obsolete.get()) {
-                    castProxy.stop()
-                    if (proxy === castProxy) proxy = null
-                    return@launch
-                }
-                val generation = Dlna.beginPlay(device)
-                ownedGeneration = generation
-                val result = Dlna.play(device, castProxy.url, source.second, session.stream, startAt, generation, castProxy.cover(session.detail?.cover)) { obsolete.get() }
-                if (disposed || operation != token || !Dlna.isCurrent(device, generation)) return@launch
-                savedPosition = startAt
-                wasPlaying = wasPlayingBeforeCast
-                active = device; dialog = false
-                activeGeneration = generation
-                publishedActive = true
-                pendingObsolete = null
-                error = result.warning
-                result.warning?.let { session.hint = it }
-                session.pauseForDlna()
-            } catch (t: CancellationException) {
-                throw t
-            } catch (t: Throwable) {
-                android.util.Log.w("DLNA", "Cast startup failed: ${t.javaClass.simpleName}")
-                if (operation == token && !disposed) {
-                    error = t.message ?: "投屏启动失败"
-                }
-            } finally {
-                if (!publishedActive) {
-                    ownedProxy?.stop()
-                    if (proxy === ownedProxy) proxy = null
-                    if (pendingObsolete === obsolete) pendingObsolete = null
-                    ownedGeneration?.let { DlnaCleanup.stop(device, it) }
-                }
-                if (!disposed && operation == token) loading = false
-            }
-        }
-    }
-
-    fun disconnect() {
-        val device = active ?: return
-        val generation = activeGeneration ?: return
-        proxy?.stop(); proxy = null
-        pendingObsolete?.set(true)
-        pendingObsolete = null
-        job?.cancel(); loading = true
-        val token = ++operation
-        job = scope.launch {
-            try {
-                val remote = Dlna.stopAndGetPosition(device, generation)
-                if (disposed || operation != token) return@launch
-                session.resumeAfterDlna(remote ?: savedPosition, wasPlaying)
-                active = null
-                activeGeneration = null
-                error = null
-            } catch (t: CancellationException) {
-                throw t
-            } catch (t: Throwable) {
-                if (!disposed && operation == token) error = t.message ?: "断开投屏失败"
-            } finally { if (!disposed && operation == token) loading = false }
-        }
-    }
-    fun dispose() {
-        if (disposed) return
-        disposed = true
-        pendingObsolete?.set(true)
-        job?.cancel()
-        job = null
-        operation++
-        loading = false
-        val deviceToStop = active
-        val generationToStop = activeGeneration
-        active = null
-        proxy?.stop(); proxy = null
-        activeGeneration = null
-        pendingObsolete = null
-        if (deviceToStop != null && generationToStop != null) DlnaCleanup.stop(deviceToStop, generationToStop)
-    }
-}
 
 /** Small, dependency-free UPnP AVTransport client. Network work is always called from IO. */
 internal object Dlna {
@@ -209,19 +28,31 @@ internal object Dlna {
     internal const val SEEK_RETRY_DELAY_MS = 500L
     internal const val SEEK_WARNING = "设备不支持从当前位置投屏，已从头开始播放"
     private val rendererLocks = Array(64) { ReentrantLock(true) }
-    private val rendererGenerations = ConcurrentHashMap<String, Long>()
-    private var nextGeneration = 0L
+    private val renderers = ConcurrentHashMap<String, DlnaPlayback>()
 
     internal fun rendererLock(controlUrl: String): ReentrantLock =
         rendererLocks[(controlUrl.hashCode() and Int.MAX_VALUE) % rendererLocks.size]
 
-    @Synchronized internal fun beginPlay(device: DlnaDevice): Long {
-        val generation = ++nextGeneration
-        rendererGenerations[device.controlUrl] = generation
-        return generation
+    fun beginPlay(device: DlnaDevice, uri: String) = DlnaPlayback(device, uri).also {
+        renderers[device.controlUrl] = it
     }
 
-    internal fun isCurrent(device: DlnaDevice, generation: Long): Boolean = rendererGenerations[device.controlUrl] == generation
+    fun isCurrent(playback: DlnaPlayback) = renderers[playback.device.controlUrl] === playback
+
+    fun forget(playback: DlnaPlayback) = renderers.remove(playback.device.controlUrl, playback)
+
+    internal data class Status(val transport: String? = null, val position: Long? = null, val track: String? = null)
+
+    suspend fun status(playback: DlnaPlayback): Status? = withContext(Dispatchers.IO) {
+        val device = playback.device
+        withRendererLock(device) {
+            if (!isCurrent(playback)) return@withRendererLock null
+            val transport = query(device, "GetTransportInfo")?.let { element(it, "CurrentTransportState")?.trim()?.uppercase() }
+            if (!isCurrent(playback)) return@withRendererLock null
+            val position = positionUnlocked(playback)
+            if (!isCurrent(playback)) null else position.copy(transport = transport)
+        }
+    }
 
     internal data class PlayResult(val seekSucceeded: Boolean) {
         val warning: String? get() = if (seekSucceeded) null else SEEK_WARNING
@@ -274,7 +105,6 @@ internal object Dlna {
     }
     internal fun mimeType(stream: com.iduanju.jiebudiao.core.hongguo.HGStream?, uri: String): String =
         if (stream?.kind == com.iduanju.jiebudiao.core.hongguo.HGStreamKind.hls || stream?.format?.lowercase() in setOf("hls", "m3u8") || uri.substringBefore('?').endsWith(".m3u8", true)) "application/vnd.apple.mpegurl" else "video/mp4"
-    internal fun shouldResumeAfterCast(wasPlaying: Boolean): Boolean = wasPlaying
     internal fun formatTimestamp(positionMs: Long): String? {
         if (positionMs <= 0L) return null
         val totalSeconds = positionMs / 1000
@@ -304,9 +134,12 @@ internal object Dlna {
         try { lock?.setReferenceCounted(false); lock?.acquire(); discoverBlocking() }
         finally { if (lock?.isHeld == true) lock.release() }
     }
-    suspend fun play(device: DlnaDevice, uri: String, title: String, stream: com.iduanju.jiebudiao.core.hongguo.HGStream?, startAtMs: Long, generation: Long, coverUrl: String?, isObsolete: () -> Boolean): PlayResult = withContext(Dispatchers.IO) {
+    suspend fun play(playback: DlnaPlayback, title: String, stream: com.iduanju.jiebudiao.core.hongguo.HGStream, startAtMs: Long, coverUrl: String?): PlayResult = withContext(Dispatchers.IO) {
+        val device = playback.device
+        val uri = playback.uri
         fun checkCast() {
-            if (isObsolete() || !isCurrent(device, generation)) throw CancellationException("投屏请求已失效")
+            ensureActive()
+            if (!isCurrent(playback)) throw CancellationException("投屏请求已失效")
         }
         withRendererLock(device) {
             checkCast()
@@ -333,32 +166,36 @@ internal object Dlna {
             PlayResult(seekSucceeded = false)
         }
     }
-    suspend fun stopAndGetPosition(device: DlnaDevice, generation: Long): Long? = withContext(Dispatchers.IO) {
-        withRendererLock(device) {
-            if (!isCurrent(device, generation)) return@withRendererLock null
-            val position = try {
-                val body = soapUnlocked(device, "GetPositionInfo", "<InstanceID>0</InstanceID>")
-                element(body, "RelTime")?.let(::parseTimestamp)
-            } catch (t: CancellationException) {
-                throw t
-            } catch (_: Throwable) {
-                null
-            }
-
-            if (!rendererGenerations.remove(device.controlUrl, generation)) return@withRendererLock null
-            try {
-                soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>")
-            } catch (t: CancellationException) {
-                throw t
-            } catch (_: Throwable) {
-                // Position is still useful when a renderer rejects or loses Stop.
-            }
-            position
-        }
+    private fun query(device: DlnaDevice, action: String): String? = try {
+        soapUnlocked(device, action, "<InstanceID>0</InstanceID>")
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: java.io.IOException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
     }
-    internal suspend fun stopIfCurrent(device: DlnaDevice, generation: Long) = withContext(Dispatchers.IO) {
+
+    private fun positionUnlocked(playback: DlnaPlayback): Status {
+        val device = playback.device
+        val body = query(device, "GetPositionInfo")
+        val position = body?.let { element(it, "RelTime")?.trim()?.let(::parseTimestamp) }
+        var track = body?.let { element(it, "TrackURI")?.trim() }
+        if (playback.media(track) == DlnaPlayback.Media.UNKNOWN && isCurrent(playback)) {
+            track = query(device, "GetMediaInfo")?.let { element(it, "CurrentURI")?.trim() }
+        }
+        return Status(position = position, track = track)
+    }
+
+    internal data class StopResult(val position: Long?, val stopped: Boolean)
+
+    suspend fun stop(playback: DlnaPlayback): StopResult? = withContext(Dispatchers.IO) {
+        val device = playback.device
         withRendererLock(device) {
-            if (rendererGenerations.remove(device.controlUrl, generation)) soapUnlocked(device, "Stop", "<InstanceID>0</InstanceID>")
+            if (!isCurrent(playback)) return@withRendererLock null
+            val status = positionUnlocked(playback)
+            if (!forget(playback) || playback.media(status.track) != DlnaPlayback.Media.OURS) return@withRendererLock null
+            StopResult(status.position, stopped = query(device, "Stop") != null)
         }
     }
 
@@ -467,8 +304,8 @@ internal object Dlna {
                         fieldText.setLength(0)
                     }
                     if (tag == "service" && currentServiceType != null && currentControl != null) {
-                        val serviceType = currentServiceType!!
-                        val control = currentControl!!
+                        val serviceType = currentServiceType
+                        val control = currentControl
                         when {
                             validServiceType(serviceType) -> { avControl = control; avType = serviceType }
                             serviceType.startsWith("urn:schemas-upnp-org:service:ConnectionManager:", true) -> { connectionControl = control; connectionType = serviceType }

@@ -1,5 +1,7 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,8 +55,8 @@ internal fun MusicM5Detail(
     val catalogs = if (page == M5Page.Accounts || page == M5Page.MusicFree) musicCatalogs(app) else emptyList()
     val current = catalogs.selectedCatalog(app.musicStore.catalogId)
     var sources by rememberSaveable { mutableStateOf(false) }
-    BackHandler(!app.musicPlayer.showFullPlayer && !app.audiobookPlayer.showPlayer, onBack = back)
-    Column(Modifier.widthIn(max = 680.dp).fillMaxSize().background(IdjThemeColors.bg)) {
+    BackHandler(!app.audioOverlayOpen, onBack = back)
+    Column(Modifier.widthIn(max = 680.dp).fillMaxSize().homeBackground(IdjThemeColors.bg)) {
         M5Navigation(page.title, pad, back)
         val padding = PaddingValues(start = pad, end = pad, top = 14.dp, bottom = bottom + 16.dp)
         when (page) {
@@ -81,9 +83,9 @@ internal fun M5Navigation(title: String, pad: Dp, back: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = (pad - 12.dp).coerceAtLeast(0.dp), end = pad),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) {
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "返回上一级", tint = colors.text)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "返回上一级", tint = colors.text.wallHeaderInk())
         }
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = IdjType.navigationTitle, color = colors.text,
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = IdjType.navigationTitle, color = colors.text.wallHeaderInk(),
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

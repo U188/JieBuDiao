@@ -1,5 +1,8 @@
 package com.iduanju.jiebudiao.music
 
+import com.iduanju.jiebudiao.ui.theme.WallRole
+import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,7 +46,7 @@ internal fun AudioSourceSwitch(
     singleJacket: Boolean = false, muted: Boolean = false, jacket: @Composable (Int, Modifier) -> Unit,
 ) {
     StackedSourceSwitch(name, action, index, count, onSelect, onClick, modifier, expanded, compact, muted) {
-        if (index < 0) Icon(Icons.Filled.Add, null, Modifier.size(19.dp), tint = IdjThemeColors.accent)
+        if (index < 0) Icon(Icons.Filled.Add, null, Modifier.size(19.dp), tint = IdjThemeColors.accent.wallHeaderInk(WallRole.Action, trailing = true))
         else if (singleJacket || count == 1) jacket(index, Modifier.rotate(5f))
         else Box(Modifier.size(30.dp, 24.dp), contentAlignment = Alignment.CenterStart) {
             for (step in minOf(2, count - 1) downTo 0) {
