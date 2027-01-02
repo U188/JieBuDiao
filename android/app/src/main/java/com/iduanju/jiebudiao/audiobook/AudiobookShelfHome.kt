@@ -24,16 +24,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -58,6 +55,8 @@ import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.ui.theme.wallHeaderInk
 import com.iduanju.jiebudiao.ui.theme.wallInk
+
+private val ShelfArcDepth = 106.dp
 
 @Composable
 internal fun AudiobookShelfHome(
@@ -110,11 +109,11 @@ internal fun AudiobookShelfHome(
     }
     LazyColumn(Modifier.widthIn(max = 520.dp).fillMaxSize().testTag("audiobookShelfHome"),
         contentPadding = PaddingValues(bottom = bottom + 20.dp)) {
-        item("masthead") {
+        item("masthead", contentType = "masthead") {
             if (background == null) masthead() else {
-                val headerHeight = remember { mutableIntStateOf(0) }
-                Column(Modifier.fillMaxWidth().shelfBackdrop(background, style.wave, headerHeight)) {
-                    Box(Modifier.onSizeChanged { headerHeight.intValue = it.height }) {
+                Column(verticalArrangement = Arrangement.spacedBy(-ShelfArcDepth)) {
+                    Box(Modifier.fillMaxWidth().graphicsLayer().shelfBackdrop(background, style.wave)
+                        .padding(bottom = ShelfArcDepth)) {
                         ProvideColors(style.headerColors ?: IdjThemeColors) { masthead() }
                     }
                     if (selected != null) desk(selected)
@@ -174,33 +173,29 @@ private fun ShelfFilters(
     }
 }
 
-private fun Modifier.shelfBackdrop(background: Brush, wave: Color?, headerHeight: IntState) = drawWithCache {
-    val header = headerHeight.intValue.toFloat()
-    val bottom = minOf(size.height, header + 106.dp.toPx())
+private fun Modifier.shelfBackdrop(background: Brush, wave: Color?) = drawWithCache {
+    val bottom = size.height
     val arc = Path().apply {
-        addRect(Rect(0f, 0f, size.width, header))
-        if (bottom > header) {
-            val center = Offset(size.width * .05f, (header - 68.dp.toPx()).coerceAtLeast(0f))
-            val radius = Offset(size.width * 1.09f, (bottom - center.y) * 1.02f)
-            addOval(Rect(center - radius, center + radius))
-        }
+        moveTo(0f, 0f)
+        lineTo(size.width, 0f)
+        lineTo(size.width, bottom - ShelfArcDepth.toPx() * .82f)
+        quadraticTo(size.width * .69f, bottom, 0f, bottom)
+        close()
     }
+    val ink = wave?.takeIf { it.alpha > 0f }
+        ?: return@drawWithCache onDrawBehind { drawPath(arc, background) }
     val origin = Offset(size.width * .1f, bottom * 1.23f)
     val stroke = Stroke(1.dp.toPx())
     val step = 14.dp.toPx()
     val ratio = bottom * 1.04f / (size.width * .72f)
     val outerRadius = kotlin.math.hypot(size.width - origin.x, origin.y / ratio)
     onDrawBehind {
-        clipRect(bottom = bottom) {
-            clipPath(arc) {
-                drawRect(background)
-                wave?.takeIf { it.alpha > 0f }?.let { ink ->
-                    repeat((outerRadius / step).toInt()) { ring ->
-                        val radius = (ring + 1) * step
-                        drawOval(ink, topLeft = Offset(origin.x - radius, origin.y - radius * ratio),
-                            size = Size(radius * 2, radius * 2 * ratio), style = stroke)
-                    }
-                }
+        drawPath(arc, background)
+        clipPath(arc) {
+            repeat((outerRadius / step).toInt()) { ring ->
+                val radius = (ring + 1) * step
+                drawOval(ink, topLeft = Offset(origin.x - radius, origin.y - radius * ratio),
+                    size = Size(radius * 2, radius * 2 * ratio), style = stroke)
             }
         }
     }

@@ -40,7 +40,6 @@ import com.iduanju.jiebudiao.core.hongguo.HGPage
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -339,7 +338,7 @@ fun FeedGrid(
     val rotateRecommendations = featured.isNotEmpty() && items.size > featured.size + 1
     val detail = onOpen.takeIf { hasDetail }
     val watching = if (isPrimary && isHomeCat && onPlayLive == null) IdjApp.instance.rememberLibrary()?.homeWatching.orEmpty() else emptyList()
-    HomeFeedFrame(headerBackground = if (video) homeSkin.headerBrush else null, header = {
+    HomeFeedFrame(headerModifier = if (video) videoCategoryBar(!isHomeCat) else Modifier, header = {
         if (hasCategoryRow) {
             val inset = if (video) 0.dp else metrics.pagePadding
             Column(Modifier.fillMaxWidth().padding(horizontal = inset)

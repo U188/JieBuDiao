@@ -91,7 +91,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.draw.clipToBounds
@@ -346,14 +345,14 @@ internal fun homeCategoryTopGap(): Dp =
 internal fun HomeFeedFrame(
     modifier: Modifier = Modifier,
     visibility: State<Float> = LocalHeaderVisibility.current,
-    headerBackground: Brush? = null,
+    headerModifier: Modifier = Modifier,
     header: @Composable ColumnScope.() -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val fullyShown = remember(visibility) { derivedStateOf { visibility.value == 1f } }
     val wallpaper = LocalHomeWallpaper.current != null
     Layout(modifier = modifier.fillMaxSize().clipToBounds(), content = {
-        Column(headerBackground?.let { if (wallpaper) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().background(it) } ?: Modifier, content = header)
+        Column(headerModifier, content = header)
         Box(if (wallpaper) Modifier.fillMaxSize().clipToBounds() else Modifier.fillMaxSize(), content = content)
     }) { children, constraints ->
         val bar = children[0].measure(constraints.copy(minHeight = 0))
@@ -591,7 +590,11 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 }
             }
         }
-        HomeFeedFrame(if (immersive) Modifier else Modifier.statusBarsPadding(), headerVisibility, homeSkin.headerBrush, header = {
+        val brush = if (immersive || LocalHomeWallpaper.current != null) null else homeSkin.headerBrush
+        val masthead = remember(brush) { brush?.let { VideoMasthead(it) } }
+        val frame = if (immersive) Modifier else Modifier.statusBarsPadding()
+        HomeFeedFrame(frame.then(masthead?.backdrop(pages, pager, feeds, headerVisibility) ?: Modifier),
+            headerVisibility, masthead?.titleModifier ?: Modifier, header = {
             if (!immersive) {
                 val filterSource = (current.target as? PluginStore.Installed)?.takeIf { plugin ->
                     (plugin.type == "video" || plugin.type == "shortdrama") && IdjApp.instance.plugins.knownCapability(plugin, "filterPanel")
@@ -733,7 +736,8 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 val report: (ScrollableState?) -> Unit = remember(page.key) {
                     { state -> if (state == null) feeds.remove(page.key) else feeds[page.key] = state }
                 }
-                CompositionLocalProvider(LocalFeedScroll provides report, LocalHeaderVisibility provides headerVisibility, LocalHomeSourceRowVisible provides hasSourceRow) {
+                CompositionLocalProvider(LocalFeedScroll provides report, LocalHeaderVisibility provides headerVisibility,
+                    LocalHomeSourceRowVisible provides hasSourceRow, LocalVideoCategoryRow provides masthead?.category(page.key)) {
                     when (val target = page.target) {
                         HomeSource.manga -> com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga)
                         HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onDisplayChange = { novelDisplay = it })

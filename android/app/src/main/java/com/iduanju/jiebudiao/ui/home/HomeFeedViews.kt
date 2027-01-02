@@ -48,6 +48,14 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 @Composable
+private fun editorialCategoryBar(boards: List<BoardSpec>?): Modifier {
+    if (LocalVideoCategoryRow.current == null) return Modifier
+    val first = boards?.firstOrNull()
+    val compact by remember(first) { derivedStateOf { first == null || BoardCache.items[first.id]?.size == 1 } }
+    return videoCategoryBar(compact)
+}
+
+@Composable
 internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit, contentFollowsCategory: Boolean = false) {
     val tabs = remember(source) { source.subs() }
     if (tabs.isEmpty()) { EmptyState("「${source.label}」Android 版尚未移植", Modifier.padding(top = 80.dp)); return }
@@ -56,7 +64,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit, contentFollo
     val boards = remember(tab) {
         (tab as? HomeTab.Hongguo)?.g?.let { genre -> genre.subs.map { BoardSpec.Hongguo(genre, it) } }
     }
-    HomeFeedFrame(headerBackground = homeSkin.headerBrush, header = {
+    HomeFeedFrame(headerModifier = editorialCategoryBar(boards), header = {
         if (tabs.size > 1) FeedTabs(tabs.map { it.subLabel }, index) { HomeSubSel.map[source.label] = it }
     }) {
         EditorialTab("${source.name}:${tab.subLabel}", boards, tabs.size > 1 || contentFollowsCategory,
@@ -103,10 +111,11 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
 
     val selIdx = (PluginEditorialCache.selectedTab[p.id] ?: 0).coerceIn(0, tabs.lastIndex)
     val active = tabs[selIdx]
-    HomeFeedFrame(headerBackground = homeSkin.headerBrush, header = {
+    val boards = (active as? PluginSubTab.Group)?.boards
+    HomeFeedFrame(headerModifier = editorialCategoryBar(boards), header = {
         if (tabs.size > 1) FeedTabs(tabs.map { it.label }, selIdx) { PluginEditorialCache.selectedTab[p.id] = it }
     }) {
-        EditorialTab("pl:${p.id}:${active.id}", (active as? PluginSubTab.Group)?.boards,
+        EditorialTab("pl:${p.id}:${active.id}", boards,
             tabs.size > 1, isPrimary, onOpen, p)
     }
 }

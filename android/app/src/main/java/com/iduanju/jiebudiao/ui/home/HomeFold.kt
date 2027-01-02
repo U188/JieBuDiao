@@ -10,10 +10,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -31,6 +35,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -43,9 +48,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import coil.compose.AsyncImage
+import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.data.Catalog
+import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.CoverMotion
 import com.iduanju.jiebudiao.ui.components.CoverWindow
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
@@ -85,6 +93,86 @@ private fun foldHeight(): Dp {
     }
 }
 
+internal class VideoHeaderRow {
+    var height by mutableIntStateOf(0)
+    var compact by mutableStateOf(false)
+    val modifier = Modifier.fillMaxWidth().onSizeChanged { height = it.height }
+}
+
+internal val LocalVideoCategoryRow = staticCompositionLocalOf<VideoHeaderRow?> { null }
+
+@Composable
+internal fun videoCategoryBar(compact: Boolean): Modifier {
+    val row = LocalVideoCategoryRow.current ?: return Modifier
+    SideEffect { row.compact = compact }
+    return row.modifier
+}
+
+internal class VideoMasthead(private val brush: Brush) {
+    private var titleHeight by mutableIntStateOf(0)
+    val titleModifier = Modifier.fillMaxWidth().onSizeChanged { titleHeight = it.height }
+    private val categories = mutableStateMapOf<String, VideoHeaderRow>()
+
+    @Composable
+    fun category(key: String): VideoHeaderRow {
+        val row = remember(key) { VideoHeaderRow() }
+        DisposableEffect(this, key) {
+            categories[key] = row
+            onDispose { categories.remove(key) }
+        }
+        return row
+    }
+
+    @Composable
+    fun backdrop(pages: List<HomePageRef>, pager: PagerState, feeds: Map<String, ScrollableState>, visibility: State<Float>): Modifier {
+        val fold = foldHeight()
+        val gutter = LocalLayoutMetrics.current.pagePadding
+        return Modifier.drawWithCache {
+            val wide = size.width - 2 * gutter.toPx() >= 640.dp.toPx()
+            val shallow = 8.dp.toPx()
+            val foldHeight = fold.toPx()
+            val fullDepth = foldHeight * .55f
+            val arc = Path()
+            fun depth(page: HomePageRef): Float {
+                val video = when (val target = page.target) {
+                    is PluginStore.Installed -> target.type != "live" && !target.adult
+                    is CMSSite -> !target.adult
+                    else -> target == "empty-plugins" || target == HomeSource.hongguo
+                }
+                if (!video) return 0f
+                if (wide || categories[page.key]?.compact == true) return shallow
+                val offset = when (val feed = feeds[page.key]) {
+                    is LazyListState -> if (feed.firstVisibleItemIndex == 0) feed.firstVisibleItemScrollOffset else return shallow
+                    is LazyGridState -> if (feed.firstVisibleItemIndex == 0) feed.firstVisibleItemScrollOffset else return shallow
+                    else -> 0
+                }
+                return (foldHeight - offset).coerceIn(shallow, fullDepth)
+            }
+            onDrawBehind {
+                val fraction = visibility.value
+                if (fraction <= 0f) return@onDrawBehind
+                val index = pager.currentPage.coerceIn(pages.indices)
+                val current = pages[index]
+                var top = titleHeight + (categories[current.key]?.height ?: 0).toFloat()
+                var extension = depth(current)
+                val shift = pager.currentPageOffsetFraction
+                if (shift != 0f) {
+                    val next = pages[(index + if (shift < 0f) -1 else 1).coerceIn(pages.indices)]
+                    top = lerp(top, titleHeight + (categories[next.key]?.height ?: 0).toFloat(), abs(shift))
+                    extension = lerp(extension, depth(next), abs(shift))
+                }
+                arc.rewind()
+                arc.moveTo(0f, 0f)
+                arc.lineTo(size.width, 0f)
+                arc.lineTo(size.width, top + extension * .55f)
+                arc.quadraticTo(size.width * .40f, top + extension * 1.23f, 0f, top + extension * .88f)
+                arc.close()
+                scale(1f, fraction, Offset.Zero) { drawPath(arc, brush) }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun FoldSkeleton(modifier: Modifier = Modifier) {
     SkeletonBlock(modifier.fillMaxWidth().height(foldHeight()), 18.dp)
@@ -102,25 +190,8 @@ internal fun PosterHero(
     val number = if (rankTitle != null) "$rankTitle ${film.rankLabel(index + 1)}"
         else "${(index + 1).toString().padStart(2, '0')} / ${picks.size.toString().padStart(2, '0')}"
     val meta = listOf(source, HomeFmt.meta(film)).filter { it.isNotBlank() }.joinToString(" · ")
-    val skin = homeSkin
-    val gutter = LocalLayoutMetrics.current.pagePadding
     val height = foldHeight()
-    val backdrop = skin.headerBrush?.let { brush ->
-        Modifier.drawWithCache {
-            val inset = gutter.toPx()
-            val top = -HomeHeaderSpacing.titleToContent.toPx()
-            val depth = if (picks.size == 1 || size.width >= 640.dp.toPx()) 8.dp.toPx() else height.toPx() * .55f
-            val arc = Path().apply {
-                moveTo(-inset, top)
-                lineTo(size.width + inset, top)
-                lineTo(size.width + inset, depth * .55f)
-                quadraticTo(size.width * .40f, depth * 1.23f, -inset, depth * .88f)
-                close()
-            }
-            onDrawBehind { drawPath(arc, brush) }
-        }
-    } ?: Modifier
-    BoxWithConstraints(modifier.fillMaxWidth().then(backdrop)) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
         val solo = picks.size == 1
         val wide = maxWidth >= 640.dp
         val framesWidth = when {
