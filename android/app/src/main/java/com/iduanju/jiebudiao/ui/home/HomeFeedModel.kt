@@ -282,7 +282,18 @@ internal object PluginEditorialCache {
     }
 }
 
-internal fun buildPluginSubTabs(p: PluginStore.Installed, cats: List<com.iduanju.jiebudiao.core.cms.CMSCategory>): List<PluginSubTab> {
+internal fun liveShelfGroup(cats: List<CMSCategory>): String? {
+    if (cats.size < 2) return null
+    val group = cats.first().group?.takeIf { it.isNotBlank() } ?: return null
+    return group.takeIf { cats.all { category -> category.group == group } }
+}
+
+internal fun buildPluginSubTabs(p: PluginStore.Installed, cats: List<CMSCategory>): List<PluginSubTab> {
+    if (p.type == "live") {
+        val group = liveShelfGroup(cats) ?: return emptyList()
+        val boards = cats.map { BoardSpec.Plugin(p.id, it.id, it.name) }
+        return listOf(PluginSubTab.Group(group, group, boards))
+    }
     if (cats.isEmpty()) return emptyList()
     val groups = LinkedHashMap<String, Pair<String, MutableList<BoardSpec.Plugin>>>()
     fun addBoard(key: String, label: String, b: BoardSpec.Plugin) {

@@ -74,7 +74,6 @@ internal object FeedGridCache {
             loaded = true
         }
     }
-    val catTrees = mutableStateMapOf<String, List<CMSCategory>>()
     val selectedTab = mutableMapOf<String, Int>()
     val selectedPath = mutableMapOf<String, List<String>>()
     /** Per source+parent: last child the user picked, restored when switching back. */
@@ -94,17 +93,20 @@ internal object FeedGridCache {
         }
     }
 
-    fun seedPluginHome(key: String, tree: List<CMSCategory>, page: HGPage) {
+    fun dropInactivePages(key: String) {
+        val prefix = "$key|"
+        buckets.entries.removeAll { it.key.startsWith(prefix) && it.value.readers == 0 }
+    }
+
+    fun seedPluginHome(key: String, page: HGPage) {
         val home = bucket(key, "")
         if (home.loaded) return
-        catTrees[key] = tree
         home.append(page, 2)
     }
 
     fun generation(key: String) = "$key:${HomeCacheRevision.value}:${generations[key] ?: 0}"
 
     fun clearAll() {
-        catTrees.clear()
         selectedTab.clear()
         selectedPath.clear()
         selectedChild.clear()
@@ -118,7 +120,6 @@ internal object FeedGridCache {
      * bucket and reloads categories through the empty-cat path. Other plugins are untouched.
      */
     fun invalidate(key: String) {
-        catTrees.remove(key)
         selectedTab.remove(key)
         selectedPath.remove(key)
         val prefix = "$key|"
@@ -162,17 +163,43 @@ private fun pluginCategoryLabels(tree: List<CMSCategory>): List<Pair<String, Str
     tree.forEach { add(it.id to it.name) }
 }
 
+@Composable
+internal fun LiveCategoryScreen(
+    pluginId: String, catId: String, onBack: () -> Unit, onOpen: (String) -> Unit, onPlay: (String) -> Unit,
+) {
+    val app = IdjApp.instance
+    val plugin = app.plugins.visible(app.cms.adultUnlocked).firstOrNull { it.id == pluginId && it.type == "live" }
+    val title = plugin?.let { app.settings.displayLabel("plugin:$pluginId", it.name) } ?: "直播"
+    DSPage {
+        Box(Modifier.fillMaxSize().statusBarsPadding()) {
+            WithScrollingHeader(header = { SecondaryBar(title, onBack, Modifier.padding(horizontal = 8.dp)) }) {
+                if (plugin == null) {
+                    ScrollingHeader()
+                    EmptyState("该来源已停用或移除", Modifier.align(Alignment.Center))
+                } else WithPluginHome(plugin) { categories ->
+                    val initial = catId.takeIf { liveShelfGroup(categories) != null && categories.any { it.id == catId } }
+                    PluginFeedPage(plugin, onOpen, categories, onPlayLive = onPlay, initialCatId = initial)
+                }
+            }
+        }
+    }
+}
+
 /** iOS HomeFeedPage for `.site(plugin)` (JSVideoProvider): 推荐 + the categories `home()` returned. */
 @Composable
 fun PluginFeedPage(
     p: com.iduanju.jiebudiao.plugin.PluginStore.Installed,
     onOpen: (String) -> Unit,
+    categories: List<CMSCategory>,
     isPrimary: Boolean = false,
     onPlayLive: ((String) -> Unit)? = null,
+    initialCatId: String? = null,
 ) {
     val cacheKey = "plugin:" + p.id
     val generation = FeedGridCache.generation(cacheKey)
-    val catTree = FeedGridCache.catTrees[cacheKey].orEmpty()
+    val catTree = remember(categories, initialCatId) {
+        if (initialCatId == null) categories else categories.map { if (it.selectable) it else it.copy(selectable = true) }
+    }
     val cats = remember(catTree) { pluginCategoryLabels(catTree) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     FeedGrid(cacheKey, cats, { cat, page ->
@@ -183,13 +210,14 @@ fun PluginFeedPage(
                 val tree = v.categories
                 mainHandler.post {
                     if (generation != FeedGridCache.generation(cacheKey)) return@post
-                    FeedGridCache.catTrees[cacheKey] = tree
+                    PluginEditorialCache.categories[p.id] = tree
                 }
             }
             r
         } catch (e: com.iduanju.jiebudiao.core.plugin.PluginException) { throw Exception(e.friendly) }
     }, onOpen, isPrimary = isPrimary, showHero = !p.adult, catTree = catTree,
         sourceLabel = IdjApp.instance.settings.displayLabel(cacheKey, p.name), onPlayLive = onPlayLive,
+        initialCatId = initialCatId,
         hasDetail = onPlayLive != null || (p.enabled && IdjApp.instance.plugins.hasCapability(p.id, "detail")))
 }
 
@@ -259,7 +287,7 @@ fun FeedGrid(
     load: (String, Int) -> com.iduanju.jiebudiao.core.hongguo.HGPage,
     onOpen: (String) -> Unit, isPrimary: Boolean = false, showHero: Boolean = false,
     catTree: List<CMSCategory> = emptyList(), sourceLabel: String = "", onPlayLive: ((String) -> Unit)? = null,
-    hasDetail: Boolean = true,
+    hasDetail: Boolean = true, initialCatId: String? = null,
 ) {
     val c = IdjThemeColors
     val scope = rememberCoroutineScope()
@@ -267,12 +295,14 @@ fun FeedGrid(
     var sel by remember(key, cacheGeneration) { mutableIntStateOf((FeedGridCache.selectedTab[key] ?: 0).coerceIn(0, (cats.size - 1).coerceAtLeast(0))) }
     val safeSel = sel.coerceIn(0, (cats.size - 1).coerceAtLeast(0))
     // Adaptive categories: plugins may nest children (host caps at 3 levels); flat cats remain the fallback.
-    val treeMode = catTree.any { it.children.isNotEmpty() }
-    var selPath by remember(key, cacheGeneration) { mutableStateOf(FeedGridCache.selectedPath[key] ?: emptyList()) }
+    val treeMode = initialCatId != null || catTree.any { it.children.isNotEmpty() }
+    var selPath by if (initialCatId == null) {
+        remember(key, cacheGeneration) { mutableStateOf(FeedGridCache.selectedPath[key] ?: emptyList()) }
+    } else rememberSaveable(key, cacheGeneration, initialCatId) { mutableStateOf(listOf(initialCatId)) }
     val adaptivePath = remember(key, cacheGeneration, catTree, selPath) { if (treeMode) resolveCatPath(key, catTree, selPath) else emptyList() }
     fun applyPath(p: List<String>) {
         selPath = p
-        FeedGridCache.selectedPath[key] = p
+        if (initialCatId == null) FeedGridCache.selectedPath[key] = p
     }
     val activeCat = if (treeMode) adaptivePath.lastOrNull()?.id ?: "" else cats.getOrNull(safeSel)?.first ?: ""
     val isHomeCat = if (treeMode) adaptivePath.isEmpty() else safeSel == 0
@@ -288,18 +318,23 @@ fun FeedGrid(
     val error = vm.error
     val verify = vm.verify
     // One scroll position per category; the chip row keeps its own across them.
-    val grid = rememberSaveable(key, activeCat, cacheGeneration, saver = LazyGridState.Saver) { LazyGridState(bucket.firstIndex, bucket.firstOffset) }
+    val grid = rememberSaveable(key, activeCat, cacheGeneration, saver = LazyGridState.Saver) {
+        if (initialCatId != null) LazyGridState() else LazyGridState(bucket.firstIndex, bucket.firstOffset)
+    }
     val chips = rememberLazyListState()
-    val chips2 = rememberLazyListState()
-    val chips3 = rememberLazyListState()
+    val parentId = adaptivePath.getOrNull(0)?.id
+    val chips2 = rememberSaveable(parentId, saver = LazyListState.Saver) { LazyListState() }
+    val chips3 = rememberSaveable(parentId, adaptivePath.getOrNull(1)?.id, saver = LazyListState.Saver) { LazyListState() }
     ReportScrolled(grid)
 
     DisposableEffect(bucket, grid) {
         bucket.readers++
         onDispose {
             bucket.readers--
-            bucket.firstIndex = grid.firstVisibleItemIndex
-            bucket.firstOffset = grid.firstVisibleItemScrollOffset
+            if (initialCatId == null) {
+                bucket.firstIndex = grid.firstVisibleItemIndex
+                bucket.firstOffset = grid.firstVisibleItemScrollOffset
+            }
         }
     }
 
@@ -320,8 +355,8 @@ fun FeedGrid(
 
     val metrics = LocalLayoutMetrics.current
     var liveList by rememberSaveable(key) { mutableStateOf(false) }
-    val liveDesk = onPlayLive != null && showHero && items.size >= 4
-    val sideDesk = liveDesk && items.size > 4 && metrics.widthDp >= 840 && metrics.heightDp >= 600
+    val liveDesk = onPlayLive != null && showHero && items.size >= LIVE_PICKS
+    val sideDesk = liveDesk && items.size > LIVE_PICKS && metrics.widthDp >= 840 && metrics.heightDp >= 600
     val category = adaptivePath.lastOrNull()?.name ?: cats.getOrNull(safeSel)?.second.orEmpty()
     val cols = when {
         onPlayLive == null -> metrics.posterCols
@@ -353,12 +388,16 @@ fun FeedGrid(
                 .padding(top = if (video) 4.dp else homeCategoryTopGap(), bottom = HomeHeaderSpacing.categoryToContent)) {
                 if (treeMode) {
                     // Plugin-provided isHome node replaces the synthetic 推荐 chip (same rule as flat mode).
-                    val homeNode = catTree.firstOrNull { it.isHome }
-                    val tree0 = catTree.filterNot { it.isHome }
-                    val level0 = listOf("" to (homeNode?.name ?: "推荐")) + tree0.map { it.id to it.name }
-                    val sel0 = if (adaptivePath.isEmpty() || adaptivePath[0].isHome) 0 else (tree0.indexOfFirst { it.id == adaptivePath[0].id } + 1).coerceAtLeast(1)
-                    CategoryChips(level0, sel0, chips, video) { i ->
-                        applyPath(if (i == 0) emptyList() else selectCatPath(key, emptyList(), tree0[i - 1]))
+                    val tree0 = remember(catTree, initialCatId) {
+                        if (initialCatId != null) catTree else {
+                            val home = CMSCategory("", catTree.firstOrNull { it.isHome }?.name ?: "推荐")
+                            listOf(home) + catTree.filterNot { it.isHome }
+                        }
+                    }
+                    val sel0 = tree0.indexOfFirst { it.id == adaptivePath.firstOrNull()?.id }.coerceAtLeast(0)
+                    CategoryChips(tree0.map { it.id to it.name }, sel0, chips, video) { index ->
+                        val node = tree0[index]
+                        applyPath(if (node.id.isEmpty()) emptyList() else selectCatPath(key, emptyList(), node))
                     }
                     val lvl1Parent = adaptivePath.getOrNull(0)
                     if (lvl1Parent != null && lvl1Parent.children.isNotEmpty()) {
@@ -404,7 +443,7 @@ fun FeedGrid(
                     }
                     if (onPlayLive != null) {
                         if (liveDesk && !sideDesk) {
-                            val featured = items.take(4)
+                            val featured = items.take(LIVE_PICKS)
                             item("live-desk", full, "live-desk") { LiveSwitchboard(featured, sourceLabel, category, onPlayLive, onOpen) }
                         }
                         liveRooms(items, category, liveDesk, liveList, loading, onPlayLive, onOpen,
@@ -436,7 +475,7 @@ fun FeedGrid(
                             v != null -> item("state", full, "state") { com.iduanju.jiebudiao.huangguo.VerifyRequiredState(v) { vm.launch { more() } } }
                             error != null -> item("state", full, "state") { ErrorState("加载失败", note = error) { vm.launch { more() } } }
                             loading || !bucket.loaded -> items(cols * 3, key = { "skeleton$it" }, contentType = { "skeleton" }) {
-                                if (onPlayLive == null) PosterSkeleton() else PosterSkeleton(aspect = 16f / 9f)
+                                if (onPlayLive == null) PosterSkeleton() else PosterSkeleton(aspect = LIVE_ASPECT)
                             }
                             onPlayLive != null -> item("state", full, "state") {
                                 EmptyState("这里还没有开播的房间", note = "$sourceLabel · $category", actionText = "刷新") {
@@ -460,7 +499,7 @@ fun FeedGrid(
                     }
                 }
                 if (sideDesk) {
-                    LiveSwitchboard(items.take(4), sourceLabel, category, onPlayLive, onOpen,
+                    LiveSwitchboard(items.take(LIVE_PICKS), sourceLabel, category, onPlayLive, onOpen,
                         Modifier.width(leftPane).padding(start = metrics.pagePadding).offset {
                             val title = grid.layoutInfo.visibleItemsInfo.firstOrNull()?.takeIf { it.key == "masthead" }
                             val top = if (title == null) 0 else title.offset.y + title.size.height + 14.dp.roundToPx()

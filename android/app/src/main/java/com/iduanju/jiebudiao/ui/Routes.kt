@@ -10,6 +10,7 @@ import org.json.JSONObject
  */
 object Routes {
     internal const val DETAIL = "detail/{sid}"
+    internal const val LIVE_CATEGORY = "live-category/{pid}/{cid}"
     internal const val PLAYER = "player/{sid}/{ep}?sportsLine={sportsLine}"
     internal const val FROM_START = "playerFromStart/{sid}/{ep}"
 
@@ -19,12 +20,14 @@ object Routes {
 
     internal fun isWallpaperPage(route: String): Boolean = when (route.substringBefore('/').substringBefore('?')) {
         "music", "sports", "audiobook" -> '/' in route && route != "audiobook/player"
-        "search", "category", "board", "plugin-board", "detail", "manga", "library",
+        "search", "category", "board", "plugin-board", "live-category", "detail", "manga", "library",
         "actor", "actorRank", "actorSearch" -> true
         else -> false
     }
 
     fun category(source: String): String = "category?source=${Uri.encode(source)}"
+
+    fun liveCategory(pluginId: String, catId: String): String = "live-category/${Uri.encode(pluginId)}/${Uri.encode(catId)}"
 
     fun detail(sid: String): String = "detail/${Uri.encode(sid)}"
 

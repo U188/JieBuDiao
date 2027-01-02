@@ -129,6 +129,16 @@ object BoardCache {
         trim()
     }
 
+    internal fun refreshLive(board: BoardSpec): Job? {
+        val id = board.id
+        if (id in visible) return load(board, force = true)
+        if (recent.remove(id)) {
+            items.remove(id)
+            failed.remove(id)
+        }
+        return null
+    }
+
     internal fun trim(limit: Int = 24) {
         if (recent.size <= limit) return
         val iterator = recent.iterator()
@@ -589,9 +599,8 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                             HomePluginsEmptyPage()
                         }
                         is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
-                        is PluginStore.Installed -> if (target.type == "live") {
-                            PluginFeedPage(target, onOpenDetail, onPlayLive = onPlay)
-                        } else PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
+                        is PluginStore.Installed -> PluginEditorialPage(target, isPrimary, onOpenDetail,
+                            onPlayLive = onPlay.takeIf { target.type == "live" })
                         HomeSource.huangguo -> com.iduanju.jiebudiao.huangguo.HuangguoFeedPage(onOpenDetail)
                         HomeSource.ai -> AiPage(onOpenDetail)
                         else -> FeedPage(target as HomeSource, onOpenDetail)

@@ -40,12 +40,14 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
 
 internal const val LIVE_HEADING = "live-heading"
+internal const val LIVE_PICKS = 4
+internal const val LIVE_ASPECT = 16f / 9f
 
 internal fun LazyGridScope.liveRooms(
     rooms: List<HGSeries>, category: String, hasDesk: Boolean, list: Boolean, loading: Boolean,
     onPlay: (String) -> Unit, onDetail: (String) -> Unit, onLayout: () -> Unit, onRefresh: () -> Unit,
 ) {
-    val start = if (hasDesk) 4 else 0
+    val start = if (hasDesk) LIVE_PICKS else 0
     if (rooms.size <= start) return
     item(LIVE_HEADING, span = { GridItemSpan(maxLineSpan) }) {
         val onHeader = !hasDesk && !list && LocalVideoCategoryRow.current != null
@@ -60,18 +62,27 @@ internal fun LazyGridScope.liveRooms(
     }
     items(rooms.size - start, key = { rooms[start + it].seriesId }, contentType = { "live-room" }) { index ->
         val room = rooms[start + index]
-        val modifier = Modifier.fillMaxWidth().openRoom(room, onPlay, onDetail)
         if (list) {
-            Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                LiveCover(room, Modifier.fillMaxWidth(.39f)) { RoomBadge(room, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
+            Row(Modifier.fillMaxWidth().openRoom(room, onPlay, onDetail), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                LiveCover(room, Modifier.fillMaxWidth(.39f)) { RoomBadge(room.subtitle, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
                 RoomText(room, category, Modifier.weight(1f))
             }
-        } else {
-            Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LiveCover(room, Modifier.fillMaxWidth()) { RoomBadge(room, Modifier.align(Alignment.BottomStart).padding(6.dp)) }
-                RoomText(room, category)
-            }
+        } else LiveRoomCard(room, category, onPlay, onDetail, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+internal fun LiveRoomCard(
+    room: HGSeries, category: String, onPlay: (String) -> Unit, onDetail: (String) -> Unit,
+    modifier: Modifier, shelf: Boolean = false,
+) {
+    Column(modifier.openRoom(room, onPlay, onDetail), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LiveCover(room, Modifier.fillMaxWidth()) {
+            val badge = room.subtitle ?: if (shelf) "直播中" else null
+            RoomBadge(badge, Modifier.align(Alignment.BottomStart).padding(6.dp), large = shelf)
         }
+        RoomText(room, category)
     }
 }
 
@@ -92,7 +103,7 @@ private fun RoomText(room: HGSeries, category: String, modifier: Modifier = Modi
 
 @Composable
 private fun LiveCover(room: HGSeries, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
-    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))) {
+    Box(modifier.aspectRatio(LIVE_ASPECT).clip(RoundedCornerShape(12.dp))) {
         EditorialCover(room.cover, Modifier.matchParentSize(), placeholder = Icons.Outlined.LiveTv, radius = 0.dp)
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(.2f), .34f to Color.Transparent, 1f to Color(0xE0081724))))
@@ -101,8 +112,8 @@ private fun LiveCover(room: HGSeries, modifier: Modifier, content: @Composable B
 }
 
 @Composable
-private fun RoomBadge(room: HGSeries, modifier: Modifier, large: Boolean = false) {
-    val remark = room.subtitle?.takeIf { it.isNotBlank() } ?: return
+private fun RoomBadge(remark: String?, modifier: Modifier, large: Boolean = false) {
+    if (remark.isNullOrBlank()) return
     val live = remark.startsWith("在线") || remark.startsWith("直播中")
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         if (live && large) {
@@ -137,7 +148,7 @@ internal fun LiveSwitchboard(
     Column(modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 630.dp).fillMaxWidth()
         .shadow(5.dp, shape).background(colors.surface, shape).border(1.dp, colors.hairline, shape)
         .padding(5.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(17.dp))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(LIVE_ASPECT).clip(RoundedCornerShape(17.dp))) {
             if (split) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     repeat(2) { row ->
@@ -157,7 +168,7 @@ internal fun LiveSwitchboard(
                 }
             } else Crossfade(rooms[focus], animationSpec = tween(if (reduced) 0 else 170), label = "liveRoom") { room ->
                 LiveCover(room, Modifier.fillMaxSize().openRoom(room, onPlay, onDetail)) {
-                    RoomBadge(room, Modifier.fillMaxWidth().padding(12.dp), large = true)
+                    RoomBadge(room.subtitle, Modifier.fillMaxWidth().padding(12.dp), large = true)
                     Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -176,7 +187,7 @@ internal fun LiveSwitchboard(
             Row(Modifier.weight(1f).pointerInput(rooms.first().seriesId) {
                 detectHorizontalDragGestures { change, _ ->
                     change.consume()
-                    select((change.position.x * 4 / size.width).toInt().coerceIn(0, 3))
+                    select((change.position.x * rooms.size / size.width).toInt().coerceIn(rooms.indices))
                 }
             }, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 rooms.forEachIndexed { index, room ->

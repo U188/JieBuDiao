@@ -38,9 +38,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.IdjApp
+import com.iduanju.jiebudiao.core.cms.CMSCategory
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.LocalNavigate
+import com.iduanju.jiebudiao.ui.Routes
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
@@ -83,11 +85,13 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit, contentFollo
 }
 
 @Composable
-internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, onOpen: (String) -> Unit) {
-    val feed: HomeFeedState = viewModel()
+internal fun WithPluginHome(p: PluginStore.Installed, content: @Composable (List<CMSCategory>) -> Unit) {
     val cats = PluginEditorialCache.categories[p.id]
+    if (cats != null) return content(cats)
+
+    val feed: HomeFeedState = viewModel()
     val generation = FeedGridCache.generation("plugin:${p.id}")
-    var bootErr by remember(p.id, generation, cats == null) { mutableStateOf<String?>(null) }
+    var bootErr by remember(p.id, generation) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     suspend fun bootstrap() {
@@ -95,44 +99,71 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
         bootErr = feed.bootstrap(p, force = false)
     }
 
-    LaunchedEffect(p.id, generation, cats == null) { if (cats == null) bootstrap() }
+    LaunchedEffect(p.id, generation) { bootstrap() }
 
-    if (cats == null) {
-        if (bootErr != null) {
-            Column {
-                ScrollingHeader()
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    ErrorState("加载失败", note = bootErr) { scope.launch { bootstrap() } }
-                }
-            }
-            return
-        }
-        val metrics = LocalLayoutMetrics.current
-        Column(Modifier.fillMaxSize()) {
-            ScrollingHeader(after = HomeHeaderSpacing.titleToContent)
-            FoldSkeleton(Modifier.padding(horizontal = metrics.pagePadding))
-            Spacer(Modifier.height(24.dp))
-            Row(Modifier.padding(horizontal = metrics.pagePadding), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                repeat(if (metrics.tier == SizeTier.Compact) 3 else 5) { PosterSkeleton(Modifier.weight(1f)) }
+    if (bootErr != null) {
+        Column {
+            ScrollingHeader()
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                ErrorState("加载失败", note = bootErr) { scope.launch { bootstrap() } }
             }
         }
         return
     }
+    val metrics = LocalLayoutMetrics.current
+    val live = p.type == "live"
+    Column(Modifier.fillMaxSize()) {
+        ScrollingHeader(after = HomeHeaderSpacing.titleToContent)
+        val inset = Modifier.padding(horizontal = metrics.pagePadding)
+        if (live) LiveHeroSkeleton(inset) else FoldSkeleton(inset)
+        Spacer(Modifier.height(24.dp))
+        Row(inset, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (live) repeat(metrics.wideCardCols) { PosterSkeleton(Modifier.weight(1f), LIVE_ASPECT) }
+            else repeat(if (metrics.tier == SizeTier.Compact) 3 else 5) { PosterSkeleton(Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun LiveHeroSkeleton(modifier: Modifier) {
+    SkeletonBlock(modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 630.dp).fillMaxWidth().aspectRatio(LIVE_ASPECT), 17.dp)
+}
+
+private data class LiveFeed(
+    val source: String, val allowHero: Boolean, val firstCount: Int?,
+    val onPlay: (String) -> Unit, val onDetail: (String) -> Unit,
+) {
+    val separateHero get() = allowHero && (firstCount == null || firstCount > LIVE_PICKS)
+}
+
+@Composable
+internal fun PluginEditorialPage(
+    p: PluginStore.Installed, isPrimary: Boolean, onOpen: (String) -> Unit, onPlayLive: ((String) -> Unit)? = null,
+) = WithPluginHome(p) { cats ->
     val tabs = remember(p.id, cats) { buildPluginSubTabs(p, cats) }
     if (tabs.isEmpty()) {
-        PluginFeedPage(p, onOpen, isPrimary = isPrimary)
-        return
+        PluginFeedPage(p, onOpen, cats, isPrimary = isPrimary, onPlayLive = onPlayLive)
+        return@WithPluginHome
     }
 
     val selIdx = (PluginEditorialCache.selectedTab[p.id] ?: 0).coerceIn(0, tabs.lastIndex)
     val active = tabs[selIdx]
     val boards = (active as? PluginSubTab.Group)?.boards
+    val live = onPlayLive?.let { play ->
+        val first = boards?.firstOrNull()
+        val firstCount by remember(first) {
+            derivedStateOf { first?.let { BoardCache.items[it.id]?.size } }
+        }
+        LiveFeed(IdjApp.instance.settings.displayLabel("plugin:${p.id}", p.name), !p.adult, firstCount, play, onOpen)
+    }
     val tabState = rememberLazyListState()
-    HomeFeedFrame(headerModifier = editorialCategoryBar(boards), header = {
+    val header = if (live == null) editorialCategoryBar(boards)
+        else videoCategoryBar(if (live.separateHero) VideoHeaderArt.LIVE else VideoHeaderArt.COMPACT)
+    HomeFeedFrame(headerModifier = header, header = {
         if (tabs.size > 1) FeedTabs(tabs.map { it.label }, selIdx, tabState) { PluginEditorialCache.selectedTab[p.id] = it }
     }) {
         EditorialTab("pl:${p.id}:${active.id}", boards,
-            tabs.size > 1, isPrimary, onOpen, p)
+            tabs.size > 1, isPrimary, onOpen, p, live)
     }
 }
 
@@ -193,7 +224,7 @@ internal fun FeedTabs(
 @Composable
 private fun EditorialTab(
     tabKey: String, boards: List<BoardSpec>?, hasCategoryRow: Boolean, isPrimary: Boolean,
-    onOpen: (String) -> Unit, plugin: PluginStore.Installed? = null,
+    onOpen: (String) -> Unit, plugin: PluginStore.Installed? = null, live: LiveFeed? = null,
 ) {
     rememberSaveableStateHolder().SaveableStateProvider(tabKey) {
         val list = rememberLazyListState()
@@ -210,31 +241,36 @@ private fun EditorialTab(
         BoardCache.KeepVisible(first.id)
         LaunchedEffect(first.id, revision) { BoardCache.load(first) }
         val app = IdjApp.instance
-        var hasDetail by remember(plugin) { mutableStateOf(plugin?.capabilities?.contains("detail")) }
-        LaunchedEffect(plugin) {
-            if (plugin != null && plugin.enabled && hasDetail == null) {
-                hasDetail = app.plugins.loadManifest(plugin)?.capabilities?.contains("detail")
+        val action = if (live == null && plugin != null) {
+            var hasDetail by remember(plugin) { mutableStateOf(plugin.capabilities?.contains("detail")) }
+            LaunchedEffect(plugin) {
+                if (plugin.enabled && hasDetail == null) hasDetail = app.plugins.loadManifest(plugin)?.capabilities?.contains("detail")
             }
-        }
-        val action = onOpen.takeIf { plugin == null || (plugin.enabled && hasDetail == true) }
-        val watching = if (isPrimary) app.rememberLibrary()?.homeWatching.orEmpty() else emptyList()
+            onOpen.takeIf { plugin.enabled && hasDetail == true }
+        } else onOpen
+        val watching = if (live == null && isPrimary) app.rememberLibrary()?.homeWatching.orEmpty() else emptyList()
         val scope = rememberCoroutineScope()
         val focus = rememberSaveable { mutableStateOf<String?>(null) }
         var refreshing by remember { mutableStateOf(false) }
         GlassPullToRefresh(refreshing, {
             if (!refreshing) scope.launch {
                 refreshing = true
-                try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
+                try {
+                    if (live != null && plugin != null) {
+                        FeedGridCache.dropInactivePages("plugin:${plugin.id}")
+                        boards.mapNotNull(BoardCache::refreshLive).joinAll()
+                    } else boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll()
+                } finally { refreshing = false }
             }
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset())) {
                 item("masthead", "masthead") { ScrollingHeader(after = top) }
-                item("hero", "hero") { FeedHero(first, focus, action) }
+                if (live == null || live.separateHero) item("hero", "hero") { FeedHero(first, focus, action, live) }
                 if (watching.isNotEmpty()) item("watching", "watching") {
                     ContinueRow(watching, onOpen, Modifier.padding(horizontal = LocalLayoutMetrics.current.pagePadding).padding(top = 20.dp))
                 }
                 itemsIndexed(boards, key = { _, board -> board.id }, contentType = { _, _ -> "shelf" }) { index, board ->
-                    BoardShelf(board, index == 0, revision, action)
+                    BoardShelf(board, index == 0, revision, action, live)
                 }
             }
         }
@@ -242,13 +278,17 @@ private fun EditorialTab(
 }
 
 @Composable
-private fun FeedHero(board: BoardSpec, focus: MutableState<String?>, onOpen: ((String) -> Unit)?) {
+private fun FeedHero(board: BoardSpec, focus: MutableState<String?>, onOpen: ((String) -> Unit)?, live: LiveFeed?) {
     val items = remember(board.id) { derivedStateOf { BoardCache.items[board.id] } }.value
     val failed = BoardCache.failed[board.id]
     val inset = Modifier.padding(horizontal = LocalLayoutMetrics.current.pagePadding)
     when {
+        live != null && items != null -> {
+            if (items.size >= LIVE_PICKS) LiveSwitchboard(items.take(LIVE_PICKS), live.source, board.title, live.onPlay, live.onDetail, inset)
+        }
         !items.isNullOrEmpty() -> PosterHero(items.take(HERO_PICKS), focus, onOpen, inset, rankTitle = board.title.takeIf { board.isRank })
         failed != null -> ErrorState("加载失败", note = failed) { BoardCache.load(board, force = true) }
+        live != null -> LiveHeroSkeleton(inset)
         items == null -> FoldSkeleton(inset)
         else -> EmptyState("这个栏目还没有内容", note = board.title, actionText = "刷新") { BoardCache.load(board, force = true) }
     }
@@ -262,7 +302,7 @@ fun HomeBadge(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun BoardShelf(board: BoardSpec, first: Boolean, revision: String, onOpen: ((String) -> Unit)?) {
+private fun BoardShelf(board: BoardSpec, first: Boolean, revision: String, onOpen: ((String) -> Unit)?, live: LiveFeed?) {
     val go = LocalNavigate.current
     val metrics = LocalLayoutMetrics.current
     if (!first) {
@@ -270,25 +310,42 @@ private fun BoardShelf(board: BoardSpec, first: Boolean, revision: String, onOpe
         LaunchedEffect(board.id, revision) { BoardCache.load(board) }
     }
     val items = remember(board.id) { derivedStateOf { BoardCache.items[board.id] } }.value
-    val offset = if (first) HERO_PICKS else 0
-    if (first && items == null) return
+    val offset = when {
+        !first -> 0
+        live == null -> HERO_PICKS
+        live.separateHero -> LIVE_PICKS
+        else -> 0
+    }
+    if (offset > 0 && items == null) return
     val inset = metrics.pagePadding
     val width = metrics.widthDp.dp - metrics.railStartInset - inset * 2
-    val cell = if (first) minOf(width * .46f, 232.dp) else minOf(width * .33f, 150.dp)
-    val aspect = if (first) 1.53f else .75f
+    val cell = when {
+        live != null -> minOf(width * .56f, 256.dp)
+        first -> minOf(width * .46f, 232.dp)
+        else -> minOf(width * .33f, 150.dp)
+    }
+    val aspect = if (live != null) LIVE_ASPECT else if (first) 1.53f else .75f
     val failed = BoardCache.failed[board.id]
     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        HomeSectionHeader(board.title, "全部", Modifier.padding(horizontal = inset)) { go(board.route) }
-        if (first && items != null && items.size <= offset) return@Column
+        HomeSectionHeader(board.title, "全部", Modifier.padding(horizontal = inset)) {
+            if (live != null && board is BoardSpec.Plugin) go(Routes.liveCategory(board.pluginId, board.catId))
+            else go(board.route)
+        }
+        if (offset > 0 && items != null && items.size <= offset) return@Column
         when {
+            first && live?.allowHero == true && items?.size == LIVE_PICKS ->
+                LiveSwitchboard(items, live.source, board.title, live.onPlay, live.onDetail, Modifier.padding(horizontal = inset))
             items.isNullOrEmpty() && failed != null -> ErrorState("加载失败", note = failed) { BoardCache.load(board, force = true) }
             items != null && items.isEmpty() -> EmptyState("这个栏目还没有内容", actionText = "刷新") { BoardCache.load(board, force = true) }
             else -> LazyRow(contentPadding = PaddingValues(horizontal = inset),
                 horizontalArrangement = Arrangement.spacedBy(if (width >= 640.dp) 16.dp else 12.dp), userScrollEnabled = items != null) {
                 if (items == null) items(metrics.posterCols + 1) { PosterSkeleton(Modifier.width(cell), aspect) }
                 else itemsIndexed(items.subList(offset, minOf(items.size, offset + metrics.shelfItemCount)), key = { _, film -> film.seriesId }) { index, film ->
-                    val rank = if (board.isRank) film.rankLabel(offset + index + 1) else null
-                    FeedCard(film, homeShelfMeta(film), onOpen, Modifier.width(cell), aspect, rank)
+                    if (live != null) LiveRoomCard(film, "", live.onPlay, live.onDetail, Modifier.width(cell), shelf = true)
+                    else {
+                        val rank = if (board.isRank) film.rankLabel(offset + index + 1) else null
+                        FeedCard(film, homeShelfMeta(film), onOpen, Modifier.width(cell), aspect, rank)
+                    }
                 }
             }
         }

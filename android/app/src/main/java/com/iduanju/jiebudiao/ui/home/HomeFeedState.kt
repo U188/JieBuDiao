@@ -103,7 +103,7 @@ class HomeFeedState : ViewModel() {
         val board = (buildPluginSubTabs(p, cats).firstOrNull() as? PluginSubTab.Group)?.boards?.firstOrNull()
         if (board != null) BoardCache.seedDistinct(board.id, homePage.items)
         else {
-            FeedGridCache.seedPluginHome(key, cats, homePage)
+            FeedGridCache.seedPluginHome(key, homePage)
             if (cats.isEmpty()) BoardCache.seedDistinct(BoardSpec.Plugin(p.id, "", "推荐").id, homePage.items)
         }
         PluginEditorialCache.categories[p.id] = cats

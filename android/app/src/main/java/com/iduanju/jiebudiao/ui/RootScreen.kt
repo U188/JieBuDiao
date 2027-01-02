@@ -747,6 +747,16 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                                 )
                             }
                         }
+                        screen(Routes.LIVE_CATEGORY) { entry ->
+                            val args = requireNotNull(entry.arguments)
+                            com.iduanju.jiebudiao.ui.home.LiveCategoryScreen(
+                                pluginId = args.getString("pid").orEmpty(),
+                                catId = args.getString("cid").orEmpty(),
+                                onBack = { nav.popBackStack() },
+                                onOpen = { nav.navigate(Routes.detail(it)) },
+                                onPlay = { nav.navigate(Routes.player(it, 0)) },
+                            )
+                        }
                         screen("plugin-board/{pid}/{cid}/{title}/{isRank}") { e ->
                             val a = requireNotNull(e.arguments)
                             val spec = com.iduanju.jiebudiao.ui.home.BoardSpec.Plugin(
