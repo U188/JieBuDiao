@@ -1,7 +1,6 @@
 package com.iduanju.jiebudiao.ui.category
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -42,7 +41,6 @@ import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewModelScope
 
 @Composable
-@OptIn(ExperimentalFoundationApi::class)
 fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit, onBack: () -> Unit) {
     val c = IdjThemeColors
     val ia = IdjApp.instance
@@ -345,7 +343,7 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit, onBack:
                         }
                     }
                 } else {
-                    stickyHeader(key = "rankhead", contentType = "rankhead") {
+                    item("rankhead", full, "rankhead") {
                         Column(Modifier.fillMaxWidth().background(c.bg)) {
                             if (rankGroups.isNotEmpty()) {
                                 SegmentedTabs(rankGroups, if (selectedGroup in rankGroups) selectedGroup else rankGroups.first(), { it }, { g ->
@@ -406,10 +404,8 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit, onBack:
                                     onReset = ::resetAll, onOpen = onOpenDetail)
                             }
                         }
-                        stickyHeader(key = "filters", contentType = "filters") { headerIndex ->
-                            val pinned by remember(grid, headerIndex) { derivedStateOf { grid.firstVisibleItemIndex >= headerIndex } }
-                            CategoryFilters(picks, currentPanel.rows.isNotEmpty(), pinned,
-                                onTop = { scope.launch { grid.scrollToItem(0) } }, onExpand = { showFilters = true })
+                        item("filters", full, "filters") {
+                            CategoryFilters(picks, currentPanel.rows.isNotEmpty(), onExpand = { showFilters = true })
                         }
                     }
                     items(count, key = { items[it].seriesId }, contentType = { "poster" }) { i ->

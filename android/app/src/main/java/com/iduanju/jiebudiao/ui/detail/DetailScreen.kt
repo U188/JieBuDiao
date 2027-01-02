@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -19,8 +18,6 @@ import com.iduanju.jiebudiao.core.hongguo.HGEpisode
 import com.iduanju.jiebudiao.data.WatchProgress
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 
 /** Same as iOS/spec: groups of 30 (≤300), 50 (≤600), 60; tablet portrait uses 50 per tab so 10-col grids fill naturally. */
 object EpisodeGroups {
@@ -98,14 +95,6 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
             scroll.scrollToItem(scroll.layoutInfo.totalItemsCount * 3 / 4)
         }
     }
-    val barBottom = with(LocalDensity.current) { (detailBarHeight + 14.dp).roundToPx() }
-    val pinned by remember(scroll, twoPane, barBottom) {
-        derivedStateOf {
-            !twoPane && (scroll.firstVisibleItemIndex > 0 || scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.let {
-                it.offset + it.size <= barBottom
-            } == true)
-        }
-    }
 
     val live = d?.isLive == true
     val resumeEp = resume?.let { r -> eps.firstOrNull { it.ep == r.episodeNumber } ?: eps.getOrNull(r.episodeIndex) }
@@ -122,14 +111,17 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
         else -> "继续第 ${resumeEp?.ep ?: resume.episodeNumber} 集"
     }
     val resumeFraction = if (resume != null && !live) resume.fraction else 0f
-    val playButton: @Composable (Boolean) -> Unit = { compact ->
+    val playButton: @Composable () -> Unit = {
         if (eps.isNotEmpty() && d != null && d.blocks.isEmpty() && d.nestedItems.isEmpty()) {
-            PrimaryPlayButton(playTitle, resumeFraction, compact,
+            PrimaryPlayButton(playTitle, resumeFraction,
                 onLongClick = { onPlayFromBeginning(activeSid, startEp) },
                 onClick = { play(activeSid, startEp) })
         }
     }
-    val haze = remember { HazeState() }
+    val navigation: @Composable () -> Unit = {
+        DetailNavigation(d, activeSid, reenable == null && availableSwitchSources.isNotEmpty(),
+            onSwitch = { switchSourceOpen = true }, onBack = onBack)
+    }
     val contentWidth = if (twoPane) metrics.detailMaxWidth else 680.dp
     Box(
         Modifier.fillMaxSize().homeBackground(c.bg).statusBarsPadding().navigationBarsPadding(),
@@ -137,12 +129,11 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     ) {
         Row(
             Modifier.widthIn(max = contentWidth).fillMaxSize()
-                .then(if (GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)
                 .padding(top = if (twoPane) detailBarHeight else 0.dp),
         ) {
             if (twoPane) {
                 Column(Modifier.weight(.38f).verticalScroll(rememberScrollState())) {
-                    DetailHero(d, activeSid, stacked = true) { playButton(false) }
+                    DetailHero(d, activeSid, stacked = true, playButton)
                 }
             }
             LazyColumn(
@@ -151,7 +142,10 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                 contentPadding = PaddingValues(bottom = 36.dp),
             ) {
                 if (!twoPane) item(key = "hero") {
-                    DetailHero(d, activeSid, stacked = false) { playButton(false) }
+                    Box {
+                        DetailHero(d, activeSid, stacked = false, playButton)
+                        navigation()
+                    }
                 }
                 when {
                     d != null -> detailBody(
@@ -176,10 +170,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                 }
             }
         }
-        Box(Modifier.widthIn(max = contentWidth).fillMaxWidth().dsPinned(scroll.canScrollBackward, haze)) {
-            DetailNavigation(d, activeSid, pinned, reenable == null && availableSwitchSources.isNotEmpty(),
-                onSwitch = { switchSourceOpen = true }, onBack = onBack) { playButton(true) }
-        }
+        if (twoPane) Box(Modifier.widthIn(max = contentWidth).fillMaxWidth()) { navigation() }
     }
 
     if (switchSourceOpen) {

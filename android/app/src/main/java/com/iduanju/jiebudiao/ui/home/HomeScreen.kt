@@ -1,140 +1,66 @@
 package com.iduanju.jiebudiao.ui.home
 
-import android.app.Activity
-import android.app.KeyguardManager
-import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import com.iduanju.jiebudiao.ui.components.*
-import com.iduanju.jiebudiao.ui.ExpandDockAtTop
-import com.iduanju.jiebudiao.ui.LocalDockScroll
-
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.ScrollableState
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.FilterAltOff
-import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VerticalAlignTop
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.zIndex
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.PauseCircle
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.runtime.*
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.core.hongguo.HGRankGenre
 import com.iduanju.jiebudiao.core.hongguo.HGRankSub
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
-import com.iduanju.jiebudiao.data.WatchProgress
-import com.iduanju.jiebudiao.plugin.PluginStore
-import com.iduanju.jiebudiao.ui.Routes
-import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import com.iduanju.jiebudiao.ui.theme.homeSkin
-import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
 import com.iduanju.jiebudiao.novel.NovelDisplay
+import com.iduanju.jiebudiao.plugin.PluginStore
+import com.iduanju.jiebudiao.ui.ExpandDockAtTop
+import com.iduanju.jiebudiao.ui.LocalDockScroll
+import com.iduanju.jiebudiao.ui.Routes
+import com.iduanju.jiebudiao.ui.components.*
+import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.LocalHomeWallpaper
 import com.iduanju.jiebudiao.ui.theme.homeBackground
-import coil.compose.AsyncImage
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
+import com.iduanju.jiebudiao.ui.theme.homeSkin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /** Mirrors iOS HomeSource / HomeTab (HomeView.swift). */
 enum class HomeSource(val label: String) { hongguo("红果"), huangguo("黄果"), ai("AI剧"), manga("漫画"), novel("小说") }
@@ -326,7 +252,6 @@ internal object HomeHeaderSpacing {
 
 internal val LocalHomeSourceRowVisible = staticCompositionLocalOf { false }
 private val LocalFeedScroll = staticCompositionLocalOf<(ScrollableState?) -> Unit> { {} }
-private val LocalHeaderVisibility = staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(1f) }
 
 @Composable
 internal fun ReportScrolled(list: ScrollableState) {
@@ -344,31 +269,12 @@ internal fun homeCategoryTopGap(): Dp =
 @Composable
 internal fun HomeFeedFrame(
     modifier: Modifier = Modifier,
-    visibility: State<Float> = LocalHeaderVisibility.current,
     headerModifier: Modifier = Modifier,
     header: @Composable ColumnScope.() -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val fullyShown = remember(visibility) { derivedStateOf { visibility.value == 1f } }
-    val wallpaper = LocalHomeWallpaper.current != null
-    Layout(modifier = modifier.fillMaxSize().clipToBounds(), content = {
-        Column(headerModifier, content = header)
-        Box(if (wallpaper) Modifier.fillMaxSize().clipToBounds() else Modifier.fillMaxSize(), content = content)
-    }) { children, constraints ->
-        val bar = children[0].measure(constraints.copy(minHeight = 0))
-        val height = bar.height
-        val reserved = if (fullyShown.value) height else 0
-        val body = children[1].measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight - reserved))
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            if (height == 0) {
-                body.place(0, 0)
-            } else {
-                val fraction = visibility.value
-                val visibleHeight = (fraction * height).roundToInt()
-                bar.placeWithLayer(0, visibleHeight - height) { alpha = if (wallpaper) 1f else fraction }
-                body.placeWithLayer(0, visibleHeight)
-            }
-        }
+    WithScrollingHeader(header, headerModifier) {
+        Box(modifier.fillMaxSize(), content = content)
     }
 }
 
@@ -418,7 +324,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         if (i >= 0) { pager.scrollToPage(i); HomeJump.label = null }
     }
     val scope = rememberCoroutineScope()
-    var tabScrollJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var tabScrollJob by remember { mutableStateOf<Job?>(null) }
     val jumpToPage: (Int) -> Unit = { target ->
         val clamped = target.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
         tabScrollJob?.cancel()
@@ -453,12 +359,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             }
         }
     }
-    val hideHeader = LocalDockScroll.current?.compact == true
-    val headerVisibility = animateFloatAsState(
-        if (hideHeader) 0f else 1f,
-        if (reduced) snap() else tween(280, easing = FastOutSlowInEasing),
-        label = "homeHeaderVisibility",
-    )
     var novelDisplay by remember { mutableStateOf(NovelDisplay.Home) }
     val display = if (current.target == HomeSource.novel) novelDisplay else NovelDisplay.Home
     val immersive = display != NovelDisplay.Home
@@ -593,8 +493,8 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         val brush = if (immersive || LocalHomeWallpaper.current != null) null else homeSkin.headerBrush
         val masthead = remember(brush) { brush?.let { VideoMasthead(it) } }
         val frame = if (immersive) Modifier else Modifier.statusBarsPadding()
-        HomeFeedFrame(frame.then(masthead?.backdrop(pages, pager, feeds, headerVisibility) ?: Modifier),
-            headerVisibility, masthead?.titleModifier ?: Modifier, header = {
+        HomeFeedFrame(frame.then(masthead?.backdrop(pages, pager, feeds) ?: Modifier),
+            masthead?.titleModifier ?: Modifier, header = {
             if (!immersive) {
                 val filterSource = (current.target as? PluginStore.Installed)?.takeIf { plugin ->
                     (plugin.type == "video" || plugin.type == "shortdrama") && IdjApp.instance.plugins.knownCapability(plugin, "filterPanel")
@@ -653,52 +553,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         manageable = false,
                     )
                 }
-                if (HomeChannelSheetOpen.value) ChannelSheet(
-                    entries = topEntries,
-                    allItems = allManageable,
-                    currentKey = current.key,
-                    onDismiss = { HomeChannelSheetOpen.value = false },
-                    onPick = { page ->
-                        val index = pages.indexOfFirst { it.key == page.key }
-                        if (index >= 0) {
-                            HomeChannelSheetOpen.value = false
-                            jumpToPage(index)
-                        }
-                    },
-                    onFolderSensitive = ::withFolderAuth,
-                    onCreate = { createFolderKeys = it },
-                    onEdit = { editingFolder = it },
-                    onRename = { renamingPage = it },
-                    onManagePassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
-                    onPlugins = { HomeChannelSheetOpen.value = false; navGo("plugins") },
-                )
-                if (editingFolder != null || createFolderKeys != null) {
-                    val original = editingFolder
-                    val seedKeys = createFolderKeys.orEmpty()
-                    fun closeEditor() { editingFolder = null; createFolderKeys = null }
-                    HomeFolderEditorDialog(
-                        initialFolder = original, seedSourceKeys = seedKeys, allSources = allManageable,
-                        onDismiss = ::closeEditor,
-                        onSave = { updated ->
-                            val save = {
-                                if (original == null) {
-                                    settings.createFolder(updated.name, updated.icon, updated.sourceKeys, updated.locked, seedKeys.firstOrNull())
-                                } else {
-                                    settings.updateFolder(updated)
-                                    if (!updated.locked) settings.markFolderUnlocked(original.id, false)
-                                }
-                                closeEditor()
-                                if (!HomeChannelSheetOpen.value) homeToast = "已保存「${updated.name}」文件夹"
-                            }
-                            when {
-                                original?.locked == true -> withFolderAuth(original, save)
-                                updated.locked -> withLockPrerequisite(updated, save)
-                                else -> save()
-                            }
-                        },
-                    )
-                }
-                renamingPage?.let { page -> ChannelAliasEditor(page) { renamingPage = null } }
                 if (homeToast != null) {
                     Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
                         Text(
@@ -710,17 +564,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         )
                     }
                 }
-                if (showOnboarding) MobileOnboardingSheet(
-                    onDismiss = { dismissOnboarding() },
-                    onGoPlugins = { dismissOnboarding(); navGo("plugins") },
-                    onGoBackup = { dismissOnboarding(); navGo("webdav") },
-                )
-                if (showFallbackDialog) FolderFallbackPasswordDialog(ctx, fallbackSetup, onDismiss = { showFallbackDialog = false; pendingSensitiveAction = null; pendingAuthFolderId = null }, onSuccess = {
-                    showFallbackDialog = false
-                    pendingAuthFolderId?.let { settings.markFolderUnlocked(it, true) }
-                    pendingSensitiveAction?.invoke(); pendingSensitiveAction = null
-                    pendingAuthFolderId = null
-                })
             }
         }) {
             HorizontalPager(
@@ -736,12 +579,15 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 val report: (ScrollableState?) -> Unit = remember(page.key) {
                     { state -> if (state == null) feeds.remove(page.key) else feeds[page.key] = state }
                 }
-                CompositionLocalProvider(LocalFeedScroll provides report, LocalHeaderVisibility provides headerVisibility,
+                CompositionLocalProvider(LocalFeedScroll provides report,
                     LocalHomeSourceRowVisible provides hasSourceRow, LocalVideoCategoryRow provides masthead?.category(page.key)) {
                     when (val target = page.target) {
                         HomeSource.manga -> com.iduanju.jiebudiao.manga.MangaHomePage(onOpenManga)
                         HomeSource.novel -> com.iduanju.jiebudiao.novel.NovelScreen(onBack = {}, embedded = true, onDisplayChange = { novelDisplay = it })
-                        "empty-plugins" -> HomePluginsEmptyPage()
+                        "empty-plugins" -> Column(Modifier.fillMaxSize()) {
+                            ScrollingHeader()
+                            HomePluginsEmptyPage()
+                        }
                         is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
                         is PluginStore.Installed -> if (target.type == "live") {
                             PluginFeedPage(target, onOpenDetail, onPlayLive = onPlay)
@@ -752,6 +598,65 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     }
                 }
             }
+        }
+        if (!immersive) {
+            if (HomeChannelSheetOpen.value) ChannelSheet(
+                entries = topEntries,
+                allItems = allManageable,
+                currentKey = current.key,
+                onDismiss = { HomeChannelSheetOpen.value = false },
+                onPick = { page ->
+                    val index = pages.indexOfFirst { it.key == page.key }
+                    if (index >= 0) {
+                        HomeChannelSheetOpen.value = false
+                        jumpToPage(index)
+                    }
+                },
+                onFolderSensitive = ::withFolderAuth,
+                onCreate = { createFolderKeys = it },
+                onEdit = { editingFolder = it },
+                onRename = { renamingPage = it },
+                onManagePassword = { fallbackSetup = true; pendingAuthFolderId = null; showFallbackDialog = true },
+                onPlugins = { HomeChannelSheetOpen.value = false; navGo("plugins") },
+            )
+            if (editingFolder != null || createFolderKeys != null) {
+                val original = editingFolder
+                val seedKeys = createFolderKeys.orEmpty()
+                fun closeEditor() { editingFolder = null; createFolderKeys = null }
+                HomeFolderEditorDialog(
+                    initialFolder = original, seedSourceKeys = seedKeys, allSources = allManageable,
+                    onDismiss = ::closeEditor,
+                    onSave = { updated ->
+                        val save = {
+                            if (original == null) {
+                                settings.createFolder(updated.name, updated.icon, updated.sourceKeys, updated.locked, seedKeys.firstOrNull())
+                            } else {
+                                settings.updateFolder(updated)
+                                if (!updated.locked) settings.markFolderUnlocked(original.id, false)
+                            }
+                            closeEditor()
+                            if (!HomeChannelSheetOpen.value) homeToast = "已保存「${updated.name}」文件夹"
+                        }
+                        when {
+                            original?.locked == true -> withFolderAuth(original, save)
+                            updated.locked -> withLockPrerequisite(updated, save)
+                            else -> save()
+                        }
+                    },
+                )
+            }
+            renamingPage?.let { page -> ChannelAliasEditor(page) { renamingPage = null } }
+            if (showOnboarding) MobileOnboardingSheet(
+                onDismiss = { dismissOnboarding() },
+                onGoPlugins = { dismissOnboarding(); navGo("plugins") },
+                onGoBackup = { dismissOnboarding(); navGo("webdav") },
+            )
+            if (showFallbackDialog) FolderFallbackPasswordDialog(ctx, fallbackSetup, onDismiss = { showFallbackDialog = false; pendingSensitiveAction = null; pendingAuthFolderId = null }, onSuccess = {
+                showFallbackDialog = false
+                pendingAuthFolderId?.let { settings.markFolderUnlocked(it, true) }
+                pendingSensitiveAction?.invoke(); pendingSensitiveAction = null
+                pendingAuthFolderId = null
+            })
         }
         HomeChannelFan(menu, topEntries, active, titleInset) { entry ->
             when (entry) {

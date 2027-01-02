@@ -178,7 +178,7 @@ internal fun SportsPanes(tabs: List<String>, content: @Composable (String?, Lazy
     positions.SaveableStateProvider(active ?: "identity") {
         val list = rememberLazyListState(anchor.first, anchor.second)
         content(active, list) {
-            if (tabs.size > 1) stickyHeader {
+            if (tabs.size > 1) item {
                 SportsTabs(tabs.associateWith { it }, active, tabScroll) {
                     anchor = if (list.firstVisibleItemIndex == 0) 0 to list.firstVisibleItemScrollOffset else 1 to 0
                     selected = it

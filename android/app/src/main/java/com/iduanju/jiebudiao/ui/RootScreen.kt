@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
@@ -55,6 +56,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.iduanju.jiebudiao.ui.category.CategoryScreen
 import com.iduanju.jiebudiao.ui.components.GlassNavigationRail
+import com.iduanju.jiebudiao.ui.components.NavigationRailWidth
 import com.iduanju.jiebudiao.ui.components.GlassToast
 import com.iduanju.jiebudiao.ui.components.GlassToastHost
 import com.iduanju.jiebudiao.ui.components.LayoutMetrics
@@ -83,6 +85,8 @@ import com.iduanju.jiebudiao.ui.theme.mediaColors
 import kotlinx.coroutines.flow.first
 
 private val WallpaperHomes = RootRoutes - "tvbox"
+
+private data class PageFrame(val bottom: Dp, val scroll: DockScroll?, val rail: Boolean)
 
 /** Lets deep rows (继续观看 · 全部) open a route without threading callbacks through every page. */
 val LocalNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
@@ -203,10 +207,14 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
         fun overlayProgress() = (musicOverlayOpenProgress * (1f - dragDismissFraction)).coerceIn(0f, 1f)
 
         val rootBg = if (route.startsWith("mangaRead/")) mediaColors.bg else IdjThemeColors.bg
-        val showWallpaper = Routes.isWallpaperPage(route) ||
-            (route in WallpaperHomes && novelDisplay != NovelDisplay.Immersive)
-        val homeWall = rememberHomeWallpaper(com.iduanju.jiebudiao.IdjApp.instance.settings.wallpaper,
-            androidx.compose.ui.unit.IntSize(constraints.maxWidth, constraints.maxHeight), showWallpaper)
+        fun usesWallpaper(path: String) = Routes.isWallpaperPage(path) ||
+            (path in WallpaperHomes && novelDisplays[path] != NovelDisplay.Immersive)
+        val visibleEntries by nav.visibleEntries.collectAsState()
+        val showWallpaper = usesWallpaper(route)
+        val sharedWall by rememberUpdatedState(rememberHomeWallpaper(com.iduanju.jiebudiao.IdjApp.instance.settings.wallpaper,
+            androidx.compose.ui.unit.IntSize(constraints.maxWidth, constraints.maxHeight),
+            showWallpaper || visibleEntries.any { it.destination.route?.let(::usesWallpaper) == true }))
+        val homeWall = sharedWall.takeIf { showWallpaper }
         if (homeWall != null && !fullMusicVisible && !fullAudiobookVisible) HomeWallpaperBars(homeWall)
         val rootBackdrop = rememberGlassBackdrop(rootBg)
 
@@ -223,20 +231,19 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
             ) {
                 val density = LocalDensity.current
                 val ime = WindowInsets.ime.getBottom(density) > 0
-                val blocked = fullMusicVisible || fullAudiobookVisible ||
-                    novelFullScreen ||
-                    Routes.isPlayer(route) ||
-                    (!metrics.useRail && ime)
+                val audioOverlay = fullMusicVisible || fullAudiobookVisible
+                val hidden = audioOverlay || (!metrics.useRail && ime)
+                val blocked = novelFullScreen || Routes.isPlayer(route)
                 HomeExitGuard(
                     enabled = back?.destination?.route == "home" && nav.previousBackStackEntry == null &&
-                        !blocked && !ime && com.iduanju.jiebudiao.IdjApp.instance.settings.doubleBackToExit,
+                        !blocked && !audioOverlay && !ime && com.iduanju.jiebudiao.IdjApp.instance.settings.doubleBackToExit,
                 )
                 val audiobookBar = audiobookPlayer?.visible == true && when (AppAudioArbiter.activeOwner) {
                     AppAudioArbiter.Owner.AUDIOBOOK -> true
                     AppAudioArbiter.Owner.NONE -> musicPlayer?.isPlaying != true
                     else -> false
                 }
-                val showMiniBar = !blocked && (audiobookBar || musicPlayer?.shouldShowGlobalMiniBar == true)
+                val showMiniBar = !blocked && (audiobookBar || musicPlayer?.hasGlobalMiniBar == true)
                 val coveredHome = if (route == Routes.DETAIL) {
                     nav.previousBackStackEntry?.takeIf { it.destination.route == "home" }
                 } else null
@@ -248,6 +255,11 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                 val contentChrome = rememberBottomChrome(dock, showMiniBar, audiobookBar, metrics.useRail, scroll)
                 val chrome = if (coveredHome == null) contentChrome else contentChrome.copy(dock = false, useCompactInset = false)
                 val bottomPadding = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + 12.dp
+                val pagePadding = bottomPadding + if (ime && !metrics.useRail) 0.dp else contentChrome.occupied
+                val activeEntry by rememberUpdatedState(back)
+                val activeFrame by rememberUpdatedState(PageFrame(pagePadding, scroll, showChromeNav && metrics.useRail))
+                val basePadding by rememberUpdatedState(bottomPadding)
+                val bars by rememberUpdatedState(contentChrome)
                 val selectDock: (Int) -> Unit = select@{ index ->
                     if (nav.currentBackStackEntry !== back || index !in navigation.items.indices) return@select
                     scroll.expand()
@@ -256,10 +268,10 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                     else roots.select(index)
                 }
                 Box(Modifier.fillMaxSize()) {
-                    Row(
+                    Box(
                         Modifier
                             .fillMaxSize()
-                            .wallpaperImage(homeWall?.photo, rootBg)
+                            .wallpaperImage(sharedWall?.photo, rootBg)
                             .graphicsLayer {
                                 scaleX = if (reduceMotion) 1f else 1f - .06f * overlayProgress()
                                 scaleY = scaleX
@@ -275,13 +287,12 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                                 searchIcon = { on -> YMTabIcon(YMTabGlyph.SEARCH, size = 20.dp, active = on) },
                             )
                         }
-                    CompositionLocalProvider(LocalBottomInset provides bottomPadding + contentChrome.occupied, LocalDockScroll provides scroll) {
                         NavHost(
                             nav,
                             startDestination = "home",
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                                .then(if (coveredHome == null) Modifier.nestedScroll(scroll) else Modifier).then(
-                                if (metrics.useRail || !com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseBackdropBlur) Modifier else Modifier.glassBackdropSource(rootBackdrop, if (homeWall == null) rootBg else Color.Transparent)
+                            modifier = Modifier.fillMaxSize()
+                                .then(if (coveredHome == null && !hidden) Modifier.nestedScroll(scroll) else Modifier).then(
+                                if (metrics.useRail || !com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseBackdropBlur) Modifier else Modifier.glassBackdropSource(rootBackdrop, if (sharedWall == null) rootBg else Color.Transparent)
                             ),
                             // Directional tab transitions + continuity push/pop (respects LocalReduceMotion).
                             // Keep underlying page 100% opaque when popping back from dark player / manga reader.
@@ -337,11 +348,28 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                             ) {
                                 val page = Routes.isWallpaperPage(path)
                                 composable(path, arguments) { entry ->
-                                    if (page || path in WallpaperHomes) {
-                                        WallpaperPageColors(page || novelDisplays[path] == NovelDisplay.Content) {
-                                            content(entry)
+                                    var previous by remember(entry) { mutableStateOf<PageFrame?>(null) }
+                                    val frame = if (activeEntry === entry) {
+                                        val current = activeFrame
+                                        SideEffect { previous = current }
+                                        current
+                                    } else previous ?: run {
+                                        val root = path in RootRoutes && (novelDisplays[path] ?: NovelDisplay.Home) == NovelDisplay.Home
+                                        val occupied = bars.copy(dock = root && !bars.rail, useCompactInset = false).occupied
+                                        PageFrame(basePadding + occupied, null, root && bars.rail)
+                                    }
+                                    val wall = if (usesWallpaper(path)) sharedWall else null
+                                    CompositionLocalProvider(LocalBottomInset provides frame.bottom, LocalDockScroll provides frame.scroll,
+                                        LocalHomeWallpaper provides wall) {
+                                        Box(Modifier.fillMaxSize().padding(start = if (frame.rail) NavigationRailWidth else 0.dp)
+                                            .then(if (wall == null && sharedWall != null) Modifier.background(IdjThemeColors.bg) else Modifier)) {
+                                            if (page || path in WallpaperHomes) {
+                                                WallpaperPageColors(page || novelDisplays[path] == NovelDisplay.Content) {
+                                                    content(entry)
+                                                }
+                                            } else content(entry)
                                         }
-                                    } else CompositionLocalProvider(LocalHomeWallpaper provides null) { content(entry) }
+                                    }
                                 }
                             }
                             screen("home") {
@@ -778,7 +806,6 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                         }
                         }
                     }
-                    }
 
                     // Mode c backdrop dim (30% dim synchronized with full music player open & drag-dismiss)
                     Spacer(Modifier.fillMaxSize().drawBehind {
@@ -786,11 +813,11 @@ internal fun RootScreen(request: RouteRequest?, onConsumed: (RouteRequest) -> Un
                         if (progress > .001f) drawRect(Color.Black, alpha = .30f * progress)
                     })
 
-                    BottomChrome(chrome, scroll, navigation, selected, selectDock,
+                    BottomChrome(chrome, scroll, navigation, selected, selectDock, hidden,
                         Modifier.align(if (metrics.useRail) Alignment.BottomEnd else Alignment.BottomCenter)
                             .padding(end = if (metrics.useRail) 20.dp else 0.dp))
                     GlassToastHost(Modifier.align(Alignment.BottomCenter)
-                        .padding(start = 20.dp, end = 20.dp, bottom = bottomPadding + chrome.occupied), backdrop = null)
+                        .padding(start = 20.dp, end = 20.dp, bottom = bottomPadding + if (hidden) 0.dp else chrome.occupied), backdrop = null)
                     CompositionLocalProvider(LocalHomeWallpaper provides null) {
                         if (musicPlayer != null) com.iduanju.jiebudiao.music.MusicNowPlayingOverlay(
                             onDismissDragProgress = { if (fullMusicVisible && !fullAudiobookVisible) dragDismissFraction = it },

@@ -229,7 +229,7 @@ internal fun ConferenceTeams(teams: List<SportsTeam>, canOpenTeam: Boolean, open
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             groups.forEach { (label, clubs) ->
                 val columns = if (small || clubs.size == 4) 2 else 3
-                stickyHeader {
+                item {
                     Row(Modifier.fillMaxWidth().background(Ink).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, Modifier.weight(1f), style = IdjType.sectionTitle, color = Ivory)
                         val fields = listOfNotNull("排名".takeIf { clubs.any { it.rank != null } }, "战绩".takeIf { clubs.any { it.record != null } })

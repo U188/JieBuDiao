@@ -115,29 +115,32 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
     }
     Box(Modifier.fillMaxSize().homeBackground(colors.bg).statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 1020.dp).fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", iconSize = 19.dp, onClick = ::back)
-                if (searching) {
-                    val requester = remember { FocusRequester() }
-                    GlassSearchField(query, { query = it; grid.requestScrollToItem(0) }, Modifier.weight(1f),
-                        placeholder = "搜片名、直播间或来源", minHeight = 44.dp, fieldModifier = Modifier.focusRequester(requester),
-                        onSearch = { focus.clearFocus() })
-                    GlassTextButton("取消", onClick = ::back)
-                    LaunchedEffect(Unit) { requester.requestFocus() }
-                } else {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (editing) "已选 ${selectedIds.size} / ${visible.size}" else "我的收藏", Modifier.weight(1f, fill = false),
-                            color = colors.text, fontWeight = FontWeight.ExtraBold, fontSize = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!editing) Text("${films.size}", Modifier.padding(start = 7.dp), color = colors.secondary, fontSize = 13.sp)
-                    }
-                    if (films.isNotEmpty()) {
-                        if (!editing) PlainIconButton(Icons.Rounded.Search, "搜索收藏") { searching = true }
-                        if (visible.isNotEmpty()) GlassTextButton(if (editing) "完成" else "管理") {
-                            if (editing) back() else { editing = true; grid.requestScrollToItem(0) }
+            @Composable fun LibraryHeading() {
+                Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", iconSize = 19.dp, onClick = ::back)
+                    if (searching) {
+                        val requester = remember { FocusRequester() }
+                        GlassSearchField(query, { query = it; grid.requestScrollToItem(0) }, Modifier.weight(1f),
+                            placeholder = "搜片名、直播间或来源", minHeight = 44.dp, fieldModifier = Modifier.focusRequester(requester),
+                            onSearch = { focus.clearFocus() })
+                        GlassTextButton("取消", onClick = ::back)
+                        LaunchedEffect(Unit) { requester.requestFocus() }
+                    } else {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (editing) "已选 ${selectedIds.size} / ${visible.size}" else "我的收藏", Modifier.weight(1f, fill = false),
+                                color = colors.text, fontWeight = FontWeight.ExtraBold, fontSize = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!editing) Text("${films.size}", Modifier.padding(start = 7.dp), color = colors.secondary, fontSize = 13.sp)
+                        }
+                        if (films.isNotEmpty()) {
+                            if (!editing) PlainIconButton(Icons.Rounded.Search, "搜索收藏") { searching = true }
+                            if (visible.isNotEmpty()) GlassTextButton(if (editing) "完成" else "管理") {
+                                if (editing) back() else { editing = true; grid.requestScrollToItem(0) }
+                            }
                         }
                     }
                 }
             }
+            if (editing || searching || visible.isEmpty()) LibraryHeading()
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val inset = when {
                     maxWidth >= 520.dp -> 24.dp
@@ -156,7 +159,7 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
                 val shelves = remember(videos, slots, wall) { if (wall) emptyList() else videos.chunked(slots) }
                 val compact = maxWidth < 375.dp
                 Column(Modifier.fillMaxSize()) {
-                    if (!editing) {
+                    @Composable fun Filters() {
                         Row(Modifier.fillMaxWidth().padding(start = inset - 5.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                                 ShelfFilter.entries.forEach { choice ->
@@ -177,7 +180,7 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
                                 val pick = if (last < 0 || videos.size == 1) videos.indices.random()
                                 else (last + (1 until videos.size).random()) % videos.size
                                 val film = videos[pick]
-                                val target = (if (wall) pick else pick / slots) + if (liveRail) 1 else 0
+                                val target = 1 + (if (wall) pick else pick / slots) + if (liveRail) 1 else 0
                                 haptics.select()
                                 draw = film.id
                                 scope.launch {
@@ -199,6 +202,7 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
                         }
                     }
                     if (visible.isEmpty()) {
+                        if (!editing) Filters()
                         val liveEmpty = filter == ShelfFilter.Live && query.isBlank()
                         val empty = films.isEmpty()
                         EmptyState(when { liveEmpty -> "还没有收藏直播"; empty -> "影架还是空的"; else -> "没有匹配的收藏" }, Modifier.padding(top = 48.dp),
@@ -212,11 +216,18 @@ fun LibraryListScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit, onPlay
                         }
                     } else LazyVerticalGrid(
                         GridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
-                        contentPadding = PaddingValues(start = edge, end = edge, top = if (wall) 10.dp else 18.dp,
+                        contentPadding = PaddingValues(start = edge, end = edge, top = if (editing) 10.dp else 0.dp,
                             bottom = bottom + if (editing) 86.dp else 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(if (wall) 10.dp else 34.dp),
                         verticalArrangement = Arrangement.spacedBy(if (liveOnly) 12.dp else if (wall) 16.dp else 22.dp),
                     ) {
+                        if (!editing) item("masthead", span = { GridItemSpan(maxLineSpan) }) {
+                            val gap = if (liveOnly) 12.dp else if (wall) 16.dp else 22.dp
+                            ScrollingHeader(edge, (if (wall) 10.dp else 18.dp) - gap) {
+                                if (!searching) LibraryHeading()
+                                Filters()
+                            }
+                        }
                         if (liveRail) item("live-rail", span = { GridItemSpan(maxLineSpan) }) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(rooms, key = { it.id }) { room ->

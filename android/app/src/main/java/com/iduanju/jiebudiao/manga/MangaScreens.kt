@@ -3,7 +3,6 @@ package com.iduanju.jiebudiao.manga
 import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -65,6 +64,8 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.manga.*
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.home.BackToTopDisc
+import com.iduanju.jiebudiao.ui.home.ReportScrolled
+import com.iduanju.jiebudiao.ui.home.showBackToTop
 import com.iduanju.jiebudiao.ui.home.findActivity
 import com.iduanju.jiebudiao.ui.home.rootBottomInset
 import com.iduanju.jiebudiao.ui.theme.mediaColors
@@ -143,11 +144,15 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
 
     val inset = LocalLayoutMetrics.current.editorialPadding
     if (providers.isEmpty()) {
+        val list = rememberLazyListState()
+        ReportScrolled(list)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = inset, end = inset, top = 12.dp, bottom = rootBottomInset()),
+            state = list,
+            contentPadding = PaddingValues(start = inset, end = inset, bottom = rootBottomInset()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item("masthead") { ScrollingHeader(inset, (-4).dp) }
             if (recent.isNotEmpty()) {
                 item("recent") {
                     MangaContinueSection(recent = recent, totalCount = recentAll.size, allIds = recentAll.map { it.item.id }, store = store, onOpen = onOpen)
@@ -192,6 +197,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     // Returning from detail must not fetch page N+1 simply because this composition was recreated.
     LaunchedEffect(feed) { if (feed.page.intValue == 0) more() }
     val grid = feed.grid
+    ReportScrolled(grid)
     val nearEnd by remember(grid) {
         derivedStateOf {
             val layout = grid.layoutInfo
@@ -202,26 +208,27 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
     LaunchedEffect(feed, nearEnd, items.size) { if (nearEnd && items.isNotEmpty()) more() }
     val scope = rememberCoroutineScope()
     val cols = LocalLayoutMetrics.current.posterCols
-    val showBackToTop by remember(grid, cols) {
-        derivedStateOf {
-            grid.firstVisibleItemIndex >= cols * 2 || (grid.firstVisibleItemIndex > 0 && grid.firstVisibleItemScrollOffset > 280)
-        }
-    }
+    val showBackToTop by grid.showBackToTop(cols, headers = 1)
 
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = inset, end = inset, bottom = rootBottomInset() + 56.dp),
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Editorial.columnGap), verticalArrangement = Arrangement.spacedBy(DesignTokens.Editorial.rowGap)) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {
-                MangaSourceStrip(providers.map { it.source to it.label }, source, vm::selectSource)
-                GlassTextField(query, vm::updateQuery, placeholder = "搜索${p.label}", icon = Icons.Rounded.Search, capsule = true, minHeight = 44.dp,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { searching = query.trim().ifEmpty { null } }),
-                    trailing = if (searching == null) null else ({ MiniButton("取消", onClick = ::clearSearch) }))
-                if (searching == null) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(categories, contentType = { "category" }) { k -> OptionChip(k.title, k.id == activeCat.id, minHeight = 36.dp) { cat = k } }
-                }
-                if (recent.isNotEmpty() && searching == null) {
-                    MangaContinueSection(recent = recent, totalCount = recentAll.size, allIds = recentAll.map { it.item.id }, store = store, onOpen = onOpen)
+            Column {
+                ScrollingHeader(inset)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    MangaSourceStrip(providers.map { it.source to it.label }, source, vm::selectSource)
+                    GlassTextField(query, vm::updateQuery, placeholder = "搜索${p.label}", icon = Icons.Rounded.Search, capsule = true, minHeight = 44.dp,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { searching = query.trim().ifEmpty { null } }),
+                        trailing = if (searching == null) null else ({ MiniButton("取消", onClick = ::clearSearch) }))
+                    if (searching == null) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(categories, contentType = { "category" }) { category ->
+                            OptionChip(category.title, category.id == activeCat.id, minHeight = 36.dp) { cat = category }
+                        }
+                    }
+                    if (recent.isNotEmpty() && searching == null) {
+                        MangaContinueSection(recent = recent, totalCount = recentAll.size, allIds = recentAll.map { it.item.id }, store = store, onOpen = onOpen)
+                    }
                 }
             }
         }
@@ -376,8 +383,6 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, String, I
     val shown = detail?.item ?: item
     val prog = store.progress[id]
     val list = rememberLazyListState()
-    val pinAt = with(LocalDensity.current) { 60.dp.toPx() }
-    val pinned by remember(pinAt) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > pinAt } }
     val chapters = remember(detail, asc) { detail?.chapters.orEmpty().let { if (asc) it else it.reversed() } }
     val maxWidth = LocalLayoutMetrics.current.detailMaxWidth
     Box(Modifier.fillMaxSize().homeBackground(c.bg), contentAlignment = Alignment.TopCenter) {
@@ -429,7 +434,7 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, String, I
                     items(chapters, key = { "${it.index}|${it.chapterId}" }, contentType = { "chapter" }) { ch ->
                         val reading = prog?.chapterId == ch.chapterId
                         Column {
-                            Box(Modifier.fillMaxWidth().pressClick(0.985f) { onRead(id, ch.chapterId, if (reading) prog!!.page else 0) }.heightIn(min = 48.dp).padding(vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
+                            Box(Modifier.fillMaxWidth().pressClick(0.985f) { onRead(id, ch.chapterId, if (reading) prog.page else 0) }.heightIn(min = 48.dp).padding(vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
                                 Text(ch.title, color = if (reading) c.accent else c.text, fontSize = 15.sp, fontWeight = if (reading) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Hairline()
@@ -438,21 +443,17 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, String, I
                 }
             }
         }
-        MangaNav(shown.title, pinned, onBack)
+        FloatingBackButton(onBack)
     }
 }
 
 private val DetailSize = DpSize(110.dp, 147.dp)
 
-/** Own scope, so the title fade recomposes the bar only. */
 @Composable
-private fun MangaNav(title: String, pinned: Boolean, onBack: () -> Unit) {
-    val alpha by animateFloatAsState(if (pinned) 1f else 0f, Motion.fade(), label = "mangaNav")
-    Box(Modifier.fillMaxWidth().dsPinned(pinned)) {
-        DSNavBar(title, Modifier.statusBarsPadding().padding(bottom = 6.dp), titleAlpha = { alpha }, leading = {
-            GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", backdrop = null, size = 36.dp, iconSize = 18.dp, onClick = onBack)
-        })
-    }
+private fun MangaNav(title: String, onBack: () -> Unit) {
+    DSNavBar(title, Modifier.statusBarsPadding().padding(bottom = 6.dp), leading = {
+        GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", backdrop = null, size = 36.dp, iconSize = 18.dp, onClick = onBack)
+    })
 }
 
 /** One blurred, downsampled cover behind the detail header. */
@@ -512,7 +513,7 @@ fun MangaReaderScreen(id: String, startChapter: String, startPage: Int, onBack: 
             val message = if (d != null) "当前章节已不可用" else failure
             if (disabled) EmptyState("该来源已停用", actionText = "重新启用") { IdjApp.instance.plugins.setEnabled(item.source, true) }
             else if (message == null) GlassSpinner() else ErrorState(message) { detail = null; failure = null }
-            Box(Modifier.align(Alignment.TopCenter)) { MangaNav(item.title, true, onBack) }
+            Box(Modifier.align(Alignment.TopCenter)) { MangaNav(item.title, onBack) }
         }
         return
     }

@@ -276,12 +276,11 @@ private fun DailyList(
                         onPlay = { listen(song) })
                 }
             }
-            stickyHeader(key = "daily-actions") {
+            item(key = "daily-actions") {
                 DailyActions(page, tracks.size, sameQueue, onPlay = {
                     if (sameQueue) player.togglePlayPause() else player.playInOrder(tracks)
                 }, onOrder = {
                     page.toggleOrder(result.tracks)
-                    if (list.firstVisibleItemIndex > 1) scope.launch { list.scrollToItem(1) }
                     val message = if (page.shuffled == null) "已还原顺序" else "已打乱曲单"
                     GlassToast.show(if (player.hasActiveSession) "$message，播放队列不变" else message)
                 }, onSave = {

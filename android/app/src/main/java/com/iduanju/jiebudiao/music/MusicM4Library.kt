@@ -86,19 +86,26 @@ internal fun MusicM4LibraryTab(
             else -> state.refine(listState, filter = "")
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = pad)) {
+    val header: @Composable () -> Unit = {
         LibraryHeader(tab, page.query, filters[page.filter] ?: tab.all,
             onArchive = { focus.clearFocus(); go("music/archive") },
             onTab = { focus.clearFocus(); state.select(it, listState) },
             onQuery = { state.refine(listState, query = it) },
             onFilters = if (canFilter) ({ focus.clearFocus(); filtersOpen = true }) else null)
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = pad)) {
         key(tab) {
             when {
-                tab == LibraryTabKind.Lists -> LibraryPlaylists(listState, bottom, state, network, onPlaylist)
-                tab == LibraryTabKind.Local && files?.error != null -> EmptyState(files.error,
-                    actionText = files.action, onAction = files.retry)
-                results == null -> LoadingState(text = "正在读取曲库…")
-                else -> MusicM4TrackList(listState, bottom, state, results, network, onSaveFavorites,
+                tab == LibraryTabKind.Lists -> LibraryPlaylists(listState, bottom, state, network, onPlaylist, header)
+                tab == LibraryTabKind.Local && files?.error != null -> {
+                    header()
+                    EmptyState(files.error, actionText = files.action, onAction = files.retry)
+                }
+                results == null -> {
+                    header()
+                    LoadingState(text = "正在读取曲库…")
+                }
+                else -> MusicM4TrackList(listState, bottom, state, results, network, onSaveFavorites, header,
                     onDiscover = onDiscover, onNas = { go(MusicRoutes.NAS) },
                     onRecover = { song ->
                         when {
@@ -226,6 +233,7 @@ internal fun LibraryNasStatus(
 @Composable
 private fun LibraryPlaylists(
     list: LazyListState, bottom: Dp, state: MusicM4LibraryState, network: LibraryNetwork, onPlaylist: (MusicPlaylist) -> Unit,
+    header: @Composable () -> Unit,
 ) {
     val store = IdjApp.instance.musicStore
     val go = LocalNavigate.current
@@ -249,6 +257,7 @@ private fun LibraryPlaylists(
     val syncing = store.syncingCloudPlaylists
     val failed = store.cloudSyncFailures.isNotEmpty()
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottom)) {
+        item("masthead") { Column { header() } }
         if (!network.online) item("offline") { LibraryOffline() }
         if (own.isEmpty() && cloud.isEmpty() && query.isNotBlank()) {
             item("no-match") { LibraryNoMatch(state, list) }

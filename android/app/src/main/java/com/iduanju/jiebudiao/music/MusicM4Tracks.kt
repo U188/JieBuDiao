@@ -1,7 +1,6 @@
 package com.iduanju.jiebudiao.music
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,7 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.ui.components.*
@@ -124,11 +122,11 @@ internal fun rememberLibraryResults(
     return results
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MusicM4TrackList(
     list: LazyListState, bottom: Dp, state: MusicM4LibraryState, results: LibraryResults, network: LibraryNetwork,
-    onSave: (List<MusicTrack>, MusicSyncMeta) -> Unit, onDiscover: () -> Unit, onNas: () -> Unit, onRecover: (LibrarySong) -> Unit,
+    onSave: (List<MusicTrack>, MusicSyncMeta) -> Unit, header: @Composable () -> Unit,
+    onDiscover: () -> Unit, onNas: () -> Unit, onRecover: (LibrarySong) -> Unit,
 ) {
     val app = IdjApp.instance
     val store = app.musicStore
@@ -185,6 +183,7 @@ internal fun MusicM4TrackList(
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottom)) {
+            item("masthead") { Column { header() } }
             if (!network.online && (tab == LibraryTabKind.Recent || tab == LibraryTabKind.Liked)) {
                 item("offline") { LibraryOffline() }
             }
@@ -208,7 +207,7 @@ internal fun MusicM4TrackList(
                     else -> EmptyState("还没有播放记录", actionText = "去发现", onAction = onDiscover)
                 }
             } else {
-                stickyHeader(key = "actions") {
+                item(key = "actions") {
                     Row(Modifier.fillMaxWidth().background(colors.bg).heightIn(min = 52.dp).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         val ids = selected

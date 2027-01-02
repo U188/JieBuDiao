@@ -33,7 +33,7 @@ internal val SportsNews.excerpt: String?
 
 internal sealed interface ArticlePart {
     data class Paragraph(val text: String) : ArticlePart
-    data class Image(val url: String, val alt: String? = null) : ArticlePart
+    data class Image(val url: String, val alt: String? = null, val aspect: Float? = null) : ArticlePart
 }
 
 internal fun SportsNews.articleParts(): List<ArticlePart> {
@@ -53,7 +53,10 @@ internal fun SportsNews.articleParts(): List<ArticlePart> {
             "image" -> {
                 val url = firstString(block.raw, "url")?.toHttpUrlOrNull() ?: continue
                 if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) continue
-                val image = ArticlePart.Image(url.toString(), firstString(block.raw, "alt"))
+                val width = block.raw.optInt("width")
+                val height = block.raw.optInt("height")
+                val aspect = if (width > 0 && height > 0) width.toFloat() / height else null
+                val image = ArticlePart.Image(url.toString(), firstString(block.raw, "alt"), aspect)
                 if (image.url != (parts.lastOrNull() as? ArticlePart.Image)?.url) parts.add(image)
             }
         }

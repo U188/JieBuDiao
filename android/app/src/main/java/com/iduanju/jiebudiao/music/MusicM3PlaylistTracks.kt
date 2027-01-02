@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
@@ -40,7 +39,7 @@ internal class M3PlaylistFind(private val list: LazyListState, tracks: State<Lis
     private val searchable by derivedStateOf { tracks.value.map { "${it.m3Title} ${it.artist} ${it.album} ${it.sourceDisplayLabel}".lowercase() } }
     private var index = 0
     private var offset = 0
-    var stripHeight = 0
+    var focusPending = false
     var open by mutableStateOf(false)
         private set
     var field by mutableStateOf(TextFieldValue())
@@ -62,6 +61,7 @@ internal class M3PlaylistFind(private val list: LazyListState, tracks: State<Lis
     fun begin() {
         index = list.firstVisibleItemIndex
         offset = list.firstVisibleItemScrollOffset
+        focusPending = true
         open = true
     }
 
@@ -82,7 +82,7 @@ internal class M3PlaylistFind(private val list: LazyListState, tracks: State<Lis
 
     fun locate(trackIndex: Int) {
         if (open) close()
-        list.requestScrollToItem(trackIndex + 2, -stripHeight)
+        list.requestScrollToItem(trackIndex + 2)
     }
 }
 
@@ -100,7 +100,7 @@ internal fun M3PlaylistTools(
     Column(Modifier.fillMaxWidth().background(colors.bg)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val compact = maxWidth < 320.dp * LocalDensity.current.fontScale
-            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).onSizeChanged { find.stripHeight = it.height },
+            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 when {
                     !choices.picking -> Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +141,12 @@ private fun PlaylistField(find: M3PlaylistFind, finish: () -> Unit) {
     val colors = IdjThemeColors
     val focus = LocalFocusManager.current
     val requester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { requester.requestFocus() }
+    LaunchedEffect(find) {
+        if (find.focusPending) {
+            find.focusPending = false
+            requester.requestFocus()
+        }
+    }
     GlassSearchField(find.field, find::edit, "歌名、歌手或 #序号",
         fieldModifier = Modifier.focusRequester(requester).semantics { contentDescription = "查找歌名、歌手、版本、专辑或序号" },
         trailing = {

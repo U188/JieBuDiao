@@ -12,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +74,6 @@ fun TvSyncScreen() {
     }
 }
 
-/** 左栏吸顶：标题、状态卡、同步操作、结果提示、「最近一次从云端合并」。 */
 @Composable
 private fun SyncAside(sync: WebDAVSync, modifier: Modifier) {
     val toast = LocalTvToast.current

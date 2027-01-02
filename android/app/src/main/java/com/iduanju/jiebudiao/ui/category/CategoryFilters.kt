@@ -99,25 +99,19 @@ private val unrestricted = HGFilterOption("", "不限")
 internal fun CategoryFilters(
     picks: List<String>,
     canFilter: Boolean,
-    pinned: Boolean,
-    onTop: () -> Unit,
     onExpand: () -> Unit,
 ) {
     val colors = IdjThemeColors
     val title = if (picks.isEmpty()) "全部影片" else picks.joinToString(" · ")
     Column(Modifier.fillMaxWidth().background(colors.bg)) {
-        if (pinned) Spacer(Modifier.height(1.dp)) else Hairline()
+        Hairline()
         Row(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            val top = if (pinned) Modifier.testTag("filter.expand").pressClick(label = "回到取景器，$title", onClick = onTop)
-                else Modifier.semantics { heading() }
-            Row(Modifier.weight(1f).then(top).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (pinned) Icon(Icons.Rounded.KeyboardArrowUp, null, Modifier.size(16.dp), tint = colors.text)
-                Text(title, color = colors.text, fontSize = if (pinned) 16.sp else 18.sp, fontWeight = FontWeight.Bold,
+            Box(Modifier.weight(1f).semantics { heading() }.heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
+                Text(title, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (canFilter) {
-                Row(Modifier.pressClick(onClick = onExpand).heightIn(min = 44.dp).padding(start = 12.dp),
+                Row(Modifier.testTag("filter.expand").pressClick(onClick = onExpand).heightIn(min = 44.dp).padding(start = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Rounded.Tune, null, Modifier.size(17.dp), tint = colors.accent)
                     Text(if (picks.isEmpty()) "筛选" else "筛选 (${picks.size})", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

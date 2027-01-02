@@ -124,14 +124,14 @@ internal class VideoMasthead(private val brush: Brush) {
     }
 
     @Composable
-    fun backdrop(pages: List<HomePageRef>, pager: PagerState, feeds: Map<String, ScrollableState>, visibility: State<Float>): Modifier {
+    fun backdrop(pages: List<HomePageRef>, pager: PagerState, feeds: Map<String, ScrollableState>): Modifier {
         val fold = foldHeight()
         val gutter = LocalLayoutMetrics.current.pagePadding
         return Modifier.drawWithCache {
             val wide = size.width - 2 * gutter.toPx() >= 640.dp.toPx()
             val shallow = 8.dp.toPx()
-            val foldHeight = fold.toPx()
-            val fullDepth = foldHeight * .55f
+            val fullDepth = fold.toPx() * .55f
+            val fadeDistance = 48.dp.toPx()
             val arc = Path()
             fun depth(page: HomePageRef): Float {
                 val video = when (val target = page.target) {
@@ -141,33 +141,37 @@ internal class VideoMasthead(private val brush: Brush) {
                 }
                 if (!video) return 0f
                 if (wide || categories[page.key]?.compact == true) return shallow
+                return fullDepth
+            }
+            fun visibleHeight(page: HomePageRef): Float {
+                val height = titleHeight + (categories[page.key]?.height ?: 0)
                 val offset = when (val feed = feeds[page.key]) {
-                    is LazyListState -> if (feed.firstVisibleItemIndex == 0) feed.firstVisibleItemScrollOffset else return shallow
-                    is LazyGridState -> if (feed.firstVisibleItemIndex == 0) feed.firstVisibleItemScrollOffset else return shallow
+                    is LazyListState -> if (feed.firstVisibleItemIndex == 0) feed.firstVisibleItemScrollOffset else return 0f
+                    is LazyGridState -> if (feed.firstVisibleItemIndex == 0) feed.firstVisibleItemScrollOffset else return 0f
                     else -> 0
                 }
-                return (foldHeight - offset).coerceIn(shallow, fullDepth)
+                return (height - offset).coerceAtLeast(0).toFloat()
             }
             onDrawBehind {
-                val fraction = visibility.value
-                if (fraction <= 0f) return@onDrawBehind
                 val index = pager.currentPage.coerceIn(pages.indices)
                 val current = pages[index]
-                var top = titleHeight + (categories[current.key]?.height ?: 0).toFloat()
-                var extension = depth(current)
+                var top = visibleHeight(current)
+                var extension = depth(current) * (top / fadeDistance).coerceAtMost(1f)
                 val shift = pager.currentPageOffsetFraction
                 if (shift != 0f) {
                     val next = pages[(index + if (shift < 0f) -1 else 1).coerceIn(pages.indices)]
-                    top = lerp(top, titleHeight + (categories[next.key]?.height ?: 0).toFloat(), abs(shift))
-                    extension = lerp(extension, depth(next), abs(shift))
+                    val nextHeight = visibleHeight(next)
+                    top = lerp(top, nextHeight, abs(shift))
+                    extension = lerp(extension, depth(next) * (nextHeight / fadeDistance).coerceAtMost(1f), abs(shift))
                 }
+                if (top <= 0f) return@onDrawBehind
                 arc.rewind()
                 arc.moveTo(0f, 0f)
                 arc.lineTo(size.width, 0f)
                 arc.lineTo(size.width, top + extension * .55f)
                 arc.quadraticTo(size.width * .40f, top + extension * 1.23f, 0f, top + extension * .88f)
                 arc.close()
-                scale(1f, fraction, Offset.Zero) { drawPath(arc, brush) }
+                drawPath(arc, brush)
             }
         }
     }

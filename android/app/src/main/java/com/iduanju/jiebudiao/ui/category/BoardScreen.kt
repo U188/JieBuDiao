@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,20 +29,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
-import com.iduanju.jiebudiao.ui.components.DSNavBar
 import com.iduanju.jiebudiao.ui.components.ErrorState
-import com.iduanju.jiebudiao.ui.components.GlassIconButton
+import com.iduanju.jiebudiao.ui.components.FloatingBackButton
 import com.iduanju.jiebudiao.ui.components.GlassSpinner
 import com.iduanju.jiebudiao.ui.components.GlassTextButton
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
 import com.iduanju.jiebudiao.ui.components.LocalReduceMotion
 import com.iduanju.jiebudiao.ui.components.Motion
 import com.iduanju.jiebudiao.ui.components.PosterSkeleton
-import com.iduanju.jiebudiao.ui.components.dsPinned
 import com.iduanju.jiebudiao.ui.home.BoardSpec
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -122,13 +116,11 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
             else (grid.firstVisibleItemScrollOffset / collapseRangePx).coerceIn(0f, 1f)
         }
     }
-    val pinned by remember { derivedStateOf { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 8 } }
 
     val cols = LocalLayoutMetrics.current.posterCols
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    val haze = remember { HazeState() }
 
     Box(
         Modifier
@@ -148,9 +140,7 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
     ) {
         LazyVerticalGrid(
             GridCells.Fixed(cols),
-            Modifier
-                .fillMaxSize()
-                .then(if (com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier),
+            Modifier.fillMaxSize(),
             state = grid,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop + 56.dp, bottom = bottom + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -176,8 +166,6 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
                                 scaleY = s
                                 translationY = -12f * t
                                 alpha = (1f - (t / 0.65f)).coerceIn(0f, 1f)
-                            } else {
-                                alpha = if (pinned) 0f else 1f
                             }
                         },
                 )
@@ -202,25 +190,6 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
             }
         }
 
-        Box(Modifier.fillMaxWidth().dsPinned(pinned, haze)) {
-            DSNavBar(
-                title = board.title,
-                modifier = Modifier.statusBarsPadding().padding(bottom = 6.dp),
-                titleAlpha = {
-                    if (reduceMotion) { if (pinned) 1f else 0f }
-                    else ((collapseProgress - .45f) / .45f).coerceIn(0f, 1f)
-                },
-                leading = {
-                    GlassIconButton(
-                        Icons.AutoMirrored.Rounded.ArrowBackIos,
-                        "返回",
-                        backdrop = null,
-                        size = 36.dp,
-                        iconSize = 18.dp,
-                        onClick = onBack,
-                    )
-                },
-            )
-        }
+        FloatingBackButton(onBack)
     }
 }

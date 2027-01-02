@@ -18,7 +18,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -415,7 +414,7 @@ fun Modifier.ymDockSurface(
     val useLiveGlass = effectiveBackdrop != null &&
         shape is androidx.compose.foundation.shape.CornerBasedShape &&
         GlassRenderSafety.canUseBackdropBlur
-    if (useLiveGlass && shape is androidx.compose.foundation.shape.CornerBasedShape) {
+    if (useLiveGlass) {
         return this.liquidGlass(
             backdrop = effectiveBackdrop,
             shape = shape,
@@ -530,25 +529,9 @@ fun Modifier.dsBar(radius: Dp, haze: HazeState? = null): Modifier {
     return this
         .shadow(20.dp, s, ambientColor = c.barShadow, spotColor = c.barShadow)
         .clip(s)
-        .then(if (blur) Modifier.hazeEffect(haze!!, HazeStyle(c.bar, emptyList(), 22.dp, noiseFactor = 0f)) else Modifier.background(c.sheet.copy(alpha = 0.94f)))
+        .then(if (blur) Modifier.hazeEffect(haze, HazeStyle(c.bar, emptyList(), 22.dp, noiseFactor = 0f)) else Modifier.background(c.sheet.copy(alpha = 0.94f)))
         .background(if (blur) Color.Transparent else c.bar)
         .border(1.dp, c.glassBorder, s)
-}
-
-/** Pinned header: page colour 80 % over blur + bottom hairline; fades in with [on]. */
-@Composable
-fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null): Modifier {
-    val c = IdjThemeColors
-    val a by animateFloatAsState(if (on) 1f else 0f, label = "pin")
-    val blur = haze != null && GlassRenderSafety.canUseHazeBlur && on
-    return this
-        .then(if (blur) Modifier.hazeEffect(haze!!, HazeStyle(c.pin, emptyList(), 20.dp, noiseFactor = 0f)) else Modifier)
-        .drawWithContent {
-            drawRect(if (blur) Color.Transparent else c.bg.copy(alpha = 0.96f * a))
-            drawRect(c.pin.copy(alpha = c.pin.alpha * a))
-            drawRect(c.hairline.copy(alpha = c.hairline.alpha * a), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
-            drawContent()
-        }
 }
 
 /** radial-gradient(130% 100% at 25% -8%, c0 0, c1 36–40 %, transparent 72 %) over the top 380 dp. */
@@ -812,6 +795,13 @@ fun RoundIconButton(icon: ImageVector, label: String, tone: Tone = Tone.Glass, s
 @Composable
 fun BackButton(tone: Tone = Tone.Glass, onClick: () -> Unit) =
     RoundIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", tone) { onClick() }
+
+@Composable
+internal fun FloatingBackButton(onBack: () -> Unit) {
+    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, top = 4.dp)) {
+        GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", size = 36.dp, iconSize = 18.dp, onClick = onBack)
+    }
+}
 
 /** `.capbtn`: 36 dp capsule. */
 @Composable

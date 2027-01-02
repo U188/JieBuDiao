@@ -2,7 +2,6 @@ package com.iduanju.jiebudiao.ui.library
 
 import com.iduanju.jiebudiao.ui.theme.homeBackground
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,7 +83,7 @@ internal class HistoryDay(
 private fun historyDays(entries: List<HistoryEntry>, hero: HistoryEntry?, columns: Int): List<HistoryDay> {
     val groups = entries.groupBy { it.date }
     val today = LocalDate.now()
-    var index = (if (hero != null) 1 else 0) + (if (groups.size > 1) 1 else 0)
+    var index = (if (hero != null) 2 else 0) + (if (groups.size > 1) 1 else 0)
     return groups.values.map { group ->
         val day = HistoryDay(group, index, columns, hero, today)
         if (day.rows.isNotEmpty()) index += 1 + day.rows.size
@@ -92,7 +91,6 @@ private fun historyDays(entries: List<HistoryEntry>, hero: HistoryEntry?, column
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun WatchHistoryScreen(
     onBack: () -> Unit,
@@ -160,32 +158,35 @@ internal fun WatchHistoryScreen(
 
     Box(Modifier.fillMaxSize().homeBackground(colors.bg).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 940.dp).fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", iconSize = 19.dp, onClick = ::back)
-                if (searching && !editing) {
-                    val requester = remember { FocusRequester() }
-                    GlassSearchField(query, { query = it; list.requestScrollToItem(0) }, Modifier.weight(1f),
-                        placeholder = "搜片名、片源或频道", minHeight = 44.dp, fieldModifier = Modifier.focusRequester(requester),
-                        onSearch = { focus.clearFocus() })
-                    GlassTextButton("取消", onClick = ::back)
-                    LaunchedEffect(Unit) { requester.requestFocus() }
-                } else {
-                    val heading = when {
-                        !editing -> "观看历史"
-                        selected.isEmpty() -> "选择记录"
-                        else -> "已选 ${selected.size} 条"
-                    }
-                    Text(heading, Modifier.weight(1f), color = colors.text, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (records.isNotEmpty()) {
-                        if (!editing) PlainIconButton(Icons.Rounded.Search, "搜索观看历史") {
-                            searching = true
-                            list.requestScrollToItem(0)
+            @Composable fun HistoryHeading() {
+                Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", iconSize = 19.dp, onClick = ::back)
+                    if (searching && !editing) {
+                        val requester = remember { FocusRequester() }
+                        GlassSearchField(query, { query = it; list.requestScrollToItem(0) }, Modifier.weight(1f),
+                            placeholder = "搜片名、片源或频道", minHeight = 44.dp, fieldModifier = Modifier.focusRequester(requester),
+                            onSearch = { focus.clearFocus() })
+                        GlassTextButton("取消", onClick = ::back)
+                        LaunchedEffect(Unit) { requester.requestFocus() }
+                    } else {
+                        val heading = when {
+                            !editing -> "观看历史"
+                            selected.isEmpty() -> "选择记录"
+                            else -> "已选 ${selected.size} 条"
                         }
-                        GlassTextButton(if (editing) "完成" else "管理") { if (editing) back() else edit(null) }
+                        Text(heading, Modifier.weight(1f), color = colors.text, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (records.isNotEmpty()) {
+                            if (!editing) PlainIconButton(Icons.Rounded.Search, "搜索观看历史") {
+                                searching = true
+                                list.requestScrollToItem(0)
+                            }
+                            GlassTextButton(if (editing) "完成" else "管理") { if (editing) back() else edit(null) }
+                        }
                     }
                 }
             }
+            if (hero == null) HistoryHeading()
             if (visible.isEmpty()) {
                 HistoryEmpty(records.isEmpty(), source?.name) {
                     if (records.isEmpty()) onHome() else {
@@ -203,34 +204,27 @@ internal fun WatchHistoryScreen(
                 val firstDay = days.firstOrNull { it.rows.isNotEmpty() }
                 val frameWidth = (maxWidth * .19f).coerceIn(62.dp, 94.dp)
                 val rollHeight = (frameWidth * .65f).coerceAtLeast(44.dp) + 28.dp
-                val offset = with(density) { rollHeight.roundToPx() }
                 var target by remember(days) { mutableIntStateOf(-1) }
                 fun jump(index: Int) {
                     target = index
                     scope.launch {
-                        if (index == 0) list.scrollToItem(0) else list.scrollToItem(days[index].start, -offset)
-                    }
-                }
-                val active by remember(days, offset) {
-                    derivedStateOf {
-                        val items = list.layoutInfo.visibleItemsInfo
-                        when {
-                            !list.canScrollForward && items.any { it.index == days.getOrNull(target)?.start } -> target
-                            !list.canScrollBackward -> 0
-                            !list.canScrollForward -> days.lastIndex
-                            else -> {
-                                val underStrip = items.lastOrNull { it.offset <= offset + 1 }?.index ?: 0
-                                days.indexOfLast { it.start <= underStrip }.coerceAtLeast(0)
-                            }
-                        }
+                        list.scrollToItem(if (index == 0) 0 else days[index].start)
                     }
                 }
                 LazyColumn(Modifier.fillMaxSize(), state = list,
                     contentPadding = PaddingValues(bottom = bottom + if (editing) 80.dp else 12.dp)) {
-                    if (hero != null) item("latest") {
-                        HistorySpotlight(hero, days.first().title, inset, onOpenDetail, onPlay) { edit(hero) }
+                    if (hero != null) {
+                        item("masthead") { HistoryHeading() }
+                        item("latest") {
+                            HistorySpotlight(hero, days.first().title, inset, onOpenDetail, onPlay) { edit(hero) }
+                        }
                     }
-                    if (days.size > 1) stickyHeader(key = "roll") {
+                    if (days.size > 1) item(key = "roll") {
+                        val active = when {
+                            !list.canScrollForward && target >= 0 -> target
+                            days.first().rows.isEmpty() && list.firstVisibleItemIndex > 1 -> 1
+                            else -> 0
+                        }
                         HistoryFilmstrip(days, active, frameWidth, rollHeight, inset, ::jump)
                     }
                     for (day in days) {

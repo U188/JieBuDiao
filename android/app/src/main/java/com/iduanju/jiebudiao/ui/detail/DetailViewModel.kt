@@ -57,7 +57,7 @@ class DetailViewModel(initialSid: String) : ViewModel() {
 
     private fun fixture(sid: String) = HGSeriesDetail(
         seriesId = sid, title = "本地界面测试 · 非真实片源",
-        desc = "此页面使用明确标注的本地样例数据，用于检查详情页的排版、折叠、选集和滚动吸顶，不代表真实片源服务。".repeat(4),
+        desc = "此页面使用明确标注的本地样例数据，用于检查详情页的排版、折叠、选集和滚动，不代表真实片源服务。".repeat(4),
         author = "界面验证", totalEps = 48,
         episodes = (1..48).map { HGEpisode(it, "fixture-$it", 60, "测试第 $it 集") },
         tags = listOf("本地样例", "排版验证"), favoriteCount = 403000,

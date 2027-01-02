@@ -103,14 +103,14 @@ internal fun DiscoverTab(
         val pad = spread.shelfGap
         val hasPlaylists = sheets.isNotEmpty() || CatalogSection.Playlists in session.failures
         Column(Modifier.width(width).fillMaxHeight()) {
-            Box(Modifier.padding(horizontal = pad)) { masthead() }
-            if (session.refreshing && (quick || chart != null || sheets.isNotEmpty())) {
-                Text("正在刷新", Modifier.fillMaxWidth().background(IdjThemeColors.selectionFill).padding(7.dp),
-                    style = IdjType.meta, color = IdjThemeColors.accent, textAlign = TextAlign.Center)
-            }
             GlassPullToRefresh(session.refreshing, { session.refreshIfNeeded(force = true) }, Modifier.fillMaxSize()) {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom + 16.dp)) {
+                    item("masthead") { masthead() }
+                    if (session.refreshing && (quick || chart != null || sheets.isNotEmpty())) item("refresh") {
+                        Text("正在刷新", Modifier.fillMaxWidth().background(IdjThemeColors.selectionFill).padding(7.dp),
+                            style = IdjType.meta, color = IdjThemeColors.accent, textAlign = TextAlign.Center)
+                    }
                     if (source == null) item("install") {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             EmptyState("添加音乐音源", note = "安装音乐插件，或连接个人 NAS", actionText = "管理插件") { go("plugins") }

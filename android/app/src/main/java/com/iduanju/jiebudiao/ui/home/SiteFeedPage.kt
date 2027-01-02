@@ -41,7 +41,6 @@ import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -375,25 +374,25 @@ fun FeedGrid(
             }
         }
     }) {
-        Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val leftPane = if (sideDesk) maxWidth * .53f else 0.dp
             GlassPullToRefresh(
                 isRefreshing = refreshing,
                 onRefresh = { vm.launch { more(reset = true) } },
                 modifier = Modifier.fillMaxSize(),
             ) {
-                if (sideDesk) {
-                    LiveSwitchboard(items.take(4), sourceLabel, category, onPlayLive, onOpen,
-                        Modifier.fillMaxWidth(.53f).padding(start = metrics.pagePadding, top = HomeHeaderSpacing.contentTop(hasCategoryRow)))
-                }
                 LazyVerticalGrid(GridCells.Fixed(cols), state = grid,
-                    modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().fillMaxWidth(if (sideDesk) .47f else 1f),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = metrics.pagePadding,
+                        start = metrics.pagePadding + leftPane,
                         end = metrics.pagePadding,
-                        top = HomeHeaderSpacing.contentTop(hasCategoryRow),
                         bottom = rootBottomInset() + 56.dp,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    item("masthead", full, "masthead") {
+                        ScrollingHeader(metrics.pagePadding, HomeHeaderSpacing.contentTop(hasCategoryRow) - 14.dp,
+                            start = metrics.pagePadding + leftPane)
+                    }
                     if (onPlayLive != null) {
                         if (liveDesk && !sideDesk) {
                             val featured = items.take(4)
@@ -451,12 +450,21 @@ fun FeedGrid(
                         }
                     }
                 }
-            }
-            val showBackToTop by remember(grid, cols) {
-                derivedStateOf {
-                    grid.firstVisibleItemIndex >= cols * 2 || (grid.firstVisibleItemIndex > 0 && grid.firstVisibleItemScrollOffset > 280)
+                if (sideDesk) {
+                    LiveSwitchboard(items.take(4), sourceLabel, category, onPlayLive, onOpen,
+                        Modifier.width(leftPane).padding(start = metrics.pagePadding).offset {
+                            val title = grid.layoutInfo.visibleItemsInfo.firstOrNull()?.takeIf { it.key == "masthead" }
+                            val top = if (title == null) 0 else title.offset.y + title.size.height + 14.dp.roundToPx()
+                            androidx.compose.ui.unit.IntOffset(0, top.coerceAtLeast(0))
+                        })
                 }
             }
+            val headers = if (onPlayLive != null) {
+                if (liveDesk && !sideDesk) 2 else 1
+            } else {
+                listOf(featured.isNotEmpty(), watching.isNotEmpty(), rotateRecommendations).count { it }
+            }
+            val showBackToTop by grid.showBackToTop(cols, headers + 1)
             Column(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = rootBottomInset()),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -479,6 +487,12 @@ fun FeedGrid(
         }
     }
 }
+
+@Composable
+internal fun LazyGridState.showBackToTop(columns: Int, headers: Int): State<Boolean> =
+    remember(this, columns, headers) {
+        derivedStateOf { firstVisibleItemIndex >= headers + columns * 2 }
+    }
 
 /** Module chips of a site / plugin; the selected one is scrolled into view. */
 @Composable

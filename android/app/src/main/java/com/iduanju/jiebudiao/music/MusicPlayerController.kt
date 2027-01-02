@@ -39,7 +39,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -129,7 +128,7 @@ class MusicPlayerController(
     val audioRoute: MusicAudioRouteMonitor = MusicAudioRouteMonitor(appCtx) { refreshSignalPathOutput() }
 
     val hasActiveSession: Boolean get() = currentTrack != null && !miniBarDismissed
-    val shouldShowGlobalMiniBar: Boolean get() = hasActiveSession && !showFullPlayer && immersiveHolders.isEmpty()
+    val hasGlobalMiniBar: Boolean get() = hasActiveSession && immersiveHolders.isEmpty()
     internal val resolvingTrack: Boolean get() = isLoading && activeStream == null
 
     fun enterImmersive(holderId: String) { immersiveHolders = immersiveHolders + holderId }

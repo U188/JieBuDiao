@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
@@ -81,12 +80,6 @@ fun ActorProfileScreen(actor: HGCelebrity, onBack: () -> Unit, onOpen: (String) 
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     val bottom = LocalBottomInset.current
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val pinned by remember {
-        derivedStateOf {
-            val heroHeight = grid.layoutInfo.visibleItemsInfo.firstOrNull()?.size?.height ?: 0
-            grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > heroHeight * .65f
-        }
-    }
     Box(Modifier.fillMaxSize().homeBackground(colors.bg), contentAlignment = Alignment.TopCenter) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns), modifier = Modifier.widthIn(max = 1000.dp).fillMaxSize(), state = grid,
@@ -135,10 +128,7 @@ fun ActorProfileScreen(actor: HGCelebrity, onBack: () -> Unit, onOpen: (String) 
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().background(if (pinned) colors.bg.copy(alpha = .96f) else androidx.compose.ui.graphics.Color.Transparent)
-            .padding(top = status).height(60.dp).padding(horizontal = inset - 6.dp), contentAlignment = Alignment.CenterStart) {
-            if (pinned) Text(name, Modifier.align(Alignment.Center).padding(horizontal = 48.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Box(Modifier.fillMaxWidth().padding(top = status).height(60.dp).padding(horizontal = inset - 6.dp), contentAlignment = Alignment.CenterStart) {
             PlainIconButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.background(colors.glass, CircleShape), onClick = onBack)
         }
     }

@@ -56,15 +56,11 @@ internal val detailMarker: Color
 internal fun PrimaryPlayButton(
     title: String,
     resumeFraction: Float,
-    compact: Boolean,
     onLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
     val colors = IdjThemeColors
-    val ringSize = if (compact) 17.dp else 19.dp
-    val surface = if (!compact) {
-        Modifier.dropShadow(CircleShape, Shadow(radius = 14.dp, color = colors.accent.copy(alpha = .18f), offset = DpOffset(0.dp, 5.dp)))
-    } else Modifier
+    val surface = Modifier.dropShadow(CircleShape, Shadow(radius = 14.dp, color = colors.accent.copy(alpha = .18f), offset = DpOffset(0.dp, 5.dp)))
     Box(
         Modifier.heightIn(min = 46.dp).pressLongClick(
             label = title, longLabel = "从头观看", onLongClick = onLongClick, onClick = onClick,
@@ -73,12 +69,12 @@ internal fun PrimaryPlayButton(
     ) {
         Row(
             surface.clip(CircleShape).background(colors.accent)
-                .heightIn(min = if (compact) 28.dp else 32.dp)
-                .padding(start = if (compact) 6.dp else 8.dp, end = if (compact) 10.dp else 13.dp),
+                .heightIn(min = 32.dp)
+                .padding(start = 8.dp, end = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.size(ringSize), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(19.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize().padding(1.dp)) {
                     val stroke = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round)
                     drawCircle(colors.onAccent.copy(alpha = .28f), style = stroke)
@@ -88,7 +84,7 @@ internal fun PrimaryPlayButton(
                 }
                 Icon(Icons.Filled.PlayArrow, null, Modifier.size(14.dp), tint = colors.onAccent)
             }
-            Text(title, color = colors.onAccent, fontSize = if (compact) 12.sp else 13.sp,
+            Text(title, color = colors.onAccent, fontSize = 13.sp,
                 lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -249,11 +245,9 @@ private fun InlineStatsRow(detail: HGSeriesDetail) {
 internal fun DetailNavigation(
     detail: HGSeriesDetail?,
     sid: String,
-    pinned: Boolean,
     switchable: Boolean,
     onSwitch: () -> Unit,
     onBack: () -> Unit,
-    playButton: @Composable () -> Unit,
 ) {
     val colors = IdjThemeColors
     val context = LocalContext.current
@@ -264,19 +258,13 @@ internal fun DetailNavigation(
         Box(Modifier.size(44.dp).pressClick(label = "返回", onClick = onBack), contentAlignment = Alignment.Center) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, null, Modifier.size(18.dp), tint = colors.text)
         }
-        if (pinned && detail != null) {
-            Text(detail.title, Modifier.weight(1f).padding(end = 6.dp), color = colors.text, fontSize = 16.sp,
-                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Box(Modifier.widthIn(max = 136.dp)) { playButton() }
-        } else {
-            val source = detail?.source.orEmpty().ifBlank { if (switchable) "换源" else "" }
-            Box(Modifier.weight(1f)) {
-                Row(Modifier.height(44.dp).then(if (switchable) Modifier.pressClick(label = "$source，切换片源", onClick = onSwitch) else Modifier),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(source, Modifier.weight(1f, fill = false), color = colors.text, fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (switchable) Icon(Icons.Rounded.SwapHoriz, null, Modifier.size(16.dp), tint = colors.text)
-                }
+        val source = detail?.source.orEmpty().ifBlank { if (switchable) "换源" else "" }
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.height(44.dp).then(if (switchable) Modifier.pressClick(label = "$source，切换片源", onClick = onSwitch) else Modifier),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(source, Modifier.weight(1f, fill = false), color = colors.text, fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (switchable) Icon(Icons.Rounded.SwapHoriz, null, Modifier.size(16.dp), tint = colors.text)
             }
         }
         if (detail != null) {

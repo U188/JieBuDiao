@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,46 +119,60 @@ internal fun NovelDiscovery(
     var showGroups by remember(state) { mutableStateOf(false) }
     var showFilters by remember(state) { mutableStateOf(false) }
     val edge = LocalLayoutMetrics.current.editorialPadding.coerceIn(16.dp, 20.dp)
-    Column(Modifier.fillMaxSize().padding(bottom = rootBottomInset() + 4.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = edge, end = 8.dp, top = 8.dp, bottom = 4.dp)) {
-            val small = maxWidth < 340.dp * LocalDensity.current.fontScale
-            val actionsWidth = 6.dp + (if (source != null) 48.dp else 0.dp) + (if (state.category != null) 48.dp else 0.dp)
-            val tabsWidth = (maxWidth - actionsWidth).coerceAtLeast(0.dp)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                UnderlineTabs(listOf(true, false), false, { if (it) "我的书架" else "发现" }, small = small,
-                    onSelect = { if (it) onShelf() else state.anchor = 0 }, masthead = true, mastheadIndicator = false,
-                    modifier = Modifier.widthIn(max = tabsWidth))
-                Spacer(Modifier.width(6.dp))
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    if (source != null) NovelSourceSwitch(enabled, source.id, false, onSelect, onManage)
-                }
-                if (state.category != null) PlainIconButton(Icons.Rounded.Search, "搜书", tint = colors.text.wallHeaderInk(trailing = true), onClick = onSearch)
-            }
-        }
-        if (groups.size > 1 || choices.isNotEmpty() || controls.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(start = edge, end = if (controls.isEmpty()) edge else 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (groups.size > 1) {
-                    Row(Modifier.widthIn(min = 48.dp, max = 100.dp).heightIn(min = 48.dp).pressClick { showGroups = true },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        WallCaption(state.group.ifBlank { "栏目" }, Modifier.weight(1f, fill = false), role = WallRole.Title, color = colors.text,
-                            style = IdjType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.Rounded.ExpandMore, "切换栏目", Modifier.size(18.dp).wallInk(WallRole.Detail), tint = colors.secondary)
+    val scroll = rememberScrollState()
+    BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = rootBottomInset() + 4.dp)) {
+        val viewport = constraints.maxHeight
+        Layout(modifier = Modifier.fillMaxWidth().verticalScroll(scroll), content = {
+            Column {
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(start = edge, end = 8.dp, top = 8.dp, bottom = 4.dp)) {
+                    val small = maxWidth < 340.dp * LocalDensity.current.fontScale
+                    val actionsWidth = 6.dp + (if (source != null) 48.dp else 0.dp) + (if (state.category != null) 48.dp else 0.dp)
+                    val tabsWidth = (maxWidth - actionsWidth).coerceAtLeast(0.dp)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        UnderlineTabs(listOf(true, false), false, { if (it) "我的书架" else "发现" }, small = small,
+                            onSelect = { if (it) onShelf() else state.anchor = 0 }, masthead = true, mastheadIndicator = false,
+                            modifier = Modifier.widthIn(max = tabsWidth))
+                        Spacer(Modifier.width(6.dp))
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                            if (source != null) NovelSourceSwitch(enabled, source.id, false, onSelect, onManage)
+                        }
+                        if (state.category != null) PlainIconButton(Icons.Rounded.Search, "搜书", tint = colors.text.wallHeaderInk(trailing = true), onClick = onSearch)
                     }
                 }
-                NovelStrip(choices, state.category, { it.title }, Modifier.weight(1f)) { state.select(state.group, it) }
-                if (controls.isNotEmpty()) PlainIconButton(Icons.Rounded.Tune, "筛选", Modifier.wallInk(), onClick = { showFilters = true })
+                if (groups.size > 1 || choices.isNotEmpty() || controls.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(start = edge, end = if (controls.isEmpty()) edge else 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (groups.size > 1) {
+                            Row(Modifier.widthIn(min = 48.dp, max = 100.dp).heightIn(min = 48.dp).pressClick { showGroups = true },
+                                verticalAlignment = Alignment.CenterVertically) {
+                                WallCaption(state.group.ifBlank { "栏目" }, Modifier.weight(1f, fill = false), role = WallRole.Title, color = colors.text,
+                                    style = IdjType.action, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.Rounded.ExpandMore, "切换栏目", Modifier.size(18.dp).wallInk(WallRole.Detail), tint = colors.secondary)
+                            }
+                        }
+                        NovelStrip(choices, state.category, { it.title }, Modifier.weight(1f)) { state.select(state.group, it) }
+                        if (controls.isNotEmpty()) PlainIconButton(Icons.Rounded.Tune, "筛选", Modifier.wallInk(), onClick = { showFilters = true })
+                    }
+                }
             }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = edge).padding(top = 6.dp), contentAlignment = Alignment.Center) {
-            when {
-                !ready || state.loading && state.hits.isEmpty() -> GlassLoadingBar()
-                source == null -> NovelNotice("还没有可用书源", "管理书源", onManage)
-                state.hits.isNotEmpty() -> DiscoveryWall(state) { onOpen(source.id, it) }
-                state.error != null -> NovelNotice(state.error.orEmpty(), "重试", { state.reload() })
-                state.category == null -> NovelNotice(if (source.searchable) "此书源仅支持搜索" else "此书源没有发现栏目",
-                    if (source.searchable) "搜书" else "管理书源", if (source.searchable) onSearch else onManage)
-                else -> NovelNotice("暂无书籍")
+            Box(Modifier.fillMaxWidth().padding(horizontal = edge).padding(top = 6.dp), contentAlignment = Alignment.Center) {
+                when {
+                    !ready || state.loading && state.hits.isEmpty() -> GlassLoadingBar()
+                    source == null -> NovelNotice("还没有可用书源", "管理书源", onManage)
+                    state.hits.isNotEmpty() -> DiscoveryWall(state) { onOpen(source.id, it) }
+                    state.error != null -> NovelNotice(state.error.orEmpty(), "重试", { state.reload() })
+                    state.category == null -> NovelNotice(if (source.searchable) "此书源仅支持搜索" else "此书源没有发现栏目",
+                        if (source.searchable) "搜书" else "管理书源", if (source.searchable) onSearch else onManage)
+                    else -> NovelNotice("暂无书籍")
+                }
+            }
+        }) { children, limits ->
+            val heading = children.first().measure(limits)
+            val height = maxOf(viewport - heading.height, 206.dp.roundToPx())
+            val body = children.last().measure(Constraints.fixed(limits.maxWidth, height))
+            layout(limits.maxWidth, heading.height + height) {
+                heading.placeRelative(0, 0)
+                body.placeRelative(0, heading.height)
             }
         }
     }
@@ -223,7 +238,7 @@ private fun DiscoveryWall(state: DiscoveryState, onOpen: (NovelHit) -> Unit) {
             Crossfade(batch, Modifier.weight(1f).fillMaxWidth(), tween(if (LocalReduceMotion.current) 0 else 270), label = "书目翻页") { shown ->
                 val featured = spread && shown.size >= 3
                 val gap = if (compact) 4.dp else 20.dp
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = room.coerceAtLeast(0.dp)),
+                Column(Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.SpaceEvenly) {
                     if (featured) {
                         Row(Modifier.fillMaxWidth().height(main), verticalAlignment = Alignment.CenterVertically,

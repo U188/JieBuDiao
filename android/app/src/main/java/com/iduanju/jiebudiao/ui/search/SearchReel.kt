@@ -1,13 +1,8 @@
 package com.iduanju.jiebudiao.ui.search
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -73,16 +68,16 @@ internal fun SearchReel(
     val target = if (count < 3) current else slot
     val series = hot[current]
     var showRanks by remember { mutableStateOf(false) }
-    var drag by remember { mutableFloatStateOf(0f) }
-    var jump by remember { mutableStateOf(false) }
-    val position by animateFloatAsState(
-        target + drag,
-        animationSpec = if (LocalReduceMotion.current || drag != 0f || jump) snap() else tween(280),
-        label = "posterFan",
-    )
+    val position = remember(count) { HorizontalMotion(target.toFloat()) }
+    val center by remember(position) { derivedStateOf { position.value.roundToInt() } }
+    val scope = rememberCoroutineScope()
+    val reduced = LocalReduceMotion.current
+    fun settle(page: Int, jump: Boolean = false) {
+        position.settle(scope, page.toFloat(), if (reduced || jump) null else tween(280))
+        if (target != page) onSlot(page)
+    }
     fun select(index: Int) {
-        jump = abs(index - current) > 1
-        onSlot(target + index - current)
+        settle(target + index - current, jump = abs(index - current) > 1)
     }
     fun open() {
         Catalog.rememberPreview(series.seriesId, series.title, series.cover)
@@ -100,36 +95,32 @@ internal fun SearchReel(
         BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
             val width = (maxWidth * .43f).coerceAtMost(220.dp)
             val step = with(LocalDensity.current) { (width * .70f).toPx() }
-            val dragState = rememberDraggableState { delta ->
-                val next = drag - delta / step
-                drag = if (count == 2) next.coerceIn(-current.toFloat(), 1f - current) else next
-            }
             Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().height(width * (4f / 3f) + 44.dp)
-                .draggable(dragState, Orientation.Horizontal, enabled = count > 1,
-                    onDragStarted = { jump = false },
-                    onDragStopped = { velocity ->
-                        val shift = (drag - (velocity / step * .06f).coerceIn(-.45f, .45f)).roundToInt()
-                        onSlot(if (count == 2) (current + shift).coerceIn(0, 1) else slot + shift)
-                        drag = 0f
-                    }), contentAlignment = Alignment.Center) {
+                .horizontalMotion(position, enabled = count > 1, onDelta = { delta ->
+                    val next = position.value - delta / step
+                    position.dragTo(if (count == 2) next.coerceIn(0f, 1f) else next)
+                }, onRelease = { velocity ->
+                    val page = if (velocity == null) position.destination.roundToInt() else
+                        (position.value - (velocity / step * .06f).coerceIn(-.45f, .45f)).roundToInt()
+                    settle(if (count == 2) page.coerceIn(0, 1) else page)
+                }), contentAlignment = Alignment.Center) {
                 BlurredCover(series.cover, Modifier.matchParentSize().drawWithContent {
                     if (backdrop != null) drawRect(backdrop)
                     drawContent()
                     drawRect(Brush.radialGradient(listOf(Color.Transparent, colors.bg), radius = size.height * .63f))
                     drawRect(Brush.verticalGradient(0f to colors.bg, .25f to Color.Transparent, .75f to Color.Transparent, 1f to colors.bg))
                 }, alpha = .25f)
-                val center = position.roundToInt()
                 val sides = ((count - 1) / 2).coerceAtMost(2)
                 val slots = if (count <= 2) hot.indices else center - sides..center + sides
                 for (page in slots) {
                     val index = page.mod(count)
                     val card = hot[index]
-                    val offset = page - position
-                    val depth = abs(offset)
                     key(index) {
                         val shape = RoundedCornerShape(15.dp)
-                        Box(Modifier.width(width).zIndex(3f - depth)
+                        Box(Modifier.width(width).zIndex(3f - abs(page - center))
                             .graphicsLayer {
+                                val offset = page - position.value
+                                val depth = abs(offset)
                                 translationX = step * offset
                                 translationY = size.height * .06f * depth
                                 rotationZ = 11f * offset
@@ -137,10 +128,7 @@ internal fun SearchReel(
                                 scaleY = scaleX
                             }
                             .pressClick(label = if (index == current) "查看详情：${card.title}" else "选中：${card.title}") {
-                                if (index == current) open() else {
-                                    jump = false
-                                    onSlot(page)
-                                }
+                                if (index == current) open() else settle(page)
                             }
                             .shadow(if (index == current) 9.dp else 5.dp, shape)
                             .background(colors.surface, shape).padding(3.dp)) {

@@ -36,7 +36,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -52,7 +51,6 @@ import com.iduanju.jiebudiao.core.tvbox.LiveKey
 import com.iduanju.jiebudiao.core.tvbox.SiteKind
 import com.iduanju.jiebudiao.core.tvbox.TVBoxEngine
 import com.iduanju.jiebudiao.core.tvbox.TVBoxId
-import com.iduanju.jiebudiao.core.tvbox.TVBoxSite
 import com.iduanju.jiebudiao.core.tvbox.Trust
 import com.iduanju.jiebudiao.core.tvbox.VodItem
 import com.iduanju.jiebudiao.data.Catalog
@@ -71,6 +69,8 @@ import com.iduanju.jiebudiao.ui.components.PlainIconButton
 import com.iduanju.jiebudiao.ui.components.PosterArt
 import com.iduanju.jiebudiao.ui.components.RoundIconButton
 import com.iduanju.jiebudiao.ui.components.SectionHeader2
+import com.iduanju.jiebudiao.ui.components.ScrollingHeader
+import com.iduanju.jiebudiao.ui.components.WithScrollingHeader
 import com.iduanju.jiebudiao.ui.components.EditorialAction
 import com.iduanju.jiebudiao.ui.components.EditorialMasthead
 import com.iduanju.jiebudiao.ui.components.EditorialSectionHeader
@@ -108,28 +108,27 @@ fun TVBoxHubScreen(onOpenConfig: () -> Unit, onOpenDetail: (sid: String) -> Unit
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             val inset = LocalLayoutMetrics.current.editorialPadding
             val label = if (model.mode == 0) site?.site?.name else live?.live?.name
-            EditorialMasthead(
-                "TVBox", Modifier.padding(horizontal = inset),
-                actions = listOf(EditorialAction(Icons.Rounded.Settings, "TVBox 配置", onOpenConfig)),
-                source = if (label == null) null else ({
-                    CapsuleButton(label, trailing = Icons.Rounded.KeyboardArrowDown) { picker = true }
-                }),
-            )
-            UnderlineTabs(listOf(0, 1), model.mode, { if (it == 0) "点播" else "直播" },
-                onSelect = { model.mode = it }, modifier = Modifier.padding(horizontal = inset, vertical = 4.dp))
-            when {
-                !store.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TvSpinner(26) }
-                repo == null -> TvEmpty("还没有 TVBox 配置", "支持 CMS、T4、JS、Python、JAR 站点和 M3U / TXT 直播，也支持多仓与加密配置。", "添加配置", onAction = onOpenConfig)
-                else -> {
-                    if (repo.needsTrust) TrustBanner(repo) { asking = true }
-                    if (repo.error != null) TvEmpty("配置无法读取", repo.error, "去配置管理", onAction = onOpenConfig)
-                    else if (model.mode == 0) {
-                        if (site == null) TvEmpty("没有可用的点播站点", "可以在配置里启用站点，或换一个配置。", "去配置管理", onAction = onOpenConfig)
-                        else VodSection(model, repo, site, sites, onOpenDetail, onPlay, onTrust = { asking = true })
-                    } else {
-                        if (live == null) TvEmpty("没有直播源", "当前配置没有启用的直播列表。", "去配置管理", onAction = onOpenConfig)
-                        else key(live.uid) { LiveSection(model.live(live.uid), live, onPlay) }
-                    }
+            WithScrollingHeader(header = {
+                EditorialMasthead(
+                    "TVBox", Modifier.padding(horizontal = inset),
+                    actions = listOf(EditorialAction(Icons.Rounded.Settings, "TVBox 配置", onOpenConfig)),
+                    source = if (label == null) null else ({
+                        CapsuleButton(label, trailing = Icons.Rounded.KeyboardArrowDown) { picker = true }
+                    }),
+                )
+                UnderlineTabs(listOf(0, 1), model.mode, { if (it == 0) "点播" else "直播" },
+                    onSelect = { model.mode = it }, modifier = Modifier.padding(horizontal = inset, vertical = 4.dp))
+                if (store.loaded && repo?.needsTrust == true) TrustBanner(repo) { asking = true }
+            }) {
+                if (!store.loaded || repo == null || repo.error != null || (if (model.mode == 0) site == null else live == null)) ScrollingHeader()
+                when {
+                    !store.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TvSpinner(26) }
+                    repo == null -> TvEmpty("还没有 TVBox 配置", "支持 CMS、T4、JS、Python、JAR 站点和 M3U / TXT 直播，也支持多仓与加密配置。", "添加配置", onAction = onOpenConfig)
+                    repo.error != null -> TvEmpty("配置无法读取", repo.error, "去配置管理", onAction = onOpenConfig)
+                    model.mode == 0 && site != null -> VodSection(model, repo, site, sites, onOpenDetail, onPlay, onTrust = { asking = true })
+                    model.mode == 0 -> TvEmpty("没有可用的点播站点", "可以在配置里启用站点，或换一个配置。", "去配置管理", onAction = onOpenConfig)
+                    live != null -> key(live.uid) { LiveSection(model.live(live.uid), live, onPlay) }
+                    else -> TvEmpty("没有直播源", "当前配置没有启用的直播列表。", "去配置管理", onAction = onOpenConfig)
                 }
             }
         }
@@ -171,7 +170,7 @@ private fun VodSection(model: TVBoxHubModel, repo: TVBoxRepo, site: TVBoxSiteRef
     BackHandler(search.active) { search.clear() }
     BackHandler(!search.active && folders.isNotEmpty()) { pane.folders.removeLastOrNull() }
 
-    Column(Modifier.fillMaxSize()) {
+    WithScrollingHeader(header = {
         TvSearchField(
             search.query, { search.query = it; if (it.isEmpty() && search.active) search.clear() }, if (search.all) "搜索全部 ${searchable.size} 个站点" else "搜索 ${site.site.name}",
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp), onSearch = submit,
@@ -181,6 +180,7 @@ private fun VodSection(model: TVBoxHubModel, repo: TVBoxRepo, site: TVBoxSiteRef
                 ToneChip("全部站", search.all, small = true) { if (!search.all) { search.all = true; if (search.query.isNotBlank()) submit() } }
             }
         }
+    }) {
         val open: (VodItem) -> Unit = { item ->
             when {
                 item.action.isNotEmpty() -> model.action(item)
@@ -190,7 +190,10 @@ private fun VodSection(model: TVBoxHubModel, repo: TVBoxRepo, site: TVBoxSiteRef
         }
         when {
             search.active -> SearchResults(search, site, open)
-            blocked -> TvEmpty("${site.site.kind.badge} 站点尚未启用", "这个站点的代码需要你先信任「${repo.name}」才会运行。", "信任配置", onAction = onTrust)
+            blocked -> {
+                ScrollingHeader()
+                TvEmpty("${site.site.kind.badge} 站点尚未启用", "这个站点的代码需要你先信任「${repo.name}」才会运行。", "信任配置", onAction = onTrust)
+            }
             folders.isNotEmpty() -> FolderList(pane, folders, open)
             else -> SiteContent(model, pane, site, open, onPlay)
         }
@@ -202,27 +205,30 @@ private fun SiteContent(model: TVBoxHubModel, pane: SitePane, site: TVBoxSiteRef
     val home = pane.home
     var filterFor by remember(pane) { mutableStateOf<String?>(null) }
     val tabs = remember(home, pane.loading, pane.category.isEmpty()) { buildList { if (home == null || home.items.isNotEmpty() || pane.loading && pane.category.isEmpty()) add("" to "推荐"); home?.categories?.forEach { add(it.id to it.name) } } }
-    if (tabs.size > 1) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        ChipRow(tabs, tabs.firstOrNull { it.first == pane.category } ?: tabs.first(), { it.second }, { pane.category = it.first }, modifier = Modifier.weight(1f))
-        if (pane.category.isNotEmpty() && pane.filters(pane.category).isNotEmpty()) {
-            val on = pane.picked(pane.category).isNotEmpty()
-            RoundIconButton(Icons.Rounded.Tune, "筛选", if (on) com.iduanju.jiebudiao.ui.components.Tone.Accent else com.iduanju.jiebudiao.ui.components.Tone.Glass, 32.dp) { filterFor = pane.category }
-            Spacer(Modifier.width(16.dp))
-        }
-    }
-    if (pane.category.isEmpty()) {
-        LaunchedEffect(pane) { pane.show(null) }
-        val items = home?.items.orEmpty()
-        PosterGrid(pane.homeGrid, items, landscape = items.firstOrNull()?.landscape == true, open = open, header = {
-            item(key = "continue", span = { GridItemSpan(maxLineSpan) }) { ContinueRow(onPlay) }
-            item(key = "head", span = { GridItemSpan(maxLineSpan) }) {
-                SectionHeader2("推荐", site.site.name, inset = 0.dp, modifier = Modifier.padding(top = 4.dp)) { if (pane.loading && items.isNotEmpty()) TvSpinner(16) else MoreLink("刷新", Icons.Rounded.Refresh) { pane.refresh() } }
+    WithScrollingHeader(header = {
+        if (tabs.size > 1) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ChipRow(tabs, tabs.firstOrNull { it.first == pane.category } ?: tabs.first(), { it.second }, { pane.category = it.first }, modifier = Modifier.weight(1f))
+            if (pane.category.isNotEmpty() && pane.filters(pane.category).isNotEmpty()) {
+                val on = pane.picked(pane.category).isNotEmpty()
+                RoundIconButton(Icons.Rounded.Tune, "筛选", if (on) com.iduanju.jiebudiao.ui.components.Tone.Accent else com.iduanju.jiebudiao.ui.components.Tone.Glass, 32.dp) { filterFor = pane.category }
+                Spacer(Modifier.width(16.dp))
             }
-        }, footer = { ListStatus(pane.loading, items.isEmpty(), pane.error, "这个站点没有推荐内容", { pane.load(true) }) })
-    } else {
-        val list = pane.list(pane.category, pane.picked(pane.category))
-        LaunchedEffect(list) { pane.show(list) }
-        key(list) { PagedList(list) { open(it) } }
+        }
+    }) {
+        if (pane.category.isEmpty()) {
+            LaunchedEffect(pane) { pane.show(null) }
+            val items = home?.items.orEmpty()
+            PosterGrid(pane.homeGrid, items, landscape = items.firstOrNull()?.landscape == true, open = open, header = {
+                item(key = "continue", span = { GridItemSpan(maxLineSpan) }) { ContinueRow(onPlay) }
+                item(key = "head", span = { GridItemSpan(maxLineSpan) }) {
+                    SectionHeader2("推荐", site.site.name, inset = 0.dp, modifier = Modifier.padding(top = 4.dp)) { if (pane.loading && items.isNotEmpty()) TvSpinner(16) else MoreLink("刷新", Icons.Rounded.Refresh) { pane.refresh() } }
+                }
+            }, footer = { ListStatus(pane.loading, items.isEmpty(), pane.error, "这个站点没有推荐内容", { pane.load(true) }) })
+        } else {
+            val list = pane.list(pane.category, pane.picked(pane.category))
+            LaunchedEffect(list) { pane.show(list) }
+            key(list) { PagedList(list) { open(it) } }
+        }
     }
     filterFor?.let { tid -> FilterSheet(pane, tid) { filterFor = null } }
 }
@@ -231,7 +237,7 @@ private fun SiteContent(model: TVBoxHubModel, pane: SitePane, site: TVBoxSiteRef
 private fun PagedList(list: VodListState, open: (VodItem) -> Unit) {
     val items = list.items.toList()
     LaunchedEffect(list) { list.ensure() }
-    LoadMore(list.grid, !list.loading && list.error == null) { list.load() }
+    LoadMore(list.grid, items.size, list.hasMore && !list.loading && list.error == null) { list.load() }
     PosterGrid(list.grid, items, landscape = items.firstOrNull()?.landscape == true, open = open) {
         ListStatus(list.loading, items.isEmpty(), list.error, "这里还没有内容") { list.load(refresh = list.items.isEmpty()) }
     }
@@ -243,14 +249,15 @@ private fun FolderList(pane: SitePane, folders: List<VodItem>, open: (VodItem) -
     val current = folders.last()
     val list = pane.list(current.id)
     LaunchedEffect(list) { pane.show(list) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        MoreLink("返回", Icons.Rounded.Folder) { pane.folders.removeLastOrNull() }
-        folders.forEachIndexed { i, f ->
-            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(14.dp), tint = c.tertiary)
-            Text(f.title, color = if (i == folders.lastIndex) c.text else c.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).clickable { while (pane.folders.size > i + 1) pane.folders.removeAt(pane.folders.lastIndex) })
+    WithScrollingHeader(header = {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MoreLink("返回", Icons.Rounded.Folder) { pane.folders.removeLastOrNull() }
+            folders.forEachIndexed { i, f ->
+                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(14.dp), tint = c.tertiary)
+                Text(f.title, color = if (i == folders.lastIndex) c.text else c.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).clickable { while (pane.folders.size > i + 1) pane.folders.removeAt(pane.folders.lastIndex) })
+            }
         }
-    }
-    key(list) { PagedList(list, open) }
+    }) { key(list) { PagedList(list, open) } }
 }
 
 @Composable
@@ -258,37 +265,46 @@ private fun SearchResults(search: SearchPane, site: TVBoxSiteRef, open: (VodItem
     val items = search.items.toList()
     val sites = search.sites.toMap()
     val only = search.only
-    if (search.all) {
-        val groups = remember(sites, items.size) { listOf("" to ("全部" to items.size)) + sites.toList() }
-        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            if (groups.size > 1) ChipRow(groups, groups.firstOrNull { it.first == only } ?: groups.first(), { "${it.second.first} ${it.second.second}" }, { search.only = it.first }, small = true)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("已返回 ${search.done} / ${search.total} 个站点" + if (search.failed > 0) " · ${search.failed} 个失败" else "", color = IdjThemeColors.secondary, fontSize = 12.sp)
-                if (search.loading) TvSpinner(12)
+    WithScrollingHeader(header = {
+        if (search.all) {
+            val groups = remember(sites, items.size) { listOf("" to ("全部" to items.size)) + sites.toList() }
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                if (groups.size > 1) ChipRow(groups, groups.firstOrNull { it.first == only } ?: groups.first(), { "${it.second.first} ${it.second.second}" }, { search.only = it.first }, small = true)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("已返回 ${search.done} / ${search.total} 个站点" + if (search.failed > 0) " · ${search.failed} 个失败" else "", color = IdjThemeColors.secondary, fontSize = 12.sp)
+                    if (search.loading) TvSpinner(12)
+                }
             }
         }
+    }) {
+        val shown = if (only.isEmpty()) items else items.filter { it.uid == only }
+        if (!search.all) LoadMore(search.grid, shown.size, !search.loading && search.error == null) { search.more(site.uid) }
+        PosterGrid(search.grid, shown, landscape = false, open = open, label = if (search.all) { item -> sites[item.uid]?.first.orEmpty() } else null,
+            footer = {
+                if (search.all && !search.loading && (search.canAppend || search.retryable)) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                        if (search.canAppend) MiniButton("加载更多") { search.moreSites() }
+                        if (search.retryable) MiniButton("重试失败站点") { search.moreSites(retry = true) }
+                    }
+                } else ListStatus(search.loading && (!search.all || items.isEmpty()), shown.isEmpty(), search.error,
+                    "没有找到「${search.submitted}」") { if (search.all) search.moreSites() else search.more(site.uid) }
+            })
     }
-    val shown = if (only.isEmpty()) items else items.filter { it.uid == only }
-    if (!search.all) LoadMore(search.grid, !search.loading && search.error == null) { search.more(site.uid) }
-    PosterGrid(search.grid, shown, landscape = false, open = open, label = if (search.all) { item -> sites[item.uid]?.first.orEmpty() } else null,
-        footer = {
-            if (search.all && !search.loading && (search.canAppend || search.retryable)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                    if (search.canAppend) MiniButton("加载更多") { search.moreSites() }
-                    if (search.retryable) MiniButton("重试失败站点") { search.moreSites(retry = true) }
-                }
-            } else ListStatus(search.loading && (!search.all || items.isEmpty()), shown.isEmpty(), search.error,
-                "没有找到「${search.submitted}」") { if (search.all) search.moreSites() else search.more(site.uid) }
-        })
 }
 
 /** The next page when the end comes near. [idle]: also when that happened while something was still loading. */
 @Composable
-private fun LoadMore(grid: LazyGridState, idle: Boolean, load: () -> Unit) {
+private fun LoadMore(grid: LazyGridState, itemCount: Int, idle: Boolean, load: () -> Unit) {
+    if (!idle || itemCount == 0) return
     val latest by rememberUpdatedState(load)
-    val near by remember(grid) { derivedStateOf { grid.layoutInfo.let { i -> i.totalItemsCount > 0 && (i.visibleItemsInfo.lastOrNull()?.index ?: 0) >= i.totalItemsCount - 8 } } }
-    val total by remember(grid) { derivedStateOf { grid.layoutInfo.totalItemsCount } }
-    LaunchedEffect(near, total, idle) { if (idle && near && total > 1) latest() }
+    val near by remember(grid) {
+        derivedStateOf {
+            val layout = grid.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
+            last.index >= layout.totalItemsCount - 8
+        }
+    }
+    LaunchedEffect(grid, near, itemCount) { if (near) latest() }
 }
 
 /** Poster wall; landscape sites get 16:9 cards. Keys are stable, covers load at cell size. */
@@ -296,9 +312,10 @@ private fun LoadMore(grid: LazyGridState, idle: Boolean, load: () -> Unit) {
 private fun PosterGrid(state: LazyGridState, items: List<VodItem>, landscape: Boolean, open: (VodItem) -> Unit, label: ((VodItem) -> String)? = null, header: LazyGridScope.() -> Unit = {}, footer: @Composable () -> Unit) {
     val m = LocalLayoutMetrics.current
     LazyVerticalGrid(
-        GridCells.Fixed(if (landscape) m.wideCardCols else m.posterCols), Modifier.fillMaxSize(), state, PaddingValues(start = m.pagePadding, end = m.pagePadding, top = 6.dp, bottom = rootBottomInset()),
+        GridCells.Fixed(if (landscape) m.wideCardCols else m.posterCols), Modifier.fillMaxSize(), state, PaddingValues(start = m.pagePadding, end = m.pagePadding, bottom = rootBottomInset()),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        item(key = "masthead", span = { GridItemSpan(maxLineSpan) }) { ScrollingHeader(m.pagePadding, (-8).dp) }
         header()
         itemsIndexed(items, key = { i, it -> "${it.uid}|${it.id}|$i" }, contentType = { _, _ -> "poster" }) { _, item -> PosterCell(item, landscape, label?.invoke(item), open) }
         item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
@@ -467,12 +484,13 @@ private fun LiveSection(pane: LivePane, live: TVBoxLiveRef, onPlay: (String, Int
             }
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    WithScrollingHeader(header = {
         TvSearchField(query, { query = it }, "搜索 ${pane.rows.size} 个频道", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         if (query.isBlank() && groups.size > 2) ChipRow(groups, pane.group, { g -> if (pane.data?.list?.groups?.firstOrNull { it.name == g }?.let { pane.locked(it) } == true) "$g（已锁）" else LivePane.label(g) }, { g ->
             val target = pane.data?.list?.groups?.firstOrNull { it.name == g }
             if (target != null && pane.locked(target)) locked = target else pane.group = g
         }, modifier = Modifier.padding(vertical = 4.dp))
+    }) {
         val metrics = LocalLayoutMetrics.current
         val liveCols = when {
             metrics.isUltra -> 3
@@ -481,6 +499,7 @@ private fun LiveSection(pane: LivePane, live: TVBoxLiveRef, onPlay: (String, Int
         }
         val epg = remember(pane.data) { pane.data?.let { d -> d.ref.live.epg.isNotEmpty() || d.list.epg.isNotEmpty() || d.list.groups.any { g -> g.channels.any { it.epg.isNotEmpty() } } } == true }
         LazyColumn(Modifier.fillMaxSize(), pane.list, contentPadding = PaddingValues(bottom = rootBottomInset())) {
+            item("masthead") { ScrollingHeader() }
             if (liveCols > 1) {
                 val chunked = shown.chunked(liveCols)
                 items(chunked, key = { it.first().key }, contentType = { "channelRow" }) { pair ->

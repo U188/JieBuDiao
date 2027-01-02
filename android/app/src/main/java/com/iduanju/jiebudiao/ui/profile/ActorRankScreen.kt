@@ -145,7 +145,7 @@ internal fun actorRoute(actor: HGCelebrity) = "actor/${Uri.encode(actor.id)}?nam
 @Composable
 fun ActorRankScreen(onBack: () -> Unit) {
     val list = rememberLazyListState()
-    SubPage("剧星榜", onBack, { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 4 }, under = false) {
+    SubPage("剧星榜", onBack) {
         ActorRankList(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp, list)
     }
 }
@@ -181,7 +181,10 @@ fun ActorRankList(
         if (resolvedPid != null && list.size < 20 && store.more && !store.busy && store.error == null) ActorRanking.loadAsync()
     }
     if (plugins.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val edge = if (header == null) 24.dp else LocalLayoutMetrics.current.pagePadding
+        Column(Modifier.fillMaxSize().padding(horizontal = edge), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            header?.invoke()
+            Spacer(Modifier.height(42.dp))
             EmptyState("暂无演员榜插件", note = "安装支持演员榜（peopleRank）的插件后即可查看剧星榜。", icon = Icons.Rounded.PersonOff)
             GlassButton("前往插件管理") { navigate("plugins") }
         }

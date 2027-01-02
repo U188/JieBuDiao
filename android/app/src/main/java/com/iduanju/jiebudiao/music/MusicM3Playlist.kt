@@ -150,7 +150,7 @@ private fun PlaylistContent(
             }
         }
         if (tracks.isNotEmpty()) {
-            stickyHeader(key = "tools") {
+            item(key = "tools") {
                 M3PlaylistTools(tracks, choices, find, { focus.clearFocus(); showOrder = true }, ::listen)
             }
             items(visible, key = { it }, contentType = { "track" }) { index ->

@@ -87,10 +87,10 @@ internal class DockScroll(private val followNestedScroll: Boolean, private val d
         if (source != NestedScrollSource.UserInput || abs(consumed.x) > abs(consumed.y)) return Offset.Zero
         val feed = homeFeed
         if (feed != null) {
-            if (switchedThisDrag || !feed.isScrollInProgress || !feed.canScrollBackward) return Offset.Zero
+            if (!feed.isScrollInProgress || !feed.canScrollBackward) return Offset.Zero
             val distance = if (compact) consumed.y else -consumed.y
             travel = (travel + distance / density).coerceAtLeast(0f)
-            val threshold = if (compact) 56f else 80f
+            val threshold = if (compact && !switchedThisDrag) 56f else 80f
             if (travel >= threshold) {
                 switchedThisDrag = true
                 if (compact) expand() else collapse()
@@ -172,6 +172,7 @@ internal fun BottomChrome(
     navigation: DockNavigation,
     selected: Int,
     onSelect: (Int) -> Unit,
+    hidden: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val reduced = LocalReduceMotion.current
@@ -195,7 +196,7 @@ internal fun BottomChrome(
         .navigationBarsPadding().padding(bottom = metrics.margin), contentAlignment = Alignment.BottomCenter) {
         val barWidth = if (metrics.rail) 360.dp else navigation.widthFor(maxWidth)
         Box(Modifier.width(barWidth).heightIn(min = metrics.height), contentAlignment = Alignment.BottomStart) {
-            if (metrics.dock) {
+            if (metrics.dock && !hidden) {
                 Box(Modifier.fillMaxWidth().height(DockHeight), contentAlignment = Alignment.BottomStart) {
                     Box(Modifier.layout { measurable, constraints ->
                         val amount = ((progress.value - .22f) / .78f).coerceIn(0f, 1f)
@@ -235,7 +236,7 @@ internal fun BottomChrome(
             }
             val enter = fadeIn(tween(if (reduced) Motion.REDUCED_FADE else Motion.SHORT))
             val exit = Motion.outgoingFade(Motion.EXPAND_FULL, reduced)
-            AnimatedVisibility(metrics.showMiniBar, Modifier.align(Alignment.BottomEnd), enter, exit) {
+            AnimatedVisibility(metrics.showMiniBar && !hidden, Modifier.align(Alignment.BottomEnd), enter, exit) {
                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                     val shift = metrics.compactHeight + BarGap
                     val bar = Modifier.fillMaxWidth().height(metrics.barHeight)

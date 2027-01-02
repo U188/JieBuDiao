@@ -118,8 +118,8 @@ object NovelProgressStore {
     private var writing: Job? = null
     private var timer: Job? = null
     private var pending: Position? = null
-    private data class ReaderClock(val raw: String?, val key: String, val at: Long)
-    @Volatile private var readerClock: ReaderClock? = null
+    private data class ReaderSnapshot(val raw: String?, val key: String, val record: Record?)
+    @Volatile private var readerSnapshot: ReaderSnapshot? = null
 
     private data class Position(
         val prefs: android.content.SharedPreferences,
@@ -148,8 +148,27 @@ object NovelProgressStore {
         return records
     }
 
+    private fun JSONObject.toRecord() = Record(
+        chapter = optInt("chapter", 0), offset = optInt("offset", 0),
+        updatedAt = optLong("updatedAt", 0L), chapterTitle = optString("chapterTitle"),
+    )
+
+    private fun storedRecord(prefs: android.content.SharedPreferences, key: String): Record? {
+        val raw = prefs.getString(KEY_BOOK_PROGRESS, null)
+        readerSnapshot?.let { if (it.key == key && it.raw === raw) return it.record }
+        val record = raw?.let { runCatching { JSONObject(it).optJSONObject(key)?.toRecord() }.getOrNull() }
+        readerSnapshot = ReaderSnapshot(raw, key, record)
+        return record
+    }
+
+    fun readRecord(prefs: android.content.SharedPreferences, key: String): Record? {
+        val queued = recent[key]?.takeIf { it.prefs === prefs }?.record
+        val stored = storedRecord(prefs, key)
+        return queued?.takeIf { it.updatedAt >= (stored?.updatedAt ?: 0L) } ?: stored
+    }
+
     fun offset(prefs: android.content.SharedPreferences, key: String, chapter: Int): Int =
-        readAll(prefs)[key]?.takeIf { it.chapter == chapter }?.offset ?: prefs.getInt("reader.offset.$key.$chapter", 0)
+        readRecord(prefs, key)?.takeIf { it.chapter == chapter }?.offset ?: prefs.getInt("reader.offset.$key.$chapter", 0)
 
     internal fun readStored(prefs: android.content.SharedPreferences): MutableMap<String, Record> {
         val out = LinkedHashMap<String, Record>()
@@ -157,12 +176,7 @@ object NovelProgressStore {
             val obj = JSONObject(prefs.getString(KEY_BOOK_PROGRESS, "{}") ?: "{}")
             obj.keys().forEach { k ->
                 val v = obj.optJSONObject(k) ?: return@forEach
-                out[k] = Record(
-                    chapter = v.optInt("chapter", 0),
-                    offset = v.optInt("offset", 0),
-                    updatedAt = v.optLong("updatedAt", 0L),
-                    chapterTitle = v.optString("chapterTitle"),
-                )
+                out[k] = v.toRecord()
             }
         }
         return out
@@ -233,9 +247,7 @@ object NovelProgressStore {
         val now = System.currentTimeMillis()
         val at = if (last == null) now else {
             val queued = recent[progressKey]?.record?.updatedAt ?: 0L
-            val raw = prefs.getString(KEY_BOOK_PROGRESS, null)
-            val stored = readerClock?.takeIf { it.key == progressKey && it.raw === raw }?.at
-                ?: (readStored(prefs)[progressKey]?.updatedAt ?: 0L).also { readerClock = ReaderClock(raw, progressKey, it) }
+            val stored = storedRecord(prefs, progressKey)?.updatedAt ?: 0L
             maxOf(now, stored + 1L, queued + 1L)
         }
         val record = Record(chapter.coerceAtLeast(0), offset.coerceAtLeast(0), at, chapterTitle)
@@ -300,7 +312,7 @@ object NovelProgressStore {
             if (all.values.none { it.updatedAt > next.updatedAt }) editor.putString("last", last.toString())
         }
         editor.apply()
-        readerClock = ReaderClock(raw, progressKey, next.updatedAt)
+        readerSnapshot = ReaderSnapshot(raw, progressKey, next)
         return true
     }
 

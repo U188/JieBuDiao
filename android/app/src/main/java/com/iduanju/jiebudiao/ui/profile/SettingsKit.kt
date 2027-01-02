@@ -11,15 +11,11 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -27,7 +23,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.ui.components.BackButton
 import com.iduanju.jiebudiao.ui.components.DSNavBar
@@ -36,44 +31,19 @@ import com.iduanju.jiebudiao.ui.components.rowClick
 import com.iduanju.jiebudiao.ui.components.GlassSwitch
 import com.iduanju.jiebudiao.ui.components.GlassTextButton
 import com.iduanju.jiebudiao.ui.components.Hairline
-import com.iduanju.jiebudiao.ui.components.dsPinned
 import com.iduanju.jiebudiao.ui.components.rememberHaptics
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 
 /** Shared building blocks for 我的 / 片源管理 / 插件 — iOS grouped rows (ProfileView.link, SourcesView.group). */
 
-/**
- * Sub-page frame: [content] fills the page and scrolls under one pinned header, a [DSNavBar] on the iOS pinned glass
- * (page colour over a single blur + hairline) that fades in once [pinned]. [content] gets the header height as its top
- * inset. With [under] false the content starts below the header instead (pull-to-refresh pages).
- */
 @Composable
-internal fun SubPage(
-    title: String, onBack: () -> Unit, pinned: () -> Boolean, under: Boolean = true, trailing: @Composable () -> Unit = {},
-    content: @Composable BoxScope.(top: Dp) -> Unit,
-) {
-    val haze = remember { HazeState() }
-    val latest by rememberUpdatedState(pinned)
-    val on by remember { derivedStateOf { latest() } }
-    if (under) Box(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg)) {
-        val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 44.dp
-        Box(Modifier.fillMaxSize().then(if (com.iduanju.jiebudiao.ui.components.GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)) { content(top) }
-        SubPageHeader(title, onBack, on, haze, trailing)
-    } else Column(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg)) {
-        SubPageHeader(title, onBack, on, null, trailing)
-        Box(Modifier.fillMaxWidth().weight(1f)) { content(0.dp) }
+internal fun SubPage(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().homeBackground(IdjThemeColors.bg).statusBarsPadding()) {
+        DSNavBar(title, leading = { BackButton(onClick = onBack) })
+        Box(Modifier.fillMaxWidth().weight(1f)) { content() }
     }
 }
-
-@Composable
-private fun SubPageHeader(title: String, onBack: () -> Unit, pinned: Boolean, haze: HazeState?, trailing: @Composable () -> Unit) =
-    // The empty pointer input keeps taps on the bar from reaching the rows scrolling under it.
-    Box(Modifier.fillMaxWidth().dsPinned(pinned, haze).pointerInput(Unit) {}.statusBarsPadding()) {
-        DSNavBar(title, leading = { BackButton(onClick = onBack) }, trailing = trailing)
-    }
 
 @Composable
 internal fun Group(title: String, footer: String? = null, rows: @Composable ColumnScope.() -> Unit) {

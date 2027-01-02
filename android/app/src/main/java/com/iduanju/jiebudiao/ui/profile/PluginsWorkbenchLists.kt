@@ -60,26 +60,20 @@ private fun <T> ColumnScope.CatalogRows(
     catalog: PluginCatalog, rows: List<T>, keyOf: (T) -> String, controls: @Composable () -> Unit, footer: @Composable () -> Unit = {},
     row: @Composable (T) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-        val pinned = maxHeight >= 340.dp * LocalDensity.current.fontScale
-        Column {
-            if (pinned) controls()
-            LazyColumn(Modifier.fillMaxWidth(), state = catalog.page.scroll,
-                contentPadding = PaddingValues(top = 8.dp, bottom = 14.dp)) {
-                if (!pinned) item { Column(Modifier.padding(bottom = 8.dp)) { controls() } }
-                if (rows.isEmpty()) item {
-                    EmptyWorkbenchCard(Icons.Outlined.SearchOff, "没有匹配的结果", "换个关键词或清除筛选。", "清除筛选") {
-                        if (catalog.searching) catalog.search("") else catalog.filter("all")
-                    }
-                } else itemsIndexed(rows, key = { _, entry -> keyOf(entry) }) { index, entry ->
-                    Column(Modifier.fillMaxWidth().clipProfilePanel(first = index == 0, last = index == rows.lastIndex)) {
-                        if (index > 0) Hairline(Modifier.padding(horizontal = 14.dp))
-                        row(entry)
-                    }
-                }
-                item { footer() }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = catalog.page.scroll,
+        contentPadding = PaddingValues(bottom = 14.dp)) {
+        item { Column(Modifier.padding(bottom = 8.dp)) { controls() } }
+        if (rows.isEmpty()) item {
+            EmptyWorkbenchCard(Icons.Outlined.SearchOff, "没有匹配的结果", "换个关键词或清除筛选。", "清除筛选") {
+                if (catalog.searching) catalog.search("") else catalog.filter("all")
+            }
+        } else itemsIndexed(rows, key = { _, entry -> keyOf(entry) }) { index, entry ->
+            Column(Modifier.fillMaxWidth().clipProfilePanel(first = index == 0, last = index == rows.lastIndex)) {
+                if (index > 0) Hairline(Modifier.padding(horizontal = 14.dp))
+                row(entry)
             }
         }
+        item { footer() }
     }
 }
 

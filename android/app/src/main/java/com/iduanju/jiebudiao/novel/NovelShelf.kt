@@ -28,7 +28,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalDensity
@@ -140,27 +139,30 @@ internal fun NovelShelf(
             if (actions) RoundIconButton(Icons.Rounded.Add, "导入书籍与书源", Tone.Accent, onClick = onImport)
         }
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(start = inset, end = inset - 6.dp, top = 10.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (managing) {
-                    Text("已选 ${selectedKeys.size} 本", Modifier.weight(1f), color = colors.text.wallHeaderInk(), style = shelfTitle)
-                    val all = selectedKeys.size == visible.size
-                    val actionInk = colors.accent.wallHeaderInk(WallRole.Action, trailing = true)
-                    GlassTextButton(if (all) "取消全选" else "全选", color = actionInk, fontSize = 14.sp) {
-                        selectedKeys = if (all) emptySet() else visible.map { it.key }.toSet()
+            @Composable fun ColumnScope.shelfHeading() {
+                Row(Modifier.fillMaxWidth().padding(start = inset, end = inset - 6.dp, top = 10.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (managing) {
+                        Text("已选 ${selectedKeys.size} 本", Modifier.weight(1f), color = colors.text.wallHeaderInk(), style = shelfTitle)
+                        val all = selectedKeys.size == visible.size
+                        val actionInk = colors.accent.wallHeaderInk(WallRole.Action, trailing = true)
+                        GlassTextButton(if (all) "取消全选" else "全选", color = actionInk, fontSize = 14.sp) {
+                            selectedKeys = if (all) emptySet() else visible.map { it.key }.toSet()
+                        }
+                        GlassTextButton("完成", color = actionInk, fontSize = 14.sp, onClick = ::finish)
+                    } else {
+                        UnderlineTabs(listOf(true, false), true, { if (it) "我的书架" else "发现" }, small = compact,
+                            onSelect = { if (it) state.list.requestScrollToItem(0) else onRank() },
+                            masthead = true, mastheadIndicator = false)
+                        Spacer(Modifier.weight(1f))
+                        if (!stacked) toolbar()
                     }
-                    GlassTextButton("完成", color = actionInk, fontSize = 14.sp, onClick = ::finish)
-                } else {
-                    UnderlineTabs(listOf(true, false), true, { if (it) "我的书架" else "发现" }, small = compact,
-                        onSelect = { if (it) state.list.requestScrollToItem(0) else onRank() },
-                        masthead = true, mastheadIndicator = false)
-                    Spacer(Modifier.weight(1f))
-                    if (!stacked) toolbar()
+                }
+                if (!managing && stacked) {
+                    Row(Modifier.align(Alignment.End).padding(end = inset - 6.dp)) { toolbar() }
                 }
             }
-            if (!managing && stacked) {
-                Row(Modifier.align(Alignment.End).padding(end = inset - 6.dp)) { toolbar() }
-            }
+            if (managing) shelfHeading() else com.iduanju.jiebudiao.ui.home.ReportScrolled(state.list)
             val bottom = if (managing) 16.dp else rootBottomInset() + 20.dp
             LazyColumn(
                 state = if (managing) managementList else state.list,
@@ -168,6 +170,7 @@ internal fun NovelShelf(
                 contentPadding = PaddingValues(start = inset, end = inset, bottom = bottom),
             ) {
                 if (!managing) {
+                    item("masthead") { ScrollingHeader(inset) { shelfHeading() } }
                     if (error != null) item { Text(error, color = colors.danger, style = byline) }
                     if (syncNote.isNotBlank()) item {
                         val warning = "未生效" in syncNote || "未同步" in syncNote

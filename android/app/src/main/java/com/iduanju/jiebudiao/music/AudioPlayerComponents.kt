@@ -9,7 +9,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -178,18 +177,17 @@ internal fun AudioMiniPlayerBar(
         MusicType.cover.lineHeight.roundToPx() + MusicType.credit.lineHeight.roundToPx() <= CompactDockHeight.roundToPx()
     }
     val available = width - (if (compact) shift else 0.dp) - 48.dp
-    var dragX by remember(mediaKey) { mutableFloatStateOf(0f) }
+    val slide = remember(mediaKey) { HorizontalMotion(0f) }
+    val scope = rememberCoroutineScope()
     var widthPx by remember { mutableIntStateOf(0) }
-    val slide = animateFloatAsState(dragX, if (dragX != 0f || reduced) snap() else spring(.82f, 440f), label = "miniReturn")
-    val dismiss by rememberUpdatedState(onDismiss)
     val controls: MiniControls = {
         Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).fillMaxHeight().pointerInput(mediaKey) {
-                detectHorizontalDragGestures(onDragEnd = {
-                    if (dragX < -widthPx * .35f) dismiss()
-                    dragX = 0f
-                }, onDragCancel = { dragX = 0f }) { _, amount -> dragX = (dragX + amount).coerceAtMost(0f) }
-            }.clickable(onClickLabel = "打开播放器", onClick = onOpen), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.weight(1f).fillMaxHeight().horizontalMotion(slide, onDelta = { amount ->
+                slide.dragTo((slide.value + amount).coerceAtMost(0f))
+            }, onRelease = { velocity ->
+                if (velocity != null && slide.value < -widthPx * .35f) onDismiss()
+                slide.settle(scope, 0f, if (reduced) null else spring(.82f, 440f))
+            }).clickable(onClickLabel = "打开播放器", onClick = onOpen), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Crossfade(cover, Modifier.size(36.dp).continuitySharedElement("$mediaKey-cover"),
                     tween(if (reduced) 0 else 220), label = "miniArtwork") { artwork ->

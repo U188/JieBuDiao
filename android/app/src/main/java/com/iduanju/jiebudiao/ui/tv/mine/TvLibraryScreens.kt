@@ -9,12 +9,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,17 +36,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
@@ -51,6 +57,8 @@ import com.iduanju.jiebudiao.ui.home.BoardCache
 import com.iduanju.jiebudiao.ui.home.HomeFmt
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.tv.TvRoutes
+import com.iduanju.jiebudiao.ui.tv.TvKey
+import com.iduanju.jiebudiao.ui.tv.TvKeys
 import com.iduanju.jiebudiao.ui.tv.components.LocalTvOverlayHost
 import com.iduanju.jiebudiao.ui.tv.components.TvButton
 import com.iduanju.jiebudiao.ui.tv.components.TvIcon
@@ -60,10 +68,14 @@ import com.iduanju.jiebudiao.ui.tv.components.TvOverlayHost
 import com.iduanju.jiebudiao.ui.tv.components.TvPosterCard
 import com.iduanju.jiebudiao.ui.tv.components.TvProgressBar
 import com.iduanju.jiebudiao.ui.tv.focus.LocalTvNavigate
+import com.iduanju.jiebudiao.ui.tv.focus.LocalTvPageMemory
 import com.iduanju.jiebudiao.ui.tv.focus.LocalTvRegistry
 import com.iduanju.jiebudiao.ui.tv.focus.LocalTvToast
 import com.iduanju.jiebudiao.ui.tv.focus.TvPage
+import com.iduanju.jiebudiao.ui.tv.focus.TvMemory
+import com.iduanju.jiebudiao.ui.tv.focus.TvPageKeys
 import com.iduanju.jiebudiao.ui.tv.focus.TvPageShell
+import com.iduanju.jiebudiao.ui.tv.focus.tvPageStartPadding
 import com.iduanju.jiebudiao.ui.tv.focus.tvFocus
 import com.iduanju.jiebudiao.ui.tv.formatAgo
 import com.iduanju.jiebudiao.ui.tv.formatSeconds
@@ -210,21 +222,21 @@ fun TvFavoritesScreen() {
     var deletion by remember { mutableStateOf(0) }
     LibraryFocusAfterChange(focusTarget) { focusTarget = null }
     TvPage(routeKey = TvRoutes.FAVORITES, initialFocus = { shows.firstOrNull()?.let { "favorites:${it.seriesId}" } ?: "favorites:empty:home" }) {
-        TvPageShell {
-            PageHeader("我的收藏 · ${shows.size}", if (shows.isEmpty()) null else "按收藏时间排列 · OK 键打开操作菜单")
-            if (shows.isEmpty()) {
+        if (shows.isEmpty()) {
+            TvPageShell {
+                PageHeader("我的收藏 · 0", null)
                 LibraryEmptyFade(deletion) { LibraryEmpty("favorites:empty:home", "还没有可显示的收藏", "在详情页收藏喜欢的剧，或在片源管理中重新启用片源") }
-                return@TvPageShell
             }
-            FavoriteGrid(shows, deletion) { show ->
-                val sid = show.seriesId
-                openTvFavoriteMenu(host, navigate, show) {
-                    val neighbor = neighborKey(shows.map { it.seriesId }, sid)
-                    lib.removeFavorite(sid)
-                    deletion++
-                    toast.show("已移出收藏")
-                    focusTarget = neighbor?.let { "favorites:$it" } ?: "favorites:empty:home"
-                }
+        } else PosterGrid(shows, "favorites", deletion, focusTarget, header = {
+            PageHeader("我的收藏 · ${shows.size}", "按收藏时间排列 · OK 键打开操作菜单")
+        }) { show ->
+            val sid = show.seriesId
+            openTvFavoriteMenu(host, navigate, show) {
+                val neighbor = neighborKey(shows.map { it.seriesId }, sid)
+                lib.removeFavorite(sid)
+                deletion++
+                toast.show("已移出收藏")
+                focusTarget = neighbor?.let { "favorites:$it" } ?: "favorites:empty:home"
             }
         }
     }
@@ -283,25 +295,63 @@ fun TvCollectionScreen(title: String, ids: List<String>) {
         cached[sid] ?: HGSeries(seriesId = sid, title = Catalog.peekTitle(sid).ifBlank { sid }, cover = Catalog.peekCover(sid))
     }
     TvPage(routeKey = "collection/$title") {
-        TvPageShell {
-            PageHeader(title, "共 ${shows.size} 部")
-            if (shows.isEmpty()) { LibraryEmpty("collection:empty:home", "暂时没有内容", "对应片源可能已停用，可在「我的 › 片源管理」中重新开启"); return@TvPageShell }
-            PosterCards(shows, "collection") { navigate(Routes.detail(it)) }
+        if (shows.isEmpty()) TvPageShell {
+            PageHeader(title, "共 0 部")
+            LibraryEmpty("collection:empty:home", "暂时没有内容", "对应片源可能已停用，可在「我的 › 片源管理」中重新开启")
+        } else PosterGrid(shows, "collection", header = { PageHeader(title, "共 ${shows.size} 部") }) {
+            navigate(Routes.detail(it.seriesId))
         }
     }
 }
 
 /** 海报网格：按可用宽度自适应列数（上限 [GRID_COLUMNS]），按前缀生成焦点 key。 */
 @Composable
-private fun PosterCards(shows: List<HGSeries>, prefix: String, onOpen: (String) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+private fun PosterGrid(
+    shows: List<HGSeries>, prefix: String, deletion: Int? = null, focusTarget: String? = null,
+    header: @Composable () -> Unit, onOpen: (HGSeries) -> Unit,
+) {
+    val memory = LocalTvPageMemory.current
+    val grid = TvMemory.stateOf(memory, "poster-grid") { LazyGridState() }
+    val registry = LocalTvRegistry.current
+    val focus = LocalFocusManager.current
+    val start = tvPageStartPadding
+    fun keyOf(show: HGSeries) = "$prefix:${show.seriesId}"
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val gap = TvDimens.spaceLg
-        val columns = floor((maxWidth + gap) / (TvDimens.posterWidth + gap)).toInt().coerceIn(1, GRID_COLUMNS)
-        Column(verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
-            shows.chunked(columns).forEach { rowItems ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    rowItems.forEach { s -> TvPosterCard(s, key = "$prefix:${s.seriesId}", onClick = { Catalog.rememberPreview(s.seriesId, s.title, s.cover); onOpen(s.seriesId) }, meta = HomeFmt.meta(s), zone = "$prefix:grid") }
+        val available = maxWidth - start - TvDimens.safeX
+        val columns = floor((available + gap) / (TvDimens.posterWidth + gap)).toInt().coerceIn(1, GRID_COLUMNS)
+        val width = ((TvDimens.posterWidth + gap) * columns - gap).coerceAtMost(available)
+        LaunchedEffect(grid, columns, focusTarget) {
+            val wanted = focusTarget ?: memory.focusKey ?: return@LaunchedEffect
+            if (grid.layoutInfo.visibleItemsInfo.none { it.key == wanted }) {
+                val index = shows.indexOfFirst { keyOf(it) == wanted }
+                if (index >= 0) grid.scrollToItem(index + 1)
+            }
+        }
+        TvPageKeys { event ->
+            val direction = (TvKeys.from(event) as? TvKey.Move)?.direction ?: return@TvPageKeys false
+            val current = registry.current ?: return@TvPageKeys false
+            if (current.zone != "$prefix:grid" || current.scope !== registry.activeScope) return@TvPageKeys false
+            val cell = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == current.key } ?: return@TvPageKeys false
+            val index = cell.index - 1
+            val next = when (direction) {
+                TvKey.Direction.Up -> index - columns
+                TvKey.Direction.Down -> if (index / columns < shows.lastIndex / columns) minOf(index + columns, shows.lastIndex) else return@TvPageKeys false
+                else -> return@TvPageKeys false
+            }
+            if (next !in shows.indices) return@TvPageKeys false
+            registry.requestFocus(keyOf(shows[next])) || focus.moveFocus(if (next < index) FocusDirection.Up else FocusDirection.Down)
+        }
+        LazyVerticalGrid(GridCells.Fixed(columns), state = grid, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = start, end = maxWidth - start - width, top = TvDimens.safeY, bottom = TvDimens.pageBottom),
+            horizontalArrangement = Arrangement.spacedBy(gap)) {
+            item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") { header() }
+            itemsIndexed(shows, key = { _, show -> keyOf(show) }) { index, show ->
+                val card: @Composable () -> Unit = {
+                    TvPosterCard(show, keyOf(show), { onOpen(show) }, meta = HomeFmt.meta(show), zone = "$prefix:grid")
                 }
+                val gapBelow = Modifier.padding(bottom = if (index / columns < shows.lastIndex / columns) TvDimens.spaceXl else 0.dp)
+                if (deletion == null) Box(gapBelow) { card() } else LibraryDeletionItem(deletion, gapBelow, card)
             }
         }
     }
@@ -320,7 +370,7 @@ private class DeletionPlacement(initialDeletion: Int) {
 
 /** Keep one real node per item, at its new layout slot immediately; only its drawing slides. */
 @Composable
-internal fun LibraryDeletionItem(deletion: Int, content: @Composable () -> Unit) {
+internal fun LibraryDeletionItem(deletion: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val placement = remember { DeletionPlacement(deletion) }
     val scope = rememberCoroutineScope()
     Box(Modifier.onPlaced { coordinates ->
@@ -342,7 +392,7 @@ internal fun LibraryDeletionItem(deletion: Int, content: @Composable () -> Unit)
         // A layer translation also moves descendant focus coordinates. Translate the canvas only.
         val offset = placement.offset.value
         translate(offset.x, offset.y) { this@drawWithContent.drawContent() }
-    }) { content() }
+    }.then(modifier)) { content() }
 }
 
 /** A deletion replaces the list immediately; this layer does not gate the empty action's focus. */
@@ -351,44 +401,4 @@ internal fun LibraryEmptyFade(deletion: Int, content: @Composable () -> Unit) {
     val opacity = remember { Animatable(if (deletion == 0) 1f else 0.25f) }
     LaunchedEffect(Unit) { if (opacity.value < 1f) opacity.animateTo(1f, tween(EMPTY_FADE_MS)) }
     Box(Modifier.graphicsLayer { alpha = opacity.value }) { content() }
-}
-
-/** One keyed parent lets cards retain identity and slide across row boundaries after deletion. */
-@Composable
-private fun FavoriteGrid(shows: List<HGSeries>, deletion: Int, onOpen: (HGSeries) -> Unit) {
-    Layout(modifier = Modifier.fillMaxWidth(), content = {
-        shows.forEach { show ->
-            key(show.seriesId) {
-                LibraryDeletionItem(deletion) {
-                    TvPosterCard(show, key = "favorites:${show.seriesId}", onClick = {
-                        Catalog.rememberPreview(show.seriesId, show.title, show.cover)
-                        onOpen(show)
-                    }, meta = HomeFmt.meta(show), zone = "favorites:grid")
-                }
-            }
-        }
-    }) { measurables, constraints ->
-        val horizontalGap = TvDimens.spaceLg.roundToPx()
-        val verticalGap = TvDimens.spaceXl.roundToPx()
-        val posterPx = TvDimens.posterWidth.roundToPx()
-        val columns = ((constraints.maxWidth + horizontalGap) / (posterPx + horizontalGap).coerceAtLeast(1)).coerceIn(1, GRID_COLUMNS)
-        var x = 0
-        var y = 0
-        var rowHeight = 0
-        val positions = measurables.mapIndexed { index, measurable ->
-            if (index > 0 && index % columns == 0) {
-                x = 0
-                y += rowHeight + verticalGap
-                rowHeight = 0
-            }
-            val child = measurable.measure(Constraints(maxWidth = (constraints.maxWidth - x).coerceAtLeast(0)))
-            Triple(child, x, y).also {
-                x += child.width + horizontalGap
-                rowHeight = maxOf(rowHeight, child.height)
-            }
-        }
-        layout(constraints.maxWidth, (y + rowHeight).coerceIn(constraints.minHeight, constraints.maxHeight)) {
-            positions.forEach { (child, left, top) -> child.placeRelative(left, top) }
-        }
-    }
 }

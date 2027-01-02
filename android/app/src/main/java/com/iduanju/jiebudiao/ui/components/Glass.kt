@@ -23,7 +23,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -399,14 +398,14 @@ fun GlassTabBar(
                             .height(circleSize)
                             .glassSurface(shape = PillShape, backdrop = backdrop, shadowRadius = 18.dp, activeOverlay = if (searchSelected) c.accent.copy(alpha = if (c.dark) 0.06f else 0.04f) else Color.Transparent)
                             .clickable {
-                                if (!searchSelected) onSearch?.invoke() else searchDockState?.isTyping = true
+                                if (!searchSelected) onSearch() else searchDockState?.isTyping = true
                             },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (t < 0.38f && !searchSelected) {
                             val iconAlpha = (1f - t / 0.38f).coerceIn(0f, 1f)
                             Box(Modifier.graphicsLayer { alpha = iconAlpha }, contentAlignment = Alignment.Center) {
-                                searchIcon?.invoke(false)
+                                searchIcon(false)
                             }
                         } else {
                             val fieldAlpha = ((t - 0.25f) / 0.75f).coerceIn(0f, 1f)
@@ -454,6 +453,8 @@ fun GlassTabBar(
     }
 }
 
+internal val NavigationRailWidth = 72.dp
+
 /**
  * Vertical floating 72 dp Liquid Glass navigation rail for Expanded tablet / desktop widths (>= 840dp).
  *
@@ -474,7 +475,7 @@ fun GlassNavigationRail(
     val effectiveBackdrop = backdrop ?: LocalGlassBackdrop.current
     Column(
         modifier
-            .width(72.dp)
+            .width(NavigationRailWidth)
             .fillMaxHeight()
             .statusBarsPadding()
             .navigationBarsPadding()

@@ -132,28 +132,18 @@ internal fun ProfileHeader(
 }
 
 @Composable
-internal fun ProfilePage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.(Boolean) -> Unit) {
-    val colors = IdjThemeColors
-    BoxWithConstraints(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().padding(bottom = LocalBottomInset.current),
-        contentAlignment = Alignment.TopCenter) {
-        val pin = maxHeight >= 450.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-        Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = 16.dp)) {
-            ProfileHeader(title, onBack)
-            content(pin)
-        }
-    }
-}
-
-@Composable
 internal fun ProfileSettingsPage(
     title: String, onBack: () -> Unit, tab: Int = 0, top: @Composable ColumnScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    ProfilePage(title, onBack) { pin ->
-        if (pin) top()
+    val colors = IdjThemeColors
+    Box(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().padding(bottom = LocalBottomInset.current),
+        contentAlignment = Alignment.TopCenter) {
         key(tab) {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
-                if (!pin) top()
+            Column(Modifier.widthIn(max = 540.dp).fillMaxSize().padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                ProfileHeader(title, onBack)
+                top()
                 content()
             }
         }

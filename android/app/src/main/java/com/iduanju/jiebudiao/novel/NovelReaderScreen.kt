@@ -28,7 +28,6 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
@@ -100,7 +99,7 @@ internal fun NovelReaderScreen(
     bookKey:String,bookTitle:String,author:String,cover:String,sourceName:String,
     chapters:List<NovelChapter>,chapterIndex:Int,body:String,busy:Boolean,error:String?,
     initialMatch: NovelMatch?, cached: suspend () -> Set<Int>,
-    onUseVisibleChapter: (Int, String) -> Unit,
+    onUseVisibleChapter: (Int, String, Int) -> Unit,
     addedAt:Long=0,initialOffset:Int=0,source:NovelSource?=null,bookUrl:String="",onBack:(Boolean)->Unit,onChapter:(Int)->Unit,onDownload:(Int)->Unit,onSwitch:(Int)->Unit,
     onLoadChapter:suspend(Int)->String,onSearch:suspend(String)->List<com.iduanju.jiebudiao.core.novel.NovelCache.SearchHit>,onPrefetch:(Int)->Unit,onPosition:(Int,Int)->Unit
 ) {
@@ -211,7 +210,7 @@ internal fun NovelReaderScreen(
         if (scrolling && settings.turn != s.turn && s.turn != "scroll") {
             val content = texts[current] ?: return
             savePosition()
-            if (current != chapterIndex) onUseVisibleChapter(current, content)
+            if (current != chapterIndex) onUseVisibleChapter(current, content, if (lastChapter == current) lastOffset else 0)
         }
         settings = s
         prefs.edit().putString("reader.settings", s.json()).apply()

@@ -38,7 +38,7 @@ import com.iduanju.jiebudiao.IdjApp
 import com.iduanju.jiebudiao.data.HomeFolder
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 internal val HomeTopEntry.pages: List<HomePageRef>
     get() = when (this) {
@@ -132,10 +132,10 @@ internal fun ChannelSheet(
     fun moveDrag(delta: Float) {
         val token = dragging ?: return
         dragTop += delta
-        val index = order.indexOfFirst { it.token == token }
         val visible = list.layoutInfo.visibleItemsInfo
         val item = visible.find { it.key == token } ?: return
-        if (item.index != index + 1) return
+        val index = item.index - 1
+        if (order.getOrNull(index)?.token != token) return
         if (firstMovable > 0) visible.find { it.index == firstMovable }?.let { fixed ->
             dragTop = maxOf(dragTop, (fixed.offset + fixed.size).toFloat())
         }
@@ -152,18 +152,29 @@ internal fun ChannelSheet(
         order.add(target.index - 1, order.removeAt(index))
         haptics.select()
     }
-    LaunchedEffect(dragging) {
+    LaunchedEffect(dragging, edge) {
         val token = dragging ?: return@LaunchedEffect
-        while (dragging == token) {
+        fun speed(): Float {
             val layout = list.layoutInfo
-            val item = layout.visibleItemsInfo.find { it.key == token } ?: break
-            val speed = when {
-                dragTop < edge -> -edge / 5
-                dragTop + item.size > layout.viewportEndOffset - edge -> edge / 5
+            val item = layout.visibleItemsInfo.find { it.key == token } ?: return 0f
+            val bottom = dragTop + item.size
+            val distance = when {
+                dragTop < edge && list.canScrollBackward -> dragTop - edge
+                bottom > layout.viewportEndOffset - edge && list.canScrollForward -> bottom - layout.viewportEndOffset + edge
                 else -> 0f
             }
-            if (speed != 0f && list.scrollBy(speed) != 0f) moveDrag(0f)
-            delay(16)
+            return distance.coerceIn(-edge, edge) * 12.5f
+        }
+        snapshotFlow { speed() != 0f }.collectLatest { atEdge ->
+            if (!atEdge) return@collectLatest
+            var previous = withFrameNanos { it }
+            while (dragging == token) {
+                val now = withFrameNanos { it }
+                val seconds = (now - previous).coerceAtMost(50_000_000L) / 1_000_000_000f
+                previous = now
+                if (dragging != token || list.scrollBy(speed() * seconds) == 0f) break
+                moveDrag(0f)
+            }
         }
     }
     fun endSearch() {

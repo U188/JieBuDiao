@@ -6,9 +6,11 @@ import com.iduanju.jiebudiao.ui.theme.WallRole
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -57,8 +59,27 @@ private fun ArticleCover(url: String, modifier: Modifier, radius: Int = 11, onEr
 @Composable
 private fun ArticlePhoto(image: ArticlePart.Image) {
     var failed by remember(image.url) { mutableStateOf(false) }
-    if (!failed) AsyncImage(image.url, image.alt, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
-        contentScale = ContentScale.FillWidth, onError = { failed = true })
+    var loaded by remember(image.url) { mutableStateOf(false) }
+    if (failed) return
+    val placeholder = when {
+        loaded -> Modifier
+        image.aspect != null -> Modifier.aspectRatio(image.aspect.coerceIn(.25f, 4f))
+        else -> Modifier.heightIn(min = 120.dp)
+    }
+    AsyncImage(image.url, image.alt, Modifier.fillMaxWidth().then(placeholder).clip(RoundedCornerShape(12.dp)),
+        contentScale = ContentScale.FillWidth, onSuccess = { loaded = true }, onError = { failed = true })
+}
+
+private fun LazyListState.articleProgress(): Float {
+    if (!canScrollBackward) return 0f
+    if (!canScrollForward) return 1f
+    val layout = layoutInfo
+    val first = layout.visibleItemsInfo.firstOrNull() ?: return 0f
+    val last = layout.visibleItemsInfo.last()
+    val before = first.index + (layout.viewportStartOffset - first.offset).coerceAtLeast(0) / first.size.coerceAtLeast(1).toFloat()
+    val after = layout.totalItemsCount - last.index - 1 + (last.offset + last.size - layout.viewportEndOffset)
+        .coerceAtLeast(0) / last.size.coerceAtLeast(1).toFloat()
+    return before / (before + after).coerceAtLeast(.001f)
 }
 
 @Composable
@@ -141,39 +162,45 @@ private fun ArticleContent(article: SportsNews, section: SportsSection<SportsNew
         Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
     }
     val metadata = listOfNotNull(article.source?.takeIf(String::isNotBlank), published).joinToString(" · ")
-    val scroll = rememberScrollState()
+    val scroll = rememberLazyListState()
     val accent = Gold
     Spacer(Modifier.fillMaxWidth().height(2.dp).drawBehind {
-        if (scroll.maxValue > 0) drawRect(accent, size = Size(size.width * scroll.value / scroll.maxValue, size.height))
+        drawRect(accent, size = Size(size.width * scroll.articleProgress(), size.height))
     })
     var image by remember(article.cover) { mutableStateOf(article.cover?.takeIf(String::isNotBlank)) }
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = 32.dp)) {
-        Column(Modifier.padding(horizontal = Gutter + 2.dp)) {
-            SelectionContainer { Text(article.title, color = Ivory, style = SpotlightStyle) }
-            if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 12.dp), color = Muted, style = TimeStyle)
-            Spacer(Modifier.height(20.dp))
-            image?.takeIf { parts.none { it is ArticlePart.Image } && (!section.loading || parts.isNotEmpty()) }?.let { cover ->
-                ArticleCover(cover, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16) { image = null }
-                Spacer(Modifier.height(24.dp))
-            }
-        }
-        if (section.error != null && parts.isEmpty()) SportsNotice("正文加载失败", onAction = retry)
-        else SportsSectionNotice("正文", section, onRetry = retry)
-        SelectionContainer {
-            Column(Modifier.padding(horizontal = Gutter + 2.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                val summary = article.excerpt
-                when {
-                    parts.isNotEmpty() -> parts.forEach { part ->
-                        when (part) {
-                            is ArticlePart.Paragraph -> Text(part.text, color = Ivory, style = ReadingStyle)
-                            is ArticlePart.Image -> ArticlePhoto(part)
-                        }
+    val hasImages = remember(parts) { parts.any { it is ArticlePart.Image } }
+    SelectionContainer {
+        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)) {
+            item(key = "lead") {
+                Column(Modifier.padding(horizontal = Gutter + 2.dp)) {
+                    Text(article.title, color = Ivory, style = SpotlightStyle)
+                    if (metadata.isNotBlank()) Text(metadata, Modifier.padding(top = 12.dp), color = Muted, style = TimeStyle)
+                    Spacer(Modifier.height(20.dp))
+                    image?.takeIf { !hasImages && (!section.loading || parts.isNotEmpty()) }?.let { cover ->
+                        ArticleCover(cover, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16) { image = null }
+                        Spacer(Modifier.height(24.dp))
                     }
-                    summary != null -> {
+                }
+                if (section.error != null && parts.isEmpty()) SportsNotice("正文加载失败", onAction = retry)
+                else SportsSectionNotice("正文", section, onRetry = retry)
+            }
+            itemsIndexed(parts, contentType = { _, part -> part is ArticlePart.Image }) { index, part ->
+                Box(Modifier.padding(horizontal = Gutter + 2.dp).padding(top = if (index == 0) 0.dp else 16.dp)) {
+                    when (part) {
+                        is ArticlePart.Paragraph -> Text(part.text, color = Ivory, style = ReadingStyle)
+                        is ArticlePart.Image -> ArticlePhoto(part)
+                    }
+                }
+            }
+            if (parts.isEmpty()) item(key = "summary") {
+                Column(Modifier.padding(horizontal = Gutter + 2.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    val summary = article.excerpt
+                    if (summary != null) {
                         Text("摘要", color = Gold, style = IdjType.action, fontWeight = FontWeight.SemiBold)
                         Text(summary, color = Ivory, style = ReadingStyle)
+                    } else if (!section.loading && section.error == null) {
+                        Text("此来源暂未提供正文。", color = Sand, style = IdjType.body)
                     }
-                    !section.loading && section.error == null -> Text("此来源暂未提供正文。", color = Sand, style = IdjType.body)
                 }
             }
         }

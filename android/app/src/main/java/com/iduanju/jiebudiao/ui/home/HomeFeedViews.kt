@@ -58,7 +58,13 @@ private fun editorialCategoryBar(boards: List<BoardSpec>?): Modifier {
 @Composable
 internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit, contentFollowsCategory: Boolean = false) {
     val tabs = remember(source) { source.subs() }
-    if (tabs.isEmpty()) { EmptyState("「${source.label}」Android 版尚未移植", Modifier.padding(top = 80.dp)); return }
+    if (tabs.isEmpty()) {
+        Column {
+            ScrollingHeader()
+            EmptyState("「${source.label}」Android 版尚未移植", Modifier.padding(top = 80.dp))
+        }
+        return
+    }
     val index = (HomeSubSel.map[source.label] ?: 0).coerceIn(tabs.indices)
     val tab = tabs[index]
     val boards = remember(tab) {
@@ -89,14 +95,19 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
 
     if (cats == null) {
         if (bootErr != null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                ErrorState("加载失败", note = bootErr) { scope.launch { bootstrap() } }
+            Column {
+                ScrollingHeader()
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    ErrorState("加载失败", note = bootErr) { scope.launch { bootstrap() } }
+                }
             }
             return
         }
         val metrics = LocalLayoutMetrics.current
-        Column(Modifier.fillMaxSize().padding(top = HomeHeaderSpacing.titleToContent), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.fillMaxSize()) {
+            ScrollingHeader(after = HomeHeaderSpacing.titleToContent)
             FoldSkeleton(Modifier.padding(horizontal = metrics.pagePadding))
+            Spacer(Modifier.height(24.dp))
             Row(Modifier.padding(horizontal = metrics.pagePadding), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(if (metrics.tier == SizeTier.Compact) 3 else 5) { PosterSkeleton(Modifier.weight(1f)) }
             }
@@ -174,10 +185,11 @@ private fun EditorialTab(
         val top = HomeHeaderSpacing.contentTop(hasCategoryRow)
         if (boards == null) {
             com.iduanju.jiebudiao.ui.profile.ActorRankList(bottomPadding = rootBottomInset(), state = list,
-                preferredPluginId = plugin?.id, topPadding = top)
+                preferredPluginId = plugin?.id, topPadding = 0.dp,
+                header = { ScrollingHeader(LocalLayoutMetrics.current.pagePadding, top - 10.dp) })
             return@SaveableStateProvider
         }
-        val first = boards.firstOrNull() ?: return@SaveableStateProvider
+        val first = boards.firstOrNull() ?: return@SaveableStateProvider ScrollingHeader()
         val revision = FeedGridCache.generation(plugin?.let { "plugin:${it.id}" } ?: tabKey)
         BoardCache.KeepVisible(first.id)
         LaunchedEffect(first.id, revision) { BoardCache.load(first) }
@@ -199,7 +211,8 @@ private fun EditorialTab(
                 try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
             }
         }, Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = top, bottom = rootBottomInset())) {
+            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset())) {
+                item("masthead", "masthead") { ScrollingHeader(after = top) }
                 item("hero", "hero") { FeedHero(first, focus, action) }
                 if (watching.isNotEmpty()) item("watching", "watching") {
                     ContinueRow(watching, onOpen, Modifier.padding(horizontal = LocalLayoutMetrics.current.pagePadding).padding(top = 20.dp))
