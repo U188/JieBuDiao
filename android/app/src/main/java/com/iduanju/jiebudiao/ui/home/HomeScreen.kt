@@ -302,7 +302,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
     val allManageable by remember { derivedStateOf { allManageableHomePages() } }
-    val topEntries by remember { derivedStateOf { homeTopBarEntries(allManageable).shortDramaFirst() } }
+    val topEntries by remember { derivedStateOf { homeTopBarEntries(allManageable) } }
     val pages by remember { derivedStateOf { homePages(topEntries) } }
     val pager = rememberPagerState { pages.size }
     val reduced = LocalReduceMotion.current

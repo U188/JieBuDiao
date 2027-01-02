@@ -4,6 +4,7 @@ import com.iduanju.jiebudiao.IdjApp
 import androidx.compose.runtime.mutableStateMapOf
 import com.iduanju.jiebudiao.core.cms.CMSCategory
 import com.iduanju.jiebudiao.data.HomeFolder
+import com.iduanju.jiebudiao.data.SettingsStore
 import com.iduanju.jiebudiao.plugin.PluginStore
 
 /** 首页数据模型（原 HomeScreen.kt 中的页面列表、顶栏条目与插件子榜），手机端与电视端共用。 */
@@ -95,6 +96,27 @@ internal sealed interface HomeTopEntry {
     }
 }
 
+internal fun <Item> List<Item>.moved(from: Int, to: Int): List<Item> =
+    if (from == to) this else toMutableList().apply { add(to, removeAt(from)) }
+
+internal fun SettingsStore.moveChannel(entries: List<HomeTopEntry>, parent: HomeTopEntry?, from: Int, to: Int) {
+    if (parent is HomeTopEntry.Folder) {
+        reorderFolderSources(parent.folder.id, parent.members.moved(from, to).map { it.key })
+        return
+    }
+    val top = if (parent == null) entries.moved(from, to) else entries
+    val order = buildList {
+        for (entry in top) {
+            add(entry.token)
+            if (entry is HomeTopEntry.Group) {
+                val members = if (entry == parent) entry.members.moved(from, to) else entry.members
+                members.mapTo(this) { it.key }
+            }
+        }
+    }
+    updateHomeOrder(order, customized = parent == null || homeOrderCustomized)
+}
+
 private val HomeTopEntry.isShortDrama: Boolean
     get() = when (this) {
         is HomeTopEntry.Group -> group == HomeTypeGroup.SHORTDRAMA
@@ -106,7 +128,7 @@ private val HomeTopEntry.isNamedShortDramaFolder: Boolean
     get() = this is HomeTopEntry.Folder && folder.groupKey == null && folder.name == HomeTypeGroup.SHORTDRAMA.label &&
         members.none { page -> HomeTypeGroup.ofPage(page)?.let { it != HomeTypeGroup.SHORTDRAMA } == true }
 
-internal fun List<HomeTopEntry>.shortDramaFirst(): List<HomeTopEntry> {
+private fun List<HomeTopEntry>.shortDramaFirst(): List<HomeTopEntry> {
     val pinned = firstOrNull { it is HomeTopEntry.Group && it.isShortDrama }
         ?: firstOrNull { it is HomeTopEntry.Folder && it.isShortDrama }
         ?: firstOrNull { it.isShortDrama }
@@ -114,12 +136,6 @@ internal fun List<HomeTopEntry>.shortDramaFirst(): List<HomeTopEntry> {
     if (pinned === first()) return this
     return listOf(pinned) + (this - pinned)
 }
-
-internal val List<HomeTopEntry>.firstMovableIndex: Int
-    get() = if (firstOrNull()?.let { it.isShortDrama || it.isNamedShortDramaFolder } == true) 1 else 0
-
-internal val List<HomeTopEntry>.pinActionTitle: String
-    get() = if (firstMovableIndex == 0) "置顶" else "移到第二位"
 
 internal fun homeTopBarEntries(allManageable: List<HomePageRef> = allManageableHomePages()): List<HomeTopEntry> {
     val settings = IdjApp.instance.settings
@@ -185,7 +201,7 @@ internal fun homeTopBarEntries(allManageable: List<HomePageRef> = allManageableH
     if (out.isEmpty() && allManageable.isNotEmpty()) {
         out += HomeTopEntry.Source(allManageable.first())
     }
-    return out
+    return if (settings.homeOrderCustomized) out else out.shortDramaFirst()
 }
 
 /** All enabled sources/features eligible for Home, including folded ones, in user's persisted custom order. */

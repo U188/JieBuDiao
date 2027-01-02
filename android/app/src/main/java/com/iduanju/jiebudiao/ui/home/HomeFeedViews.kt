@@ -2,6 +2,8 @@ package com.iduanju.jiebudiao.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +46,7 @@ import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.homeSkin
 import com.iduanju.jiebudiao.ui.theme.WallRole
 import com.iduanju.jiebudiao.ui.theme.wallInk
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
@@ -52,7 +55,7 @@ private fun editorialCategoryBar(boards: List<BoardSpec>?): Modifier {
     if (LocalVideoCategoryRow.current == null) return Modifier
     val first = boards?.firstOrNull()
     val compact by remember(first) { derivedStateOf { first == null || BoardCache.items[first.id]?.size == 1 } }
-    return videoCategoryBar(compact)
+    return videoCategoryBar(if (compact) VideoHeaderArt.COMPACT else VideoHeaderArt.FOLD)
 }
 
 @Composable
@@ -70,8 +73,9 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit, contentFollo
     val boards = remember(tab) {
         (tab as? HomeTab.Hongguo)?.g?.let { genre -> genre.subs.map { BoardSpec.Hongguo(genre, it) } }
     }
+    val tabState = rememberLazyListState()
     HomeFeedFrame(headerModifier = editorialCategoryBar(boards), header = {
-        if (tabs.size > 1) FeedTabs(tabs.map { it.subLabel }, index) { HomeSubSel.map[source.label] = it }
+        if (tabs.size > 1) FeedTabs(tabs.map { it.subLabel }, index, tabState) { HomeSubSel.map[source.label] = it }
     }) {
         EditorialTab("${source.name}:${tab.subLabel}", boards, tabs.size > 1 || contentFollowsCategory,
             source == HomeSource.hongguo, onOpen)
@@ -123,8 +127,9 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     val selIdx = (PluginEditorialCache.selectedTab[p.id] ?: 0).coerceIn(0, tabs.lastIndex)
     val active = tabs[selIdx]
     val boards = (active as? PluginSubTab.Group)?.boards
+    val tabState = rememberLazyListState()
     HomeFeedFrame(headerModifier = editorialCategoryBar(boards), header = {
-        if (tabs.size > 1) FeedTabs(tabs.map { it.label }, selIdx) { PluginEditorialCache.selectedTab[p.id] = it }
+        if (tabs.size > 1) FeedTabs(tabs.map { it.label }, selIdx, tabState) { PluginEditorialCache.selectedTab[p.id] = it }
     }) {
         EditorialTab("pl:${p.id}:${active.id}", boards,
             tabs.size > 1, isPrimary, onOpen, p)
@@ -132,26 +137,37 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
 }
 
 @Composable
+internal fun KeepFeedTabVisible(state: LazyListState, tabs: List<*>, selected: Int) {
+    val reduced = LocalReduceMotion.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(state, tabs, selected) {
+        if (selected !in tabs.indices) return@LaunchedEffect
+        val layout = snapshotFlow { state.layoutInfo }.first { it.totalItemsCount == tabs.size && it.visibleItemsInfo.isNotEmpty() }
+        val item = layout.visibleItemsInfo.firstOrNull { it.index == selected }
+        val animate = !reduced && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (item == null) {
+            if (animate) state.animateScrollToItem(selected) else state.scrollToItem(selected)
+            return@LaunchedEffect
+        }
+        val delta = when {
+            item.offset < layout.viewportStartOffset -> item.offset - layout.viewportStartOffset
+            item.offset + item.size > layout.viewportEndOffset -> item.offset + item.size - layout.viewportEndOffset
+            else -> return@LaunchedEffect
+        }
+        if (animate) state.animateScrollBy(delta.toFloat()) else state.scrollBy(delta.toFloat())
+    }
+}
+
+@Composable
 internal fun FeedTabs(
-    labels: List<String>, selected: Int, state: LazyListState = rememberLazyListState(),
+    labels: List<String>, selected: Int, state: LazyListState,
     modifier: Modifier = Modifier.padding(top = 4.dp, bottom = HomeHeaderSpacing.categoryToContent),
     onSelect: (Int) -> Unit,
 ) {
     val skin = homeSkin
     val colors = skin.headerColors
     val metrics = LocalLayoutMetrics.current
-    val reduced = LocalReduceMotion.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(selected, labels) {
-        if (selected !in labels.indices) return@LaunchedEffect
-        val visible = state.layoutInfo.visibleItemsInfo
-        val restoring = !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        if (restoring && visible.any { it.index == selected }) return@LaunchedEffect
-        if (visible.isEmpty() || selected <= visible.first().index || selected >= visible.last().index) {
-            val start = (selected - 1).coerceAtLeast(0)
-            if (reduced || restoring) state.scrollToItem(start) else state.animateScrollToItem(start)
-        }
-    }
+    KeepFeedTabVisible(state, labels, selected)
     LazyRow(modifier.fillMaxWidth(),
         state = state, contentPadding = PaddingValues(horizontal = metrics.pagePadding),
         horizontalArrangement = Arrangement.spacedBy((metrics.widthDp * .052f).dp.coerceIn(13.dp, 32.dp))) {

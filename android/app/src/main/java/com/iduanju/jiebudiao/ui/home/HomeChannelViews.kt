@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterList
@@ -107,22 +108,20 @@ internal fun ChannelMasthead(
         else wallGlass(CircleShape, lens = true)
     val controlInk = header.secondary
     val haptics = rememberHaptics()
-    val visibleTokens = remember(entries) { entries.map { it.token } }
     var menuToken by menu.optionsToken
     var subFolderExpanded by remember(menuToken) { mutableStateOf(false) }
 
     @Composable
     fun PinAction(entry: HomeTopEntry) {
-        val position = entries.firstMovableIndex
-        if (visibleTokens.indexOf(entry.token) <= position) return
+        val index = entries.indexOfFirst { it.token == entry.token }
+        if (index <= 0) return
         DropdownMenuItem(
-            text = { Text(entries.pinActionTitle) },
+            text = { Text("置顶") },
             leadingIcon = { Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(18.dp)) },
             onClick = {
                 menuToken = null
-                if (entry is HomeTopEntry.Group) settings.setHomeHiddenBatch(entry.members.map { it.key }, false)
-                settings.pinTopBarToken(entry.token, visibleTokens, position)
-                onToast(if (position == 0) "已置顶「${entry.title}」" else "已将「${entry.title}」移到第二位")
+                settings.moveChannel(entries, null, index, 0)
+                onToast("已置顶「${entry.title}」")
             },
         )
     }
@@ -377,9 +376,12 @@ internal fun FolderMemberStrip(
     val settings = app.settings
     val haptic = LocalHapticFeedback.current
     var memberMenuKey by remember { mutableStateOf<String?>(null) }
+    val memberState = rememberLazyListState()
+    KeepFeedTabVisible(memberState, members, members.indexOfFirst { it.key == activeKey })
 
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
+        state = memberState,
         contentPadding = PaddingValues(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,

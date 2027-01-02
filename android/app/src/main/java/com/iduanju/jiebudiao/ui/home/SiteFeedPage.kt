@@ -227,13 +227,12 @@ private fun resolveCatPath(key: String, tree: List<CMSCategory>, saved: List<Str
         val node = level.firstOrNull { it.id == saved.getOrNull(depth) } ?: break
         out.add(node)
         if (node.children.isEmpty()) break
-        if (!node.selectable) {
-            out.addAll(autoChildChain(key, node, CMSCategory.MAX_CATEGORY_DEPTH - out.size))
+        val deeper = saved.getOrNull(depth + 1)
+        if (node.children.none { it.id == deeper }) {
+            if (!node.selectable) out.addAll(autoChildChain(key, node, CMSCategory.MAX_CATEGORY_DEPTH - out.size))
             break
         }
-        val deeper = saved.getOrNull(depth + 1) ?: break
         level = node.children
-        if (level.none { it.id == deeper }) break
     }
     return out
 }
@@ -246,7 +245,9 @@ private fun selectCatPath(key: String, ancestors: List<CMSCategory>, node: CMSCa
     val base = ancestors + node
     val path = if (node.children.isEmpty() || node.selectable) base
         else base + autoChildChain(key, node, CMSCategory.MAX_CATEGORY_DEPTH - base.size)
-    path.getOrNull(path.size - 2)?.let { parent -> FeedGridCache.selectedChild["$key|${parent.id}"] = path.last().id }
+    for (index in 1 until path.size) {
+        FeedGridCache.selectedChild["$key|${path[index - 1].id}"] = path[index].id
+    }
     return path.map { it.id }
 }
 
@@ -337,7 +338,15 @@ fun FeedGrid(
     val rotateRecommendations = featured.isNotEmpty() && items.size > featured.size + 1
     val detail = onOpen.takeIf { hasDetail }
     val watching = if (isPrimary && isHomeCat && onPlayLive == null) IdjApp.instance.rememberLibrary()?.homeWatching.orEmpty() else emptyList()
-    HomeFeedFrame(headerModifier = if (video) videoCategoryBar(!isHomeCat) else Modifier, header = {
+    val headerArt = when {
+        liveDesk && !sideDesk -> VideoHeaderArt.LIVE
+        onPlayLive != null && !liveDesk && !liveList && items.isNotEmpty() -> VideoHeaderArt.LIVE_GRID
+        onPlayLive != null -> VideoHeaderArt.COMPACT
+        featured.isNotEmpty() -> VideoHeaderArt.FOLD
+        items.isNotEmpty() || loading || !bucket.loaded -> VideoHeaderArt.POSTERS
+        else -> VideoHeaderArt.COMPACT
+    }
+    HomeFeedFrame(headerModifier = videoCategoryBar(headerArt), header = {
         if (hasCategoryRow) {
             val inset = if (video) 0.dp else metrics.pagePadding
             Column(Modifier.fillMaxWidth().padding(horizontal = inset)
@@ -501,12 +510,12 @@ private fun CategoryChips(cats: List<Pair<String, String>>, selected: Int, state
         FeedTabs(cats.map { it.second }, selected, state, Modifier, onSelect)
         return
     }
-    LaunchedEffect(selected) {
-        val visible = state.layoutInfo.visibleItemsInfo
-        if (visible.isEmpty() || selected <= visible.first().index || selected >= visible.last().index) state.animateScrollToItem((selected - 1).coerceAtLeast(0))
-    }
+    KeepFeedTabVisible(state, cats, selected)
+    val onHeader = LocalVideoCategoryRow.current != null
     LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
-        itemsIndexed(cats, contentType = { _, _ -> "chip" }) { i, (_, name) -> OptionChip(name, i == selected, minHeight = 34.dp) { onSelect(i) } }
+        itemsIndexed(cats, contentType = { _, _ -> "chip" }) { index, (_, name) ->
+            OptionChip(name, index == selected, onMedia = onHeader && index != selected, minHeight = 34.dp) { onSelect(index) }
+        }
     }
 }
 

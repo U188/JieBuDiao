@@ -84,6 +84,7 @@ internal fun cmsSiteEntry(site: CMSSite): String {
 /** 首页设置：排序、隐藏、文件夹、别名、置顶搜索源与功能 Tab 开关。 */
 internal fun homePrefsFingerprint(st: SettingsStore): List<String> = listOf(
     "order=" + st.homeOrder.joinToString(","),
+    "customOrder=" + st.homeOrderCustomized,
     "hidden=" + st.homeHidden.sorted().joinToString(","),
     "folders=" + st.homeFolders.joinToString(";") {
         "${it.id}:${it.name}:${it.icon}:${it.sourceKeys.joinToString(",")}:${it.lastActiveKey}:${it.locked}"

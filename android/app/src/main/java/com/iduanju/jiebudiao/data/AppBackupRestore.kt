@@ -561,8 +561,7 @@ private suspend fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable:
         // 排序、隐藏、文件夹、别名、置顶直接赋值：WebDAV 同步时这里已是三方合并结果，本机改动不会被覆盖
         hp.optJSONArray("homeOrder")?.let { arr ->
             val incOrder = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
-            st.resetHomeOrder()
-            if (incOrder.isNotEmpty()) st.updateHomeOrder(incOrder.distinct())
+            st.replaceHomeOrder(incOrder.distinct(), hp.optBoolean("homeOrderCustomized", false))
         }
         hp.optJSONArray("dismissedHomeGroups")?.let { arr ->
             val incDismissed = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }

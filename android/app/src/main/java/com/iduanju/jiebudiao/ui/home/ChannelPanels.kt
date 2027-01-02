@@ -30,23 +30,21 @@ internal fun ChannelActions(
     onDismiss: () -> Unit,
 ) {
     val settings = IdjApp.instance.settings
-    val entry = selected.entry
-    val parent = selected.parent
-    val index = entries.indexOfFirst { it.token == entry.token }
-    val firstMovable = entries.firstMovableIndex
-    val tokens = entries.map { it.token }
+    val parent = selected.parent?.let { owner -> entries.firstOrNull { it.token == owner.token } }
+    val entry = if (selected.parent == null) entries.firstOrNull { it.token == selected.entry.token } else selected.entry
+    val index = parent?.pages?.indexOfFirst { it.key == selected.entry.token } ?: entries.indexOf(entry)
+    val lastIndex = parent?.pages?.lastIndex ?: entries.lastIndex
     val folder = (parent as? HomeTopEntry.Folder)?.folder ?: (entry as? HomeTopEntry.Folder)?.folder
-    if (!selected.sorting && folder?.requiresUnlock == true) {
+    if (entry == null || index < 0 || (selected.sorting && lastIndex == 0) || (selected.parent != null && parent == null) ||
+        (folder?.requiresUnlock == true && (parent != null || !selected.sorting))) {
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
     var choosing by remember { mutableStateOf(false) }
     var dissolve by remember { mutableStateOf(false) }
     val destinations = settings.homeFolders.filterNot { it.requiresUnlock }
-    fun move(offset: Int) {
-        val updated = tokens.toMutableList()
-        updated.add(index + offset, updated.removeAt(index))
-        settings.updateHomeOrder(updated)
+    fun moveTo(target: Int) {
+        settings.moveChannel(entries, parent, index, target)
         onDismiss()
     }
     if (dissolve && entry is HomeTopEntry.Folder) {
@@ -68,13 +66,12 @@ internal fun ChannelActions(
             }
             return@GlassBottomSheet
         }
-        if (index > firstMovable) ChannelOption(entries.pinActionTitle, Icons.Rounded.VerticalAlignTop) {
-            settings.pinTopBarToken(entry.token, tokens, firstMovable)
-            onDismiss()
+        if (index > 0 && (parent == null || selected.sorting)) {
+            ChannelOption(if (parent == null) "置顶" else "组内置顶", Icons.Rounded.VerticalAlignTop) { moveTo(0) }
         }
         if (selected.sorting) {
-            if (index > firstMovable + 1) ChannelOption("上移一位", Icons.Rounded.KeyboardArrowUp) { move(-1) }
-            if (index in firstMovable until entries.lastIndex) ChannelOption("下移一位", Icons.Rounded.KeyboardArrowDown) { move(1) }
+            if (index > 1) ChannelOption("上移一位", Icons.Rounded.KeyboardArrowUp) { moveTo(index - 1) }
+            if (index < lastIndex) ChannelOption("下移一位", Icons.Rounded.KeyboardArrowDown) { moveTo(index + 1) }
             return@GlassBottomSheet
         }
         when (entry) {

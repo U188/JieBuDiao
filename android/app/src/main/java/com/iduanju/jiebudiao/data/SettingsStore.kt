@@ -48,12 +48,14 @@ class SettingsStore(ctx: Context) {
         private set
     var homeOrder by mutableStateOf<List<String>>(readStringList(KEY_HOME_ORDER))
         private set
+    var homeOrderCustomized by mutableStateOf(sp.getBoolean(KEY_HOME_ORDER_CUSTOMIZED, false))
+        private set
     var homeHidden by mutableStateOf<Set<String>>(readStringList(KEY_HOME_HIDDEN).toSet() - "hongguo")
         private set
     var homeFolders by mutableStateOf<List<HomeFolder>>(readFolders())
         private set
     /** Auto-group keys the user dissolved; automatic grouping must not recreate them. */
-    var dismissedHomeGroups by mutableStateOf<List<String>>(emptyList())
+    var dismissedHomeGroups by mutableStateOf(readStringList(KEY_DISMISSED_HOME_GROUPS))
         private set
     var homeAliases by mutableStateOf<Map<String, String>>(readStringMap(KEY_HOME_ALIASES))
         private set
@@ -111,19 +113,21 @@ class SettingsStore(ctx: Context) {
         return known + fresh
     }
 
-    fun updateHomeOrder(orderedVisibleKeys: List<String>) {
+    fun updateHomeOrder(orderedVisibleKeys: List<String>, customized: Boolean) {
         val visibleSet = orderedVisibleKeys.toHashSet()
         val hiddenSaved = homeOrder.filter { it !in visibleSet }
-        val merged = orderedVisibleKeys + hiddenSaved
-        if (merged == homeOrder) return
-        homeOrder = merged
-        writeStringList(KEY_HOME_ORDER, merged)
+        replaceHomeOrder(orderedVisibleKeys + hiddenSaved, customized)
     }
 
-    fun resetHomeOrder() {
-        if (homeOrder.isEmpty()) return
-        homeOrder = emptyList()
-        sp.edit().remove(KEY_HOME_ORDER).apply()
+    fun replaceHomeOrder(order: List<String>, customized: Boolean) {
+        val custom = customized && order.isNotEmpty()
+        if (order == homeOrder && custom == homeOrderCustomized) return
+        homeOrder = order
+        homeOrderCustomized = custom
+        val editor = sp.edit()
+        if (order.isEmpty()) editor.remove(KEY_HOME_ORDER).remove(KEY_HOME_ORDER_CUSTOMIZED)
+        else editor.putString(KEY_HOME_ORDER, org.json.JSONArray(order).toString()).putBoolean(KEY_HOME_ORDER_CUSTOMIZED, custom)
+        editor.apply()
     }
 
     private fun readStringList(key: String): List<String> = runCatching {
@@ -148,6 +152,7 @@ class SettingsStore(ctx: Context) {
         allowTVBoxJar = sp.getBoolean("stv.tvbox.allowJar", false)
         blockTVBoxJarSo = sp.getBoolean("stv.tvbox.blockJarSo", true)
         homeOrder = readStringList(KEY_HOME_ORDER)
+        homeOrderCustomized = sp.getBoolean(KEY_HOME_ORDER_CUSTOMIZED, false)
         homeHidden = readStringList(KEY_HOME_HIDDEN).toSet() - "hongguo"
         homeFolders = readFolders()
         dismissedHomeGroups = readStringList(KEY_DISMISSED_HOME_GROUPS)
@@ -358,6 +363,18 @@ class SettingsStore(ctx: Context) {
         }
     }
 
+    fun reorderFolderSources(folderId: String, orderedKeys: List<String>) {
+        val folder = homeFolders.firstOrNull { it.id == folderId } ?: return
+        if (folder.locked && folderId !in unlockedFolderIds) return
+        val visible = orderedKeys.toSet()
+        if (visible.size != orderedKeys.size || !folder.sourceKeys.containsAll(visible)) return
+        val sorted = orderedKeys.iterator()
+        val keys = folder.sourceKeys.map { if (it in visible) sorted.next() else it }
+        if (keys == folder.sourceKeys) return
+        homeFolders = homeFolders.map { if (it.id == folderId) it.copy(sourceKeys = keys) else it }
+        writeFolders(homeFolders)
+    }
+
     fun setFolderLastActive(folderId: String, sourceKey: String) {
         val norm = normalizeHomeKey(sourceKey)
         val next = homeFolders.map { f ->
@@ -401,14 +418,6 @@ class SettingsStore(ctx: Context) {
 
     fun relockFolders() {
         if (unlockedFolderIds.isNotEmpty()) unlockedFolderIds = emptySet()
-    }
-
-    fun pinTopBarToken(token: String, visibleTokens: List<String>, position: Int) {
-        val next = visibleTokens.toMutableList()
-        next.remove(token)
-        next.add(position, token)
-        if (!token.startsWith("folder:")) setHomeHidden(token, false)
-        updateHomeOrder(next)
     }
 
     fun isPinnedSearch(sourceKey: String): Boolean = sourceKey in pinnedSearchSources
@@ -479,6 +488,7 @@ class SettingsStore(ctx: Context) {
         internal const val KEY_SKIN_ID = "appearance_skin_id"
         private const val KEY_DOUBLE_BACK_TO_EXIT = "stv.home.doubleBackToExit"
         private const val KEY_HOME_ORDER = "stv.home.sourceOrder"
+        private const val KEY_HOME_ORDER_CUSTOMIZED = "stv.home.orderCustomized"
         private const val KEY_HOME_HIDDEN = "stv.home.hiddenSources"
         private const val KEY_HOME_FOLDERS = "stv.home.folders"
         private const val KEY_DISMISSED_HOME_GROUPS = "stv.home.dismissedGroups"

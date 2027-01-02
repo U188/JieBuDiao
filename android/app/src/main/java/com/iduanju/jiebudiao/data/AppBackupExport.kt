@@ -410,6 +410,7 @@ private suspend fun AppBackup.buildPortable(ctx: Context, app: IdjApp, forDocOnl
     // 排序、隐藏、别名、置顶为空时也导出空值：三方合并要靠它区分「全部取消」和「对端没导出」
     out.put("homePrefs", JSONObject().apply {
         put("homeOrder", JSONArray(st.homeOrder))
+        put("homeOrderCustomized", st.homeOrderCustomized)
         put("homeHidden", JSONArray(st.homeHidden.sorted()))
         put("dismissedHomeGroups", JSONArray(st.dismissedHomeGroups))
         if (st.homeFolders.isNotEmpty()) {

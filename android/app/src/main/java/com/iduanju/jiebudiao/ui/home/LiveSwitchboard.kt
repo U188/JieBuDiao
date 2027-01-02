@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.sp
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.ui.components.*
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
+import com.iduanju.jiebudiao.ui.theme.homeSkin
+
+internal const val LIVE_HEADING = "live-heading"
 
 internal fun LazyGridScope.liveRooms(
     rooms: List<HGSeries>, category: String, hasDesk: Boolean, list: Boolean, loading: Boolean,
@@ -44,9 +47,11 @@ internal fun LazyGridScope.liveRooms(
 ) {
     val start = if (hasDesk) 4 else 0
     if (rooms.size <= start) return
-    item("live-heading", span = { GridItemSpan(maxLineSpan) }) {
-        val colors = IdjThemeColors
-        VideoSectionHeader(if (hasDesk) "更多现场" else category.ifBlank { "直播间" }, inset = 0.dp, marker = colors.liveDot) {
+    item(LIVE_HEADING, span = { GridItemSpan(maxLineSpan) }) {
+        val onHeader = !hasDesk && !list && LocalVideoCategoryRow.current != null
+        val colors = if (onHeader) homeSkin.headerColors else IdjThemeColors
+        VideoSectionHeader(if (hasDesk) "更多现场" else category.ifBlank { "直播间" }, inset = 0.dp,
+            marker = if (onHeader) homeSkin.headerMarker else colors.liveDot, colors = colors) {
             GlassTextButton("刷新", icon = Icons.Rounded.Refresh, color = colors.secondary, fontSize = 13.sp,
                 enabled = !loading, onClick = onRefresh)
             PlainIconButton(if (list) Icons.Filled.GridView else Icons.AutoMirrored.Filled.List,

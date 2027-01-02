@@ -25,6 +25,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.heading
@@ -69,6 +71,38 @@ internal fun channelNames(pages: List<HomePageRef>): Map<String, String> {
 
 internal data class ChannelSelection(val entry: HomeTopEntry, val parent: HomeTopEntry? = null, val sorting: Boolean = false)
 
+private data class ChannelSlot(val top: Int, val height: Int) {
+    val middle get() = top + height / 2f
+}
+
+private class ChannelDrag(val token: String, val parent: HomeTopEntry?, keys: List<String>, start: Int, val handleHeight: Int) {
+    val from = keys.indexOf(token)
+    var to by mutableIntStateOf(from)
+    var top by mutableFloatStateOf(start.toFloat())
+    val order by derivedStateOf { keys.moved(from, to) }
+
+    fun target(delta: Float, item: ChannelSlot, slot: (String) -> ChannelSlot?): Int {
+        top += delta
+        val direction = if (top < item.top) -1 else 1
+        var target = to
+        var limit = item.top
+        while (target + direction in order.indices) {
+            val neighbor = slot(order[target + direction]) ?: break
+            if (direction < 0) {
+                if (neighbor.top >= item.top || top >= neighbor.middle) break
+                limit = neighbor.top
+            } else {
+                if (neighbor.top <= item.top || top + item.height <= neighbor.middle) break
+                limit = neighbor.top + neighbor.height - item.height
+            }
+            target += direction
+        }
+        if (target == 0 && direction < 0) top = maxOf(top, limit.toFloat())
+        if (target == order.lastIndex && direction > 0) top = minOf(top, limit.toFloat())
+        return target
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChannelSheet(
@@ -98,7 +132,6 @@ internal fun ChannelSheet(
         }
     }
     val top = remember(entries) { entries.filterNot { it is HomeTopEntry.Source && !it.page.canHideFromHome } }
-    val firstMovable = top.firstMovableIndex
     val placed = remember(top) { top.flatMap { it.pages }.mapTo(mutableSetOf()) { it.key } }
     val hidden = remember(allItems, placed, settings.homeHidden) {
         allItems.filter { it.key !in placed && settings.isHiddenOnHome(it.key) }
@@ -124,43 +157,57 @@ internal fun ChannelSheet(
         }
     }
     val folded = hidden.filter { it.channelMatches(query) }
-    val order = remember(filtered) { filtered.toMutableStateList() }
     val haptics = rememberHaptics()
-    var dragging by remember(order) { mutableStateOf<String?>(null) }
-    var dragTop by remember { mutableFloatStateOf(0f) }
+    val memberSlots = remember { mutableStateMapOf<String, ChannelSlot>() }
+    var dragging by remember(filtered, searching) { mutableStateOf<ChannelDrag?>(null) }
     val edge = with(LocalDensity.current) { 44.dp.toPx() }
+    fun slot(token: String, parent: HomeTopEntry?): ChannelSlot? {
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == (parent?.token ?: token) } ?: return null
+        if (parent == null) return ChannelSlot(item.offset, item.size)
+        val member = memberSlots[token] ?: return null
+        return member.copy(top = item.offset + member.top)
+    }
     fun moveDrag(delta: Float) {
-        val token = dragging ?: return
-        dragTop += delta
-        val visible = list.layoutInfo.visibleItemsInfo
-        val item = visible.find { it.key == token } ?: return
-        val index = item.index - 1
-        if (order.getOrNull(index)?.token != token) return
-        if (firstMovable > 0) visible.find { it.index == firstMovable }?.let { fixed ->
-            dragTop = maxOf(dragTop, (fixed.offset + fixed.size).toFloat())
-        }
-        val target = visible.firstOrNull { other ->
-            other.index in (firstMovable + 1)..order.size && when (other.index - item.index) {
-                -1 -> dragTop < other.offset + other.size / 2f
-                1 -> dragTop + item.size > other.offset + other.size / 2f
-                else -> false
-            }
-        } ?: return
-        if (list.firstVisibleItemIndex == item.index || list.firstVisibleItemIndex == target.index) {
+        val drag = dragging ?: return
+        val item = slot(drag.token, drag.parent) ?: return
+        val target = drag.target(delta, item) { slot(it, drag.parent) }
+        if (target == drag.to) return
+        if (drag.parent == null && list.firstVisibleItemIndex - 1 in minOf(drag.to, target)..maxOf(drag.to, target)) {
             list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
         }
-        order.add(target.index - 1, order.removeAt(index))
+        drag.to = target
         haptics.select()
     }
+    fun dragHandle(token: String, parent: HomeTopEntry? = null): Modifier? {
+        if (searching || (parent?.pages?.size ?: filtered.size) < 2) return null
+        return Modifier.pointerInput(token, filtered) {
+            detectVerticalDragGestures(
+                onDragStart = start@{
+                    val item = slot(token, parent) ?: return@start
+                    val keys = parent?.pages?.map { it.key } ?: filtered.map { it.token }
+                    dragging = ChannelDrag(token, parent, keys, item.top, size.height)
+                    haptics.select()
+                },
+                onDragCancel = { if (dragging?.token == token) dragging = null },
+                onDragEnd = {
+                    val drag = dragging
+                    if (drag != null && drag.token == token) {
+                        dragging = null
+                        if (drag.from != drag.to) settings.moveChannel(top, drag.parent, drag.from, drag.to)
+                    }
+                },
+            ) { change, delta -> change.consume(); moveDrag(delta) }
+        }
+    }
     LaunchedEffect(dragging, edge) {
-        val token = dragging ?: return@LaunchedEffect
+        val drag = dragging ?: return@LaunchedEffect
         fun speed(): Float {
+            if (slot(drag.token, drag.parent) == null) return 0f
             val layout = list.layoutInfo
-            val item = layout.visibleItemsInfo.find { it.key == token } ?: return 0f
-            val bottom = dragTop + item.size
+            val bottom = drag.top + drag.handleHeight
             val distance = when {
-                dragTop < edge && list.canScrollBackward -> dragTop - edge
-                bottom > layout.viewportEndOffset - edge && list.canScrollForward -> bottom - layout.viewportEndOffset + edge
+                drag.to > 0 && drag.top < edge && list.canScrollBackward -> drag.top - edge
+                drag.to < drag.order.lastIndex && bottom > layout.viewportEndOffset - edge && list.canScrollForward -> bottom - layout.viewportEndOffset + edge
                 else -> 0f
             }
             return distance.coerceIn(-edge, edge) * 12.5f
@@ -168,11 +215,11 @@ internal fun ChannelSheet(
         snapshotFlow { speed() != 0f }.collectLatest { atEdge ->
             if (!atEdge) return@collectLatest
             var previous = withFrameNanos { it }
-            while (dragging == token) {
+            while (dragging == drag) {
                 val now = withFrameNanos { it }
                 val seconds = (now - previous).coerceAtMost(50_000_000L) / 1_000_000_000f
                 previous = now
-                if (dragging != token || list.scrollBy(speed() * seconds) == 0f) break
+                if (dragging != drag || list.scrollBy(speed() * seconds) == 0f) break
                 moveDrag(0f)
             }
         }
@@ -209,7 +256,8 @@ internal fun ChannelSheet(
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = searching), state = list,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-            val rows = order.toList()
+            val topDrag = dragging?.takeIf { it.parent == null }
+            val rows = if (topDrag == null) filtered else filtered.moved(topDrag.from, topDrag.to)
             item("top-heading") {
                 if (rows.isNotEmpty()) Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (query.isEmpty()) "首页顶栏" else "首页匹配", Modifier.weight(1f), color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -220,37 +268,19 @@ internal fun ChannelSheet(
                 val token = entry.token
                 val locked = entry is HomeTopEntry.Folder && entry.folder.requiresUnlock
                 val open = !locked && entry !is HomeTopEntry.Source && (query.isNotEmpty() || token in expanded)
-                val lifted = dragging == token
+                val lifted = topDrag?.token == token
                 val head = if (lifted || rows.first().token == token) 20.dp else 0.dp
                 val foot = if (lifted || rows.last().token == token) 20.dp else 0.dp
                 val shape = RoundedCornerShape(topStart = head, topEnd = head, bottomStart = foot, bottomEnd = foot)
-                val fixed = firstMovable > 0 && token == rows.first().token
-                val drag = if (searching || fixed || rows.size - firstMovable < 2) null else Modifier.pointerInput(token, filtered) {
-                    detectVerticalDragGestures(
-                        onDragStart = start@{
-                            val item = list.layoutInfo.visibleItemsInfo.find { it.key == token } ?: return@start
-                            dragTop = item.offset.toFloat()
-                            dragging = token
-                            haptics.select()
-                        },
-                        onDragCancel = { dragging = null; order.clear(); order.addAll(filtered) },
-                        onDragEnd = {
-                            if (dragging == token) {
-                                dragging = null
-                                settings.updateHomeOrder(order.map { it.token })
-                            }
-                        },
-                    ) { change, delta -> change.consume(); moveDrag(delta) }
-                }
                 Column(Modifier.fillMaxWidth().zIndex(if (lifted) 1f else 0f).graphicsLayer {
                     if (lifted) {
-                        translationY = dragTop - (list.layoutInfo.visibleItemsInfo.find { it.key == token }?.offset ?: 0)
+                        translationY = topDrag.top - (slot(token, null)?.top ?: 0)
                         shadowElevation = 12.dp.toPx()
                         this.shape = shape
                     }
                 }.background(if (lifted) colors.selectionFill else colors.surface, shape)) {
                     if (head == 0.dp) HorizontalDivider(Modifier.padding(start = 61.dp, end = 15.dp), color = colors.hairline)
-                    ChannelRow(entry, names, currentKey, locked, open, drag, query.isNotEmpty(),
+                    ChannelRow(entry, names, currentKey, locked, open, dragHandle(token), query.isNotEmpty(),
                         onClick = {
                             access(entry) {
                                 when {
@@ -268,8 +298,20 @@ internal fun ChannelSheet(
                         onMenu = { access(entry) { selection = ChannelSelection(top.first { it.token == token }) } },
                         onSort = { selection = ChannelSelection(entry, sorting = true) },
                     )
-                    if (open) entry.pages.forEachIndexed { index, page ->
-                        Row(Modifier.fillMaxWidth().padding(start = 30.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!open) return@Column
+                    val memberDrag = dragging?.takeIf { it.parent?.token == token }
+                    val members = if (memberDrag == null) entry.pages else entry.pages.moved(memberDrag.from, memberDrag.to)
+                    for ((index, page) in members.withIndex()) key(page.key) {
+                        val active = memberDrag?.takeIf { it.token == page.key }
+                        val handle = dragHandle(page.key, entry)
+                        val lift = if (active == null) Modifier else Modifier.zIndex(1f).graphicsLayer {
+                            translationY = active.top - (slot(page.key, entry)?.top ?: 0)
+                            shadowElevation = 6.dp.toPx()
+                            this.shape = RoundedCornerShape(12.dp)
+                        }.background(colors.selectionFill, RoundedCornerShape(12.dp))
+                        Row(Modifier.fillMaxWidth().onPlaced { coordinates ->
+                            memberSlots[page.key] = ChannelSlot(coordinates.positionInParent().y.toInt(), coordinates.size.height)
+                        }.then(lift).padding(start = 30.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(24.dp).height(46.dp)) {
                                 Box(Modifier.width(16.dp).height(24.dp).clip(RoundedCornerShape(bottomStart = 9.dp)).background(colors.hairline)
                                     .padding(start = 1.5.dp, bottom = 1.5.dp).clip(RoundedCornerShape(bottomStart = 8.dp)).background(colors.surface))
@@ -283,9 +325,12 @@ internal fun ChannelSheet(
                             PlainIconButton(Icons.Outlined.Edit, "管理片源：$name", tint = colors.secondary) {
                                 selection = ChannelSelection(HomeTopEntry.Source(page), entry)
                             }
+                            if (handle != null) PlainIconButton(Icons.Rounded.DragIndicator, "组内拖动排序 $name", handle, tint = colors.tertiary) {
+                                selection = ChannelSelection(HomeTopEntry.Source(page), entry, sorting = true)
+                            }
                         }
                     }
-                    if (open) Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
             }
             if (rows.isEmpty() && folded.isEmpty()) item("empty") {

@@ -66,7 +66,7 @@ internal object SyncPrefKeys {
             PluginStore.KEY, PluginStore.SUBS, CMSStore.KEY, LegacyChannelPrefs.KEY, LegacyChannelPrefs.RULES,
             "gate.adult", "stv.hls.adstrip", "adStrip",
             "stv.home.showChannels", "stv.home.showManga", "stv.home.showNovel", "stv.home.showMusic", "stv.home.showTVBox", "stv.home.showAudiobook",
-            "stv.sources.enableCMS", "stv.home.sourceOrder", "stv.home.hiddenSources", "stv.home.folders",
+            "stv.sources.enableCMS", "stv.home.sourceOrder", "stv.home.orderCustomized", "stv.home.hiddenSources", "stv.home.folders",
             "stv.home.sourceAliases", "stv.search.pinnedSources",
         ),
     )

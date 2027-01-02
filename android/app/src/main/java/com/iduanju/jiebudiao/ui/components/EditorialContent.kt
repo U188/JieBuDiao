@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.iduanju.jiebudiao.ui.components.DesignTokens.Editorial
+import com.iduanju.jiebudiao.ui.theme.IdjColors
 import com.iduanju.jiebudiao.ui.theme.IdjThemeColors
 import com.iduanju.jiebudiao.ui.theme.IdjType
 import java.util.Locale
@@ -48,9 +49,9 @@ internal fun VideoSectionHeader(
     inset: Dp = LocalLayoutMetrics.current.pagePadding,
     modifier: Modifier = Modifier,
     marker: Color? = null,
+    colors: IdjColors = IdjThemeColors,
     trailing: @Composable () -> Unit = {},
 ) {
-    val colors = IdjThemeColors
     Row(modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         DoodleSparkle(if (marker == null) colors.accent else colors.text)

@@ -50,10 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import coil.compose.AsyncImage
-import com.iduanju.jiebudiao.core.cms.CMSSite
 import com.iduanju.jiebudiao.core.hongguo.HGSeries
 import com.iduanju.jiebudiao.data.Catalog
-import com.iduanju.jiebudiao.plugin.PluginStore
 import com.iduanju.jiebudiao.ui.components.CoverMotion
 import com.iduanju.jiebudiao.ui.components.CoverWindow
 import com.iduanju.jiebudiao.ui.components.LocalLayoutMetrics
@@ -93,18 +91,20 @@ private fun foldHeight(): Dp {
     }
 }
 
+internal enum class VideoHeaderArt { FOLD, LIVE, LIVE_GRID, POSTERS, COMPACT }
+
 internal class VideoHeaderRow {
     var height by mutableIntStateOf(0)
-    var compact by mutableStateOf(false)
+    var art by mutableStateOf(VideoHeaderArt.FOLD)
     val modifier = Modifier.fillMaxWidth().onSizeChanged { height = it.height }
 }
 
 internal val LocalVideoCategoryRow = staticCompositionLocalOf<VideoHeaderRow?> { null }
 
 @Composable
-internal fun videoCategoryBar(compact: Boolean): Modifier {
+internal fun videoCategoryBar(art: VideoHeaderArt): Modifier {
     val row = LocalVideoCategoryRow.current ?: return Modifier
-    SideEffect { row.compact = compact }
+    SideEffect { row.art = art }
     return row.modifier
 }
 
@@ -126,26 +126,36 @@ internal class VideoMasthead(private val brush: Brush) {
     @Composable
     fun backdrop(pages: List<HomePageRef>, pager: PagerState, feeds: Map<String, ScrollableState>): Modifier {
         val fold = foldHeight()
-        val gutter = LocalLayoutMetrics.current.pagePadding
+        val metrics = LocalLayoutMetrics.current
         return Modifier.drawWithCache {
-            val wide = size.width - 2 * gutter.toPx() >= 640.dp.toPx()
+            val contentWidth = size.width - 2 * metrics.pagePadding.toPx()
+            val wide = contentWidth >= 640.dp.toPx()
             val shallow = 8.dp.toPx()
             val fullDepth = fold.toPx() * .55f
+            val posterDepth = contentWidth / metrics.posterCols * .66f
+            val liveGridDepth = contentWidth / metrics.wideCardCols * .30f
             val fadeDistance = 48.dp.toPx()
             val arc = Path()
             fun depth(page: HomePageRef): Float {
-                val video = when (val target = page.target) {
-                    is PluginStore.Installed -> target.type != "live" && !target.adult
-                    is CMSSite -> !target.adult
-                    else -> target == "empty-plugins" || target == HomeSource.hongguo
+                if (!page.kind.isImported && page.target != "empty-plugins" && page.target != HomeSource.hongguo) return 0f
+                return when (categories[page.key]?.art ?: VideoHeaderArt.FOLD) {
+                    VideoHeaderArt.FOLD -> if (wide) shallow else fullDepth
+                    VideoHeaderArt.LIVE -> fullDepth
+                    VideoHeaderArt.LIVE_GRID -> liveGridDepth
+                    VideoHeaderArt.POSTERS -> posterDepth
+                    VideoHeaderArt.COMPACT -> shallow
                 }
-                if (!video) return 0f
-                if (wide || categories[page.key]?.compact == true) return shallow
-                return fullDepth
             }
             fun visibleHeight(page: HomePageRef): Float {
-                val height = titleHeight + (categories[page.key]?.height ?: 0)
-                val offset = when (val feed = feeds[page.key]) {
+                val row = categories[page.key]
+                val height = titleHeight + (row?.height ?: 0)
+                val feed = feeds[page.key]
+                if (row?.art == VideoHeaderArt.LIVE_GRID && feed is LazyGridState) {
+                    val layout = feed.layoutInfo
+                    val heading = layout.visibleItemsInfo.firstOrNull { it.key == LIVE_HEADING }
+                    if (heading != null) return (heading.offset.y + heading.size.height + layout.mainAxisItemSpacing).coerceAtLeast(0).toFloat()
+                }
+                val offset = when (feed) {
                     is LazyListState -> if (feed.firstVisibleItemIndex == 0) feed.firstVisibleItemScrollOffset else return 0f
                     is LazyGridState -> if (feed.firstVisibleItemIndex == 0) feed.firstVisibleItemScrollOffset else return 0f
                     else -> 0
